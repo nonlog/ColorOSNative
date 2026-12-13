@@ -6,6 +6,8 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.view.View
+import android.view.ViewTreeObserver
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -67,12 +69,19 @@ class MainActivity : ComponentActivity() {
         AppPrefStore.register(this) { service ->
             SystemFontStore.enqueueSync { SystemFontStore.sync(applicationContext, service) }
         }
-        runCatching {
-            splashScreen.setKeepOnScreenCondition {
-                AppPrefStore.serviceState.value == AppPrefStore.ServiceState.CHECKING &&
+        val content: View = findViewById(android.R.id.content)
+        content.viewTreeObserver.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {
+            override fun onPreDraw(): Boolean {
+                val hold = AppPrefStore.serviceState.value == AppPrefStore.ServiceState.CHECKING &&
                     (SystemClock.uptimeMillis() - launchUptime) < 180L
+                return if (hold) {
+                    false
+                } else {
+                    content.viewTreeObserver.removeOnPreDrawListener(this)
+                    true
+                }
             }
-        }
+        })
         enableEdgeToEdge()
         requestHighRefreshRate()
         setContent {
