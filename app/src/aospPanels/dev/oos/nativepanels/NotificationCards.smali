@@ -4658,7 +4658,7 @@
 .end method
 
 .method private restrictedSurface(Landroid/view/View;)Z
-    .locals 2
+    .locals 3
     .annotation system Ldalvik/annotation/Throws;
         value = {
             Ljava/lang/ReflectiveOperationException;
@@ -4666,13 +4666,19 @@
     .end annotation
 
     .line 501
+    iget-object v0, p0, Ldev/oos/nativepanels/NotificationCards;->onKeyguard:Ljava/lang/reflect/Field;
+
+    invoke-virtual {v0, p1}, Ljava/lang/reflect/Field;->getBoolean(Ljava/lang/Object;)Z
+
+    move-result v0
+
     iget-object p0, p0, Ldev/oos/nativepanels/NotificationCards;->headsUp:Ljava/lang/reflect/Method;
 
-    const/4 v0, 0x0
+    const/4 v1, 0x0
 
-    new-array v1, v0, [Ljava/lang/Object;
+    new-array v2, v1, [Ljava/lang/Object;
 
-    invoke-virtual {p0, p1, v1}, Ljava/lang/reflect/Method;->invoke(Ljava/lang/Object;[Ljava/lang/Object;)Ljava/lang/Object;
+    invoke-virtual {p0, p1, v2}, Ljava/lang/reflect/Method;->invoke(Ljava/lang/Object;[Ljava/lang/Object;)Ljava/lang/Object;
 
     move-result-object p0
 
@@ -4682,14 +4688,11 @@
 
     move-result p0
 
-    if-eqz p0, :cond_0
+    invoke-static {v0, p0}, Ldev/nonlog/colorosnative/nativeui/AospPanelsBridge;->isRestrictedNotificationSurface(ZZ)Z
 
-    const/4 p0, 0x1
+    move-result p0
 
     return p0
-
-    :cond_0
-    return v0
 .end method
 
 .method private safeNativeBackground(Landroid/view/View;)Z

@@ -128,12 +128,29 @@ internal object ColorOs17NotificationFixes {
                 loader
             )?.declaredMethods?.filter { it.name == "invokeSuspend" }?.forEach { deoptimizeSafe(it) }
 
-            // Apply across BOTH Shade (state == 0) AND Keyguard/Lockscreen (state == 1, 2)
+            val onKeyguardField: Field? = runCatching {
+                Reflect.findClassIfExists(
+                    "com.android.systemui.statusbar.notification.row.ExpandableNotificationRow",
+                    loader
+                )?.getDeclaredField("mOnKeyguard")?.apply { isAccessible = true }
+            }.getOrNull()
+
+            fun shouldNormalizeRow(row: View?): Boolean {
+                if (!AospPanelsBridge.isNotificationCardsEnabled()) return false
+                if (row == null) return true
+                val onKg = runCatching { onKeyguardField?.getBoolean(row) == true }.getOrDefault(false)
+                return !onKg || AospPanelsBridge.isLockscreenNotificationCardsEnabled()
+            }
+
+            // Apply across Shade (state == 0) and (when enabled) Keyguard/Lockscreen (state == 1, 2)
             ctrlClass.declaredMethods.firstOrNull {
                 it.name == "access\$updateMaterialColorMode" && it.parameterCount == 5
             }?.let { method ->
                 ModuleRuntime.hookFast("panels:cos17-notif-colormode", method, XposedInterface.Hooker { chain ->
-                    if (AospPanelsBridge.isNotificationCardsEnabled()) {
+                    val state = (chain.args.getOrNull(1) as? Number)?.toInt() ?: 0
+                    val allow = AospPanelsBridge.isNotificationCardsEnabled() &&
+                        (state == 0 || AospPanelsBridge.isLockscreenNotificationCardsEnabled())
+                    if (allow) {
                         ensureNormalPalettesLoaded()
                         val modified = chain.args.toTypedArray()
                         modified[4] = true
@@ -148,7 +165,10 @@ internal object ColorOs17NotificationFixes {
                 it.name == "access\$updateBlurMode" && it.parameterCount == 6
             }?.let { method ->
                 ModuleRuntime.hookFast("panels:cos17-notif-blurmode", method, XposedInterface.Hooker { chain ->
-                    if (AospPanelsBridge.isNotificationCardsEnabled()) {
+                    val state = (chain.args.getOrNull(1) as? Number)?.toInt() ?: 0
+                    val allow = AospPanelsBridge.isNotificationCardsEnabled() &&
+                        (state == 0 || AospPanelsBridge.isLockscreenNotificationCardsEnabled())
+                    if (allow) {
                         val modified = chain.args.toTypedArray()
                         modified[3] = true
                         chain.proceed(modified)
@@ -164,8 +184,8 @@ internal object ColorOs17NotificationFixes {
                 deoptimizeSafe(method)
                 ModuleRuntime.hookFast("panels:cos17-notif-row-colormode", method, XposedInterface.Hooker { chain ->
                     val res = chain.proceed()
-                    if (!AospPanelsBridge.isNotificationCardsEnabled() || res == null) return@Hooker res
                     val row = chain.args.getOrNull(0) as? View
+                    if (!shouldNormalizeRow(row) || res == null) return@Hooker res
                     val modeMaterial = enumConst(modeClass, "MATERIAL")
                     val modeAod = enumConst(modeClass, "PANORAMIC_AOD")
                     if (res === modeMaterial || (res != null && res !== modeAod)) {
@@ -188,8 +208,8 @@ internal object ColorOs17NotificationFixes {
                 deoptimizeSafe(method)
                 ModuleRuntime.hookFast("panels:cos17-notif-row-blurmode", method, XposedInterface.Hooker { chain ->
                     val res = chain.proceed()
-                    if (!AospPanelsBridge.isNotificationCardsEnabled() || res == null) return@Hooker res
                     val row = chain.args.getOrNull(0) as? View
+                    if (!shouldNormalizeRow(row) || res == null) return@Hooker res
                     val blurAod = enumConst(blurClass, "PANORAMIC_AOD")
                     if (res !== blurAod) {
                         val target = if (isNightContext(chain.thisObject, ctrlContextField, row)) {
@@ -209,8 +229,8 @@ internal object ColorOs17NotificationFixes {
             }?.let { method ->
                 deoptimizeSafe(method)
                 ModuleRuntime.hookFast("panels:cos17-apply-row-colormode", method, XposedInterface.Hooker { chain ->
-                    if (!AospPanelsBridge.isNotificationCardsEnabled()) return@Hooker chain.proceed()
                     val row = chain.args.getOrNull(0) as? View
+                    if (!shouldNormalizeRow(row)) return@Hooker chain.proceed()
                     val mode = chain.args.getOrNull(1)
                     val modeAod = enumConst(modeClass, "PANORAMIC_AOD")
                     if (mode != null && mode !== modeAod) {
@@ -382,6 +402,64 @@ internal object ColorOs17NotificationFixes {
             val getTranslationMethod = runCatching {
                 rowClass.getMethod("getTranslation").apply { isAccessible = true }
             }.getOrNull()
+            val getShowingLayoutMethod = runCatching {
+                rowClass.getMethod("getShowingLayout").apply { isAccessible = true }
+            }.getOrNull()
+
+            // Deoptimize SwipeHelper / NotificationSwipeHelper callers so setTranslation is never AOT-inlined
+            listOf(
+                "com.android.systemui.SwipeHelper",
+                "com.android.systemui.statusbar.notification.stack.NotificationSwipeHelper",
+                "com.oplus.systemui.statusbar.notification.stack.OplusNotificationSwipeHelper",
+            ).forEach { helperFqcn ->
+                Reflect.findClassIfExists(helperFqcn, loader)?.declaredMethods?.filter {
+                    it.name == "setTranslation" ||
+                        it.name == "updateSwipeProgressFromOffset" ||
+                        it.name == "onMoveUpdate" ||
+                        it.name == "snapChild"
+                }?.forEach { deoptimizeSafe(it) }
+            }
+
+            fun findNotificationStack(row: View): ViewGroup? {
+                var p = row.parent
+                while (p is ViewGroup) {
+                    if (p.javaClass.name.endsWith("NotificationStackScrollLayout")) return p
+                    p = p.parent
+                }
+                return null
+            }
+
+            fun hasAnyActiveSwipe(stack: ViewGroup): Boolean {
+                for (i in 0 until stack.childCount) {
+                    val child = stack.getChildAt(i) ?: continue
+                    if (!rowClass.isInstance(child)) continue
+                    val tx = (runCatching { (getTranslationMethod?.invoke(child) as? Number)?.toFloat() }.getOrNull())
+                        ?: AospPanelsBridge.computeInnerContentSwipeTx(child)
+                    if (abs(tx) > 0.5f || abs(child.translationX) > 0.5f) return true
+                }
+                return false
+            }
+
+            fun releaseClipForSwipe(target: View) {
+                synchronized(savedClipToOutline) {
+                    if (!savedClipToOutline.containsKey(target)) {
+                        savedClipToOutline[target] = target.clipToOutline
+                    }
+                }
+                if (target.clipToOutline) {
+                    target.clipToOutline = false
+                }
+                if (target.clipBounds != null) {
+                    target.clipBounds = null
+                }
+            }
+
+            fun restoreClipAfterSwipe(target: View) {
+                val prev = synchronized(savedClipToOutline) { savedClipToOutline.remove(target) }
+                if (prev != null && target.clipToOutline != prev) {
+                    target.clipToOutline = prev
+                }
+            }
 
             fun syncRowSwipeState(row: View) {
                 if (!AospPanelsBridge.isNotificationCardsEnabled()) return
@@ -400,25 +478,32 @@ internal object ColorOs17NotificationFixes {
                     bgView.invalidate()
                 }
 
-                // 2. Release stationary outline clip during active horizontal swipe so right-edge text never clips
-                val swiping = abs(rawTx) > 0.5f
+                // 2. Release stationary outline & clipBounds on row, showingLayout, and stack during active swipe
+                val showingLayout = runCatching { getShowingLayoutMethod?.invoke(row) as? View }.getOrNull()
+                val stack = findNotificationStack(row)
+                val swiping = abs(rawTx) > 0.5f || abs(row.translationX) > 0.5f
                 if (swiping) {
-                    synchronized(savedClipToOutline) {
-                        if (!savedClipToOutline.containsKey(row)) {
-                            savedClipToOutline[row] = row.clipToOutline
-                        }
+                    releaseClipForSwipe(row)
+                    if (showingLayout != null) {
+                        releaseClipForSwipe(showingLayout)
                     }
-                    if (row.clipToOutline) {
-                        row.clipToOutline = false
+                    if (stack != null && stack.clipBounds != null) {
+                        stack.clipBounds = null
                     }
                 } else {
-                    val prev = synchronized(savedClipToOutline) { savedClipToOutline.remove(row) }
-                    if (prev != null && row.clipToOutline != prev) {
-                        row.clipToOutline = prev
+                    restoreClipAfterSwipe(row)
+                    if (showingLayout != null) {
+                        restoreClipAfterSwipe(showingLayout)
+                    }
+                    if (stack != null && !hasAnyActiveSwipe(stack)) {
+                        runCatching {
+                            stack.javaClass.getMethod("updateClipping").invoke(stack)
+                        }
                     }
                 }
 
                 row.invalidate()
+                showingLayout?.invalidate()
                 (row.parent as? View)?.invalidate()
             }
 
@@ -465,6 +550,7 @@ internal object ColorOs17NotificationFixes {
 
                 fun applySectionHeaderStyle(self: Any?) {
                     if (self == null) return
+                    if (!AospPanelsBridge.isNotificationExpandPillEnabled()) return
                     if (!AospPanelsBridge.isNotificationCardsEnabled() && !AospPanelsBridge.isCombinedQsEnabled()) return
                     runCatching {
                         val label = (labelField?.get(self) as? WeakReference<*>)?.get() as? TextView ?: return@runCatching
@@ -506,7 +592,7 @@ internal object ColorOs17NotificationFixes {
                 loader
             )?.let { headerViewClass ->
                 fun styleNotificationExpandPill(headerView: View) {
-                    if (!AospPanelsBridge.isNotificationCardsEnabled()) return
+                    if (!AospPanelsBridge.isNotificationCardsEnabled() || !AospPanelsBridge.isNotificationExpandPillEnabled()) return
                     runCatching {
                         val res = headerView.resources
                         val pillId = res.getIdentifier("expand_button_pill", "id", "android")
