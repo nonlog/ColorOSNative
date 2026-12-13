@@ -94,6 +94,23 @@ internal object NativeFloatingToolbarHooker {
         }
     }
 
+    @Volatile private var invokeDefaultMethod: java.lang.reflect.Method? = null
+    @Volatile private var invokeDefaultResolved = false
+
+    private fun resolveInvokeDefault(): java.lang.reflect.Method? {
+        if (invokeDefaultResolved) return invokeDefaultMethod
+        invokeDefaultMethod = runCatching {
+            InvocationHandler::class.java.getMethod(
+                "invokeDefault",
+                Any::class.java,
+                java.lang.reflect.Method::class.java,
+                Array<Any>::class.java,
+            )
+        }.getOrNull()
+        invokeDefaultResolved = true
+        return invokeDefaultMethod
+    }
+
     private fun buildAospDefaultProxy(iface: Class<*>): Any {
         return proxyCache.getOrPut(iface) {
             Proxy.newProxyInstance(iface.classLoader, arrayOf(iface)) { proxy, method, args ->
@@ -102,10 +119,17 @@ internal object NativeFloatingToolbarHooker {
                     "hashCode" -> System.identityHashCode(proxy)
                     "toString" -> "AospDefaultProxy(${iface.simpleName})"
                     else -> {
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && method.isDefault) {
-                            runCatching {
-                                InvocationHandler.invokeDefault(proxy, method, *(args ?: emptyArray()))
-                            }.getOrElse { fallbackValue(method.returnType, args) }
+                        if (method.isDefault) {
+                            val inv = resolveInvokeDefault()
+                            if (inv != null) {
+                                try {
+                                    inv.invoke(null, proxy, method, args ?: emptyArray<Any?>())
+                                } catch (_: Throwable) {
+                                    fallbackValue(method.returnType, args)
+                                }
+                            } else {
+                                fallbackValue(method.returnType, args)
+                            }
                         } else {
                             fallbackValue(method.returnType, args)
                         }
