@@ -2,6 +2,8 @@ package dev.nonlog.colorosnative.xposed
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.os.Handler
+import android.os.Looper
 import io.github.libxposed.service.XposedService
 import io.github.libxposed.service.XposedServiceHelper
 import java.util.concurrent.CopyOnWriteArrayList
@@ -9,27 +11,50 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
 object AppPrefStore {
+    enum class ServiceState {
+        CHECKING,
+        ACTIVE,
+        INACTIVE,
+    }
+
+    private const val BIND_GRACE_MS = 850L
     private val services = CopyOnWriteArrayList<XposedService>()
     private val _connected = MutableStateFlow(false)
     val connected: StateFlow<Boolean> = _connected
+    private val _serviceState = MutableStateFlow(ServiceState.CHECKING)
+    val serviceState: StateFlow<ServiceState> = _serviceState
 
     private var registered = false
 
     fun register(context: Context, onConnected: (XposedService) -> Unit = {}) {
-        if (registered) return
+        if (registered) {
+            if (services.isNotEmpty()) {
+                _connected.value = true
+                _serviceState.value = ServiceState.ACTIVE
+            }
+            return
+        }
         registered = true
         val app = context.applicationContext
+        Handler(Looper.getMainLooper()).postDelayed({
+            if (services.isEmpty() && _serviceState.value == ServiceState.CHECKING) {
+                _serviceState.value = ServiceState.INACTIVE
+            }
+        }, BIND_GRACE_MS)
         XposedServiceHelper.registerListener(object : XposedServiceHelper.OnServiceListener {
             override fun onServiceBind(service: XposedService) {
                 if (!services.contains(service)) services.add(service)
                 _connected.value = true
+                _serviceState.value = ServiceState.ACTIVE
                 syncNativePrefs(app, service)
                 onConnected(service)
             }
 
             override fun onServiceDied(service: XposedService) {
                 services.remove(service)
-                _connected.value = services.isNotEmpty()
+                val active = services.isNotEmpty()
+                _connected.value = active
+                _serviceState.value = if (active) ServiceState.ACTIVE else ServiceState.INACTIVE
             }
         })
     }

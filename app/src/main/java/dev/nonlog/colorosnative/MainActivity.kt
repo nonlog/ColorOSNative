@@ -5,6 +5,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -61,12 +62,19 @@ import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
+        val launchUptime = SystemClock.uptimeMillis()
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
-        requestHighRefreshRate()
         AppPrefStore.register(this) { service ->
             SystemFontStore.enqueueSync { SystemFontStore.sync(applicationContext, service) }
         }
+        runCatching {
+            splashScreen.setKeepOnScreenCondition {
+                AppPrefStore.serviceState.value == AppPrefStore.ServiceState.CHECKING &&
+                    (SystemClock.uptimeMillis() - launchUptime) < 180L
+            }
+        }
+        enableEdgeToEdge()
+        requestHighRefreshRate()
         setContent {
             ColorOSNativeTheme {
                 ColorOSNativeApp()
@@ -105,7 +113,7 @@ private fun ColorOSNativeApp() {
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
-    val connected by AppPrefStore.connected.collectAsState()
+    val serviceState by AppPrefStore.serviceState.collectAsState()
     var tab by remember { mutableIntStateOf(0) }
     var menuExpanded by remember { mutableStateOf(false) }
 
@@ -189,7 +197,7 @@ private fun ColorOSNativeApp() {
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false),
                         )
-                        ModuleStatusPill(connected = connected)
+                        ModuleStatusPill(serviceState = serviceState)
                     }
                 },
                 actions = {
@@ -279,7 +287,7 @@ private fun ColorOSNativeApp() {
         if (tab == 0) {
             NativeUiScreen(
                 padding = padding,
-                connected = connected,
+                serviceState = serviceState,
                 onRestartSystemUi = ::triggerRestartSystemUi,
                 onSoftReboot = ::triggerSoftReboot,
                 onNotify = ::showInfoSnackbar,
@@ -287,7 +295,7 @@ private fun ColorOSNativeApp() {
         } else {
             SystemFontsScreen(
                 padding = padding,
-                connected = connected,
+                serviceState = serviceState,
                 onFontApplied = { msg -> showRebootHint(msg, restartZygote = true) },
             )
         }

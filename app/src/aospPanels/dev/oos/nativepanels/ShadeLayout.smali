@@ -4576,9 +4576,17 @@
     iput-boolean v0, p0, Ldev/oos/nativepanels/ShadeLayout;->lockedShade:Z
 
     .line 66
+    invoke-static {}, Ldev/nonlog/colorosnative/nativeui/AospPanelsBridge;->isLockscreenNotificationCardsEnabled()Z
+
+    move-result v0
+
+    if-nez v0, :cond_keep_ls_cards
+
     iget-object v0, p0, Ldev/oos/nativepanels/ShadeLayout;->cards:Ldev/oos/nativepanels/NotificationCards;
 
     invoke-virtual {v0}, Ldev/oos/nativepanels/NotificationCards;->clear()V
+
+    :cond_keep_ls_cards
 
     .line 67
     iget-object v0, p0, Ldev/oos/nativepanels/ShadeLayout;->notificationScrim:Ldev/oos/nativepanels/NotificationStackScrim;
