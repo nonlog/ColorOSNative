@@ -60,6 +60,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.nonlog.colorosnative.R
 import dev.nonlog.colorosnative.font.SystemFontHooks
+import dev.nonlog.colorosnative.xposed.AppPrefStore
 import dev.nonlog.colorosnative.font.SystemFontKsuModule
 import dev.nonlog.colorosnative.font.SystemFontMounts
 import dev.nonlog.colorosnative.font.SystemFontStore
