@@ -47,6 +47,9 @@ object ModuleRuntime {
     }
 
     @JvmStatic
+    fun moduleOrNull(): XposedModule? = module
+
+    @JvmStatic
     fun requireModule(): XposedModule = requireNotNull(module) { "XposedModule not attached" }
 
     @JvmStatic
