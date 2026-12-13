@@ -70,6 +70,10 @@ object ModuleRuntime {
         runCatching { nativePrefs?.getInt(key, default) ?: default }.getOrDefault(default)
 
     @JvmStatic
+    fun getString(key: String, default: String? = null): String? =
+        runCatching { nativePrefs?.getString(key, default) ?: default }.getOrDefault(default)
+
+    @JvmStatic
     fun deoptimize(executable: Executable) {
         runCatching { requireModule().deoptimize(executable) }
     }

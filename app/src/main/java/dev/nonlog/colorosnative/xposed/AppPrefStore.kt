@@ -66,6 +66,22 @@ object AppPrefStore {
         }
     }
 
+    fun getString(context: Context, key: String, default: String? = null): String? =
+        localPrefs(context).getString(key, default)
+
+    fun setString(context: Context, key: String, value: String?) {
+        localPrefs(context).edit().apply {
+            if (value == null) remove(key) else putString(key, value)
+        }.apply()
+        services.forEach { svc ->
+            runCatching {
+                svc.getRemotePreferences(PrefKeys.GROUP_NATIVE).edit().apply {
+                    if (value == null) remove(key) else putString(key, value)
+                }.apply()
+            }
+        }
+    }
+
     fun syncNativePrefs(context: Context, service: XposedService) {
         val local = localPrefs(context).all
         if (local.isEmpty()) return

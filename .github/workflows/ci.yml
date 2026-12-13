@@ -2,7 +2,7 @@ name: Build ColorOSNative
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'feat/**']
   pull_request:
   workflow_dispatch:
 
@@ -15,15 +15,16 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
       - name: Install Android SDK components (NDK + CMake)
         run: |
           yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses >/dev/null || true
           $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "platforms;android-37.0" "build-tools;36.1.0" "cmake;3.22.1" "ndk;27.2.12479018"
-      - name: Build Debug APK
+      - name: Build Release APK
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
+          ./gradlew assembleRelease --no-daemon
       - uses: actions/upload-artifact@v4
         with:
-          name: ColorOSNative-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
+          name: ColorOSNative-release-apk
+          path: app/build/outputs/apk/release/*.apk

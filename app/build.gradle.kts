@@ -24,7 +24,19 @@ val assembleC16StackedSignal by tasks.registering(JavaExec::class) {
         args = listOf("assemble", file("src/c16StackedSignal").absolutePath, "-o", output.absolutePath)
     }
 }
-tasks.named("preBuild").configure { dependsOn(assembleC16StackedSignal) }
+val aospPanelsAssets = layout.buildDirectory.dir("generated/aospPanels/assets")
+val assembleAospPanels by tasks.registering(JavaExec::class) {
+    classpath = c16Smali
+    mainClass.set("org.jf.smali.Main")
+    inputs.dir("src/aospPanels")
+    outputs.file(aospPanelsAssets.map { it.file("aosp-panels.dex") })
+    doFirst {
+        val output = aospPanelsAssets.get().file("aosp-panels.dex").asFile
+        output.parentFile.mkdirs()
+        args = listOf("assemble", "-a", "34", file("src/aospPanels").absolutePath, "-o", output.absolutePath)
+    }
+}
+tasks.named("preBuild").configure { dependsOn(assembleC16StackedSignal, assembleAospPanels) }
 
 // Detect if NDK & CMake are installed in Android SDK so native font bridge builds automatically when available
 val sdkDirPath: String? = run {
@@ -43,14 +55,14 @@ android {
     compileSdk = 37
     buildToolsVersion = "36.1.0"
 
-    sourceSets.getByName("main").assets.srcDir(c16Assets.get().asFile)
+    sourceSets.getByName("main").assets.srcDirs(c16Assets.get().asFile, aospPanelsAssets.get().asFile)
 
     defaultConfig {
         applicationId = "dev.nonlog.colorosnative"
         minSdk = 31
         targetSdk = 36
-        versionCode = 100
-        versionName = "1.0.0"
+        versionCode = 200
+        versionName = "2.0.0"
 
         if (hasNdkAndCmake) {
             externalNativeBuild {
@@ -77,6 +89,7 @@ android {
             isMinifyEnabled = false
         }
         release {
+            signingConfig = signingConfigs.getByName("debug")
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),

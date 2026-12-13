@@ -23,6 +23,7 @@ inline bool allowed(const std::string& path) {
     return path == "/system/etc/fonts.xml" || path == "/system/etc/font_fallback.xml"
         || path == "/system_ext/etc/fonts_base.xml" || path == "/system/system_ext/etc/fonts_base.xml"
         || path == "/product/etc/fonts_customization.xml" || path == "/system/product/etc/fonts_customization.xml"
+        || path.rfind("/system/fonts/colorosnative/", 0) == 0
         || path.rfind("/system/fonts/colorosmod/", 0) == 0;
 }
 }

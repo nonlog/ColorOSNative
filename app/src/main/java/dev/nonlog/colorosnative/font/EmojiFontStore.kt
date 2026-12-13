@@ -38,7 +38,7 @@ internal object EmojiFontStore {
             }
             connection.connectTimeout = 20_000
             connection.readTimeout = 30_000
-            connection.setRequestProperty("User-Agent", "ColorOS-Mod")
+            connection.setRequestProperty("User-Agent", "ColorOSNative")
             FontOperation.report(FontOperation.Step.REQUEST, item.getString("url"))
             val status = connection.responseCode
             check(status == 200) { "Emoji font download failed: $status" }

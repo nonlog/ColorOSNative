@@ -2,15 +2,15 @@
 # backend-format=2
 # Public font_data_file cache + a small set of XML mounts. No /system/fonts mirror.
 set -eu
-BASE=/data/adb/coloros-mod-fonts
+BASE=/data/adb/coloros-native-fonts
 SELF=$BASE/backend.sh
-CACHE=/data/fonts/files/coloros-mod-webview
+CACHE=/data/fonts/files/coloros-native-webview
 CONFIGS=$CACHE/configs
 TAB=$(printf '\t')
-fail() { echo "coloros-mod fonts: $*" >&2; exit 1; }
+fail() { echo "coloros-native fonts: $*" >&2; exit 1; }
 trace() {
     read -r uptime remainder < /proc/uptime
-    echo "coloros-mod fonts: t=$uptime $*"
+    echo "coloros-native fonts: t=$uptime $*"
 }
 valid_version() { [ ${#1} -eq 64 ] && case "$1" in *[!0-9a-f]*) return 1;; *) return 0;; esac; }
 config_target() {
@@ -74,7 +74,7 @@ namespace_id() {
 }
 namespace_matches() { [ -n "$2" ] && [ "$(namespace_id "$1")" = "$2" ]; }
 # XML markers identify inherited mounts even when the namespace ID changes after Zygote restarts.
-current_version() { sed -n 's/.*<!-- coloros-mod-fonts:\([0-9a-f]*\) -->.*/\1/p' /system/etc/fonts.xml; }
+current_version() { sed -n 's/.*<!-- coloros-native-fonts:\([0-9a-f]*\) -->.*/\1/p' /system/etc/fonts.xml; }
 mounted_here() { awk -v target="$1" '$5 == target { found=1 } END { exit !found }' /proc/self/mountinfo; }
 cleanup_legacy() {
     [ ! -f /system/fonts/.coloros-mod-fonts ] || fail 'restore the previous active font-directory backend first'
@@ -106,7 +106,7 @@ if [ "${1:-}" = worker ]; then
     # Check inside nsenter too: an app can unshare between the parent's check and entry.
     expected_namespace=${4:-}
     if [ -n "$expected_namespace" ] && ! namespace_matches self "$expected_namespace"; then
-        echo 'coloros-mod fonts: process namespace changed before worker entry' >&2
+        echo 'coloros-native fonts: process namespace changed before worker entry' >&2
         exit 75
     fi
     cleanup_legacy
@@ -140,7 +140,7 @@ if [ "${1:-}" = worker ]; then
             [ -f "$target" ] || fail "missing configuration: $target"
             # The APK inserts and validates the marker as a DOM node. Never edit XML text here:
             # its first line can already contain the beginning of a multiline stock comment.
-            grep -q "<!-- coloros-mod-fonts:$version -->" "$input/$name" || fail 'missing snapshot marker'
+            grep -q "<!-- coloros-native-fonts:$version -->" "$input/$name" || fail 'missing snapshot marker'
             cp "$input/$name" "$stage/configs/$name"
             chmod 0444 "$stage/configs/$name"
             chcon u:object_r:system_file:s0 "$stage/configs/$name"
@@ -157,7 +157,7 @@ if [ "${1:-}" = worker ]; then
     valid_version "$list_version" || fail 'invalid transaction snapshot'
     target_list=$(init_path "$list_version")/configs.list
     [ -f "$target_list" ] || fail 'missing transaction snapshot'
-    version_at() { sed -n 's/.*<!-- coloros-mod-fonts:\([0-9a-f]*\) -->.*/\1/p' "$1"; }
+    version_at() { sed -n 's/.*<!-- coloros-native-fonts:\([0-9a-f]*\) -->.*/\1/p' "$1"; }
     is_mountpoint() {
         canonical=$(readlink -f "$1")
         awk -v target="$canonical" '$5 == target { found=1 } END { exit !found }' /proc/self/mountinfo
@@ -191,14 +191,14 @@ if [ "${1:-}" = worker ]; then
             exec 8<"$target" || return 1
             if ! [ /proc/self/fd/8 -ef "$src/configs/$name" ]; then
                 exec 8<&-
-                echo "coloros-mod fonts: bind source changed: $target" >&2
+                echo "coloros-native fonts: bind source changed: $target" >&2
                 return 1
             fi
             result=0
             mount -t tmpfs -o private none "/proc/$$/fd/8" || result=$?
             exec 8<&-
             if [ "$result" != 0 ]; then
-                echo "coloros-mod fonts: private failed: pid=$$ ns=$(readlink /proc/self/ns/mnt) target=$target" >&2
+                echo "coloros-native fonts: private failed: pid=$$ ns=$(readlink /proc/self/ns/mnt) target=$target" >&2
                 return 1
             fi
         done < "$src/configs.list"
@@ -251,7 +251,7 @@ if [ "${1:-}" = watch ]; then
         desired=$(cat "$BASE/requested")
         for process_id in $(selected_pids); do
             [ -r "/proc/$process_id/root/system/etc/fonts.xml" ] || continue
-            actual=$(sed -n 's/.*<!-- coloros-mod-fonts:\([0-9a-f]*\) -->.*/\1/p' "/proc/$process_id/root/system/etc/fonts.xml" 2>/dev/null || true)
+            actual=$(sed -n 's/.*<!-- coloros-native-fonts:\([0-9a-f]*\) -->.*/\1/p' "/proc/$process_id/root/system/etc/fonts.xml" 2>/dev/null || true)
             if [ "$actual" != "$desired" ]; then
                 /system/bin/sh "$SELF" resume >"$BASE/last-watch.log" 2>&1 || cp "$BASE/last-watch.log" "$BASE/last-failure.log"
                 break
@@ -335,7 +335,7 @@ for pid in $selected $(cleanup_pids); do
     ns=$(namespace_id "$pid")
     [ -n "$ns" ] || continue
     case "$seen" in *" $ns "*) continue;; esac
-    if ! old=$(sed -n 's/.*<!-- coloros-mod-fonts:\([0-9a-f]*\) -->.*/\1/p' "/proc/$pid/root/system/etc/fonts.xml" 2>/dev/null); then
+    if ! old=$(sed -n 's/.*<!-- coloros-native-fonts:\([0-9a-f]*\) -->.*/\1/p' "/proc/$pid/root/system/etc/fonts.xml" 2>/dev/null); then
         namespace_matches "$pid" "$ns" || continue
         fail "cannot read font XML: pid=$pid ns=$ns"
     fi
@@ -359,7 +359,7 @@ while IFS="$TAB" read -r pid ns old desired; do
     namespace_matches "$pid" "$ns" || continue
     if ! in_namespace "$pid" worker apply "$desired" "$ns"; then
         namespace_matches "$pid" "$ns" || continue
-        echo "coloros-mod fonts: failed namespace pid=$pid" >&2
+        echo "coloros-native fonts: failed namespace pid=$pid" >&2
         okay=0; break
     fi
 done < "$BASE/transaction"
@@ -387,4 +387,4 @@ if [ "$mode" != restore ]; then
     ( /system/bin/sh "$SELF" watch 9>&- 7>&- >/dev/null 2>&1 </dev/null & )
 fi
 trace "transaction complete"
-echo "coloros-mod fonts: applied ${version:-stock} to$seen"
+echo "coloros-native fonts: applied ${version:-stock} to$seen"

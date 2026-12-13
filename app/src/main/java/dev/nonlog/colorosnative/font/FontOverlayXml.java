@@ -82,11 +82,11 @@ public final class FontOverlayXml {
         for (int i = 0; i < fonts.getLength(); i++) {
             Element font = (Element) fonts.item(i);
             String path = font.getTextContent().trim();
-            if (!path.matches("(?:\\.\\./\\.\\./system/fonts/)?colorosmod/[0-9a-f]{64}\\.ttf")) continue;
+            if (!path.matches("(?:\\.\\./\\.\\./system/fonts/)?(?:colorosnative|colorosmod)/[0-9a-f]{64}\\.ttf")) continue;
             String hash = path.substring(path.lastIndexOf('/') + 1, path.length() - 4);
             for (Node child = font.getFirstChild(); child != null; child = child.getNextSibling())
                 if (child.getNodeType() == Node.TEXT_NODE) child.setNodeValue("");
-            font.insertBefore(document.createTextNode("../../data/fonts/files/coloros-mod-webview/" + hash + ".font"),
+            font.insertBefore(document.createTextNode("../../data/fonts/files/coloros-native-webview/" + hash + ".font"),
                     font.getFirstChild());
         }
         return serialize(document);
@@ -105,7 +105,7 @@ public final class FontOverlayXml {
     public static byte[] mountSnapshot(byte[] original, String version) throws Exception {
         if (!version.matches("[0-9a-f]{64}")) throw new IOException("Invalid font snapshot version");
         Document document = parse(filesystem(original));
-        document.insertBefore(document.createComment(" coloros-mod-fonts:" + version + " "),
+        document.insertBefore(document.createComment(" coloros-native-fonts:" + version + " "),
                 document.getDocumentElement());
         byte[] result = serialize(document);
         // Validate the exact bytes handed to the privileged copier, not just the unmarked XML.

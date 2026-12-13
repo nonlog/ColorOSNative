@@ -40,7 +40,7 @@ public final class RemoteZipFont {
         FontOperation.track(connection);
         connection.setConnectTimeout(20000); connection.setReadTimeout(30000);
         connection.setUseCaches(false);
-        connection.setRequestProperty("User-Agent", "ColorOS-Mod");
+        connection.setRequestProperty("User-Agent", "ColorOSNative");
         connection.setRequestProperty("Accept-Encoding", "identity");
         connection.setRequestProperty("Cache-Control", "no-cache");
         if (range != null) connection.setRequestProperty("Range", range);

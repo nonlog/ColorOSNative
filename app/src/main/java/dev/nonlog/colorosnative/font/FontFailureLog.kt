@@ -15,7 +15,7 @@ internal object FontFailureLog {
 
     @Synchronized
     fun record(operation: String, error: Throwable) {
-        Log.e("ColorOSMod", operation, error)
+        Log.e("ColorOSNative", operation, error)
         runCatching {
             val root = directory ?: return
             val file = File(root, "font-failures.log")

@@ -1,24 +1,175 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">ColorOS Native</string>
-    <string name="xposed_description">ColorOS 17 系统字体替换 + 系统界面原生化模块（修复双卡堆叠信号）</string>
+    <string name="xposed_description">Native Android UI restoration and system font replacement for ColorOS 17</string>
 
-    <string name="ui_font_preparing">正在准备字体…</string>
-    <string name="ui_font_importing">正在导入字体…</string>
-    <string name="ui_font_mounting">正在应用字体配置…</string>
-    <string name="ui_font_emoji_downloading">正在下载 Emoji 字体…</string>
-    <string name="ui_font_emoji_ready">字体已就绪，重启 Zygote 或重启设备生效</string>
-    <string name="ui_font_step_cache">检查本地缓存</string>
-    <string name="ui_font_step_request">请求远程字体</string>
-    <string name="ui_font_step_zip_directory">解析压缩包目录</string>
-    <string name="ui_font_step_zip_entry">定位字体条目</string>
-    <string name="ui_font_step_zip_header">解析文件头</string>
-    <string name="ui_font_step_decompress">解压字体文件</string>
-    <string name="ui_font_step_verify">校验字体完整性</string>
-    <string name="ui_font_step_parse">解析字体表</string>
-    <string name="ui_font_step_save">保存字体缓存</string>
-    <string name="ui_font_step_publish">同步到 LSPosed 远程文件</string>
-    <string name="ui_font_step_config">生成字体映射配置</string>
-    <string name="ui_font_step_load">加载字体</string>
-    <string name="ui_font_mount_failed">底层字体挂载失败</string>
+    <!-- Navigation & Top Bar -->
+    <string name="nav_native_ui">System UI</string>
+    <string name="nav_system_fonts">Typography</string>
+    <string name="action_restart_menu">Restart options</string>
+    <string name="action_restart_systemui">Restart SystemUI</string>
+    <string name="action_restart_systemui_short">SystemUI</string>
+    <string name="action_soft_reboot">Soft Reboot Zygote</string>
+    <string name="action_soft_reboot_short">Zygote</string>
+    <string name="action_restart_systemui_desc">Apply status bar, panel, and capsule changes</string>
+    <string name="action_soft_reboot_desc">Apply system font and framework changes</string>
+
+    <!-- Module Status -->
+    <string name="status_pill_active">Active</string>
+    <string name="status_pill_inactive">Inactive</string>
+    <string name="status_inactive_title">LSPosed Service Disconnected</string>
+    <string name="status_inactive_subtitle">Enable this module in LSPosed Manager for System Framework, System UI, and Settings</string>
+    <string name="status_quick_apply">Quick restart</string>
+    <string name="status_enabled_count">%1$d active</string>
+
+    <!-- Toast & Snackbar -->
+    <string name="toast_systemui_restarted">SystemUI restarted</string>
+    <string name="toast_soft_rebooting">Soft rebooting Zygote…</string>
+    <string name="toast_root_failed">Root command failed. Check KernelSU / Magisk permissions.</string>
+    <string name="toast_font_prepare_failed">Font preparation failed: %1$s</string>
+    <string name="toast_font_import_failed">Import failed: %1$s</string>
+    <string name="toast_font_apply_failed">Failed to apply font: %1$s</string>
+    <string name="snackbar_font_unified_applied">Unified CJK &amp; Latin font applied. Soft reboot Zygote to activate.</string>
+    <string name="snackbar_font_imported">Font imported. Soft reboot Zygote to activate.</string>
+    <string name="snackbar_font_updated">Font updated. Soft reboot Zygote to activate.</string>
+    <string name="snackbar_action_soft_reboot">Reboot</string>
+    <string name="snackbar_action_restart_ui">Restart UI</string>
+
+    <!-- Native UI Sections -->
+    <string name="section_status_bar">Status Bar &amp; Notifications</string>
+    <string name="section_system_panels">System Panels</string>
+    <string name="section_charging_feedback">Charging Feedback</string>
+
+    <!-- Status Bar & Notifications -->
+    <string name="pref_stacked_signal_title">Stacked Dual-SIM Signal</string>
+    <string name="pref_stacked_signal_summary">Force stackable mode with native AOSP dual-row signal bars</string>
+
+    <string name="pref_signal_type_left_title">5G / Network Type on Left</string>
+    <string name="pref_signal_type_left_summary">Move 5G / LTE indicator to the left of signal strength bars (applies live)</string>
+
+    <string name="pref_aosp_sb_icons_title">AOSP Status Bar Icons</string>
+    <string name="pref_aosp_sb_icons_summary">Replace Wi-Fi, Bluetooth, alarm, DND &amp; status icons with native vectors or custom pack</string>
+    <string name="pref_sb_pack_builtin">Evolution X 17</string>
+    <string name="pref_sb_pack_custom">Custom Pack</string>
+    <string name="pref_sb_pack_builtin_hint">Built-in Evolution X 12.4 (Android 17 marble) vector status bar icons</string>
+    <string name="pref_sb_pack_custom_active">Active pack: %1$s</string>
+    <string name="pref_sb_pack_custom_none">No custom pack imported yet (using built-in Evolution X fallback)</string>
+    <string name="pref_sb_pack_import_btn">Import Icon Pack (.apk / .zip)</string>
+    <string name="snackbar_sb_pack_imported">Imported %1$s (%2$d icons) — applied live</string>
+    <string name="toast_sb_pack_import_failed">Icon pack import failed: %1$s</string>
+
+    <string name="pref_aosp_battery_title">AOSP Status Bar Battery</string>
+    <string name="pref_aosp_battery_summary">Android 16/17 native status bar battery capsule and charging glyph</string>
+
+    <string name="pref_live_update_title">Native Live Updates</string>
+    <string name="pref_live_update_summary">Android 16/17 status bar chips for calls, screen recording, and promoted notifications</string>
+    <string name="pref_live_update_mode_hybrid">COS Fallback</string>
+    <string name="pref_live_update_mode_pure">Native Only</string>
+    <string name="pref_live_update_mode_hybrid_hint">Shows ColorOS Fluid Cloud for media, hotspot &amp; unsupported apps when no native chip is active</string>
+    <string name="pref_live_update_mode_pure_hint">Completely hides ColorOS Fluid Cloud in favor of AOSP chips</string>
+
+    <string name="pref_notify_icon_title">Native Notification Icons</string>
+    <string name="pref_notify_icon_summary">Monochrome AOSP small icons in the status bar (requires reboot)</string>
+
+    <!-- System Panels -->
+    <string name="pref_aosp_qs_title">AOSP Quick Settings</string>
+    <string name="pref_aosp_qs_summary">Native Android 16/17 Compose Quick Settings, brightness slider, media &amp; header (Classic shade mode)</string>
+    <string name="pref_aosp_qs_details_title">AOSP Tile Detail Sheets</string>
+    <string name="pref_aosp_qs_details_summary">Expandable sheets for Internet, Bluetooth, Audio, Modes, Flashlight, Privacy &amp; Users</string>
+
+    <string name="pref_aosp_notif_cards_title">AOSP Notification Cards</string>
+    <string name="pref_aosp_notif_cards_summary">Material You dynamic Monet surface tint and grouped notification card corners</string>
+    <string name="pref_aosp_notif_channels_title">AOSP Notification Channels</string>
+    <string name="pref_aosp_notif_channels_summary">Show native Android notification channel sheet on long-press</string>
+
+    <string name="pref_volume_panel_title">Native Volume Panel</string>
+    <string name="pref_volume_panel_summary">Replace ColorOS slider with the native Android volume dialog</string>
+    <string name="pref_volume_scale_title">Dialog Scale</string>
+    <string name="pref_volume_hide_qs_title">Hide in Quick Settings</string>
+    <string name="pref_volume_hide_qs_summary">Auto-hide floating slider while Quick Settings is expanded</string>
+
+    <string name="pref_power_menu_title">Native Power Menu</string>
+    <string name="pref_power_menu_summary">Stock Android power actions sheet (GlobalActionsDialogLite)</string>
+
+    <string name="pref_clipboard_title">Native Clipboard Overlay</string>
+    <string name="pref_clipboard_summary">Force-enable bottom-left Android clipboard preview chip</string>
+
+    <string name="pref_bubbles_title">Native Notification Bubbles</string>
+    <string name="pref_bubbles_summary">Allow Android conversation bubbles in framework (requires reboot)</string>
+
+    <!-- Charging Feedback -->
+    <string name="pref_charging_effect_title">Native Charging Ripple</string>
+    <string name="pref_charging_effect_summary">Native AOSP wired charging ripple animation</string>
+    <string name="pref_charging_sound_title">Pixel Charging Sound</string>
+    <string name="pref_charging_sound_summary">Authentic Google Pixel USB charging chime</string>
+    <string name="action_preview_charging_sound">Preview Pixel charging sound</string>
+
+    <!-- System Fonts Tab -->
+    <string name="section_unified_font">Unified Import</string>
+    <string name="unified_font_title">Replace CJK &amp; Latin Together</string>
+    <string name="unified_font_summary">Single-file import for full-coverage fonts like PingFangOne VF (up to 256 MB)</string>
+    <string name="unified_font_active">Active: %1$s</string>
+    <string name="unified_font_button">Import Font File</string>
+
+    <string name="section_font_slots">Font Slots</string>
+    <string name="font_slot_zh">Chinese</string>
+    <string name="font_slot_latin">Latin</string>
+    <string name="font_slot_mono">Monospace</string>
+    <string name="font_slot_emoji">Emoji</string>
+
+    <string name="font_picker_zh">Choose Chinese Font</string>
+    <string name="font_picker_latin">Choose Latin Font</string>
+    <string name="font_picker_mono">Choose Monospace Font</string>
+    <string name="font_picker_emoji">Choose Emoji Font</string>
+
+    <string name="font_opt_oppo_default">OPPO Sans (Default)</string>
+    <string name="font_opt_noto_cjk">Noto Sans CJK</string>
+    <string name="font_opt_system_default">System Default</string>
+    <string name="font_opt_custom_import">Import Custom (.ttf / .otf / .ttc)</string>
+    <string name="font_opt_custom_import_ttf">Import Custom (.ttf)</string>
+    <string name="font_label_custom_named">%1$s</string>
+    <string name="font_label_custom">Custom</string>
+
+    <string name="section_font_override">Compatibility &amp; Mounts</string>
+    <string name="pref_disable_oem_font_title">Disable ColorOS Font Override</string>
+    <string name="pref_disable_oem_font_summary">Stop OEM font hijacking &amp; faux-bold weights, preserving native fallback</string>
+
+    <string name="pref_webview_mount_title">WebView &amp; Chrome Font Mount</string>
+    <string name="pref_webview_mount_summary">Bind-mount custom fonts.xml into isolated browser &amp; WebView namespaces (requires Root)</string>
+    <string name="pref_webview_mount_targets">Target packages (%1$d)</string>
+    <string name="action_edit">Edit</string>
+    <string name="action_save">Save</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_reset_defaults">Reset</string>
+    <string name="dialog_webview_packages_title">WebView Mount Targets</string>
+    <string name="dialog_webview_packages_hint">One package name per line (e.g. com.android.chrome)</string>
+    <string name="snackbar_webview_mount_enabled">WebView font mount enabled and syncing</string>
+    <string name="snackbar_webview_mount_disabled">WebView font mount disabled and restored</string>
+    <string name="snackbar_webview_targets_saved">Updated %1$d mount target(s)</string>
+
+    <string name="pref_ksu_dir_mount_title">Mount to /system/fonts (KSU/Magisk)</string>
+    <string name="pref_ksu_dir_mount_summary">Expose custom imported fonts via KernelSU/Magisk overlay for native apps like Tern (requires full reboot)</string>
+    <string name="snackbar_ksu_mount_synced">Mounted %1$d custom font(s) to /system/fonts — full reboot required</string>
+    <string name="snackbar_ksu_mount_empty">No custom imported fonts found to mount</string>
+    <string name="snackbar_ksu_mount_removed">Removed /system/fonts mount module — reboot to clean up</string>
+
+    <!-- Font Store Progress -->
+    <string name="ui_font_preparing">Preparing font…</string>
+    <string name="ui_font_importing">Importing font…</string>
+    <string name="ui_font_mounting">Applying font configuration…</string>
+    <string name="ui_font_emoji_downloading">Downloading Emoji font…</string>
+    <string name="ui_font_emoji_ready">Font ready. Soft reboot Zygote or restart device to apply.</string>
+    <string name="ui_font_step_cache">Checking local cache</string>
+    <string name="ui_font_step_request">Requesting remote font</string>
+    <string name="ui_font_step_zip_directory">Reading archive directory</string>
+    <string name="ui_font_step_zip_entry">Locating font entry</string>
+    <string name="ui_font_step_zip_header">Parsing archive header</string>
+    <string name="ui_font_step_decompress">Decompressing font</string>
+    <string name="ui_font_step_verify">Verifying integrity</string>
+    <string name="ui_font_step_parse">Parsing font tables</string>
+    <string name="ui_font_step_save">Saving font cache</string>
+    <string name="ui_font_step_publish">Syncing to LSPosed remote file</string>
+    <string name="ui_font_step_config">Generating font mapping config</string>
+    <string name="ui_font_step_load">Loading font</string>
+    <string name="ui_font_mount_failed">System font mount failed</string>
 </resources>

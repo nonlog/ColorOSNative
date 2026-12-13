@@ -4,6 +4,7 @@ import dev.nonlog.colorosnative.font.NativeFontHooks
 import dev.nonlog.colorosnative.font.SystemFontDistributionHooks
 import dev.nonlog.colorosnative.font.SystemFontHooks
 import dev.nonlog.colorosnative.font.SystemFontReplacementHooks
+import dev.nonlog.colorosnative.nativeui.AospPanelsHooker
 import dev.nonlog.colorosnative.nativeui.AospVolumeHooker
 import dev.nonlog.colorosnative.nativeui.C16StackedSignalHooker
 import dev.nonlog.colorosnative.nativeui.NativeChargingHooker
@@ -13,6 +14,7 @@ import dev.nonlog.colorosnative.nativeui.NativeLiveUpdateHooker
 import dev.nonlog.colorosnative.nativeui.NativeNotifyIconHooker
 import dev.nonlog.colorosnative.nativeui.NativePowerMenuHooker
 import dev.nonlog.colorosnative.nativeui.NativeSettingsHooker
+import dev.nonlog.colorosnative.nativeui.NativeStatusBarIconsHooker
 import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface
 import java.util.concurrent.ConcurrentHashMap
@@ -56,6 +58,8 @@ class ModuleEntry : XposedModule() {
         when (pkg) {
             "com.android.systemui" -> {
                 C16StackedSignalHooker.hook(loader)
+                NativeStatusBarIconsHooker.hook(loader)
+                AospPanelsHooker.hook(loader)
                 NativeNotifyIconHooker.hook(loader)
                 NativePowerMenuHooker.hook(loader)
                 AospVolumeHooker.hook(loader)
