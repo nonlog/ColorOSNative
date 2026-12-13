@@ -5,21 +5,17 @@ import android.os.Handler
 import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
-import dalvik.system.InMemoryDexClassLoader
 import dev.nonlog.colorosnative.xposed.HookLog
 import dev.nonlog.colorosnative.xposed.ModuleRuntime
 import dev.nonlog.colorosnative.xposed.PrefKeys
 import dev.nonlog.colorosnative.xposed.Reflect
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
-import java.io.File
 import java.lang.ref.WeakReference
 import java.lang.reflect.Field
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
-import java.nio.ByteBuffer
 import java.util.concurrent.ConcurrentHashMap
-import java.util.zip.ZipFile
 
 /**
  * Bridge and crash-hardening layer for the integrated AOSP Panels engine (`aosp-panels.dex`):
@@ -156,7 +152,6 @@ object AospPanelsBridge {
 
 internal object AospPanelsHooker {
     private const val TAG = "ColorOSNative-Panels"
-    @Volatile private var donorLoader: ClassLoader? = null
     @Volatile private var entryInstance: Any? = null
 
     fun hook(loader: ClassLoader) {
@@ -236,44 +231,10 @@ internal object AospPanelsHooker {
 
     private fun installDonorPanels(loader: ClassLoader) {
         runCatching {
-            val dexBytes = ZipFile(File(ModuleRuntime.moduleSourceDir())).use { zip ->
-                val entry = requireNotNull(zip.getEntry("assets/aosp-panels.dex")) {
-                    "assets/aosp-panels.dex missing from module APK"
-                }
-                zip.getInputStream(entry).use { it.readBytes() }
+            val modLoader = requireNotNull(AospPanelsBridge::class.java.classLoader) {
+                "Module ClassLoader unavailable"
             }
-            val directClasses: Map<String, Class<*>> = mapOf(
-                "dev.nonlog.colorosnative.nativeui.AospPanelsBridge" to AospPanelsBridge::class.java,
-                "io.github.libxposed.api.XposedModule" to XposedModule::class.java,
-                "io.github.libxposed.api.XposedInterface" to XposedInterface::class.java,
-                "io.github.libxposed.api.XposedInterface\$Chain" to XposedInterface.Chain::class.java,
-                "io.github.libxposed.api.XposedInterface\$CtorInvoker" to XposedInterface.CtorInvoker::class.java,
-                "io.github.libxposed.api.XposedInterface\$ExceptionMode" to XposedInterface.ExceptionMode::class.java,
-                "io.github.libxposed.api.XposedInterface\$HookBuilder" to XposedInterface.HookBuilder::class.java,
-                "io.github.libxposed.api.XposedInterface\$HookHandle" to XposedInterface.HookHandle::class.java,
-                "io.github.libxposed.api.XposedInterface\$Hooker" to XposedInterface.Hooker::class.java,
-                "io.github.libxposed.api.XposedInterface\$Invoker" to XposedInterface.Invoker::class.java,
-                "io.github.libxposed.api.XposedInterface\$Invoker\$Type" to XposedInterface.Invoker.Type::class.java,
-                "io.github.libxposed.api.XposedInterface\$Invoker\$Type\$Origin" to XposedInterface.Invoker.Type.Origin::class.java,
-            )
-            val modLoader = AospPanelsBridge::class.java.classLoader
-            val bridgeParent = object : ClassLoader(getSystemClassLoader()) {
-                override fun loadClass(name: String, resolve: Boolean): Class<*> {
-                    directClasses[name]?.let { return it }
-                    findLoadedClass(name)?.let { return it }
-                    modLoader?.let {
-                        try { return Class.forName(name, false, it) } catch (_: ClassNotFoundException) {}
-                    }
-                    try { return Class.forName(name, false, loader) } catch (_: ClassNotFoundException) {}
-                    return super.loadClass(name, resolve)
-                }
-            }
-            val donor = InMemoryDexClassLoader(
-                ByteBuffer.wrap(dexBytes),
-                bridgeParent
-            )
-            donorLoader = donor
-            val entryClass = Class.forName("dev.oos.nativepanels.ModuleEntry", true, donor)
+            val entryClass = Class.forName("dev.oos.nativepanels.ModuleEntry", true, modLoader)
             val instance = entryClass
                 .getConstructor(XposedModule::class.java)
                 .newInstance(ModuleRuntime.requireModule())
