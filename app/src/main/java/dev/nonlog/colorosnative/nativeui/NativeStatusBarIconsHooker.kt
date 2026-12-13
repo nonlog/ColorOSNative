@@ -56,6 +56,8 @@ internal object NativeStatusBarIconsHooker {
     @Volatile private var customPackCacheKey: String? = null
     @Volatile private var customPackCache: CustomPack? = null
     @Volatile private var oplusWifiLevels: Map<Int, Int>? = null
+    private val dynamicWifiLevels = ConcurrentHashMap<Int, Int>()
+    private val internalSetImageResource = ThreadLocal<Boolean>()
 
     @Volatile private var cachedWifiSignalId: Int = 0
     @Volatile private var cachedMobileTypeId: Int = 0
@@ -166,6 +168,7 @@ internal object NativeStatusBarIconsHooker {
     fun hook(loader: ClassLoader) {
         ensurePrefListener(loader)
         hookStatusBarIconView(loader)
+        hookImageViewResourceDirect(loader)
         hookWifiAndMobileBinders(loader)
         hookModernMobileViewLayout(loader)
     }
@@ -252,6 +255,27 @@ internal object NativeStatusBarIconsHooker {
                         syncWifiExtras(container, iconsEnabled())
                     }
                     res
+                })
+            }
+            wifiExClass?.declaredMethods?.firstOrNull {
+                it.name == "wifiSignalResId" && it.parameterCount == 1
+            }?.let { method ->
+                runCatching { ModuleRuntime.requireModule().deoptimize(method) }
+                ModuleRuntime.hookFast("sb-icons:oplus-wifi-signal-resid", method, XposedInterface.Hooker { chain ->
+                    val resId = (chain.proceed() as? Number)?.toInt() ?: 0
+                    val activeModel = chain.args.getOrNull(0)
+                    if (resId != 0 && activeModel != null) {
+                        runCatching {
+                            val getLevel = activeModel.javaClass.methods.firstOrNull {
+                                it.name == "getLevel" && it.parameterCount == 0
+                            }
+                            val level = (getLevel?.invoke(activeModel) as? Number)?.toInt()
+                            if (level != null) {
+                                dynamicWifiLevels[resId] = level
+                            }
+                        }
+                    }
+                    resId
                 })
             }
         }.onFailure {
@@ -408,6 +432,110 @@ internal object NativeStatusBarIconsHooker {
             HookLog.i(TAG, "Hooked WifiViewBinder.bind + IconViewBinder.bind for Wi-Fi & status icons")
         }.onFailure {
             HookLog.w(TAG, "IconViewBinder hook skipped", it)
+        }
+    }
+
+    /**
+     * Direct `ImageView.setImageResource(int)` interceptor for `com.android.systemui`:
+     * R8 inlines `IconViewBinder.bind(Icon, ImageView)` directly into `WifiViewBinder`'s coroutine
+     * `FlowCollector.emit` as `imageView.setImageResource(resId)`, and `OplusWifiSignalExImpl`
+     * continuously pushes Wi-Fi 6/7 generation & activity arrow drawables via `setImageResource`.
+     */
+    private fun hookImageViewResourceDirect(loader: ClassLoader) {
+        runCatching {
+            val setImgResMethod = ImageView::class.java.getDeclaredMethod("setImageResource", Int::class.javaPrimitiveType)
+            val modernWifiViewClass = Reflect.findClassIfExists(
+                "com.android.systemui.statusbar.pipeline.wifi.ui.view.ModernStatusBarWifiView",
+                loader
+            )
+            ModuleRuntime.hookFast("sb-icons:imageview-set-resid", setImgResMethod, XposedInterface.Hooker { chain ->
+                if (internalSetImageResource.get() == true) {
+                    return@Hooker chain.proceed()
+                }
+                val view = chain.thisObject as? ImageView ?: return@Hooker chain.proceed()
+                val viewId = view.id
+                if (viewId == View.NO_ID) {
+                    return@Hooker chain.proceed()
+                }
+                val ctx = view.context ?: return@Hooker chain.proceed()
+                if (ctx.packageName != "com.android.systemui") {
+                    return@Hooker chain.proceed()
+                }
+                val res = view.resources ?: return@Hooker chain.proceed()
+                val wId = wifiSignalId(res)
+                val mTypeId = mobileTypeId(res)
+                val extras = wifiExtraIds(res)
+
+                if (wId != 0 && viewId == wId) {
+                    val resId = (chain.args.getOrNull(0) as? Number)?.toInt() ?: 0
+                    trackedWifiSignals.add(view)
+                    if (resId != 0) {
+                        view.setTag(TAG_LAST_RES_ID, resId)
+                    }
+                    var p = view.parent
+                    while (p is ViewGroup) {
+                        if (modernWifiViewClass?.isInstance(p) == true || p.javaClass.simpleName.contains("WifiView")) {
+                            trackedWifiContainers.add(p)
+                            syncWifiExtras(p, iconsEnabled())
+                            break
+                        }
+                        p = p.parent
+                    }
+                    if (iconsEnabled() && resId != 0) {
+                        val key = mapWifiResId(loader, res, resId)
+                        val drawable = key?.let { loadPackDrawable(ctx, it) }
+                        if (drawable != null) {
+                            view.setImageDrawable(drawable)
+                            return@Hooker null
+                        }
+                    }
+                    return@Hooker chain.proceed()
+                }
+
+                if (mTypeId != 0 && viewId == mTypeId) {
+                    val resId = (chain.args.getOrNull(0) as? Number)?.toInt() ?: 0
+                    trackedMobileTypes.add(view)
+                    if (resId != 0) {
+                        view.setTag(TAG_LAST_RES_ID, resId)
+                    }
+                    if (iconsEnabled() && resId != 0) {
+                        val entry = runCatching { res.getResourceEntryName(resId).lowercase() }.getOrNull().orEmpty()
+                        val key = mapNetworkTypeEntry(entry)
+                        val drawable = key?.let { loadPackDrawable(ctx, it) }
+                        if (drawable != null) {
+                            view.setImageDrawable(drawable)
+                            return@Hooker null
+                        }
+                    }
+                    return@Hooker chain.proceed()
+                }
+
+                for (extraId in extras) {
+                    if (extraId != 0 && viewId == extraId) {
+                        if (iconsEnabled()) {
+                            view.layoutParams?.let { lp ->
+                                if (view.getTag(TAG_ORIG_LP) == null) {
+                                    view.setTag(TAG_ORIG_LP, intArrayOf(lp.width, lp.height))
+                                }
+                                if (lp.width != 0 || lp.height != 0) {
+                                    lp.width = 0
+                                    lp.height = 0
+                                    view.layoutParams = lp
+                                }
+                            }
+                            view.alpha = 0f
+                            view.visibility = View.GONE
+                            return@Hooker null
+                        }
+                        break
+                    }
+                }
+
+                chain.proceed()
+            })
+            HookLog.i(TAG, "Hooked ImageView.setImageResource for R8-inlined Wi-Fi & mobile type binders")
+        }.onFailure {
+            HookLog.w(TAG, "ImageView.setImageResource direct hook skipped", it)
         }
     }
 
@@ -578,7 +706,14 @@ internal object NativeStatusBarIconsHooker {
                         val d = key?.let { loadPackDrawable(iv.context, it) }
                         if (d != null) iv.setImageDrawable(d)
                     } else {
-                        runCatching { iv.setImageResource(resId) }
+                        runCatching {
+                            internalSetImageResource.set(true)
+                            try {
+                                iv.setImageResource(resId)
+                            } finally {
+                                internalSetImageResource.remove()
+                            }
+                        }
                     }
                 }
             }
@@ -593,7 +728,14 @@ internal object NativeStatusBarIconsHooker {
                         val d = key?.let { loadPackDrawable(iv.context, it) }
                         if (d != null) iv.setImageDrawable(d)
                     } else {
-                        runCatching { iv.setImageResource(resId) }
+                        runCatching {
+                            internalSetImageResource.set(true)
+                            try {
+                                iv.setImageResource(resId)
+                            } finally {
+                                internalSetImageResource.remove()
+                            }
+                        }
                     }
                 }
             }
@@ -674,7 +816,7 @@ internal object NativeStatusBarIconsHooker {
 
     private fun mapWifiResId(loader: ClassLoader, res: Resources, resId: Int): String? {
         val levels = oplusWifiLevels ?: buildOplusWifiLevelMap(loader).also { oplusWifiLevels = it }
-        val knownLevel = levels[resId]
+        val knownLevel = dynamicWifiLevels[resId] ?: levels[resId]
         val entry = runCatching { res.getResourceEntryName(resId).lowercase() }.getOrNull().orEmpty()
         val isError = entry.contains("error") || entry.contains("no_internet") || entry.contains("bad") || entry.contains("alert")
         if (entry.contains("off") || entry.contains("disabled") || entry.contains("null")) {

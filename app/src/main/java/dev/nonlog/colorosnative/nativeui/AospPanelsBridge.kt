@@ -6,6 +6,7 @@ import android.content.res.Configuration
 import android.graphics.Color
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -38,6 +39,7 @@ object AospPanelsBridge {
     @Volatile private var cardsSetEnabled: Method? = null
     @Volatile private var cardsUpdate: Method? = null
     @Volatile private var cardsClear: Method? = null
+    @Volatile private var lastWindowDriveUptimeMs: Long = 0L
 
     @Volatile private var rowClassCache: Class<*>? = null
     @Volatile private var getShowingLayoutMethod: Method? = null
@@ -331,15 +333,21 @@ object AospPanelsBridge {
         }
     }
 
-    internal fun driveStandaloneNotificationCards(shadeWindow: View) {
-        if (isCombinedQsEnabled()) return
+    internal fun driveWindowNotificationCards(shadeWindow: View) {
+        val combinedQs = isCombinedQsEnabled()
+        if (combinedQs && !isLockscreenNotificationCardsEnabled()) return
         val cards = cardsRef?.get() ?: return
         val enabled = isNotificationCardsEnabled()
+        if (combinedQs && enabled) {
+            val now = SystemClock.uptimeMillis()
+            if (now - lastWindowDriveUptimeMs < 8L) return
+            lastWindowDriveUptimeMs = now
+        }
         runCatching {
             cardsSetEnabled?.invoke(cards, enabled)
             if (enabled) {
                 cardsUpdate?.invoke(cards, shadeWindow)
-            } else {
+            } else if (!combinedQs) {
                 cardsClear?.invoke(cards)
             }
         }
@@ -478,8 +486,8 @@ internal object AospPanelsHooker {
             }?.let { method ->
                 ModuleRuntime.hookFast("panels:standalone-notif-cards", method, XposedInterface.Hooker { chain ->
                     val view = chain.thisObject as? View
-                    if (view != null && !AospPanelsBridge.isCombinedQsEnabled()) {
-                        AospPanelsBridge.driveStandaloneNotificationCards(view)
+                    if (view != null && (!AospPanelsBridge.isCombinedQsEnabled() || AospPanelsBridge.isLockscreenNotificationCardsEnabled())) {
+                        AospPanelsBridge.driveWindowNotificationCards(view)
                     }
                     chain.proceed()
                 })

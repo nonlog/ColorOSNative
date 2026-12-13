@@ -79,7 +79,7 @@ import kotlin.math.roundToInt
 @Composable
 internal fun NativeUiScreen(
     padding: PaddingValues,
-    connected: Boolean,
+    serviceState: AppPrefStore.ServiceState,
     onRestartSystemUi: () -> Unit,
     onSoftReboot: () -> Unit,
     onNotify: (String) -> Unit,
@@ -212,7 +212,7 @@ internal fun NativeUiScreen(
         contentPadding = listContentPadding,
         verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
-        if (!connected) {
+        if (serviceState == AppPrefStore.ServiceState.INACTIVE) {
             item(key = "disconnected_warning", contentType = "banner") {
                 Box(modifier = Modifier.padding(bottom = 14.dp)) {
                     DisconnectedWarningBanner()

@@ -4466,8 +4466,15 @@
     .line 743
     iget-boolean v5, p0, Ldev/oos/nativepanels/ShadeDecor;->lockedShade:Z
 
-    if-nez v5, :cond_d
+    if-eqz v5, :cond_allow_ls_cards
 
+    invoke-static {}, Ldev/nonlog/colorosnative/nativeui/AospPanelsBridge;->isLockscreenNotificationCardsEnabled()Z
+
+    move-result v5
+
+    if-eqz v5, :cond_d
+
+    :cond_allow_ls_cards
     if-nez v3, :cond_d
 
     iget-object v5, p0, Ldev/oos/nativepanels/ShadeDecor;->preview:Ldev/oos/nativepanels/BrightnessPreview;
@@ -5049,9 +5056,19 @@
     if-eqz v0, :cond_0
 
     .line 565
+    invoke-static {}, Ldev/nonlog/colorosnative/nativeui/AospPanelsBridge;->isLockscreenNotificationCardsEnabled()Z
+
+    move-result v0
+
+    if-nez v0, :cond_keep_ls_cards_detach
+
+    iget-object v0, p0, Ldev/oos/nativepanels/ShadeDecor;->layout:Ldev/oos/nativepanels/ShadeLayout;
+
     iget-object v0, v0, Ldev/oos/nativepanels/ShadeLayout;->cards:Ldev/oos/nativepanels/NotificationCards;
 
     invoke-virtual {v0}, Ldev/oos/nativepanels/NotificationCards;->clear()V
+
+    :cond_keep_ls_cards_detach
 
     .line 566
     iget-object v0, p0, Ldev/oos/nativepanels/ShadeDecor;->layout:Ldev/oos/nativepanels/ShadeLayout;
@@ -5991,6 +6008,12 @@
     invoke-virtual {v0}, Ldev/oos/nativepanels/NotificationStackScrim;->endPull()V
 
     .line 523
+    invoke-static {}, Ldev/nonlog/colorosnative/nativeui/AospPanelsBridge;->isLockscreenNotificationCardsEnabled()Z
+
+    move-result v0
+
+    if-nez v0, :cond_6
+
     iget-object v0, p0, Ldev/oos/nativepanels/ShadeDecor;->layout:Ldev/oos/nativepanels/ShadeLayout;
 
     iget-object v0, v0, Ldev/oos/nativepanels/ShadeLayout;->cards:Ldev/oos/nativepanels/NotificationCards;

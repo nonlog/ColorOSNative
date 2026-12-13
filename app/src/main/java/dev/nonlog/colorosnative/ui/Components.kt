@@ -52,6 +52,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.nonlog.colorosnative.R
+import dev.nonlog.colorosnative.xposed.AppPrefStore
 
 internal enum class SegmentPosition { Single, Top, Middle, Bottom }
 
@@ -68,7 +69,11 @@ internal fun segmentShape(position: SegmentPosition): Shape = when (position) {
 }
 
 @Composable
-internal fun ModuleStatusPill(connected: Boolean) {
+internal fun ModuleStatusPill(serviceState: AppPrefStore.ServiceState) {
+    if (serviceState == AppPrefStore.ServiceState.CHECKING) {
+        return
+    }
+    val connected = serviceState == AppPrefStore.ServiceState.ACTIVE
     val bg = if (connected) {
         MaterialTheme.colorScheme.primaryContainer
     } else {

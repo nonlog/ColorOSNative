@@ -76,7 +76,7 @@ private const val SLOT_ZH_LATIN = "zh_latin_combined"
 @Composable
 internal fun SystemFontsScreen(
     padding: PaddingValues,
-    connected: Boolean,
+    serviceState: AppPrefStore.ServiceState,
     onFontApplied: (String) -> Unit,
 ) {
     val context = LocalContext.current
@@ -243,7 +243,7 @@ internal fun SystemFontsScreen(
         contentPadding = listContentPadding,
         verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
-        if (!connected) {
+        if (serviceState == AppPrefStore.ServiceState.INACTIVE) {
             item(key = "disconnected_warning") {
                 DisconnectedWarningBanner()
             }
