@@ -44,8 +44,16 @@ internal object NativeFrameworkHooker {
                     m.parameterTypes[0] == Notification::class.java
             }.forEach { method ->
                 if (ModuleRuntime.hookFast("fw:fixSmallIcon:${method.toGenericString()}", method, XposedInterface.Hooker { chain ->
+                        val pkg = chain.args.firstOrNull { it is String } as? String
+                        val isGooglePkg = pkg != null && (
+                            pkg.startsWith("com.google.") ||
+                                pkg == "com.android.vending" ||
+                                pkg == "com.android.chrome"
+                            )
                         if (!ModuleRuntime.getBool(PrefKeys.NATIVE_NOTIFY_ICON, false)) {
                             chain.proceed()
+                        } else if (isGooglePkg) {
+                            defaultResult(method.returnType)
                         } else {
                             defaultResult(method.returnType)
                         }

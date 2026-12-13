@@ -925,89 +925,9 @@
 .end method
 
 .method private resolveColor(Landroid/content/Context;)I
-    .locals 5
+    .locals 0
 
-    .line 294
-    invoke-virtual {p1}, Landroid/content/Context;->getResources()Landroid/content/res/Resources;
-
-    move-result-object v0
-
-    invoke-virtual {v0}, Landroid/content/res/Resources;->getConfiguration()Landroid/content/res/Configuration;
-
-    move-result-object v0
-
-    iget v0, v0, Landroid/content/res/Configuration;->uiMode:I
-
-    and-int/lit8 v0, v0, 0x30
-
-    const/16 v1, 0x20
-
-    const/4 v2, 0x1
-
-    const/4 v3, 0x0
-
-    if-ne v0, v1, :cond_0
-
-    move v0, v2
-
-    goto :goto_0
-
-    :cond_0
-    move v0, v3
-
-    .line 296
-    :goto_0
-    iget-object v1, p0, Ldev/oos/nativepanels/NotificationStackScrim;->surfaceColor:Ljava/lang/reflect/Method;
-
-    if-eqz v1, :cond_1
-
-    const/4 v4, 0x0
-
-    .line 297
-    :try_start_0
-    invoke-static {v2}, Ljava/lang/Boolean;->valueOf(Z)Ljava/lang/Boolean;
-
-    move-result-object v2
-
-    invoke-static {v3}, Ljava/lang/Boolean;->valueOf(Z)Ljava/lang/Boolean;
-
-    move-result-object v3
-
-    filled-new-array {p1, v2, v3}, [Ljava/lang/Object;
-
-    move-result-object v2
-
-    invoke-virtual {v1, v4, v2}, Ljava/lang/reflect/Method;->invoke(Ljava/lang/Object;[Ljava/lang/Object;)Ljava/lang/Object;
-
-    move-result-object v1
-
-    check-cast v1, Ljava/lang/Integer;
-
-    invoke-virtual {v1}, Ljava/lang/Integer;->intValue()I
-
-    move-result p0
-    :try_end_0
-    .catch Ljava/lang/ReflectiveOperationException; {:try_start_0 .. :try_end_0} :catch_0
-
-    return p0
-
-    .line 298
-    :catch_0
-    iput-object v4, p0, Ldev/oos/nativepanels/NotificationStackScrim;->surfaceColor:Ljava/lang/reflect/Method;
-
-    :cond_1
-    if-eqz v0, :cond_2
-
-    const p0, 0x1060041
-
-    goto :goto_1
-
-    :cond_2
-    const p0, 0x106003a
-
-    .line 300
-    :goto_1
-    invoke-virtual {p1, p0}, Landroid/content/Context;->getColor(I)I
+    invoke-static {p1}, Ldev/nonlog/colorosnative/nativeui/AospPanelsBridge;->resolveNotificationScrimColor(Landroid/content/Context;)I
 
     move-result p0
 

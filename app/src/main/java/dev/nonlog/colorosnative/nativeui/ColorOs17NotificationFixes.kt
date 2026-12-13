@@ -3,8 +3,12 @@ package dev.nonlog.colorosnative.nativeui
 import android.content.Context
 import android.content.res.ColorStateList
 import android.content.res.Configuration
+import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
+import android.util.TypedValue
 import android.view.View
+import android.view.ViewGroup
 import android.widget.ImageView
 import android.widget.TextView
 import dev.nonlog.colorosnative.xposed.HookLog
@@ -13,25 +17,37 @@ import dev.nonlog.colorosnative.xposed.Reflect
 import io.github.libxposed.api.XposedInterface
 import java.lang.ref.WeakReference
 import java.lang.reflect.Executable
+import java.lang.reflect.Field
 import java.lang.reflect.Modifier
+import java.util.Collections
+import java.util.WeakHashMap
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /**
- * ColorOS 17 (`CPH2573_17.0.0.100`) compatibility fixes for AOSP Notification Cards.
+ * ColorOS 17 (`CPH2573_17.0.0.100`) Android 17 M3 Expressive Notification Card compatibility & UX suite:
+ * 1. Contrast & color mode normalization across BOTH Shade (`state == 0`) AND Keyguard/Lockscreen (`state == 1`).
+ * 2. Suppression of ColorOS 3D bottom stacking on BOTH `ShadeNotificationStackedRuler` and `KeyguardNotificationStackedRuler`.
+ * 3. Horizontal swipe fix (`ExpandableNotificationRow#setTranslation` + `OplusCustomRow`): syncs `mBackgroundNormal`
+ *    translationX, releases stationary outline clipping while swiping so right-edge text (`7m`) never clips,
+ *    and smoothly rounds swiped card corners (`4dp -> 24dp`).
+ * 4. M3 Expressive `32x22dp` expand pill `( v )` and compact Android 17 section header (`Silent`) styling.
  *
- * IMPORTANT: Never read static fields (`Field.get(null)`) during `install(loader)`, because
- * `onPackageReady` runs before `SystemUIApplication.onCreate()` initializes `DependencyEx`, and
- * touching `NotificationMaterialColorConfig.<clinit>` early throws `ExceptionInInitializerError`.
- * All enum / singleton values are resolved lazily inside runtime hook callbacks.
+ * IMPORTANT: Never read static fields (`Field.get(null)`) on `NotificationMaterialColorConfig` during `install(loader)`
+ * before `SystemUIApplication.onCreate()` initializes `DependencyEx`!
  */
 internal object ColorOs17NotificationFixes {
     private const val TAG = "ColorOSNative-Panels"
     private val palettesInitialized = AtomicBoolean(false)
+    private val savedClipToOutline = Collections.synchronizedMap(WeakHashMap<View, Boolean>())
+    private val styledExpandPills = Collections.synchronizedMap(WeakHashMap<View, Int>())
 
     fun install(loader: ClassLoader) {
         installNotificationContrastFix(loader)
-        installSectionHeaderAndClearAllFix(loader)
-        installShadeStackingFix(loader)
+        installShadeAndKeyguardStackingFix(loader)
+        installHorizontalSwipeAndCornerFix(loader)
+        installExpandPillAndSectionHeaderFix(loader)
     }
 
     private fun deoptimizeSafe(executable: Executable) {
@@ -47,6 +63,9 @@ internal object ColorOs17NotificationFixes {
         }.getOrNull()
     }
 
+    private fun dp(view: View, dpVal: Float): Int =
+        (dpVal * view.resources.displayMetrics.density).roundToInt()
+
     private fun installNotificationContrastFix(loader: ClassLoader) {
         runCatching {
             val ctrlClass = Reflect.findClassIfExists(
@@ -54,76 +73,54 @@ internal object ColorOs17NotificationFixes {
                 loader
             ) ?: return
             val modeClass = Reflect.findClassIfExists(
-                "com.oplus.systemui.notification.row.material.MaterialColorMode",
-                loader
-            ) ?: return
-            val blurClass = Reflect.findClassIfExists(
-                "com.oplus.systemui.notification.row.material.NotificationBlurMode",
+                "com.oplus.systemui.notification.row.material.NotificationMaterialColorMode",
                 loader
             )
-            val configClass = Reflect.findClassIfExists(
-                "com.oplus.systemui.notification.row.material.NotificationMaterialColorConfig",
+            val blurClass = Reflect.findClassIfExists(
+                "com.oplus.systemui.notification.row.material.NotificationMaterialBlurMode",
                 loader
             )
             val colorExImplClass = Reflect.findClassIfExists(
                 "com.oplus.systemui.notification.row.material.NotificationMaterialColorExImpl",
                 loader
             )
-            val rowClass = Reflect.findClassIfExists(
-                "com.android.systemui.statusbar.notification.row.ExpandableNotificationRow",
-                loader
-            )
 
-            // Reflection metadata ONLY — zero `<clinit>` triggered during `onPackageReady`!
-            val configInstanceField = configClass?.let {
-                runCatching { it.getDeclaredField("INSTANCE").apply { isAccessible = true } }.getOrNull()
-            }
-            val lightPrimaryField = configClass?.let {
-                runCatching { it.getDeclaredField("couiColorPrimaryNeutralLight").apply { isAccessible = true } }.getOrNull()
-            }
-            val darkPrimaryField = configClass?.let {
-                runCatching { it.getDeclaredField("couiColorPrimaryNeutralDark").apply { isAccessible = true } }.getOrNull()
-            }
-            val loadConfigMethod = configClass?.let {
-                runCatching { it.getDeclaredMethod("loadConfig", String::class.java).apply { isAccessible = true } }.getOrNull()
-            }
-            val onKeyguardField = rowClass?.let {
-                runCatching { it.getDeclaredField("mOnKeyguard").apply { isAccessible = true } }.getOrNull()
-            }
             val ctrlContextField = runCatching {
                 ctrlClass.getDeclaredField("context").apply { isAccessible = true }
             }.getOrNull()
-            val exContextField = colorExImplClass?.let {
-                runCatching { it.getDeclaredField("context").apply { isAccessible = true } }.getOrNull()
-            }
+            val exContextField = runCatching {
+                colorExImplClass?.getDeclaredField("context")?.apply { isAccessible = true }
+            }.getOrNull()
 
             fun ensureNormalPalettesLoaded() {
-                if (configInstanceField == null || loadConfigMethod == null) return
+                if (palettesInitialized.get()) return
                 runCatching {
-                    val inst = configInstanceField.get(null) ?: return@runCatching
-                    val needInit = palettesInitialized.compareAndSet(false, true)
-                    val splitMissing = if (lightPrimaryField != null && darkPrimaryField != null) {
-                        val l = lightPrimaryField.getInt(null)
-                        val d = darkPrimaryField.getInt(null)
-                        l == 0 || d == 0 || l == d
-                    } else {
-                        false
+                    val configClass = Reflect.findClassIfExists(
+                        "com.oplus.systemui.notification.row.material.NotificationMaterialColorConfig",
+                        loader
+                    ) ?: return
+                    val companionField = configClass.getDeclaredField("Companion").apply { isAccessible = true }
+                    val companion = companionField.get(null) ?: return
+                    val getNormalLight = companion.javaClass.getMethod("getNORMAL_LIGHT")
+                    val getNormalDark = companion.javaClass.getMethod("getNORMAL_DARK")
+                    if (getNormalLight.invoke(companion) == null) {
+                        runCatching { companion.javaClass.getMethod("updateNormalLightColorConfig").invoke(companion) }
                     }
-                    if (needInit || splitMissing) {
-                        loadConfigMethod.invoke(inst, "colorosnative")
+                    if (getNormalDark.invoke(companion) == null) {
+                        runCatching { companion.javaClass.getMethod("updateNormalDarkColorConfig").invoke(companion) }
+                    }
+                    if (getNormalLight.invoke(companion) != null && getNormalDark.invoke(companion) != null) {
+                        palettesInitialized.set(true)
                     }
                 }
             }
 
-            fun isNightContext(owner: Any?, ownerCtxField: java.lang.reflect.Field?, row: View?): Boolean {
-                val ctx = row?.context ?: owner?.let { runCatching { ownerCtxField?.get(it) as? Context }.getOrNull() }
-                val uiMode = ctx?.resources?.configuration?.uiMode ?: return false
+            fun isNightContext(owner: Any?, ctxField: Field?, row: View?): Boolean {
+                val ctx = (runCatching { if (owner != null) ctxField?.get(owner) as? Context else null }.getOrNull())
+                    ?: row?.context
+                    ?: return false
+                val uiMode = ctx.resources.configuration.uiMode
                 return (uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
-            }
-
-            fun isRowOnKeyguard(row: View?): Boolean {
-                if (row == null || onKeyguardField == null || rowClass?.isInstance(row) != true) return false
-                return runCatching { onKeyguardField.getBoolean(row) }.getOrDefault(false)
             }
 
             Reflect.findClassIfExists(
@@ -131,12 +128,12 @@ internal object ColorOs17NotificationFixes {
                 loader
             )?.declaredMethods?.filter { it.name == "invokeSuspend" }?.forEach { deoptimizeSafe(it) }
 
+            // Apply across BOTH Shade (state == 0) AND Keyguard/Lockscreen (state == 1, 2)
             ctrlClass.declaredMethods.firstOrNull {
                 it.name == "access\$updateMaterialColorMode" && it.parameterCount == 5
             }?.let { method ->
                 ModuleRuntime.hookFast("panels:cos17-notif-colormode", method, XposedInterface.Hooker { chain ->
-                    val state = chain.args.getOrNull(1) as? Int
-                    if (AospPanelsBridge.isNotificationCardsEnabled() && state == 0) {
+                    if (AospPanelsBridge.isNotificationCardsEnabled()) {
                         ensureNormalPalettesLoaded()
                         val modified = chain.args.toTypedArray()
                         modified[4] = true
@@ -151,8 +148,7 @@ internal object ColorOs17NotificationFixes {
                 it.name == "access\$updateBlurMode" && it.parameterCount == 6
             }?.let { method ->
                 ModuleRuntime.hookFast("panels:cos17-notif-blurmode", method, XposedInterface.Hooker { chain ->
-                    val state = chain.args.getOrNull(1) as? Int
-                    if (AospPanelsBridge.isNotificationCardsEnabled() && state == 0) {
+                    if (AospPanelsBridge.isNotificationCardsEnabled()) {
                         val modified = chain.args.toTypedArray()
                         modified[3] = true
                         chain.proceed(modified)
@@ -171,7 +167,8 @@ internal object ColorOs17NotificationFixes {
                     if (!AospPanelsBridge.isNotificationCardsEnabled() || res == null) return@Hooker res
                     val row = chain.args.getOrNull(0) as? View
                     val modeMaterial = enumConst(modeClass, "MATERIAL")
-                    if (res === modeMaterial && !isRowOnKeyguard(row)) {
+                    val modeAod = enumConst(modeClass, "PANORAMIC_AOD")
+                    if (res === modeMaterial || (res != null && res !== modeAod)) {
                         ensureNormalPalettesLoaded()
                         val target = if (isNightContext(chain.thisObject, ctrlContextField, row)) {
                             enumConst(modeClass, "NORMAL_DARK")
@@ -193,9 +190,8 @@ internal object ColorOs17NotificationFixes {
                     val res = chain.proceed()
                     if (!AospPanelsBridge.isNotificationCardsEnabled() || res == null) return@Hooker res
                     val row = chain.args.getOrNull(0) as? View
-                    val blurShadeLight = enumConst(blurClass, "SHADE_LIGHT")
-                    val blurShadeDark = enumConst(blurClass, "SHADE_DARK")
-                    if ((res === blurShadeLight || res === blurShadeDark) && !isRowOnKeyguard(row)) {
+                    val blurAod = enumConst(blurClass, "PANORAMIC_AOD")
+                    if (res !== blurAod) {
                         val target = if (isNightContext(chain.thisObject, ctrlContextField, row)) {
                             enumConst(blurClass, "NO_BLUR_DARK")
                         } else {
@@ -216,8 +212,8 @@ internal object ColorOs17NotificationFixes {
                     if (!AospPanelsBridge.isNotificationCardsEnabled()) return@Hooker chain.proceed()
                     val row = chain.args.getOrNull(0) as? View
                     val mode = chain.args.getOrNull(1)
-                    val modeMaterial = enumConst(modeClass, "MATERIAL")
-                    if (mode === modeMaterial && !isRowOnKeyguard(row)) {
+                    val modeAod = enumConst(modeClass, "PANORAMIC_AOD")
+                    if (mode != null && mode !== modeAod) {
                         ensureNormalPalettesLoaded()
                         val replacement = if (isNightContext(chain.thisObject, exContextField, row)) {
                             enumConst(modeClass, "NORMAL_DARK")
@@ -233,15 +229,232 @@ internal object ColorOs17NotificationFixes {
                     chain.proceed()
                 })
             }
-
-            HookLog.i(TAG, "Installed ColorOS 17 notification contrast hooks (lazy-safe)")
+            HookLog.i(TAG, "Installed ColorOS 17 Shade + Lockscreen notification contrast hooks")
         }.onFailure {
             HookLog.w(TAG, "ColorOS 17 notification contrast hook skipped", it)
         }
     }
 
-    private fun installSectionHeaderAndClearAllFix(loader: ClassLoader) {
+    private fun installShadeAndKeyguardStackingFix(loader: ClassLoader) {
         runCatching {
+            val rulerNames = listOf(
+                "com.oplus.systemui.notification.stackednotification.ruler.ShadeNotificationStackedRuler",
+                "com.oplus.systemui.notification.stackednotification.ruler.KeyguardNotificationStackedRuler",
+                "com.oplus.systemui.notification.stackednotification.ruler.BaseNotificationStackedRuler",
+            )
+            rulerNames.forEach { rulerFqcn ->
+                val rulerClass = Reflect.findClassIfExists(rulerFqcn, loader) ?: return@forEach
+                val tagSlug = rulerClass.simpleName
+                val curStackedField = runCatching {
+                    generateSequence<Class<*>>(rulerClass) { it.superclass }
+                        .mapNotNull { c -> runCatching { c.getDeclaredField("currentIsStackedNotification") }.getOrNull() }
+                        .firstOrNull()?.apply { isAccessible = true }
+                }.getOrNull()
+                val flowField = runCatching {
+                    generateSequence<Class<*>>(rulerClass) { it.superclass }
+                        .mapNotNull { c -> runCatching { c.getDeclaredField("_isStackedNotification") }.getOrNull() }
+                        .firstOrNull()?.apply { isAccessible = true }
+                }.getOrNull()
+
+                fun forceUnstacked(ruler: Any?) {
+                    if (ruler == null) return
+                    runCatching { curStackedField?.setBoolean(ruler, false) }
+                    runCatching {
+                        val flow = flowField?.get(ruler) ?: return@runCatching
+                        val setVal = flow.javaClass.methods.firstOrNull { it.name == "setValue" && it.parameterCount == 1 }
+                        setVal?.invoke(flow, false)
+                    }
+                }
+
+                rulerClass.declaredConstructors.forEachIndexed { idx, ctor ->
+                    deoptimizeSafe(ctor)
+                    ModuleRuntime.hookFast("panels:cos17-ruler-init:$tagSlug:$idx", ctor, XposedInterface.Hooker { chain ->
+                        val res = chain.proceed()
+                        if (AospPanelsBridge.isNotificationCardsEnabled()) {
+                            forceUnstacked(chain.thisObject)
+                        }
+                        res
+                    })
+                }
+
+                rulerClass.declaredMethods.filter {
+                    it.name == "updateStackedState" ||
+                        it.name == "access\$onConfigChanged" ||
+                        it.name == "setCurrentIsStackedNotification"
+                }.forEach { deoptimizeSafe(it) }
+
+                rulerClass.declaredMethods.firstOrNull {
+                    it.name == "setCurrentIsStackedNotification" && it.parameterCount == 1
+                }?.let { method ->
+                    ModuleRuntime.hookFast("panels:cos17-ruler-set:$tagSlug", method, XposedInterface.Hooker { chain ->
+                        if (AospPanelsBridge.isNotificationCardsEnabled()) {
+                            chain.proceed(arrayOf<Any?>(false))
+                        } else {
+                            chain.proceed()
+                        }
+                    })
+                }
+
+                rulerClass.declaredMethods.filter {
+                    (it.name == "getCurrentIsStackedNotification" || it.name == "isStackedNotification") &&
+                        it.parameterCount == 0 &&
+                        it.returnType == Boolean::class.javaPrimitiveType
+                }.forEach { method ->
+                    deoptimizeSafe(method)
+                    ModuleRuntime.hookFast("panels:cos17-ruler-bool:$tagSlug:${method.name}", method, XposedInterface.Hooker { chain ->
+                        if (AospPanelsBridge.isNotificationCardsEnabled()) {
+                            forceUnstacked(chain.thisObject)
+                            false
+                        } else {
+                            chain.proceed()
+                        }
+                    })
+                }
+            }
+
+            Reflect.findClassIfExists(
+                "com.oplus.systemui.notification.stackednotification.OplusStackedNotificationExImpl",
+                loader
+            )?.let { stackedExClass ->
+                stackedExClass.declaredMethods.filter {
+                    it.name == "updateStackedNotification" ||
+                        it.name == "updateAppearanceForStackedNotification" ||
+                        it.name == "updateShelfStateForStackedNotification"
+                }.forEach { deoptimizeSafe(it) }
+
+                stackedExClass.declaredMethods.filter {
+                    it.name.startsWith("isStackedNotification") &&
+                        it.parameterCount == 0 &&
+                        it.returnType == Boolean::class.javaPrimitiveType
+                }.forEach { method ->
+                    deoptimizeSafe(method)
+                    ModuleRuntime.hookFast("panels:cos17-stacked-query:${method.name}", method, XposedInterface.Hooker { chain ->
+                        if (AospPanelsBridge.isNotificationCardsEnabled()) {
+                            false
+                        } else {
+                            chain.proceed()
+                        }
+                    })
+                }
+
+                stackedExClass.declaredMethods.firstOrNull {
+                    it.name == "updateShelfStateForStackedNotification" && it.parameterCount == 3
+                }?.let { method ->
+                    ModuleRuntime.hookFast("panels:cos17-stacked-shelf", method, XposedInterface.Hooker { chain ->
+                        if (AospPanelsBridge.isNotificationCardsEnabled()) {
+                            null
+                        } else {
+                            chain.proceed()
+                        }
+                    })
+                }
+            }
+            HookLog.i(TAG, "Installed ColorOS 17 Shade + Keyguard stacking suppression hooks")
+        }.onFailure {
+            HookLog.w(TAG, "ColorOS 17 stacking suppression hook skipped", it)
+        }
+    }
+
+    private fun installHorizontalSwipeAndCornerFix(loader: ClassLoader) {
+        runCatching {
+            val rowClass = Reflect.findClassIfExists(
+                "com.android.systemui.statusbar.notification.row.ExpandableNotificationRow",
+                loader
+            ) ?: return
+            val activatableClass = Reflect.findClassIfExists(
+                "com.android.systemui.statusbar.notification.row.ActivatableNotificationView",
+                loader
+            )
+            val bgNormalField: Field? = runCatching {
+                (activatableClass ?: rowClass).getDeclaredField("mBackgroundNormal").apply { isAccessible = true }
+            }.getOrElse {
+                runCatching {
+                    generateSequence<Class<*>>(rowClass) { it.superclass }
+                        .mapNotNull { c -> runCatching { c.getDeclaredField("mBackgroundNormal") }.getOrNull() }
+                        .firstOrNull()?.apply { isAccessible = true }
+                }.getOrNull()
+            }
+            val dismissRowTxField: Field? = runCatching {
+                generateSequence<Class<*>>(rowClass) { it.superclass }
+                    .mapNotNull { c -> runCatching { c.getDeclaredField("mDismissUsingRowTranslationX") }.getOrNull() }
+                    .firstOrNull()?.apply { isAccessible = true }
+            }.getOrNull()
+            val getTranslationMethod = runCatching {
+                rowClass.getMethod("getTranslation").apply { isAccessible = true }
+            }.getOrNull()
+
+            fun syncRowSwipeState(row: View) {
+                if (!AospPanelsBridge.isNotificationCardsEnabled()) return
+                val usesRowTx = runCatching { dismissRowTxField?.getBoolean(row) == true }.getOrDefault(false)
+                val rawTx = if (usesRowTx) {
+                    0f
+                } else {
+                    (runCatching { (getTranslationMethod?.invoke(row) as? Number)?.toFloat() }.getOrNull())
+                        ?: AospPanelsBridge.computeInnerContentSwipeTx(row)
+                }
+
+                // 1. Sync mBackgroundNormal translationX so NotificationCards$Card.drawInRow moves 1:1 with text
+                val bgView = runCatching { bgNormalField?.get(row) as? View }.getOrNull()
+                if (bgView != null && bgView.translationX != rawTx) {
+                    bgView.translationX = rawTx
+                    bgView.invalidate()
+                }
+
+                // 2. Release stationary outline clip during active horizontal swipe so right-edge text never clips
+                val swiping = abs(rawTx) > 0.5f
+                if (swiping) {
+                    synchronized(savedClipToOutline) {
+                        if (!savedClipToOutline.containsKey(row)) {
+                            savedClipToOutline[row] = row.clipToOutline
+                        }
+                    }
+                    if (row.clipToOutline) {
+                        row.clipToOutline = false
+                    }
+                } else {
+                    val prev = synchronized(savedClipToOutline) { savedClipToOutline.remove(row) }
+                    if (prev != null && row.clipToOutline != prev) {
+                        row.clipToOutline = prev
+                    }
+                }
+
+                row.invalidate()
+                (row.parent as? View)?.invalidate()
+            }
+
+            listOf(
+                rowClass,
+                Reflect.findClassIfExists("com.oplus.systemui.statusbar.notification.customcard.OplusCustomRow", loader),
+            ).filterNotNull().forEach { cls ->
+                cls.declaredMethods.filter {
+                    it.name == "setTranslation" ||
+                        it.name == "resetTranslation" ||
+                        it.name == "setDismissUsingRowTranslationXInner"
+                }.forEach { method ->
+                    deoptimizeSafe(method)
+                    ModuleRuntime.hookFast(
+                        "panels:cos17-swipe:${cls.simpleName}:${method.name}:${method.parameterCount}",
+                        method,
+                        XposedInterface.Hooker { chain ->
+                            val res = chain.proceed()
+                            val row = chain.thisObject as? View
+                            if (row != null) {
+                                syncRowSwipeState(row)
+                            }
+                            res
+                        }
+                    )
+                }
+            }
+            HookLog.i(TAG, "Installed ColorOS 17 horizontal notification swipe & outline clip sync")
+        }.onFailure {
+            HookLog.w(TAG, "Horizontal swipe sync hook skipped", it)
+        }
+    }
+
+    private fun installExpandPillAndSectionHeaderFix(loader: ClassLoader) {
+        runCatching {
+            // 1. Compact Android 17 SectionHeaderView ("Silent" / "Alerting") & Clear-All pill
             Reflect.findClassIfExists(
                 "com.oplus.systemui.statusbar.notification.stack.SectionHeaderViewExImpl",
                 loader
@@ -250,7 +463,7 @@ internal object ColorOs17NotificationFixes {
                 val clearBtnField = runCatching { headerExClass.getDeclaredField("clearButton").apply { isAccessible = true } }.getOrNull()
                 val ctxField = runCatching { headerExClass.getDeclaredField("context").apply { isAccessible = true } }.getOrNull()
 
-                fun applySectionHeaderTint(self: Any?) {
+                fun applySectionHeaderStyle(self: Any?) {
                     if (self == null) return
                     if (!AospPanelsBridge.isNotificationCardsEnabled() && !AospPanelsBridge.isCombinedQsEnabled()) return
                     runCatching {
@@ -260,10 +473,17 @@ internal object ColorOs17NotificationFixes {
                         val isDark = (ctx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
                             Configuration.UI_MODE_NIGHT_YES
                         val fg = ctx.getColor(
-                            if (isDark) android.R.color.system_neutral1_100 else android.R.color.system_neutral1_900
+                            if (isDark) android.R.color.system_neutral1_100 else android.R.color.system_neutral1_800
                         )
                         label.setTextColor(fg)
                         label.setShadowLayer(0f, 0f, 0f, 0)
+                        // Android 17 compact M3 section header scale (14sp instead of giant ColorOS 20sp heading)
+                        label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                        val padH = dp(label, 8f)
+                        val padV = dp(label, 4f)
+                        if (label.paddingTop > padV * 2 || label.paddingBottom > padV * 2) {
+                            label.setPaddingRelative(padH, padV, padH, padV)
+                        }
                         clearBtn?.imageTintList = ColorStateList.valueOf(fg)
                     }
                 }
@@ -274,12 +494,87 @@ internal object ColorOs17NotificationFixes {
                     deoptimizeSafe(method)
                     ModuleRuntime.hookFast("panels:cos17-section-header:${method.name}:${method.parameterCount}", method, XposedInterface.Hooker { chain ->
                         val res = chain.proceed()
-                        applySectionHeaderTint(chain.thisObject)
+                        applySectionHeaderStyle(chain.thisObject)
                         res
                     })
                 }
             }
 
+            // 2. Android 17 M3 Expressive 32x22dp rounded pill around notification expand chevron `( v )`
+            Reflect.findClassIfExists(
+                "android.view.NotificationHeaderView",
+                loader
+            )?.let { headerViewClass ->
+                fun styleNotificationExpandPill(headerView: View) {
+                    if (!AospPanelsBridge.isNotificationCardsEnabled()) return
+                    runCatching {
+                        val res = headerView.resources
+                        val pillId = res.getIdentifier("expand_button_pill", "id", "android")
+                            .takeIf { it != 0 }
+                            ?: res.getIdentifier("expand_button", "id", "android")
+                        if (pillId == 0) return@runCatching
+                        val pillView = headerView.findViewById<View>(pillId) ?: return@runCatching
+
+                        // Skip inside expanded group header title where ColorOS uses a full collapse bar
+                        var p = headerView.parent
+                        while (p is View) {
+                            val pName = p.javaClass.simpleName
+                            if (pName.contains("ChildrenContainer", ignoreCase = true) && headerView.top < dp(headerView, 48f)) {
+                                break
+                            }
+                            p = p.parent
+                        }
+
+                        val ctx = headerView.context
+                        val isDark = (ctx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+                            Configuration.UI_MODE_NIGHT_YES
+                        val pillColor = if (isDark) {
+                            val c = ctx.getColor(android.R.color.system_neutral1_700)
+                            Color.argb(180, Color.red(c), Color.green(c), Color.blue(c))
+                        } else {
+                            val c = ctx.getColor(android.R.color.system_neutral1_100)
+                            Color.argb(210, Color.red(c), Color.green(c), Color.blue(c))
+                        }
+                        val fgColor = ctx.getColor(
+                            if (isDark) android.R.color.system_neutral1_100 else android.R.color.system_neutral1_800
+                        )
+
+                        val wPx = dp(pillView, 30f)
+                        val hPx = dp(pillView, 20f)
+                        if (styledExpandPills[pillView] != pillColor) {
+                            val bg = GradientDrawable().apply {
+                                shape = GradientDrawable.RECTANGLE
+                                cornerRadius = dp(pillView, 99f).toFloat()
+                                setColor(pillColor)
+                            }
+                            val rippleColor = ColorStateList.valueOf(if (isDark) 0x33FFFFFF else 0x22000000)
+                            pillView.background = RippleDrawable(rippleColor, bg, null)
+                            pillView.minimumWidth = wPx
+                            pillView.minimumHeight = hPx
+                            val padX = dp(pillView, 5f)
+                            val padY = dp(pillView, 2f)
+                            pillView.setPaddingRelative(padX, padY, padX, padY)
+                            styledExpandPills[pillView] = pillColor
+                        }
+                        val iconId = res.getIdentifier("expand_button_icon", "id", "android")
+                        val iconIv = (if (iconId != 0) headerView.findViewById<ImageView>(iconId) else null)
+                            ?: (pillView as? ImageView)
+                        iconIv?.imageTintList = ColorStateList.valueOf(fgColor)
+                    }
+                }
+
+                headerViewClass.declaredMethods.filter {
+                    it.name == "onFinishInflate" || it.name == "updateExpandButton"
+                }.forEach { method ->
+                    ModuleRuntime.hookFast("panels:cos17-expand-pill:${method.name}:${method.parameterCount}", method, XposedInterface.Hooker { chain ->
+                        val res = chain.proceed()
+                        (chain.thisObject as? View)?.let { styleNotificationExpandPill(it) }
+                        res
+                    })
+                }
+            }
+
+            // 3. Clear-All tonal pill button
             Reflect.findClassIfExists(
                 "com.oplus.systemui.notification.clearall.ClearAllController",
                 loader
@@ -333,155 +628,7 @@ internal object ColorOs17NotificationFixes {
                 }
             }
         }.onFailure {
-            HookLog.w(TAG, "ColorOS 17 section header / clear-all hook skipped", it)
-        }
-    }
-
-    private fun installShadeStackingFix(loader: ClassLoader) {
-        runCatching {
-            Reflect.findClassIfExists(
-                "com.oplus.systemui.notification.stackednotification.ruler.ShadeNotificationStackedRuler",
-                loader
-            )?.let { rulerClass ->
-                val curStackedField = runCatching {
-                    rulerClass.getDeclaredField("currentIsStackedNotification").apply { isAccessible = true }
-                }.getOrNull()
-                val flowField = runCatching {
-                    rulerClass.getDeclaredField("_isStackedNotification").apply { isAccessible = true }
-                }.getOrNull()
-
-                fun forceUnstacked(ruler: Any?) {
-                    if (ruler == null) return
-                    runCatching { curStackedField?.setBoolean(ruler, false) }
-                    runCatching {
-                        val flow = flowField?.get(ruler) ?: return@runCatching
-                        val setVal = flow.javaClass.methods.firstOrNull { it.name == "setValue" && it.parameterCount == 1 }
-                        setVal?.invoke(flow, false)
-                    }
-                }
-
-                // Deoptimize constructors so `isStackedNotification()` & `getCurrentIsStackedNotification()`
-                // are not inlined before `dumpValue(MutableStateFlow(...))` runs!
-                rulerClass.declaredConstructors.forEachIndexed { idx, ctor ->
-                    deoptimizeSafe(ctor)
-                    ModuleRuntime.hookFast("panels:cos17-ruler-init:$idx", ctor, XposedInterface.Hooker { chain ->
-                        val res = chain.proceed()
-                        if (AospPanelsBridge.isNotificationCardsEnabled()) {
-                            forceUnstacked(chain.thisObject)
-                        }
-                        res
-                    })
-                }
-
-                rulerClass.declaredMethods.filter {
-                    it.name == "updateStackedState" ||
-                        it.name == "access\$onConfigChanged" ||
-                        it.name == "setCurrentIsStackedNotification"
-                }.forEach { deoptimizeSafe(it) }
-
-                rulerClass.declaredMethods.firstOrNull {
-                    it.name == "setCurrentIsStackedNotification" && it.parameterCount == 1
-                }?.let { method ->
-                    ModuleRuntime.hookFast("panels:cos17-ruler-set", method, XposedInterface.Hooker { chain ->
-                        if (AospPanelsBridge.isNotificationCardsEnabled()) {
-                            chain.proceed(arrayOf<Any?>(false))
-                        } else {
-                            chain.proceed()
-                        }
-                    })
-                }
-
-                rulerClass.declaredMethods.firstOrNull {
-                    it.name == "access\$onConfigChanged" && it.parameterCount == 1
-                }?.let { method ->
-                    ModuleRuntime.hookFast("panels:cos17-ruler-config", method, XposedInterface.Hooker { chain ->
-                        val res = chain.proceed()
-                        if (AospPanelsBridge.isNotificationCardsEnabled()) {
-                            forceUnstacked(chain.args.firstOrNull())
-                        }
-                        res
-                    })
-                }
-
-                rulerClass.declaredMethods.filter {
-                    (it.name == "getCurrentIsStackedNotification" || it.name == "isStackedNotification") &&
-                        it.parameterCount == 0 &&
-                        it.returnType == Boolean::class.javaPrimitiveType
-                }.forEach { method ->
-                    deoptimizeSafe(method)
-                    ModuleRuntime.hookFast("panels:cos17-ruler-bool:${method.name}", method, XposedInterface.Hooker { chain ->
-                        if (AospPanelsBridge.isNotificationCardsEnabled()) {
-                            forceUnstacked(chain.thisObject)
-                            false
-                        } else {
-                            chain.proceed()
-                        }
-                    })
-                }
-            }
-
-            Reflect.findClassIfExists(
-                "com.oplus.systemui.notification.stackednotification.OplusStackedNotificationExImpl",
-                loader
-            )?.let { stackedExClass ->
-                val sbStateCtrlField = runCatching {
-                    stackedExClass.getDeclaredField("statusBarStateController").apply { isAccessible = true }
-                }.getOrNull()
-                val shadeRulerField = runCatching {
-                    stackedExClass.getDeclaredField("shadeNotificationStackedRuler").apply { isAccessible = true }
-                }.getOrNull()
-                val getCurrentRulerMethod = runCatching {
-                    stackedExClass.getDeclaredMethod("getCurrentStackRuler").apply { isAccessible = true }
-                }.getOrNull()
-
-                fun usesShadeRuler(ext: Any?): Boolean {
-                    if (ext == null) return false
-                    if (getCurrentRulerMethod != null && shadeRulerField != null) {
-                        val cur = runCatching { getCurrentRulerMethod.invoke(ext) }.getOrNull()
-                        val shade = runCatching { shadeRulerField.get(ext) }.getOrNull()
-                        if (cur != null && shade != null) return cur === shade
-                    }
-                    val ctrl = runCatching { sbStateCtrlField?.get(ext) }.getOrNull() ?: return false
-                    val getState = runCatching { ctrl.javaClass.getMethod("getState") }.getOrNull() ?: return false
-                    return (runCatching { getState.invoke(ctrl) as? Int }.getOrNull()) == 0
-                }
-
-                stackedExClass.declaredMethods.filter {
-                    it.name == "updateStackedNotification" ||
-                        it.name == "updateAppearanceForStackedNotification" ||
-                        it.name == "updateShelfStateForStackedNotification"
-                }.forEach { deoptimizeSafe(it) }
-
-                stackedExClass.declaredMethods.filter {
-                    it.name.startsWith("isStackedNotification") &&
-                        it.parameterCount == 0 &&
-                        it.returnType == Boolean::class.javaPrimitiveType
-                }.forEach { method ->
-                    deoptimizeSafe(method)
-                    ModuleRuntime.hookFast("panels:cos17-stacked-query:${method.name}", method, XposedInterface.Hooker { chain ->
-                        if (AospPanelsBridge.isNotificationCardsEnabled() && usesShadeRuler(chain.thisObject)) {
-                            false
-                        } else {
-                            chain.proceed()
-                        }
-                    })
-                }
-
-                stackedExClass.declaredMethods.firstOrNull {
-                    it.name == "updateShelfStateForStackedNotification" && it.parameterCount == 3
-                }?.let { method ->
-                    ModuleRuntime.hookFast("panels:cos17-stacked-shelf", method, XposedInterface.Hooker { chain ->
-                        if (AospPanelsBridge.isNotificationCardsEnabled() && usesShadeRuler(chain.thisObject)) {
-                            null
-                        } else {
-                            chain.proceed()
-                        }
-                    })
-                }
-            }
-            HookLog.i(TAG, "Installed ColorOS 17 shade stacking suppression hooks")
-        }.onFailure {
-            HookLog.w(TAG, "ColorOS 17 shade stacking hook skipped", it)
+            HookLog.w(TAG, "ColorOS 17 expand pill / section header hook skipped", it)
         }
     }
 }

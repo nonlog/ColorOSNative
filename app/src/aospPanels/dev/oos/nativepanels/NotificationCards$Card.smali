@@ -1043,6 +1043,12 @@
     check-cast v4, Landroid/view/View;
 
     :cond_5
+    iget-object v5, p0, Ldev/oos/nativepanels/NotificationCards$Card;->row:Landroid/view/View;
+
+    invoke-static {v5, v4}, Ldev/nonlog/colorosnative/nativeui/AospPanelsBridge;->resolveVisibleCardContentLayout(Landroid/view/View;Landroid/view/View;)Landroid/view/View;
+
+    move-result-object v4
+
     if-eqz v4, :cond_15
 
     .line 912
@@ -1460,11 +1466,11 @@
 
     .line 939
     :try_start_0
-    invoke-virtual {v7}, Landroid/view/View;->getLeft()I
+    iget-object v9, p0, Ldev/oos/nativepanels/NotificationCards$Card;->row:Landroid/view/View;
+
+    invoke-static {v9, v7}, Ldev/nonlog/colorosnative/nativeui/AospPanelsBridge;->resolveCardCanvasLeft(Landroid/view/View;Landroid/view/View;)F
 
     move-result v3
-
-    int-to-float v3, v3
 
     invoke-virtual {v7}, Landroid/view/View;->getTop()I
 

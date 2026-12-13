@@ -9,8 +9,10 @@ import dev.nonlog.colorosnative.nativeui.AospVolumeHooker
 import dev.nonlog.colorosnative.nativeui.C16StackedSignalHooker
 import dev.nonlog.colorosnative.nativeui.NativeChargingHooker
 import dev.nonlog.colorosnative.nativeui.NativeClipboardHooker
+import dev.nonlog.colorosnative.nativeui.NativeFloatingToolbarHooker
 import dev.nonlog.colorosnative.nativeui.NativeFrameworkHooker
 import dev.nonlog.colorosnative.nativeui.NativeLiveUpdateHooker
+import dev.nonlog.colorosnative.nativeui.NativeNetworkTypeFontHooker
 import dev.nonlog.colorosnative.nativeui.NativeNotifyIconHooker
 import dev.nonlog.colorosnative.nativeui.NativePowerMenuHooker
 import dev.nonlog.colorosnative.nativeui.NativeSettingsHooker
@@ -32,6 +34,7 @@ class ModuleEntry : XposedModule() {
         SystemFontReplacementHooks.hook(sysLoader)
         if (!param.isSystemServer) {
             NativeFontHooks.hook()
+            NativeFloatingToolbarHooker.hook(sysLoader)
         }
         HookLog.i(HookLog.TAG, "Loaded in ${param.processName} (api=$apiVersion, framework=$frameworkName $frameworkVersion)")
     }
@@ -54,10 +57,12 @@ class ModuleEntry : XposedModule() {
 
         val loader = param.classLoader
         SystemFontReplacementHooks.hook(loader)
+        NativeFloatingToolbarHooker.hook(loader)
 
         when (pkg) {
             "com.android.systemui" -> {
                 C16StackedSignalHooker.hook(loader)
+                NativeNetworkTypeFontHooker.hook(loader)
                 NativeStatusBarIconsHooker.hook(loader)
                 AospPanelsHooker.hook(loader)
                 NativeNotifyIconHooker.hook(loader)
@@ -67,8 +72,11 @@ class ModuleEntry : XposedModule() {
                 NativeClipboardHooker.hook(loader)
                 NativeChargingHooker.hook(loader)
             }
-            "com.android.settings" -> {
-                NativeSettingsHooker.hook(loader)
+            "com.android.settings",
+            "com.oplus.wirelesssettings",
+            "com.google.android.permissioncontroller",
+            "com.android.launcher" -> {
+                NativeSettingsHooker.hook(pkg, loader)
             }
         }
     }

@@ -30,6 +30,21 @@ internal object NativeNotifyIconHooker {
     })
     @Volatile private var systemResolvers: List<Resolver>? = null
 
+    private fun isGoogleColoredIconView(iv: ImageView): Boolean {
+        return runCatching {
+            val sbivClass = iv.javaClass
+            if (sbivClass.name.endsWith("StatusBarIconView")) {
+                val notifField = sbivClass.getDeclaredField("mNotification").apply { isAccessible = true }
+                val sbn = notifField.get(iv)
+                val pkg = (sbn?.javaClass?.getMethod("getPackageName")?.invoke(sbn) as? String)?.lowercase().orEmpty()
+                if (pkg.startsWith("com.google.") || pkg == "com.android.vending" || pkg == "com.android.chrome") {
+                    return true
+                }
+            }
+            false
+        }.getOrDefault(false)
+    }
+
     fun hook(loader: ClassLoader) {
         if (!ModuleRuntime.getBool(PrefKeys.NATIVE_NOTIFY_ICON, false)) return
         var count = 0
@@ -58,6 +73,8 @@ internal object NativeNotifyIconHooker {
                 if (ModuleRuntime.hookFast("sysui:notify-icon:gray:${method.toGenericString()}", method, XposedInterface.Hooker { chain ->
                         if (!ModuleRuntime.getBool(PrefKeys.NATIVE_NOTIFY_ICON, false)) return@Hooker chain.proceed()
                         val iv = chain.args.firstOrNull() as? ImageView ?: return@Hooker chain.proceed()
+                        // Preserve Google apps' native multi-color small icons untouched
+                        if (isGoogleColoredIconView(iv)) return@Hooker chain.proceed()
                         val d = iv.drawable ?: return@Hooker chain.proceed()
                         if (isLarge(iv, d)) false
                         else resolveSystemGrayscale(loader, iv.context, d) ?: isGrayscaleDrawable(d, iv.context)

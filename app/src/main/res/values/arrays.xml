@@ -4,5 +4,7 @@
         <item>system</item>
         <item>com.android.systemui</item>
         <item>com.android.settings</item>
+        <item>com.oplus.wirelesssettings</item>
+        <item>com.google.android.permissioncontroller</item>
     </string-array>
 </resources>

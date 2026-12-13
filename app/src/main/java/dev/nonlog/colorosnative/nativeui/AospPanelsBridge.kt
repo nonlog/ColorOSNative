@@ -1,10 +1,14 @@
 package dev.nonlog.colorosnative.nativeui
 
 import android.app.Application
+import android.content.Context
+import android.content.res.Configuration
+import android.graphics.Color
 import android.os.Handler
 import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
 import dev.nonlog.colorosnative.xposed.HookLog
 import dev.nonlog.colorosnative.xposed.ModuleRuntime
 import dev.nonlog.colorosnative.xposed.PrefKeys
@@ -14,24 +18,34 @@ import io.github.libxposed.api.XposedModule
 import java.lang.ref.WeakReference
 import java.lang.reflect.Field
 import java.lang.reflect.Method
-import java.lang.reflect.Modifier
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.abs
 
 /**
- * Bridge and crash-hardening layer for the integrated AOSP Panels engine (`aosp-panels.dex`):
+ * Bridge, Android 17 M3 Expressive visual policy, and crash-hardening layer for the integrated
+ * AOSP Panels engine (`dev.oos.nativepanels.*`):
  * - AOSP Quick Settings (`QSFragmentCompose` + combined header, brightness, media, footer & detail sheets)
- * - AOSP Notification Cards (dynamic grouped outer/inner corner radii, Monet tint & Oplus group overlay clip)
+ * - AOSP Notification Cards (Shade + Lockscreen, horizontal swipe sync, frosted surface & Monet tint)
  * - AOSP Status Bar Battery (`HomeBatteryHook` + `HomeStatusBattery`)
- * - AOSP Notification Channels long-press sheet
+ * - AOSP Notification Channels long-press sheet & Optional Host Hooks (Bluetooth details, Permissions)
  */
 object AospPanelsBridge {
     private const val TAG = "ColorOSNative-Panels"
     private val loggedWarnings = ConcurrentHashMap.newKeySet<String>()
 
+    @Volatile private var hostAppRef: WeakReference<Application>? = null
     @Volatile private var cardsRef: WeakReference<Any>? = null
     @Volatile private var cardsSetEnabled: Method? = null
     @Volatile private var cardsUpdate: Method? = null
     @Volatile private var cardsClear: Method? = null
+
+    @Volatile private var rowClassCache: Class<*>? = null
+    @Volatile private var getShowingLayoutMethod: Method? = null
+    @Volatile private var getTranslationMethod: Method? = null
+    @Volatile private var publicLayoutField: Field? = null
+    @Volatile private var privateLayoutField: Field? = null
+    @Volatile private var childrenContainerField: Field? = null
+    @Volatile private var rowHandlesResolved = false
 
     @JvmStatic
     fun isCombinedQsEnabled(): Boolean =
@@ -46,6 +60,10 @@ object AospPanelsBridge {
         ModuleRuntime.getBool(PrefKeys.AOSP_NOTIFICATION_CARDS, false)
 
     @JvmStatic
+    fun isNativeSettingsThemeEnabled(): Boolean =
+        ModuleRuntime.getBool(PrefKeys.NATIVE_SETTINGS_THEME, true)
+
+    @JvmStatic
     fun isPanelFeatureEnabled(feature: String?): Boolean {
         return when (feature) {
             "notification_cards" -> isNotificationCardsEnabled()
@@ -56,6 +74,8 @@ object AospPanelsBridge {
         }
     }
 
+    internal fun hostApplicationContext(): Context? = hostAppRef?.get()?.applicationContext
+
     @JvmStatic
     fun onPanelWarning(feature: String?, error: Throwable?) {
         val key = "${feature ?: "panel"}:${error?.javaClass?.name}:${error?.message}"
@@ -65,10 +85,152 @@ object AospPanelsBridge {
     }
 
     /**
-     * Prevents `CombinedStatusIcons` from destroying `TintedIconManager` synchronously during
-     * `SplitShadeChrome.SharedHeader.place()` (`removeView` immediately followed by `addView`),
-     * which previously triggered `IconManager.destroy` / `onSetIcon` NullPointerExceptions.
+     * Unlocks `WindowRootViewBlurInteractor.isBlurredWallpaperOnShadeSupported` on ColorOS 17 so
+     * `ShadeBackdrop` activates real Android 17 frosted wallpaper blur behind Quick Settings & Shade.
      */
+    @JvmStatic
+    fun ensureWindowBlurSupported(supportedField: Field?, interactor: Any?): Boolean {
+        if (supportedField == null || interactor == null) return false
+        return runCatching {
+            supportedField.isAccessible = true
+            if (!supportedField.getBoolean(interactor)) {
+                supportedField.setBoolean(interactor, true)
+            }
+            true
+        }.getOrDefault(true)
+    }
+
+    /**
+     * Resolves `marble` Android 17 M3 Expressive neutral notification scrim color instead of
+     * ColorOS 17's saturated accent-teal `ShadeColors.classicShadeNotificationScrimBg`.
+     */
+    @JvmStatic
+    fun resolveNotificationScrimColor(context: Context): Int {
+        val isDark = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
+        val tokenName = if (isDark) "system_surface_container_low_dark" else "system_surface_container_low_light"
+        val resId = context.resources.getIdentifier(tokenName, "color", "android")
+        val base = if (resId != 0) {
+            context.getColor(resId)
+        } else {
+            context.getColor(if (isDark) android.R.color.system_neutral1_900 else android.R.color.system_neutral1_50)
+        }
+        return base or -0x1000000
+    }
+
+    /**
+     * Resolves Android 17 M3 Expressive frosted translucent notification card surface color
+     * (`alpha = 232` dark / `226` light when cross-window blur is enabled) for both Shade & Lockscreen.
+     */
+    @JvmStatic
+    fun resolveNotificationCardColor(context: Context, colorResId: Int): Int {
+        val isDark = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
+        val preferredName = if (isDark) "system_surface_container_high_dark" else "system_surface_container_light"
+        val prefId = context.resources.getIdentifier(preferredName, "color", "android")
+        val raw = when {
+            prefId != 0 -> context.getColor(prefId)
+            colorResId != 0 -> context.getColor(colorResId)
+            else -> context.getColor(if (isDark) android.R.color.system_neutral1_800 else android.R.color.system_neutral1_50)
+        }
+        val blurEnabled = runCatching {
+            context.getSystemService(WindowManager::class.java)?.isCrossWindowBlurEnabled == true
+        }.getOrDefault(false)
+        if (!blurEnabled) {
+            return raw or -0x1000000
+        }
+        val targetAlpha = if (isDark) 232 else 226
+        return Color.argb(targetAlpha, Color.red(raw), Color.green(raw), Color.blue(raw))
+    }
+
+    /**
+     * Ensures redacted/public Lockscreen notifications (`mPublicLayout`) are recognized as visible
+     * card content when `mPrivateLayout` and `mChildrenContainer` are hidden on Keyguard.
+     */
+    @JvmStatic
+    fun resolveVisibleCardContentLayout(row: View?, candidate: View?): View? {
+        if (candidate != null && candidate.isShown && candidate.alpha > 0f) {
+            return candidate
+        }
+        if (row == null) return candidate
+        ensureRowHandles(row)
+        val showing = runCatching { getShowingLayoutMethod?.invoke(row) as? View }.getOrNull()
+        if (showing != null && showing.isShown && showing.alpha > 0f) {
+            return showing
+        }
+        val pub = runCatching { publicLayoutField?.get(row) as? View }.getOrNull()
+        if (pub != null && pub.isShown && pub.alpha > 0f) {
+            return pub
+        }
+        return candidate
+    }
+
+    /**
+     * Computes the exact horizontal canvas X translation for `NotificationCards$Card.drawInRow` so
+     * horizontal swipe moves the M3 Expressive card background & ripple in 1:1 lockstep with the
+     * notification content (`mPrivateLayout` / `mPublicLayout` / `mChildrenContainer`) without
+     * double-translating when `mBackgroundNormal.translationX` is also synced.
+     */
+    @JvmStatic
+    fun resolveCardCanvasLeft(row: View?, bgOrContent: View): Float {
+        val baseLeft = bgOrContent.left.toFloat()
+        if (row == null) return baseLeft
+        val contentTx = computeInnerContentSwipeTx(row)
+        val deltaTx = contentTx - bgOrContent.translationX
+        return if (abs(deltaTx) > 0.05f) baseLeft + deltaTx else baseLeft
+    }
+
+    internal fun computeInnerContentSwipeTx(row: View): Float {
+        ensureRowHandles(row)
+        // If ExpandableNotificationRow itself is already translated by row.translationX, inner views have tx == 0
+        val rowTx = row.translationX
+        val logical = runCatching { (getTranslationMethod?.invoke(row) as? Number)?.toFloat() }.getOrNull()
+        if (logical != null && abs(logical) > 0.05f && abs(rowTx) < 0.05f) {
+            return logical
+        }
+        val candidates = arrayOf(
+            runCatching { getShowingLayoutMethod?.invoke(row) as? View }.getOrNull(),
+            runCatching { privateLayoutField?.get(row) as? View }.getOrNull(),
+            runCatching { publicLayoutField?.get(row) as? View }.getOrNull(),
+            runCatching { childrenContainerField?.get(row) as? View }.getOrNull(),
+        )
+        for (v in candidates) {
+            if (v != null && v.isShown && abs(v.translationX) > 0.05f) {
+                return v.translationX
+            }
+        }
+        return 0f
+    }
+
+    private fun ensureRowHandles(row: View) {
+        if (rowHandlesResolved && rowClassCache?.isInstance(row) == true) return
+        synchronized(this) {
+            if (rowHandlesResolved && rowClassCache?.isInstance(row) == true) return
+            val loader = row.javaClass.classLoader ?: return
+            val rowCls = Reflect.findClassIfExists(
+                "com.android.systemui.statusbar.notification.row.ExpandableNotificationRow",
+                loader
+            ) ?: row.javaClass
+            rowClassCache = rowCls
+            getShowingLayoutMethod = runCatching {
+                rowCls.getMethod("getShowingLayout").apply { isAccessible = true }
+            }.getOrNull()
+            getTranslationMethod = runCatching {
+                rowCls.getMethod("getTranslation").apply { isAccessible = true }
+            }.getOrNull()
+            privateLayoutField = runCatching {
+                rowCls.getDeclaredField("mPrivateLayout").apply { isAccessible = true }
+            }.getOrNull()
+            publicLayoutField = runCatching {
+                rowCls.getDeclaredField("mPublicLayout").apply { isAccessible = true }
+            }.getOrNull()
+            childrenContainerField = runCatching {
+                rowCls.getDeclaredField("mChildrenContainer").apply { isAccessible = true }
+            }.getOrNull()
+            rowHandlesResolved = true
+        }
+    }
+
     @JvmStatic
     fun scheduleDeferredStatusIconsDetach(statusIcons: Any?, handler: Handler?, iconsView: View?) {
         if (statusIcons == null) return
@@ -89,34 +251,38 @@ object AospPanelsBridge {
 
     @JvmStatic
     fun resolveSysUiGraph(app: Application, loader: ClassLoader): Any? {
-        runCatching {
-            var cur: Class<*>? = app.javaClass
-            while (cur != null && cur != Application::class.java) {
-                runCatching {
-                    val f = cur.getDeclaredField("mSysUIComponent").apply { isAccessible = true }
-                    f.get(app)?.let { return it }
+        return runCatching {
+            val initializerHolder = runCatching {
+                val sysUiAppClass = Class.forName("com.android.systemui.SystemUIApplication", false, loader)
+                val field = sysUiAppClass.declaredFields.firstOrNull {
+                    it.name == "mInitializer" || it.type.name.endsWith("SystemUIInitializer")
+                }?.apply { isAccessible = true }
+                field?.get(app)
+            }.getOrNull()
+
+            if (initializerHolder != null) {
+                val getComp = initializerHolder.javaClass.methods.firstOrNull {
+                    it.name == "getSysUIComponent" && it.parameterCount == 0
                 }
-                cur = cur.superclass
+                getComp?.invoke(initializerHolder)?.let { return it }
             }
-            val sysUiComp = Class.forName("com.android.systemui.dagger.SysUIComponent", false, loader)
-            cur = app.javaClass
-            while (cur != null && cur != Application::class.java) {
-                for (f in cur.declaredFields) {
-                    if (!Modifier.isStatic(f.modifiers) && sysUiComp.isAssignableFrom(f.type)) {
-                        f.isAccessible = true
-                        f.get(app)?.let { return it }
-                    }
-                }
-                cur = cur.superclass
-            }
+
+            val factoryProvider = Class.forName("com.android.systemui.SystemUIAppComponentFactoryBase", false, loader)
+            val compField = factoryProvider.declaredFields.firstOrNull {
+                it.name == "systemUIInitializer" || it.type.name.endsWith("SystemUIInitializer")
+            }?.apply { isAccessible = true }
+            val staticInit = compField?.get(null)
+            staticInit?.javaClass?.methods?.firstOrNull {
+                it.name == "getSysUIComponent" && it.parameterCount == 0
+            }?.invoke(staticInit)
         }.onFailure {
-            HookLog.w(TAG, "Failed to resolve SysUIComponent graph", it)
-        }
-        return null
+            onPanelWarning("sysui-graph", it)
+        }.getOrNull()
     }
 
     @JvmStatic
-    fun onRuntimeAttached(runtime: Any, shadeLayout: Any, notificationCards: Any, app: Application) {
+    fun onRuntimeAttached(runtime: Any, combinedQs: Any, notificationCards: Any, app: Application) {
+        hostAppRef = WeakReference(app)
         runCatching {
             val cardsClass = notificationCards.javaClass
             cardsSetEnabled = cardsClass.getDeclaredMethod("setEnabled", Boolean::class.javaPrimitiveType).apply {
@@ -136,7 +302,7 @@ object AospPanelsBridge {
     }
 
     internal fun driveStandaloneNotificationCards(shadeWindow: View) {
-        if (isCombinedQsEnabled()) return // Driven directly by ShadeDecor when AOSP QS is active
+        if (isCombinedQsEnabled()) return
         val cards = cardsRef?.get() ?: return
         val enabled = isNotificationCardsEnabled()
         runCatching {
@@ -154,18 +320,49 @@ internal object AospPanelsHooker {
     private const val TAG = "ColorOSNative-Panels"
     @Volatile private var entryInstance: Any? = null
 
+    private fun ensureEntryInstance(): Any {
+        entryInstance?.let { return it }
+        synchronized(this) {
+            entryInstance?.let { return it }
+            val modLoader = requireNotNull(AospPanelsBridge::class.java.classLoader) {
+                "Module ClassLoader unavailable"
+            }
+            val entryClass = Class.forName("dev.oos.nativepanels.ModuleEntry", true, modLoader)
+            return entryClass
+                .getConstructor(XposedModule::class.java)
+                .newInstance(ModuleRuntime.requireModule())
+                .also { entryInstance = it }
+        }
+    }
+
     fun hook(loader: ClassLoader) {
         installIconManagerSafetyGuard(loader)
         ColorOs17NotificationFixes.install(loader)
+        ColorOs17QsFixes.install(loader)
         installDonorPanels(loader)
         installStandaloneNotificationCardsDriver(loader)
     }
 
-    /**
-     * Fixes ColorOS 17 `IconManager.onSetIcon` / `onRemoveIcon` NullPointerException & ClassCastException
-     * triggered when `OplusStatusBarSignalPolicy` or `CombinedStatusIcons` updates slots whose view index
-     * is out of bounds, non-`StatusBarIconView`, or temporarily lacks `LayoutParams`.
-     */
+    fun installOptionalHost(packageName: String, loader: ClassLoader) {
+        if (!AospPanelsBridge.isNativeSettingsThemeEnabled()) return
+        runCatching {
+            val modLoader = requireNotNull(AospPanelsBridge::class.java.classLoader)
+            val entry = ensureEntryInstance()
+            val entryClass = Class.forName("dev.oos.nativepanels.ModuleEntry", true, modLoader)
+            val optClass = Class.forName("dev.oos.nativepanels.OptionalHostHooks", true, modLoader)
+            val installMethod = optClass.getDeclaredMethod(
+                "install",
+                entryClass,
+                String::class.java,
+                ClassLoader::class.java,
+            ).apply { isAccessible = true }
+            installMethod.invoke(null, entry, packageName, loader)
+            HookLog.i(TAG, "Installed AOSP Panels optional host hooks for $packageName")
+        }.onFailure {
+            HookLog.w(TAG, "Optional host hooks skipped for $packageName", it)
+        }
+    }
+
     private fun installIconManagerSafetyGuard(loader: ClassLoader) {
         runCatching {
             val iconManagerClass = Reflect.findClassIfExists(
@@ -232,15 +429,8 @@ internal object AospPanelsHooker {
 
     private fun installDonorPanels(loader: ClassLoader) {
         runCatching {
-            val modLoader = requireNotNull(AospPanelsBridge::class.java.classLoader) {
-                "Module ClassLoader unavailable"
-            }
-            val entryClass = Class.forName("dev.oos.nativepanels.ModuleEntry", true, modLoader)
-            val instance = entryClass
-                .getConstructor(XposedModule::class.java)
-                .newInstance(ModuleRuntime.requireModule())
-            entryInstance = instance
-            entryClass.getMethod("installSystemUi", ClassLoader::class.java).invoke(instance, loader)
+            val entry = ensureEntryInstance()
+            entry.javaClass.getMethod("installSystemUi", ClassLoader::class.java).invoke(entry, loader)
             HookLog.i(TAG, "Integrated AOSP Panels engine installed")
         }.onFailure {
             HookLog.e(TAG, "Failed to install integrated AOSP Panels engine", it)

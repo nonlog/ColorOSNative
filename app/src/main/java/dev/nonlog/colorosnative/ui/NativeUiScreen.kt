@@ -89,6 +89,7 @@ internal fun NativeUiScreen(
     // Status Bar & Notifications
     var stackedSignal by remember { mutableStateOf(AppPrefStore.getBool(context, PrefKeys.C16_STACKED_SIGNAL)) }
     var signalTypeLeft by remember { mutableStateOf(AppPrefStore.getBool(context, PrefKeys.SIGNAL_TYPE_LEFT)) }
+    var networkTypeFont by remember { mutableStateOf(AppPrefStore.getBool(context, PrefKeys.NATIVE_NETWORK_TYPE_FONT, true)) }
     var aospSbIcons by remember { mutableStateOf(AppPrefStore.getBool(context, PrefKeys.AOSP_STATUS_BAR_ICONS)) }
     var sbPackMode by remember { mutableIntStateOf(StatusBarIconPackStore.currentMode(context)) }
     var sbPackLabel by remember { mutableStateOf(StatusBarIconPackStore.currentCustomLabel(context)) }
@@ -108,6 +109,8 @@ internal fun NativeUiScreen(
     var powerMenu by remember { mutableStateOf(AppPrefStore.getBool(context, PrefKeys.NATIVE_POWER_MENU)) }
     var clipboard by remember { mutableStateOf(AppPrefStore.getBool(context, PrefKeys.FORCE_NATIVE_CLIPBOARD)) }
     var bubbles by remember { mutableStateOf(AppPrefStore.getBool(context, PrefKeys.NATIVE_NOTIFICATION_BUBBLES)) }
+    var floatingToolbar by remember { mutableStateOf(AppPrefStore.getBool(context, PrefKeys.NATIVE_FLOATING_TOOLBAR, true)) }
+    var settingsTheme by remember { mutableStateOf(AppPrefStore.getBool(context, PrefKeys.NATIVE_SETTINGS_THEME, true)) }
 
     // Charging Feedback
     var chargingEffect by remember { mutableStateOf(AppPrefStore.getBool(context, PrefKeys.AOSP_CHARGING_EFFECT)) }
@@ -163,8 +166,8 @@ internal fun NativeUiScreen(
         }
     }
 
-    val statusBarCount = listOf(stackedSignal, signalTypeLeft, aospSbIcons, aospBattery, liveUpdate, notifyIcon).count { it }
-    val panelsCount = listOf(aospQs, aospNotifCards, volume, powerMenu, clipboard, bubbles).count { it }
+    val statusBarCount = listOf(stackedSignal, signalTypeLeft, networkTypeFont, aospSbIcons, aospBattery, liveUpdate, notifyIcon).count { it }
+    val panelsCount = listOf(aospQs, aospNotifCards, volume, powerMenu, clipboard, bubbles, floatingToolbar, settingsTheme).count { it }
     val chargingCount = listOf(chargingEffect, chargingSound).count { it }
 
     val listContentPadding = PaddingValues(
@@ -227,6 +230,20 @@ internal fun NativeUiScreen(
                     onCheckedChange = {
                         signalTypeLeft = it
                         AppPrefStore.setBool(context, PrefKeys.SIGNAL_TYPE_LEFT, it)
+                    },
+                )
+            }
+        }
+        item(key = "sb_network_font", contentType = "switch_row") {
+            SegmentedItem(SegmentPosition.Middle) {
+                SettingSwitchRow(
+                    icon = Icons.Outlined.SignalCellularAlt,
+                    title = stringResource(R.string.pref_network_font_title),
+                    summary = stringResource(R.string.pref_network_font_summary),
+                    checked = networkTypeFont,
+                    onCheckedChange = {
+                        networkTypeFont = it
+                        AppPrefStore.setBool(context, PrefKeys.NATIVE_NETWORK_TYPE_FONT, it)
                     },
                 )
             }
@@ -570,7 +587,7 @@ internal fun NativeUiScreen(
             }
         }
         item(key = "pnl_bubbles", contentType = "switch_row") {
-            SegmentedItem(SegmentPosition.Bottom) {
+            SegmentedItem(SegmentPosition.Middle) {
                 SettingSwitchRow(
                     icon = Icons.Outlined.ChatBubbleOutline,
                     title = stringResource(R.string.pref_bubbles_title),
@@ -579,6 +596,34 @@ internal fun NativeUiScreen(
                     onCheckedChange = {
                         bubbles = it
                         AppPrefStore.setBool(context, PrefKeys.NATIVE_NOTIFICATION_BUBBLES, it)
+                    },
+                )
+            }
+        }
+        item(key = "pnl_floating_toolbar", contentType = "switch_row") {
+            SegmentedItem(SegmentPosition.Middle) {
+                SettingSwitchRow(
+                    icon = Icons.Outlined.ContentPaste,
+                    title = stringResource(R.string.pref_floating_toolbar_title),
+                    summary = stringResource(R.string.pref_floating_toolbar_summary),
+                    checked = floatingToolbar,
+                    onCheckedChange = {
+                        floatingToolbar = it
+                        AppPrefStore.setBool(context, PrefKeys.NATIVE_FLOATING_TOOLBAR, it)
+                    },
+                )
+            }
+        }
+        item(key = "pnl_settings_theme", contentType = "switch_row") {
+            SegmentedItem(SegmentPosition.Bottom) {
+                SettingSwitchRow(
+                    icon = Icons.Outlined.DashboardCustomize,
+                    title = stringResource(R.string.pref_settings_theme_title),
+                    summary = stringResource(R.string.pref_settings_theme_summary),
+                    checked = settingsTheme,
+                    onCheckedChange = {
+                        settingsTheme = it
+                        AppPrefStore.setBool(context, PrefKeys.NATIVE_SETTINGS_THEME, it)
                     },
                 )
             }

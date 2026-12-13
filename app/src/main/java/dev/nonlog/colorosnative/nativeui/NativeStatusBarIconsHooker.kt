@@ -208,6 +208,9 @@ internal object NativeStatusBarIconsHooker {
             val slotField: Field = sbivClass.getDeclaredField("mSlot").apply { isAccessible = true }
             val iconField: Field = sbIconClass.getDeclaredField("icon").apply { isAccessible = true }
             val getIconMethod: Method = sbivClass.getDeclaredMethod("getIcon", sbIconClass)
+            sbivClass.declaredMethods.filter { it.name == "set" || it.name == "updateDrawable" }.forEach { m ->
+                runCatching { ModuleRuntime.requireModule().deoptimize(m) }
+            }
 
             ModuleRuntime.hookFast("sb-icons:status-bar-icon-view", getIconMethod, XposedInterface.Hooker { chain ->
                 val view = chain.thisObject as? ImageView ?: return@Hooker chain.proceed()
@@ -263,6 +266,13 @@ internal object NativeStatusBarIconsHooker {
             val bindMethod = binderClass.declaredMethods.firstOrNull {
                 it.name == "bind" && it.parameterCount == 2 && it.parameterTypes[1] == ImageView::class.java
             } ?: return
+
+            Reflect.findClassIfExists(
+                "com.android.systemui.statusbar.pipeline.wifi.ui.binder.WifiViewBinder\$bind\$1\$1\$1\$1",
+                loader
+            )?.declaredMethods?.filter { it.name == "emit" }?.forEach { m ->
+                runCatching { ModuleRuntime.requireModule().deoptimize(m) }
+            }
 
             var getResIdMethod: Method? = null
             var resIdMethodResolved = false

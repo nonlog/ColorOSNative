@@ -47,6 +47,9 @@
     <string name="pref_signal_type_left_title">5G / Network Type on Left</string>
     <string name="pref_signal_type_left_summary">Move 5G / LTE indicator to the left of signal strength bars (applies live)</string>
 
+    <string name="pref_network_font_title">Native 5G / Network Typography</string>
+    <string name="pref_network_font_summary">Render 5G / LTE in Google Sans Rounded Bold, immune to custom Latin fonts</string>
+
     <string name="pref_aosp_sb_icons_title">AOSP Status Bar Icons</string>
     <string name="pref_aosp_sb_icons_summary">Replace Wi-Fi, Bluetooth, alarm, DND &amp; status icons with native vectors or custom pack</string>
     <string name="pref_sb_pack_builtin">Evolution X 17</string>
@@ -96,6 +99,12 @@
 
     <string name="pref_bubbles_title">Native Notification Bubbles</string>
     <string name="pref_bubbles_summary">Allow Android conversation bubbles in framework (requires reboot)</string>
+
+    <string name="pref_floating_toolbar_title">Native Text Selection Menu</string>
+    <string name="pref_floating_toolbar_summary">Restore stock Android FloatingToolbar on long-press text selection</string>
+
+    <string name="pref_settings_theme_title">Native Settings &amp; Bluetooth Sheets</string>
+    <string name="pref_settings_theme_summary">Preserve Material You dynamic palette in Settings &amp; native Bluetooth/Permission dialogs</string>
 
     <!-- Charging Feedback -->
     <string name="pref_charging_effect_title">Native Charging Ripple</string>
