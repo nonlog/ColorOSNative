@@ -86,8 +86,8 @@ internal object NativeFontBridge {
                         available += name
                     } catch (error: Exception) { runCatching { service.deleteRemoteFile(name) }; throw error }
                 }
-                paths["/system/fonts/colorosmod/$hash.ttf"] = name
-                selected[role] = listOf(FontOverlayXml.Source("colorosmod/$hash.ttf", FontFileInfo.read(file).filter { it.color }))
+                paths["/system/fonts/colorosnative/$hash.ttf"] = name
+                selected[role] = listOf(FontOverlayXml.Source("colorosnative/$hash.ttf", FontFileInfo.read(file).filter { it.color }))
                 continue
             }
             if (choice == SystemFontStore.customIndex(key)) {
@@ -103,13 +103,13 @@ internal object NativeFontBridge {
                 FontOperation.report(FontOperation.Step.PARSE_FONT, key)
                 val data = EmojiFontPriority.apply(raw)
                 val hash = digest(data)
-                val path = "/system/fonts/colorosmod/$hash.ttf"
+                val path = "/system/fonts/colorosnative/$hash.ttf"
                 paths[path] = publish("nativefont_", ".font", data)
                 val metaFile = File.createTempFile("metadata-", ".font", directory)
                 val src = try {
-                    FontOperation.report(FontOperation.Step.PARSE_FONT, "colorosmod/$hash.ttf")
+                    FontOperation.report(FontOperation.Step.PARSE_FONT, "colorosnative/$hash.ttf")
                     metaFile.writeBytes(data)
-                    FontOverlayXml.Source("colorosmod/$hash.ttf", FontFileInfo.read(metaFile))
+                    FontOverlayXml.Source("colorosnative/$hash.ttf", FontFileInfo.read(metaFile))
                 } finally { metaFile.delete() }
                 processedCustomCache[cacheKey] = src
                 selected[role] = listOf(src)
@@ -137,12 +137,12 @@ internal object NativeFontBridge {
                 FontOperation.report(FontOperation.Step.PARSE_FONT, key)
                 val data = EmojiFontPriority.apply(raw)
                 val hash = digest(data)
-                val path = "/system/fonts/colorosmod/$hash.ttf"
+                val path = "/system/fonts/colorosnative/$hash.ttf"
                 paths[path] = publish("nativefont_", ".font", data)
                 val file = File.createTempFile("metadata-", ".font", directory)
                 try {
-                    FontOperation.report(FontOperation.Step.PARSE_FONT, "colorosmod/$hash.ttf")
-                    file.writeBytes(data); fonts += FontOverlayXml.Source("colorosmod/$hash.ttf", FontFileInfo.read(file))
+                    FontOperation.report(FontOperation.Step.PARSE_FONT, "colorosnative/$hash.ttf")
+                    file.writeBytes(data); fonts += FontOverlayXml.Source("colorosnative/$hash.ttf", FontFileInfo.read(file))
                 }
                 finally { file.delete() }
             }
@@ -178,8 +178,9 @@ internal object NativeFontBridge {
         if (!file.isFile) {
             val bytes = File(path).readBytes()
             val xml = String(bytes, Charsets.UTF_8)
-            check(!xml.contains("colorosmod/") && !xml.contains("coloros-mod-webview/")
-                && !xml.contains("coloros-mod-fonts:")) {
+            check(!xml.contains("colorosnative/") && !xml.contains("coloros-native-webview/")
+                && !xml.contains("coloros-native-fonts:") && !xml.contains("colorosmod/")
+                && !xml.contains("coloros-mod-webview/") && !xml.contains("coloros-mod-fonts:")) {
                 "Stock font configuration unavailable; restore font mounts before rebuilding metadata"
             }
             val temporary = File.createTempFile("original-", ".xml", directory)

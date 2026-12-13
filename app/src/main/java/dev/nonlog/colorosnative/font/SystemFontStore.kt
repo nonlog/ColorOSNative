@@ -175,6 +175,7 @@ internal object SystemFontStore {
         setInt(context, key, value)
         SystemFontMounts.schedule(context, service, manifest)
         SystemFontMounts.awaitPending(context)
+        SystemFontKsuModule.syncIfEnabled(context)
         operation?.complete()
         if (key == SystemFontHooks.EMOJI && value > 0) notifyReady(context)
     }
@@ -253,6 +254,7 @@ internal object SystemFontStore {
             setInt(context, key, customIndex(key))
             queryDisplayName(context, uri)?.let { setCustomLabel(context, key, it) }
             SystemFontMounts.schedule(context, service, manifest)
+            SystemFontKsuModule.syncIfEnabled(context)
             if (oldFile != null && oldFile != name) runCatching { service.deleteRemoteFile(oldFile) }
         } finally {
             if (replaced && !committed) {
@@ -374,6 +376,7 @@ internal object SystemFontStore {
                 setCustomLabel(context, latinKey, displayName)
             }
             SystemFontMounts.schedule(context, service, manifest)
+            SystemFontKsuModule.syncIfEnabled(context)
             if (oldZhFile != null && oldZhFile != zhName) runCatching { service.deleteRemoteFile(oldZhFile) }
             if (oldLatinFile != null && oldLatinFile != latinName) runCatching { service.deleteRemoteFile(oldLatinFile) }
         } finally {

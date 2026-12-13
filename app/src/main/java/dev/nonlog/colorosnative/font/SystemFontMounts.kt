@@ -17,7 +17,7 @@ import java.util.concurrent.atomic.AtomicLong
 
 /** Publishes the same font snapshot to filesystem consumers which never enter Xposed. */
 internal object SystemFontMounts {
-    private const val ROOT = "/data/adb/coloros-mod-fonts"
+    private const val ROOT = "/data/adb/coloros-native-fonts"
     // A populated device can have over 130 mount namespaces. Sequential
     // transactions, including boot recovery holding the lock, can exceed 90 seconds.
     private const val TRANSACTION_TIMEOUT_SECONDS = 600L
@@ -28,6 +28,35 @@ internal object SystemFontMounts {
         android.webkit.WebView.getCurrentWebViewPackage()?.packageName ?: "com.android.webview")
     fun applications(context: Context): Set<String> =
         context.settingsPrefs().getStringSet(PACKAGES, defaultApplications(context)).orEmpty().toSet()
+
+    fun setEnabled(context: Context, enabled: Boolean) {
+        val app = context.applicationContext
+        app.settingsPrefs().edit().putBoolean(ENABLED, enabled).apply()
+        SystemFontStore.enqueue {
+            if (enabled) {
+                FontCompat.xposedServices().forEach { service ->
+                    val remote = service.getRemotePreferences(SystemFontHooks.PREFS)
+                    val manifest = remote.getString("native_manifest", null)
+                    if (!manifest.isNullOrBlank()) {
+                        sync(app, service, manifest, userInitiated = true)
+                    } else {
+                        SystemFontStore.sync(app, service)
+                    }
+                }
+            } else {
+                restore(app)
+            }
+        }
+    }
+
+    fun setApplications(context: Context, packages: Set<String>) {
+        val app = context.applicationContext
+        val clean = packages.map { it.trim() }
+            .filter { it.matches(Regex("[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+")) }
+            .toSet()
+        app.settingsPrefs().edit().putStringSet(PACKAGES, clean).apply()
+        applicationsChanged(app)
+    }
 
     fun applicationsChanged(context: Context) {
         SystemFontStore.enqueue {
@@ -94,8 +123,15 @@ internal object SystemFontMounts {
         }
     }
 
+    private fun loadMountScript(context: Context): ByteArray =
+        context.assets.open("system-font-mounts.sh").use { it.readBytes() }
+            .toString(Charsets.UTF_8)
+            .replace("\r\n", "\n")
+            .replace('\r', '\n')
+            .toByteArray(Charsets.UTF_8)
+
     @Synchronized
-    private fun sync(context: Context, service: XposedService, manifest: String) {
+    private fun sync(context: Context, service: XposedService, manifest: String, userInitiated: Boolean = false) {
         val app = context.applicationContext
         retireLegacyModule(app)
         val prefs = app.settingsPrefs()
@@ -103,7 +139,7 @@ internal object SystemFontMounts {
         runCatching {
             val de = app.createDeviceProtectedStorageContext()
             val directory = File(de.filesDir, "font_mounts").also { check(it.isDirectory || it.mkdirs()) }
-            val script = app.assets.open("system-font-mounts.sh").use { it.readBytes() }
+            val script = loadMountScript(app)
             val metadata = remote(service, manifest)
             val version = digest(metadata + script)
             val input = File(directory, version)
@@ -127,7 +163,7 @@ internal object SystemFontMounts {
                             write(File(input, file), FontOverlayXml.mountSnapshot(remote(service, name), version))
                             targets.append(path).append('\t').append(file).append('\n')
                         }
-                        path.matches(Regex("/system/fonts/colorosmod/[0-9a-f]{64}\\.ttf")) -> {
+                        path.matches(Regex("/system/fonts/(?:colorosnative|colorosmod)/[0-9a-f]{64}\\.ttf")) -> {
                             val hash = MessageDigest.getInstance("SHA-256")
                             val file = File(input, "font-${path.substringAfterLast('/')}")
                             ParcelFileDescriptor.AutoCloseInputStream(service.openRemoteFile(name)).use { source ->
@@ -162,8 +198,10 @@ internal object SystemFontMounts {
             check(prefs.edit().putBoolean(CONFIGURED, true).commit())
         }.onFailure {
             FontFailureLog.record("WebView font mount failed", it)
-            Handler(Looper.getMainLooper()).post {
-                Toast.makeText(app, R.string.ui_font_mount_failed, Toast.LENGTH_LONG).show()
+            if (userInitiated) {
+                Handler(Looper.getMainLooper()).post {
+                    Toast.makeText(app, R.string.ui_font_mount_failed, Toast.LENGTH_LONG).show()
+                }
             }
         }.getOrThrow()
     }
@@ -204,14 +242,6 @@ internal object SystemFontMounts {
     private fun retireLegacyModule(context: Context) {
         val prefs = context.settingsPrefs()
         if (prefs.getBoolean("legacy_mount_module_retired", false)) return
-        if (prefs.getBoolean("system_mount_module_migrated", false) || prefs.contains("boot_animation_style")) {
-            val directory = File(context.createDeviceProtectedStorageContext().cacheDir, "legacy_mount_cleanup")
-                .also { check(it.isDirectory || it.mkdirs()) }
-            val script = File(directory, "cleanup.sh")
-            context.assets.open("retire-legacy-mount-module.sh").use { input -> script.outputStream().use { input.copyTo(it) } }
-            execute("/system/bin/sh ${quote(script.absolutePath)}", TRANSACTION_TIMEOUT_SECONDS)
-            directory.deleteRecursively()
-        }
         val de = context.createDeviceProtectedStorageContext()
         File(de.filesDir, "boot_animations").deleteRecursively()
         File(de.cacheDir, "boot_animation_stage").deleteRecursively()
@@ -224,7 +254,7 @@ internal object SystemFontMounts {
     private fun backendInstaller(context: Context, bytes: ByteArray? = null): File {
         val directory = File(context.createDeviceProtectedStorageContext().filesDir, "font_mounts")
             .also { check(it.isDirectory || it.mkdirs()) }
-        val script = bytes ?: context.assets.open("system-font-mounts.sh").use { it.readBytes() }
+        val script = bytes ?: loadMountScript(context)
         val installer = File(directory, "backend-${digest(script)}.sh")
         if (!installer.isFile) write(installer, script)
         return installer

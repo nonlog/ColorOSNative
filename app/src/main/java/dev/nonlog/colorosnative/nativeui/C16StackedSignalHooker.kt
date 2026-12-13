@@ -48,10 +48,21 @@ internal object C16StackedSignalHooker {
     private var prefListenerRegistered = false
 
     private fun enabled(): Boolean = ModuleRuntime.getBool(PrefKeys.C16_STACKED_SIGNAL, false)
+    private fun signalTypeLeftEnabled(): Boolean = ModuleRuntime.getBool(PrefKeys.SIGNAL_TYPE_LEFT, false)
+
+    private class SwapFrame(val composer: Any) {
+        var groupOpened: Boolean = false
+        var swapping: Boolean = false
+        var replayingSignal: Boolean = false
+        var stashedSignalArgs: Array<Any?>? = null
+    }
+
+    private val swapFrameLocal = ThreadLocal<SwapFrame?>()
 
     fun hook(loader: ClassLoader) {
         hookStackableModeGate(loader)
         hookStackedSignalRenderer(loader)
+        hookSignalTypeLeftOrder(loader)
     }
 
     private fun hookStackableModeGate(loader: ClassLoader) {
@@ -192,6 +203,186 @@ internal object C16StackedSignalHooker {
         }.onFailure {
             HookLog.w(TAG, "Stacked signal renderer entry unavailable", it)
         }
+    }
+
+    private fun hookSignalTypeLeftOrder(loader: ClassLoader) {
+        runCatching {
+            val factoryClass = Reflect.findClassIfExists(
+                PREFIX + "OplusStackedMobileIconLayoutStrategyFactory",
+                loader
+            ) ?: return
+            val bigTypeClass = Reflect.findClassIfExists(
+                PREFIX + "BigTypeStackedMobileIconLayoutStrategy",
+                loader
+            ) ?: return
+            val defaultImplsClass = Reflect.findClassIfExists(
+                PREFIX + "OplusStackedMobileIconLayoutStrategy\$ComposeDefaultImpls",
+                loader
+            ) ?: return
+            val strategyKtClass = Reflect.findClassIfExists(
+                PREFIX + "OplusStackedMobileIconLayoutStrategyKt",
+                loader
+            ) ?: return
+
+            val bigTypeInstance = bigTypeClass.getField("INSTANCE").get(null)
+            val getStrategyMethod = factoryClass.declaredMethods.firstOrNull {
+                it.name == "getStrategy" && it.parameterCount == 0
+            } ?: return
+            val stackedMobileIconMethod = bigTypeClass.declaredMethods.firstOrNull {
+                it.name == "StackedMobileIcon" && it.parameterCount == 8
+            } ?: return
+            val signalDefaultMethod = defaultImplsClass.declaredMethods.firstOrNull {
+                it.name.startsWith("SignalIcon\$default") && it.parameterCount == 9
+            } ?: return
+            val networkTypeTextMethod = strategyKtClass.declaredMethods.firstOrNull {
+                it.name.startsWith("NetworkTypeText-") && it.parameterCount == 13
+            } ?: return
+
+            var leftHelper: LeftOrderComposeHelper? = null
+            var helperUnavailable = false
+            fun helper(): LeftOrderComposeHelper? {
+                if (helperUnavailable) return null
+                leftHelper?.let { return it }
+                return runCatching { LeftOrderComposeHelper(loader) }.getOrElse {
+                    helperUnavailable = true
+                    HookLog.w(TAG, "LeftOrderComposeHelper unavailable; keeping stock 5G side", it)
+                    null
+                }.also { leftHelper = it }
+            }
+
+            ModuleRuntime.hookFast("c16-signal:strategy-left-force", getStrategyMethod, XposedInterface.Hooker { chain ->
+                if (signalTypeLeftEnabled()) bigTypeInstance else chain.proceed()
+            })
+            ModuleRuntime.deoptimize(getStrategyMethod)
+
+            Reflect.findClassIfExists(PREFIX + "OplusStackedMobileIconKt", loader)?.declaredMethods
+                ?.filter { it.name == "OplusStackedMobileIcon" }
+                ?.forEach { ModuleRuntime.deoptimize(it) }
+
+            ModuleRuntime.hookFast("c16-signal:bigtype-stacked-entry", stackedMobileIconMethod, XposedInterface.Hooker { chain ->
+                val composer = chain.args.getOrNull(6) ?: return@Hooker chain.proceed()
+                val prev = swapFrameLocal.get()
+                val frame = SwapFrame(composer)
+                swapFrameLocal.set(frame)
+                try {
+                    chain.proceed()
+                } finally {
+                    if (frame.groupOpened) {
+                        frame.groupOpened = false
+                        runCatching { helper()?.endReplaceGroup?.invoke(composer) }
+                    }
+                    swapFrameLocal.set(prev)
+                }
+            })
+            ModuleRuntime.deoptimize(stackedMobileIconMethod)
+
+            ModuleRuntime.hookFast("c16-signal:bigtype-signal-order", signalDefaultMethod, XposedInterface.Hooker { chain ->
+                val frame = swapFrameLocal.get()
+                if (frame == null || frame.replayingSignal) {
+                    return@Hooker chain.proceed()
+                }
+                val h = helper() ?: return@Hooker chain.proceed()
+                val leftOn = h.readLeftEnabled()
+                h.startReplaceGroup.invoke(frame.composer, if (leftOn) 0x2561EEF7 else 0x25610000)
+                frame.groupOpened = true
+                if (!leftOn) {
+                    frame.swapping = false
+                    chain.proceed()
+                } else {
+                    frame.swapping = true
+                    frame.stashedSignalArgs = chain.args.toTypedArray()
+                    null
+                }
+            })
+            ModuleRuntime.deoptimize(signalDefaultMethod)
+
+            ModuleRuntime.hookFast("c16-signal:bigtype-nettype-order", networkTypeTextMethod, XposedInterface.Hooker { chain ->
+                val frame = swapFrameLocal.get()
+                if (frame == null || !frame.groupOpened) {
+                    return@Hooker chain.proceed()
+                }
+                val h = helper()
+                try {
+                    if (!frame.swapping || h == null) {
+                        chain.proceed()
+                    } else {
+                        val modified = chain.args.toTypedArray()
+                        modified[3] = h.leftNetworkModifier
+                        val res = chain.proceed(modified)
+                        val stashed = frame.stashedSignalArgs
+                        frame.stashedSignalArgs = null
+                        if (stashed != null) {
+                            frame.replayingSignal = true
+                            try {
+                                signalDefaultMethod.invoke(null, *stashed)
+                            } catch (e: InvocationTargetException) {
+                                throw e.targetException
+                            } finally {
+                                frame.replayingSignal = false
+                            }
+                        }
+                        res
+                    }
+                } finally {
+                    if (frame.groupOpened) {
+                        frame.groupOpened = false
+                        runCatching { h?.endReplaceGroup?.invoke(frame.composer) }
+                    }
+                }
+            })
+            ModuleRuntime.deoptimize(networkTypeTextMethod)
+            HookLog.i(TAG, "Installed 5G / network-type left-of-signal Compose order hook")
+        }.onFailure {
+            HookLog.w(TAG, "5G left-of-signal hook unavailable", it)
+        }
+    }
+
+    private class LeftOrderComposeHelper(private val loader: ClassLoader) {
+        private fun type(name: String) = Reflect.findClass(name, loader)
+        private val composerType = type("androidx.compose.runtime.Composer")
+        val startReplaceGroup: java.lang.reflect.Method =
+            composerType.getMethod("startReplaceGroup", Int::class.javaPrimitiveType)
+        val endReplaceGroup: java.lang.reflect.Method =
+            composerType.getMethod("endReplaceGroup")
+        private val snapshots = type("androidx.compose.runtime.SnapshotStateKt")
+        private val state = snapshots.getMethod(
+            "mutableStateOf",
+            Any::class.java,
+            type("androidx.compose.runtime.SnapshotMutationPolicy")
+        ).invoke(null, signalTypeLeftEnabled(), snapshots.getMethod("structuralEqualityPolicy").invoke(null))
+        private val readState = type("androidx.compose.runtime.State").getMethod("getValue")
+        private val writeState = type("androidx.compose.runtime.MutableState").getMethod("setValue", Any::class.java)
+        private val main = Handler(Looper.getMainLooper())
+        private val listener = SharedPreferences.OnSharedPreferenceChangeListener { prefs, key ->
+            if (key == null || key == PrefKeys.SIGNAL_TYPE_LEFT) {
+                main.post { writeState.invoke(state, prefs.getBoolean(PrefKeys.SIGNAL_TYPE_LEFT, false)) }
+            }
+        }
+
+        val leftNetworkModifier: Any = run {
+            val modifierType = type("androidx.compose.ui.Modifier")
+            val companion = modifierType.getField("Companion").get(null)
+            val rowScope = type("androidx.compose.foundation.layout.RowScopeInstance")
+                .getField("INSTANCE").get(null)
+            val alignInRow = type("androidx.compose.foundation.layout.RowScope")
+                .getMethod("align", modifierType, type("androidx.compose.ui.Alignment\$Vertical"))
+            val centerVertically = type("androidx.compose.ui.Alignment\$Companion")
+                .getMethod("getCenterVertically")
+                .invoke(type("androidx.compose.ui.Alignment").getField("Companion").get(null))
+            val aligned = alignInRow.invoke(rowScope, companion, centerVertically)
+            val horizontalPadding = type("androidx.compose.foundation.layout.PaddingKt")
+                .getMethod("padding-VpY3zN4", modifierType, Float::class.javaPrimitiveType, Float::class.javaPrimitiveType)
+            horizontalPadding.invoke(null, aligned, 1.5f, 0f)!!
+        }
+
+        init {
+            ModuleRuntime.nativePrefs()?.let { prefs ->
+                prefs.registerOnSharedPreferenceChangeListener(listener)
+                writeState.invoke(state, prefs.getBoolean(PrefKeys.SIGNAL_TYPE_LEFT, false))
+            }
+        }
+
+        fun readLeftEnabled(): Boolean = readState.invoke(state) == true
     }
 
     private class Adapter(private val loader: ClassLoader) {

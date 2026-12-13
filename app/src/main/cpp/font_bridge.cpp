@@ -161,7 +161,13 @@ int fstatat64Proxy(int dir, const char* path, struct stat64* result, int flags) 
 }
 int accessProxy(const char* path, int mode) {
     if (lookup(path)) { if ((mode & (W_OK | X_OK)) == 0) return 0; errno = EACCES; return -1; }
+#if defined(__aarch64__)
+    // Bionic access tail-branches to faccessat@plt. Relocating that branch into
+    // an indirect trampoline violates BTI because the PLT entry has no landing pad.
+    return static_cast<int>(syscall(__NR_faccessat, AT_FDCWD, path, mode));
+#else
     return accessOriginal(path, mode);
+#endif
 }
 template<typename T> bool intercept(const char* name, void* replacement, T* backup, bool required = false) {
     void* target = dlsym(RTLD_DEFAULT, name);
