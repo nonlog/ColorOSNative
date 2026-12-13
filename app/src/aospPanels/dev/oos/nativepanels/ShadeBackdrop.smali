@@ -793,7 +793,7 @@
 
     move-result-object v4
 
-    invoke-virtual {v3, v4}, Ljava/lang/reflect/Field;->getBoolean(Ljava/lang/Object;)Z
+    invoke-static {v3, v4}, Ldev/nonlog/colorosnative/nativeui/AospPanelsBridge;->ensureWindowBlurSupported(Ljava/lang/reflect/Field;Ljava/lang/Object;)Z
 
     move-result v3
 

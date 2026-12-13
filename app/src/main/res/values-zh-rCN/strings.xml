@@ -47,6 +47,9 @@
     <string name="pref_signal_type_left_title">移动网络标识居左 (5G)</string>
     <string name="pref_signal_type_left_summary">将 5G / LTE 网络标识移至信号强度左侧（实时生效）</string>
 
+    <string name="pref_network_font_title">原生 5G 网络字体 (Google Sans Rounded)</string>
+    <string name="pref_network_font_summary">单双卡 5G / LTE 独立使用原生圆体粗体，不受全局自定义英文字体影响</string>
+
     <string name="pref_aosp_sb_icons_title">原生状态栏图标与图标包</string>
     <string name="pref_aosp_sb_icons_summary">替换 Wi-Fi、蓝牙、闹钟、勿扰与热点等状态图标（实时生效）</string>
     <string name="pref_sb_pack_builtin">内置 Evolution X</string>
@@ -96,6 +99,12 @@
 
     <string name="pref_bubbles_title">原生通知气泡</string>
     <string name="pref_bubbles_summary">框架层强制放行安卓对话气泡（需重启系统）</string>
+
+    <string name="pref_floating_toolbar_title">原生文字长按悬浮菜单</string>
+    <string name="pref_floating_toolbar_summary">拦截 ColorOS 选词工具栏，恢复 Android 原生 FloatingToolbar（应用勾选作用域后生效）</string>
+
+    <string name="pref_settings_theme_title">设置动态取色与原生蓝牙/权限页</string>
+    <string name="pref_settings_theme_summary">阻止设置应用强制覆盖莫奈取色，并启用原生蓝牙详情与权限弹窗配色</string>
 
     <!-- Charging Feedback -->
     <string name="pref_charging_effect_title">原生充电特效</string>
