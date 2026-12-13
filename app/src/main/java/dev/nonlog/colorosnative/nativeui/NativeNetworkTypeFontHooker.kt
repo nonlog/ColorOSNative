@@ -1,6 +1,6 @@
 package dev.nonlog.colorosnative.nativeui
 
-import android.app.ActivityThread
+import android.app.Application
 import android.content.Context
 import android.content.SharedPreferences
 import android.graphics.Bitmap
@@ -130,7 +130,12 @@ internal object NativeNetworkTypeFontHooker {
 
     private fun resolveHostContext(): Context? {
         AospPanelsBridge.hostApplicationContext()?.let { return it }
-        return runCatching { ActivityThread.currentApplication()?.applicationContext }.getOrNull()
+        return runCatching<Context?> {
+            val app = Class.forName("android.app.ActivityThread")
+                .getMethod("currentApplication")
+                .invoke(null) as? Application
+            app?.applicationContext
+        }.getOrNull()
     }
 
     private fun buildCenteredVectorBitmap(hostContext: Context, label: String): Bitmap? {
