@@ -1,42 +1,97 @@
 package dev.nonlog.colorosnative.nativeui
 
+import android.app.ActivityThread
+import android.content.Context
+import android.content.SharedPreferences
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffColorFilter
 import android.graphics.Typeface
 import android.graphics.fonts.Font
 import android.graphics.fonts.FontFamily
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.ReplacementSpan
+import android.util.LruCache
 import android.widget.TextView
 import dev.nonlog.colorosnative.xposed.HookLog
 import dev.nonlog.colorosnative.xposed.ModuleRuntime
 import dev.nonlog.colorosnative.xposed.PrefKeys
 import dev.nonlog.colorosnative.xposed.Reflect
 import io.github.libxposed.api.XposedInterface
+import java.lang.reflect.Constructor
 import java.lang.reflect.Executable
+import java.lang.reflect.Method
 import java.lang.reflect.Modifier
+import java.lang.reflect.Proxy
 import java.nio.ByteBuffer
+import java.util.Collections
+import java.util.WeakHashMap
+import java.util.concurrent.ConcurrentHashMap
 import java.util.zip.ZipFile
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
- * Restores authentic Android 16/17 (`GoogleSansRounded-Bold`) typography on both Dual-SIM Compose
- * stacked mobile indicators (`OplusStackedMobileIconLayoutStrategyKt#NetworkTypeText-*`) and
- * Single-SIM `OplusStatusBarMobileViewBinder$Os17Binding` `mobileTypeText`.
+ * Restores authentic Android 17 `5G` / `4G` / `LTE` network-type rendering on ColorOS 17 across BOTH:
+ * 1. Dual-SIM Compose stacked mobile indicators (`OplusStackedMobileIconLayoutStrategyKt#NetworkTypeText-*`)
+ * 2. Single-SIM `OplusStatusBarMobileViewBinder$Os17Binding` (`mobileTypeText`)
  *
- * Uses `Font.Builder(DirectByteBuffer)` + `Typeface.CustomFallbackBuilder` directly from the module
- * APK zip so global custom Latin fonts (such as `PingFangOne-VF.ttf`) never hijack `5G` / `LTE`.
+ * Supports two selectable styles (both 100% immune to global custom Latin fonts like `PingFangOne-VF.ttf`):
+ * - `STYLE_VECTOR` (0, default): Renders crisp `marble` Evolution X Android 17 vector artwork
+ *   (or the user's imported `.apk` / `.zip` Status Bar Icon Pack `5G`/`LTE` glyph!) via Compose
+ *   `IconKt.Icon(ImageBitmap, ...)` on Dual-SIM and a dynamic-tint `ReplacementSpan` on Single-SIM.
+ * - `STYLE_FONT` (1): Renders isolated `GoogleSansRounded-Bold.ttf` built directly from APK
+ *   `DirectByteBuffer` via `Font.Builder` + `Typeface.CustomFallbackBuilder`.
  */
 internal object NativeNetworkTypeFontHooker {
     private const val TAG = "ColorOSNative-5GFont"
     private const val FONT_ASSET_PATH = "assets/fonts/GoogleSansRounded-Bold.ttf"
     private const val COMPOSE_PKG = "com.android.systemui.statusbar.pipeline.shared.ui.composable"
 
+    const val STYLE_VECTOR = 0
+    const val STYLE_FONT = 1
+
     @Volatile private var cachedTypeface: Typeface? = null
+    @Volatile private var prefListenerRegistered = false
+
+    private val vectorBitmapCache = LruCache<String, Bitmap>(64)
+    private val composeImageBitmapCache = LruCache<String, Any>(64)
+    private val modelGetterCache = ConcurrentHashMap<Class<*>, List<Method>>()
+    private val trackedOs17Bindings = Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap<Any, Boolean>()))
 
     private fun isEnabled(): Boolean =
         ModuleRuntime.getBool(PrefKeys.NATIVE_NETWORK_TYPE_FONT, true)
 
+    private fun currentStyle(): Int =
+        ModuleRuntime.getInt(PrefKeys.NETWORK_TYPE_STYLE, STYLE_VECTOR)
+
     fun hook(loader: ClassLoader) {
-        hookDualSimComposeNetworkFont(loader)
+        ensurePrefListener()
+        hookDualSimComposeNetworkType(loader)
         hookDualSimBigTypeStrategy(loader)
-        hookSingleSimOs17NetworkFont(loader)
+        hookSingleSimOs17NetworkType(loader)
+    }
+
+    private fun ensurePrefListener() {
+        if (prefListenerRegistered) return
+        val prefs = ModuleRuntime.nativePrefs() ?: return
+        prefListenerRegistered = true
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            when (key) {
+                null,
+                PrefKeys.NATIVE_NETWORK_TYPE_FONT,
+                PrefKeys.NETWORK_TYPE_STYLE,
+                PrefKeys.STATUS_BAR_ICON_PACK_MODE,
+                PrefKeys.STATUS_BAR_ICON_PACK_FILE -> {
+                    synchronized(vectorBitmapCache) { vectorBitmapCache.evictAll() }
+                    synchronized(composeImageBitmapCache) { composeImageBitmapCache.evictAll() }
+                }
+            }
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
     }
 
     private fun deoptimizeAll(loader: ClassLoader, simpleOrFqcn: String, methodName: String) {
@@ -73,16 +128,115 @@ internal object NativeNetworkTypeFontHooker {
         }.getOrNull()
     }
 
-    private fun hookDualSimComposeNetworkFont(loader: ClassLoader) {
+    private fun resolveHostContext(): Context? {
+        AospPanelsBridge.hostApplicationContext()?.let { return it }
+        return runCatching { ActivityThread.currentApplication()?.applicationContext }.getOrNull()
+    }
+
+    private fun buildCenteredVectorBitmap(hostContext: Context, label: String): Bitmap? {
+        val packMode = ModuleRuntime.getInt(PrefKeys.STATUS_BAR_ICON_PACK_MODE, StatusBarIconPackStore.MODE_BUILTIN_EVOX)
+        val packFile = ModuleRuntime.getString(PrefKeys.STATUS_BAR_ICON_PACK_FILE, "") ?: ""
+        val dpi = hostContext.resources.displayMetrics.densityDpi
+        val cacheKey = "$dpi:$packMode:$packFile:${label.uppercase()}"
+        synchronized(vectorBitmapCache) {
+            vectorBitmapCache.get(cacheKey)?.let { if (!it.isRecycled) return it }
+        }
+        val drawable = NativeStatusBarIconsHooker.loadNetworkTypeDrawableForLabel(hostContext, label) ?: return null
+        val w = drawable.intrinsicWidth.coerceAtLeast(1)
+        val h = drawable.intrinsicHeight.coerceAtLeast(1)
+        var bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        drawable.setBounds(0, 0, w, h)
+        drawable.draw(Canvas(bmp))
+
+        // Optically center non-transparent glyph rows vertically inside its bounds (like Amalor fl1.a)
+        val rowPixels = IntArray(w)
+        var minY = h
+        var maxY = -1
+        for (y in 0 until h) {
+            bmp.getPixels(rowPixels, 0, w, 0, y, w, 1)
+            for (x in 0 until w) {
+                if ((rowPixels[x] ushr 24) != 0) {
+                    if (y < minY) minY = y
+                    maxY = y
+                    break
+                }
+            }
+        }
+        if (maxY >= minY) {
+            val dy = ((h - 1) / 2f) - ((minY + maxY) / 2f)
+            if (abs(dy) >= 0.25f) {
+                val shifted = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                val c = Canvas(shifted)
+                c.translate(0f, dy)
+                c.drawBitmap(bmp, 0f, 0f, null)
+                bmp.recycle()
+                bmp = shifted
+            }
+        }
+        bmp.density = dpi
+        synchronized(vectorBitmapCache) {
+            vectorBitmapCache.put(cacheKey, bmp)
+        }
+        return bmp
+    }
+
+    private fun extractNetworkTypeLabel(model: Any?): String? {
+        if (model == null) return null
+        if (model is CharSequence) return model.toString().takeIf { it.isNotBlank() }
+        val clsName = model.javaClass.name
+        if (clsName.endsWith("Empty") || clsName.endsWith("None") || clsName.endsWith("Hidden")) return null
+
+        fun zeroArgGetters(c: Class<*>): List<Method> = modelGetterCache.getOrPut(c) {
+            c.methods.filter { m ->
+                m.parameterCount == 0 &&
+                    m.declaringClass != Any::class.java &&
+                    !m.name.startsWith("hashCode") &&
+                    !m.name.startsWith("toString") &&
+                    !m.name.startsWith("getClass")
+            }
+        }
+
+        // Direct String getters or nested value object (e.g. DefaultNetworkTypeText -> NetworkTypeTextItem -> Strings)
         runCatching {
-            val tf = loadGoogleSansRoundedTypeface() ?: return
+            val getters = zeroArgGetters(model.javaClass)
+            val directStrings = getters.filter { it.returnType == String::class.java || it.returnType == CharSequence::class.java }
+                .mapNotNull { (it.invoke(model) as? CharSequence)?.toString() }
+                .filter { it.isNotBlank() }
+            if (directStrings.isNotEmpty()) {
+                return directStrings.first()
+            }
+            for (g in getters) {
+                if (g.returnType.isPrimitive) continue
+                val inner = runCatching { g.invoke(model) }.getOrNull() ?: continue
+                if (inner === model) continue
+                val innerStrings = zeroArgGetters(inner.javaClass)
+                    .filter { it.returnType == String::class.java || it.returnType == CharSequence::class.java }
+                    .mapNotNull { runCatching { (it.invoke(inner) as? CharSequence)?.toString() }.getOrNull() }
+                if (innerStrings.isNotEmpty()) {
+                    val first = innerStrings[0]
+                    if (innerStrings.size >= 3 && first != "TIGO_5G_CONNECTED" && first != "TIGO_5G_NOT_RESTRICTED") {
+                        val combined = innerStrings[1] + innerStrings[2]
+                        if (combined.isNotBlank()) return combined
+                    }
+                    if (first.isNotBlank()) return first
+                }
+            }
+        }
+        return null
+    }
+
+    private fun hookDualSimComposeNetworkType(loader: ClassLoader) {
+        runCatching {
+            val tf = loadGoogleSansRoundedTypeface()
             val composeFontFamilyClass = Reflect.findClassIfExists("androidx.compose.ui.text.font.FontFamily", loader) ?: return
-            val androidTypefaceKt = Reflect.findClassIfExists("androidx.compose.ui.text.font.AndroidTypeface_androidKt", loader) ?: return
-            val composeFontFamily = androidTypefaceKt.getMethod("FontFamily", Typeface::class.java).invoke(null, tf) ?: return
+            val androidTypefaceKt = Reflect.findClassIfExists("androidx.compose.ui.text.font.AndroidTypeface_androidKt", loader)
+            val composeFontFamily = if (tf != null && androidTypefaceKt != null) {
+                runCatching { androidTypefaceKt.getMethod("FontFamily", Typeface::class.java).invoke(null, tf) }.getOrNull()
+            } else null
 
             val fontWeightClass = Reflect.findClassIfExists("androidx.compose.ui.text.font.FontWeight", loader) ?: return
-            val companion = fontWeightClass.getField("Companion").get(null)
-            val boldWeight = companion.javaClass.getMethod("getBold").invoke(companion) ?: return
+            val weightCompanion = fontWeightClass.getField("Companion").get(null)
+            val boldWeight = weightCompanion.javaClass.getMethod("getBold").invoke(weightCompanion)
 
             val strategyKtClass = Reflect.findClassIfExists("$COMPOSE_PKG.OplusStackedMobileIconLayoutStrategyKt", loader) ?: return
             val targetMethod = strategyKtClass.declaredMethods.firstOrNull { m ->
@@ -93,26 +247,123 @@ internal object NativeNetworkTypeFontHooker {
                     m.parameterTypes[6] == composeFontFamilyClass
             } ?: return
 
+            // Compose Icon(ImageBitmap, String?, Modifier, Color, Composer, int, int) handles for vector 5G mode
+            val imageBitmapClass = Reflect.findClassIfExists("androidx.compose.ui.graphics.ImageBitmap", loader)
+            val androidImageBitmapCtor: Constructor<*>? = runCatching {
+                Reflect.findClassIfExists("androidx.compose.ui.graphics.AndroidImageBitmap", loader)
+                    ?.getConstructor(Bitmap::class.java)
+            }.getOrNull()
+            val modifierClass = Reflect.findClassIfExists("androidx.compose.ui.Modifier", loader)
+            val modifierCompanion = runCatching { modifierClass?.getField("Companion")?.get(null) }.getOrNull()
+            val composerClass = Reflect.findClassIfExists("androidx.compose.runtime.Composer", loader)
+            val startRestartGroup = runCatching { composerClass?.getMethod("startRestartGroup", Int::class.javaPrimitiveType) }.getOrNull()
+            val endRestartGroup = runCatching { composerClass?.getMethod("endRestartGroup") }.getOrNull()
+            val fn2Class = Reflect.findClassIfExists("kotlin.jvm.functions.Function2", loader)
+            val updateScope = runCatching {
+                if (fn2Class != null) {
+                    Reflect.findClassIfExists("androidx.compose.runtime.ScopeUpdateScope", loader)
+                        ?.getMethod("updateScope", fn2Class)
+                } else null
+            }.getOrNull()
+            val unitInstance = runCatching {
+                Reflect.findClassIfExists("kotlin.Unit", loader)?.getField("INSTANCE")?.get(null)
+            }.getOrNull()
+            val iconKtBitmapMethod: Method? = runCatching {
+                if (imageBitmapClass != null && modifierClass != null && composerClass != null) {
+                    Reflect.findClassIfExists("androidx.compose.material3.IconKt", loader)
+                        ?.declaredMethods
+                        ?.firstOrNull { m ->
+                            m.name.startsWith("Icon") &&
+                                m.parameterCount == 7 &&
+                                m.parameterTypes[0] == imageBitmapClass &&
+                                m.parameterTypes[1] == String::class.java &&
+                                m.parameterTypes[2] == modifierClass &&
+                                m.parameterTypes[3] == Long::class.javaPrimitiveType &&
+                                m.parameterTypes[4] == composerClass
+                        }?.apply { isAccessible = true }
+                } else null
+            }.getOrNull()
+
             deoptimizeAll(loader, "BigTypeStackedMobileIconLayoutStrategy", "StackedMobileIcon")
             deoptimizeAll(loader, "DefaultStackedMobileIconLayoutStrategy", "StackedMobileIcon")
             deoptimizeAll(loader, "OplusStackedMobileIconLayoutStrategyKt\$\$ExternalSyntheticLambda0", "invoke")
             strategyKtClass.declaredClasses.forEach { inner ->
                 inner.declaredMethods.filter { it.name == "invoke" }.forEach { deoptimizeSafe(it) }
             }
+            deoptimizeSafe(targetMethod)
 
             ModuleRuntime.hookFast("5g-font:compose-network-type", targetMethod, XposedInterface.Hooker { chain ->
                 if (!isEnabled()) return@Hooker chain.proceed()
                 val args = chain.args.toTypedArray()
-                args[4] = composeFontFamily
-                args[5] = boldWeight
-                args[6] = composeFontFamily
-                (args[11] as? Int)?.let { args[11] = it and -4186113 }
-                (args[12] as? Int)?.let { args[12] = it and -113 }
-                chain.proceed(args)
+
+                // Style 0: Authentic Android 17 marble / custom icon pack vector glyph
+                if (currentStyle() == STYLE_VECTOR &&
+                    iconKtBitmapMethod != null &&
+                    androidImageBitmapCtor != null &&
+                    startRestartGroup != null &&
+                    endRestartGroup != null &&
+                    modifierCompanion != null
+                ) {
+                    val label = extractNetworkTypeLabel(args.getOrNull(1))
+                    val ctx = resolveHostContext()
+                    if (!label.isNullOrBlank() && ctx != null) {
+                        val packMode = ModuleRuntime.getInt(PrefKeys.STATUS_BAR_ICON_PACK_MODE, StatusBarIconPackStore.MODE_BUILTIN_EVOX)
+                        val packFile = ModuleRuntime.getString(PrefKeys.STATUS_BAR_ICON_PACK_FILE, "") ?: ""
+                        val dpi = ctx.resources.displayMetrics.densityDpi
+                        val cacheKey = "$dpi:$packMode:$packFile:${label.uppercase()}"
+                        var imgBmp = synchronized(composeImageBitmapCache) { composeImageBitmapCache.get(cacheKey) }
+                        if (imgBmp == null) {
+                            val bmp = buildCenteredVectorBitmap(ctx, label)
+                            if (bmp != null) {
+                                imgBmp = runCatching { androidImageBitmapCtor.newInstance(bmp) }.getOrNull()
+                                if (imgBmp != null) {
+                                    synchronized(composeImageBitmapCache) { composeImageBitmapCache.put(cacheKey, imgBmp) }
+                                }
+                            }
+                        }
+                        if (imgBmp != null) {
+                            val defaultMask = (args.getOrNull(12) as? Int) ?: 0
+                            val effectiveMod = if ((defaultMask and 8) != 0 || args.getOrNull(3) == null) {
+                                modifierCompanion
+                            } else {
+                                args[3]
+                            }
+                            val subComposer = startRestartGroup.invoke(args[10], 1680629599)
+                            iconKtBitmapMethod.invoke(null, imgBmp, label, effectiveMod, args[2], subComposer, 0, 0)
+                            val scope = endRestartGroup.invoke(subComposer)
+                            if (scope != null && updateScope != null && fn2Class != null) {
+                                val self = chain.thisObject
+                                val savedArgs = args.copyOf()
+                                val proxy = Proxy.newProxyInstance(fn2Class.classLoader, arrayOf(fn2Class)) { _, m, pArgs ->
+                                    if (m.name == "invoke" && pArgs != null && pArgs.size == 2) {
+                                        val replay = savedArgs.copyOf()
+                                        replay[10] = pArgs[0]
+                                        replay[11] = ((savedArgs[11] as? Int) ?: 0) or 1
+                                        targetMethod.invoke(self, *replay)
+                                    }
+                                    unitInstance
+                                }
+                                updateScope.invoke(scope, proxy)
+                            }
+                            return@Hooker null
+                        }
+                    }
+                }
+
+                // Style 1 (or fallback for unmapped labels): Isolated GoogleSansRounded-Bold Typeface
+                if (composeFontFamily != null && boldWeight != null) {
+                    args[4] = composeFontFamily
+                    args[5] = boldWeight
+                    args[6] = composeFontFamily
+                    (args[11] as? Int)?.let { args[11] = it and -4186113 }
+                    (args[12] as? Int)?.let { args[12] = it and -113 }
+                    return@Hooker chain.proceed(args)
+                }
+                chain.proceed()
             })
-            HookLog.i(TAG, "Hooked Dual-SIM Compose NetworkTypeText (${targetMethod.name}) with GoogleSansRounded-Bold")
+            HookLog.i(TAG, "Hooked Dual-SIM Compose NetworkTypeText (${targetMethod.name}) [Vector + GoogleSansRounded]")
         }.onFailure {
-            HookLog.w(TAG, "Dual-SIM Compose 5G font hook skipped", it)
+            HookLog.w(TAG, "Dual-SIM Compose 5G hook skipped", it)
         }
     }
 
@@ -138,9 +389,9 @@ internal object NativeNetworkTypeFontHooker {
         }
     }
 
-    private fun hookSingleSimOs17NetworkFont(loader: ClassLoader) {
+    private fun hookSingleSimOs17NetworkType(loader: ClassLoader) {
         runCatching {
-            val tf = loadGoogleSansRoundedTypeface() ?: return
+            val tf = loadGoogleSansRoundedTypeface()
             val bindingClass = Reflect.findClassIfExists(
                 "com.oplus.systemui.statusbar.pipeline.mobile.ui.view.OplusStatusBarMobileViewBinder\$Os17Binding",
                 loader
@@ -157,13 +408,27 @@ internal object NativeNetworkTypeFontHooker {
                 loader
             )?.declaredMethods?.filter { it.name == "bindCustEx" }?.forEach { deoptimizeSafe(it) }
 
-            fun applyToBinding(binding: Any?) {
+            fun applyToBinding(binding: Any?, modelArg: Any? = null) {
                 if (binding == null || !isEnabled()) return
+                trackedOs17Bindings.add(binding)
                 val tv = runCatching { textField.get(binding) as? TextView }.getOrNull() ?: return
-                tv.typeface = tf
+                if (tf != null) {
+                    tv.typeface = tf
+                }
                 val pad = (tv.resources.displayMetrics.density * 1.5f).roundToInt().coerceAtLeast(0)
                 if (tv.paddingStart != pad || tv.paddingEnd != pad) {
                     tv.setPaddingRelative(pad, tv.paddingTop, pad, tv.paddingBottom)
+                }
+                val rawText = tv.text?.toString().orEmpty()
+                if (currentStyle() == STYLE_VECTOR && rawText.isNotBlank()) {
+                    val label = extractNetworkTypeLabel(modelArg) ?: rawText
+                    val bmp = buildCenteredVectorBitmap(tv.context, label)
+                    if (bmp != null) {
+                        val span = DynamicTintBitmapSpan(bmp, (tv.resources.displayMetrics.density * 1.0f).roundToInt())
+                        val ss = SpannableString(rawText)
+                        ss.setSpan(span, 0, ss.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                        tv.text = ss
+                    }
                 }
             }
 
@@ -174,16 +439,58 @@ internal object NativeNetworkTypeFontHooker {
             }.forEach { method ->
                 deoptimizeSafe(method)
                 val isStaticAccess = Modifier.isStatic(method.modifiers)
+                val isBindText = method.name == "bindNetworkTypeText"
                 ModuleRuntime.hookFast("5g-font:os17-${method.name}:${method.parameterCount}", method, XposedInterface.Hooker { chain ->
                     val res = chain.proceed()
                     val target = if (isStaticAccess) chain.args.firstOrNull() else chain.thisObject
-                    applyToBinding(target)
+                    val modelArg = if (isBindText) chain.args.firstOrNull() else null
+                    applyToBinding(target, modelArg)
                     res
                 })
             }
-            HookLog.i(TAG, "Hooked Single-SIM Os17Binding mobileTypeText with GoogleSansRounded-Bold")
+            HookLog.i(TAG, "Hooked Single-SIM Os17Binding mobileTypeText [Vector + GoogleSansRounded]")
         }.onFailure {
-            HookLog.w(TAG, "Single-SIM Os17Binding 5G font hook skipped", it)
+            HookLog.w(TAG, "Single-SIM Os17Binding 5G hook skipped", it)
+        }
+    }
+
+    private class DynamicTintBitmapSpan(
+        private val bitmap: Bitmap,
+        private val horizontalPadPx: Int,
+    ) : ReplacementSpan() {
+        private val drawPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        private var lastColor: Int = 0
+        private var cachedFilter: PorterDuffColorFilter? = null
+
+        override fun getSize(
+            paint: Paint,
+            text: CharSequence?,
+            start: Int,
+            end: Int,
+            fm: Paint.FontMetricsInt?,
+        ): Int = bitmap.width + horizontalPadPx * 2
+
+        override fun draw(
+            canvas: Canvas,
+            text: CharSequence?,
+            start: Int,
+            end: Int,
+            x: Float,
+            top: Int,
+            y: Int,
+            bottom: Int,
+            paint: Paint,
+        ) {
+            if (bitmap.isRecycled) return
+            val color = paint.color
+            if (cachedFilter == null || color != lastColor) {
+                lastColor = color
+                cachedFilter = PorterDuffColorFilter(color, PorterDuff.Mode.SRC_IN)
+            }
+            drawPaint.colorFilter = cachedFilter
+            val centerY = (top + bottom) / 2f
+            val drawTop = centerY - bitmap.height / 2f
+            canvas.drawBitmap(bitmap, x + horizontalPadPx, drawTop, drawPaint)
         }
     }
 }

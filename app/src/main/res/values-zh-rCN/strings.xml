@@ -47,8 +47,12 @@
     <string name="pref_signal_type_left_title">移动网络标识居左 (5G)</string>
     <string name="pref_signal_type_left_summary">将 5G / LTE 网络标识移至信号强度左侧（实时生效）</string>
 
-    <string name="pref_network_font_title">原生 5G 网络字体 (Google Sans Rounded)</string>
-    <string name="pref_network_font_summary">单双卡 5G / LTE 独立使用原生圆体粗体，不受全局自定义英文字体影响</string>
+    <string name="pref_network_font_title">原生 5G / 网络标识样式</string>
+    <string name="pref_network_font_summary">免疫全局自定义英文字体干扰，支持 Android 17 原生矢量图标或 Google Sans 独立字体</string>
+    <string name="pref_network_style_vector">原生矢量图标</string>
+    <string name="pref_network_style_font">Google Sans 字体</string>
+    <string name="pref_network_style_vector_hint">单双卡均渲染 Evolution X 17（或当前自定义图标包）的原生 5G / LTE 矢量图形</string>
+    <string name="pref_network_style_font_hint">直接从 APK 内存加载独立 Google Sans Rounded Bold，彻底隔离苹方等全局字体</string>
 
     <string name="pref_aosp_sb_icons_title">原生状态栏图标与图标包</string>
     <string name="pref_aosp_sb_icons_summary">替换 Wi-Fi、蓝牙、闹钟、勿扰与热点等状态图标（实时生效）</string>
@@ -79,9 +83,17 @@
     <string name="pref_aosp_qs_summary">替换为 Android 16/17 原生快捷设置、亮度条、媒体卡片与顶栏（需通知与控制中心合并经典模式，已修复重启崩溃）</string>
     <string name="pref_aosp_qs_details_title">原生磁贴二级展开面板</string>
     <string name="pref_aosp_qs_details_summary">支持互联网、蓝牙、音频输出、模式、手电筒亮度、隐私与多用户二级弹窗</string>
+    <string name="pref_aosp_qs_full_tiles_title">磁贴全填充高亮（经典 Pixel 样式）</string>
+    <string name="pref_aosp_qs_full_tiles_summary">开启后 Wi-Fi、蓝牙与移动数据激活时整块胶囊填充主题色，关闭则为 Android 17 双区样式</string>
+    <string name="pref_aosp_qs_hide_build_title">隐藏控制中心系统版本号</string>
+    <string name="pref_aosp_qs_hide_build_summary">隐藏展开控制中心底部的开发者系统构建号（如 17 CP2A…）</string>
 
     <string name="pref_aosp_notif_cards_title">原生聚合通知卡片</string>
-    <string name="pref_aosp_notif_cards_summary">Material You 动态莫奈取色卡片与分组圆角聚合（外圆内方，可独立于控制中心开启）</string>
+    <string name="pref_aosp_notif_cards_summary">Material You 磨砂动态取色、横滑卡片同步跟随与分组圆角聚合（外圆内方）</string>
+    <string name="pref_aosp_lock_notif_title">锁屏原生聚合通知卡片</string>
+    <string name="pref_aosp_lock_notif_summary">在锁屏界面同样启用原生分组圆角通知卡片并解除底部堆叠折叠</string>
+    <string name="pref_aosp_expand_pill_title">M3 Expressive 展开胶囊与紧凑标题</string>
+    <string name="pref_aosp_expand_pill_summary">将通知右上角裸箭头替换为 Android 17 原生圆角胶囊按钮并缩小静音分组标题</string>
     <string name="pref_aosp_notif_channels_title">长按原生通知渠道面板</string>
     <string name="pref_aosp_notif_channels_summary">长按通知弹出原生 Android 渠道开关与静音设置</string>
 
@@ -102,6 +114,9 @@
 
     <string name="pref_floating_toolbar_title">原生文字长按悬浮菜单</string>
     <string name="pref_floating_toolbar_summary">拦截 ColorOS 选词工具栏，恢复 Android 原生 FloatingToolbar（应用勾选作用域后生效）</string>
+
+    <string name="pref_ime_switcher_title">原生输入法切换弹窗</string>
+    <string name="pref_ime_switcher_summary">启用 Android 原生输入法选择对话框（通过 Root 写入全局设置立即生效）</string>
 
     <string name="pref_settings_theme_title">设置动态取色与原生蓝牙/权限页</string>
     <string name="pref_settings_theme_summary">阻止设置应用强制覆盖莫奈取色，并启用原生蓝牙详情与权限弹窗配色</string>

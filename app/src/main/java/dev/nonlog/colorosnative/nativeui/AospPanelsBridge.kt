@@ -60,6 +60,36 @@ object AospPanelsBridge {
         ModuleRuntime.getBool(PrefKeys.AOSP_NOTIFICATION_CARDS, false)
 
     @JvmStatic
+    fun isLockscreenNotificationCardsEnabled(): Boolean =
+        isNotificationCardsEnabled() && ModuleRuntime.getBool(PrefKeys.AOSP_LOCKSCREEN_NOTIFICATION_CARDS, true)
+
+    @JvmStatic
+    fun isNotificationExpandPillEnabled(): Boolean =
+        ModuleRuntime.getBool(PrefKeys.AOSP_NOTIFICATION_EXPAND_PILL, true)
+
+    @JvmStatic
+    fun isQsFullActiveTilesEnabled(): Boolean =
+        isCombinedQsEnabled() && ModuleRuntime.getBool(PrefKeys.AOSP_QS_FULL_ACTIVE_TILES, false)
+
+    @JvmStatic
+    fun isQsHideBuildTextEnabled(): Boolean =
+        isCombinedQsEnabled() && ModuleRuntime.getBool(PrefKeys.AOSP_QS_HIDE_BUILD_TEXT, true)
+
+    @JvmStatic
+    fun isRestrictedNotificationSurface(onKeyguard: Boolean, isHeadsUp: Boolean): Boolean {
+        if (isHeadsUp) return true
+        if (onKeyguard && !isLockscreenNotificationCardsEnabled()) return true
+        return false
+    }
+
+    @JvmStatic
+    fun shouldForceSwipedOuterCorners(row: View?): Boolean {
+        if (row == null) return false
+        val thresholdPx = 6f * row.resources.displayMetrics.density
+        return abs(computeInnerContentSwipeTx(row)) > thresholdPx || abs(row.translationX) > thresholdPx
+    }
+
+    @JvmStatic
     fun isNativeSettingsThemeEnabled(): Boolean =
         ModuleRuntime.getBool(PrefKeys.NATIVE_SETTINGS_THEME, true)
 

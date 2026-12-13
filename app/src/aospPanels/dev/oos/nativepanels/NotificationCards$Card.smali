@@ -1986,6 +1986,17 @@
 
     .line 967
     :cond_8
+    iget-object p1, p0, Ldev/oos/nativepanels/NotificationCards$Card;->row:Landroid/view/View;
+
+    invoke-static {p1}, Ldev/nonlog/colorosnative/nativeui/AospPanelsBridge;->shouldForceSwipedOuterCorners(Landroid/view/View;)Z
+
+    move-result p1
+
+    if-eqz p1, :cond_8_not_swiped
+
+    return v0
+
+    :cond_8_not_swiped
     iget-object p1, p0, Ldev/oos/nativepanels/NotificationCards$Card;->this$0:Ldev/oos/nativepanels/NotificationCards;
 
     invoke-static {p1}, Ldev/oos/nativepanels/NotificationCards;->-$$Nest$fgetactualHeight(Ldev/oos/nativepanels/NotificationCards;)Ljava/lang/reflect/Method;
