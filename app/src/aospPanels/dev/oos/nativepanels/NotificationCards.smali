@@ -7235,39 +7235,6 @@
 
     .line 596
     :goto_0
-    const-class v3, Landroid/view/WindowManager;
-
-    invoke-virtual {v0, v3}, Landroid/content/Context;->getSystemService(Ljava/lang/Class;)Ljava/lang/Object;
-
-    move-result-object v3
-
-    check-cast v3, Landroid/view/WindowManager;
-
-    if-eqz v3, :cond_3
-
-    .line 597
-    invoke-interface {v3}, Landroid/view/WindowManager;->isCrossWindowBlurEnabled()Z
-
-    move-result v3
-
-    if-eqz v3, :cond_3
-
-    const/4 v3, 0x1
-
-    goto :goto_1
-
-    :cond_3
-    move v3, v5
-
-    :goto_1
-    if-eqz v3, :cond_4
-
-    .line 598
-    iget v2, v1, Ldev/oos/nativepanels/NotificationCards;->normalToken:I
-
-    goto :goto_2
-
-    :cond_4
     if-eqz v2, :cond_5
 
     iget v2, v1, Ldev/oos/nativepanels/NotificationCards;->darkToken:I
@@ -7278,6 +7245,10 @@
     iget v2, v1, Ldev/oos/nativepanels/NotificationCards;->lightToken:I
 
     :goto_2
+    if-nez v2, :cond_6
+
+    iget v2, v1, Ldev/oos/nativepanels/NotificationCards;->normalToken:I
+
     if-nez v2, :cond_6
 
     .line 599
@@ -7295,26 +7266,6 @@
 
     move-result v0
 
-    if-eqz v3, :cond_7
-
-    .line 601
-    invoke-static {v0}, Landroid/graphics/Color;->alpha(I)I
-
-    move-result v2
-
-    const/16 v3, 0xff
-
-    if-ne v2, v3, :cond_7
-
-    const v2, 0xffffff
-
-    and-int/2addr v0, v2
-
-    const/high16 v2, -0x76000000
-
-    or-int/2addr v0, v2
-
-    :cond_7
     iput v0, v1, Ldev/oos/nativepanels/NotificationCards;->color:I
 
     .line 602

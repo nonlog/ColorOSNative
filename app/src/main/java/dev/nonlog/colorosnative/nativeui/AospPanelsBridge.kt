@@ -156,6 +156,7 @@ internal object AospPanelsHooker {
 
     fun hook(loader: ClassLoader) {
         installIconManagerSafetyGuard(loader)
+        ColorOs17NotificationFixes.install(loader)
         installDonorPanels(loader)
         installStandaloneNotificationCardsDriver(loader)
     }
