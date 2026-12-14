@@ -80,22 +80,17 @@
 
     <!-- System Panels -->
     <string name="pref_aosp_qs_title">AOSP Quick Settings</string>
-    <string name="pref_aosp_qs_summary">Native Android 16/17 Compose Quick Settings, brightness slider, media &amp; header (Classic shade mode)</string>
+    <string name="pref_aosp_qs_summary">Native Android 17 Compose Quick Settings, frosted blur, brightness slider, media &amp; header</string>
     <string name="pref_aosp_qs_details_title">AOSP Tile Detail Sheets</string>
     <string name="pref_aosp_qs_details_summary">Expandable sheets for Internet, Bluetooth, Audio, Modes, Flashlight, Privacy &amp; Users</string>
-    <string name="pref_aosp_qs_full_tiles_title">Full Active Pill Fill</string>
-    <string name="pref_aosp_qs_full_tiles_summary">Fill entire Wi-Fi / Bluetooth / SIM tile pill when active instead of split dual-target square</string>
-    <string name="pref_aosp_qs_hide_build_title">Hide Build Number in QS</string>
-    <string name="pref_aosp_qs_hide_build_summary">Hide developer build text (e.g. 17 CP2A…) under expanded Quick Settings tiles</string>
 
     <string name="pref_aosp_notif_cards_title">AOSP Notification Cards</string>
-    <string name="pref_aosp_notif_cards_summary">Material You frosted surface tint, horizontal swipe sync, and grouped outer/inner card corners</string>
-    <string name="pref_aosp_lock_notif_title">Lockscreen AOSP Notification Cards</string>
-    <string name="pref_aosp_lock_notif_summary">Apply grouped Material You notification cards and unstacked list on Lockscreen</string>
-    <string name="pref_aosp_expand_pill_title">M3 Expressive Expand Pill &amp; Compact Headers</string>
-    <string name="pref_aosp_expand_pill_summary">Android 17 rounded expand pill button and compact 14sp section headers</string>
+    <string name="pref_aosp_notif_cards_summary">Native Android 17 frosted M3 cards, Heads-Up banner, Lockscreen cards, touch ripple &amp; footer</string>
     <string name="pref_aosp_notif_channels_title">AOSP Notification Channels</string>
     <string name="pref_aosp_notif_channels_summary">Show native Android notification channel sheet on long-press</string>
+
+    <string name="pref_back_gesture_title">Native Back Gesture</string>
+    <string name="pref_back_gesture_summary">Android 17 Material 3 floating pill back arrow and AOSP edge haptics</string>
 
     <string name="pref_volume_panel_title">Native Volume Panel</string>
     <string name="pref_volume_panel_summary">Replace ColorOS slider with the native Android volume dialog</string>

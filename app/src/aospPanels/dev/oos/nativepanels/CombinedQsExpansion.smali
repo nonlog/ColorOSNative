@@ -2307,7 +2307,11 @@
 
     move-result p1
 
-    if-ne p1, v1, :cond_8
+    if-ltz p1, :cond_8
+
+    const/4 v2, 0x2
+
+    if-gt p1, v2, :cond_8
 
     invoke-virtual {p2, v0}, Ljava/lang/reflect/Field;->getBoolean(Ljava/lang/Object;)Z
 

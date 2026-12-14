@@ -84,6 +84,7 @@ internal object NativeStatusBarIconsHooker {
         "wifi_4_error" to R.drawable.sb_evox_wifi_3_error,
         "wifi_off" to R.drawable.sb_evox_wifi_off,
         "5g" to R.drawable.sb_evox_5g,
+        "5g_sa" to R.drawable.sb_evox_5g_sa,
         "5g_plus" to R.drawable.sb_evox_5g_plus,
         "5g_e" to R.drawable.sb_evox_5g_e,
         "4g" to R.drawable.sb_evox_4g,
@@ -136,6 +137,7 @@ internal object NativeStatusBarIconsHooker {
         "wifi_4_error" to listOf("wifi_4_error", "ic_no_internet_wifi_signal_4", "wifi_3_error", "sb_evox_wifi_3_error", "ic_no_internet_wifi_signal_3"),
         "wifi_off" to listOf("wifi_off", "sb_evox_wifi_off", "ic_qs_wifi_disabled", "stat_sys_wifi_signal_null"),
         "5g" to listOf("5g", "sb_evox_5g", "ic_5g_mobiledata", "stat_sys_data_fully_connected_5g"),
+        "5g_sa" to listOf("5g_sa", "sb_evox_5g_sa", "ic_5g_sa_mobiledata_updated", "ic_5g_sa_mobiledata", "stat_sys_data_fully_connected_5g_sa", "5g"),
         "5g_plus" to listOf("5g_plus", "sb_evox_5g_plus", "ic_5g_plus_mobiledata", "stat_sys_data_fully_connected_5g_plus"),
         "5g_e" to listOf("5g_e", "sb_evox_5g_e", "ic_5g_e_mobiledata", "stat_sys_data_fully_connected_5ge"),
         "4g" to listOf("4g", "sb_evox_4g", "ic_4g_mobiledata", "stat_sys_data_fully_connected_4g"),
@@ -230,6 +232,13 @@ internal object NativeStatusBarIconsHooker {
                 val entryName = resolveIconEntryName(view.context, platformIcon)
                 val key = mapSystemStatusSlot(slot, entryName) ?: return@Hooker chain.proceed()
                 val replacement = loadPackDrawable(view.context, key) ?: return@Hooker chain.proceed()
+                val padPx = (view.resources.displayMetrics.density * 1.5f).roundToInt().coerceAtLeast(1)
+                if (view.paddingStart != padPx || view.paddingEnd != padPx) {
+                    view.setPaddingRelative(padPx, view.paddingTop, padPx, view.paddingBottom)
+                }
+                if (view.scaleType != ImageView.ScaleType.CENTER_INSIDE) {
+                    view.scaleType = ImageView.ScaleType.CENTER_INSIDE
+                }
                 replacement
             })
             HookLog.i(TAG, "Hooked StatusBarIconView.getIcon for AOSP system icons")
@@ -853,6 +862,7 @@ internal object NativeStatusBarIconsHooker {
     private fun mapNetworkTypeEntry(entry: String): String? {
         if (entry.isEmpty()) return null
         return when {
+            entry.contains("5g_sa") || entry.contains("5gsa") -> "5g_sa"
             entry.contains("5g_plus") || entry.contains("5gplus") || entry.contains("5ga") || entry.contains("5g_a") || entry.contains("5guw") || entry.contains("5guc") -> "5g_plus"
             entry.contains("5g_e") || entry.contains("5ge") -> "5g_e"
             entry.contains("5g") -> "5g"
@@ -871,8 +881,9 @@ internal object NativeStatusBarIconsHooker {
     }
 
     internal fun loadNetworkTypeDrawableForLabel(hostContext: Context, rawLabel: String): Drawable? {
-        val norm = rawLabel.trim().uppercase().replace(" ", "").replace("-", "")
+        val norm = rawLabel.trim().uppercase().replace(" ", "").replace("-", "").replace("_", "")
         val key = when (norm) {
+            "5GSA", "NR5GSA" -> "5g_sa"
             "5G+", "5GA", "5G++", "5.5G", "5GUW", "5GUWB", "5GUC" -> "5g_plus"
             "5GE" -> "5g_e"
             "5G" -> "5g"

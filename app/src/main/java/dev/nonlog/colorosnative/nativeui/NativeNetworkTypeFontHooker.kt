@@ -11,6 +11,9 @@ import android.graphics.PorterDuffColorFilter
 import android.graphics.Typeface
 import android.graphics.fonts.Font
 import android.graphics.fonts.FontFamily
+import android.os.SystemClock
+import android.telephony.SubscriptionManager
+import android.telephony.TelephonyManager
 import android.text.SpannableString
 import android.text.Spanned
 import android.text.style.ReplacementSpan
@@ -56,6 +59,8 @@ internal object NativeNetworkTypeFontHooker {
 
     @Volatile private var cachedTypeface: Typeface? = null
     @Volatile private var prefListenerRegistered = false
+    @Volatile private var lastNrSaCheckUptimeMs: Long = 0L
+    @Volatile private var cachedActiveSubIsNrSa: Boolean = false
 
     private val vectorBitmapCache = LruCache<String, Bitmap>(64)
     private val composeImageBitmapCache = LruCache<String, Any>(64)
@@ -219,6 +224,9 @@ internal object NativeNetworkTypeFontHooker {
                     .mapNotNull { runCatching { (it.invoke(inner) as? CharSequence)?.toString() }.getOrNull() }
                 if (innerStrings.isNotEmpty()) {
                     val first = innerStrings[0]
+                    if (first.contains("5GSA", ignoreCase = true) || first.contains("5G_SA", ignoreCase = true)) {
+                        return "5GSA"
+                    }
                     if (innerStrings.size >= 3 && first != "TIGO_5G_CONNECTED" && first != "TIGO_5G_NOT_RESTRICTED") {
                         val combined = innerStrings[1] + innerStrings[2]
                         if (combined.isNotBlank()) return combined
@@ -228,6 +236,33 @@ internal object NativeNetworkTypeFontHooker {
             }
         }
         return null
+    }
+
+    /**
+     * Evolution X 12.4 (`marble`, Android 17) displays `5Gˢᵃ` (`ic_5g_sa_mobiledata_updated`)
+     * whenever the active data SIM is registered directly on NR Standalone (`NETWORK_TYPE_NR == 20`),
+     * whereas ColorOS 17 maps NR Standalone to `FiveG.INSTANCE` (`"5G"`) outside T-Mobile US.
+     */
+    private fun upgradeStandalone5gIfNeeded(hostContext: Context, rawLabel: String?): String? {
+        if (rawLabel.isNullOrBlank()) return rawLabel
+        val norm = rawLabel.trim().uppercase().replace(" ", "").replace("_", "")
+        if (norm == "5GSA") return "5GSA"
+        if (norm != "5G") return rawLabel
+        val now = SystemClock.uptimeMillis()
+        if (now - lastNrSaCheckUptimeMs >= 2000L) {
+            lastNrSaCheckUptimeMs = now
+            cachedActiveSubIsNrSa = runCatching {
+                val tm = hostContext.getSystemService(TelephonyManager::class.java) ?: return@runCatching false
+                val subId = SubscriptionManager.getActiveDataSubscriptionId()
+                val subTm = if (subId != SubscriptionManager.INVALID_SUBSCRIPTION_ID) {
+                    tm.createForSubscriptionId(subId)
+                } else {
+                    tm
+                }
+                subTm.dataNetworkType == TelephonyManager.NETWORK_TYPE_NR
+            }.getOrDefault(false)
+        }
+        return if (cachedActiveSubIsNrSa) "5GSA" else rawLabel
     }
 
     private fun hookDualSimComposeNetworkType(loader: ClassLoader) {
@@ -309,8 +344,12 @@ internal object NativeNetworkTypeFontHooker {
                     endRestartGroup != null &&
                     modifierCompanion != null
                 ) {
-                    val label = extractNetworkTypeLabel(args.getOrNull(1))
                     val ctx = resolveHostContext()
+                    val label = if (ctx != null) {
+                        upgradeStandalone5gIfNeeded(ctx, extractNetworkTypeLabel(args.getOrNull(1)))
+                    } else {
+                        extractNetworkTypeLabel(args.getOrNull(1))
+                    }
                     if (!label.isNullOrBlank() && ctx != null) {
                         val packMode = ModuleRuntime.getInt(PrefKeys.STATUS_BAR_ICON_PACK_MODE, StatusBarIconPackStore.MODE_BUILTIN_EVOX)
                         val packFile = ModuleRuntime.getString(PrefKeys.STATUS_BAR_ICON_PACK_FILE, "") ?: ""
@@ -426,7 +465,7 @@ internal object NativeNetworkTypeFontHooker {
                 }
                 val rawText = tv.text?.toString().orEmpty()
                 if (currentStyle() == STYLE_VECTOR && rawText.isNotBlank()) {
-                    val label = extractNetworkTypeLabel(modelArg) ?: rawText
+                    val label = upgradeStandalone5gIfNeeded(tv.context, extractNetworkTypeLabel(modelArg) ?: rawText) ?: rawText
                     val bmp = buildCenteredVectorBitmap(tv.context, label)
                     if (bmp != null) {
                         val span = DynamicTintBitmapSpan(bmp, (tv.resources.displayMetrics.density * 1.0f).roundToInt())

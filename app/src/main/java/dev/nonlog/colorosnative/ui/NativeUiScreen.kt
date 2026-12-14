@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.outlined.AutoAwesomeMosaic
 import androidx.compose.material.icons.outlined.BatteryChargingFull
@@ -104,12 +105,9 @@ internal fun NativeUiScreen(
     // System Panels
     var aospQs by remember { mutableStateOf(AppPrefStore.getBool(context, PrefKeys.AOSP_QS_PANEL)) }
     var aospQsDetails by remember { mutableStateOf(AppPrefStore.getBool(context, PrefKeys.AOSP_QS_DETAIL_PANELS, true)) }
-    var aospQsFullTiles by remember { mutableStateOf(AppPrefStore.getBool(context, PrefKeys.AOSP_QS_FULL_ACTIVE_TILES, false)) }
-    var aospQsHideBuild by remember { mutableStateOf(AppPrefStore.getBool(context, PrefKeys.AOSP_QS_HIDE_BUILD_TEXT, true)) }
     var aospNotifCards by remember { mutableStateOf(AppPrefStore.getBool(context, PrefKeys.AOSP_NOTIFICATION_CARDS)) }
-    var aospLockNotifCards by remember { mutableStateOf(AppPrefStore.getBool(context, PrefKeys.AOSP_LOCKSCREEN_NOTIFICATION_CARDS, true)) }
-    var aospExpandPill by remember { mutableStateOf(AppPrefStore.getBool(context, PrefKeys.AOSP_NOTIFICATION_EXPAND_PILL, true)) }
     var aospNotifChannels by remember { mutableStateOf(AppPrefStore.getBool(context, PrefKeys.AOSP_NOTIFICATION_CHANNELS)) }
+    var backGesture by remember { mutableStateOf(AppPrefStore.getBool(context, PrefKeys.AOSP_BACK_GESTURE, true)) }
     var volume by remember { mutableStateOf(AppPrefStore.getBool(context, PrefKeys.AOSP_VOLUME)) }
     var volumeScale by remember { mutableIntStateOf(AppPrefStore.getInt(context, PrefKeys.AOSP_VOLUME_SCALE, 100).coerceIn(60, 100)) }
     var volumeHideQs by remember { mutableStateOf(AppPrefStore.getBool(context, PrefKeys.AOSP_VOLUME_HIDE_IN_QS)) }
@@ -197,7 +195,7 @@ internal fun NativeUiScreen(
     }
 
     val statusBarCount = listOf(stackedSignal, signalTypeLeft, networkTypeFont, aospSbIcons, aospBattery, liveUpdate, notifyIcon).count { it }
-    val panelsCount = listOf(aospQs, aospNotifCards, volume, powerMenu, clipboard, bubbles, floatingToolbar, imeSwitcher, settingsTheme).count { it }
+    val panelsCount = listOf(aospQs, aospNotifCards, backGesture, volume, powerMenu, clipboard, bubbles, floatingToolbar, imeSwitcher, settingsTheme).count { it }
     val chargingCount = listOf(chargingEffect, chargingSound).count { it }
 
     val listContentPadding = PaddingValues(
@@ -550,26 +548,6 @@ internal fun NativeUiScreen(
                             AppPrefStore.setBool(context, PrefKeys.AOSP_QS_DETAIL_PANELS, it)
                         },
                     )
-                    InsetDivider()
-                    SettingSubSwitchRow(
-                        title = stringResource(R.string.pref_aosp_qs_full_tiles_title),
-                        summary = stringResource(R.string.pref_aosp_qs_full_tiles_summary),
-                        checked = aospQsFullTiles,
-                        onCheckedChange = {
-                            aospQsFullTiles = it
-                            AppPrefStore.setBool(context, PrefKeys.AOSP_QS_FULL_ACTIVE_TILES, it)
-                        },
-                    )
-                    InsetDivider()
-                    SettingSubSwitchRow(
-                        title = stringResource(R.string.pref_aosp_qs_hide_build_title),
-                        summary = stringResource(R.string.pref_aosp_qs_hide_build_summary),
-                        checked = aospQsHideBuild,
-                        onCheckedChange = {
-                            aospQsHideBuild = it
-                            AppPrefStore.setBool(context, PrefKeys.AOSP_QS_HIDE_BUILD_TEXT, it)
-                        },
-                    )
                 }
             }
         }
@@ -588,26 +566,6 @@ internal fun NativeUiScreen(
                 InlineExpandedPanel(visible = aospNotifCards) {
                     InsetDivider()
                     SettingSubSwitchRow(
-                        title = stringResource(R.string.pref_aosp_lock_notif_title),
-                        summary = stringResource(R.string.pref_aosp_lock_notif_summary),
-                        checked = aospLockNotifCards,
-                        onCheckedChange = {
-                            aospLockNotifCards = it
-                            AppPrefStore.setBool(context, PrefKeys.AOSP_LOCKSCREEN_NOTIFICATION_CARDS, it)
-                        },
-                    )
-                    InsetDivider()
-                    SettingSubSwitchRow(
-                        title = stringResource(R.string.pref_aosp_expand_pill_title),
-                        summary = stringResource(R.string.pref_aosp_expand_pill_summary),
-                        checked = aospExpandPill,
-                        onCheckedChange = {
-                            aospExpandPill = it
-                            AppPrefStore.setBool(context, PrefKeys.AOSP_NOTIFICATION_EXPAND_PILL, it)
-                        },
-                    )
-                    InsetDivider()
-                    SettingSubSwitchRow(
                         title = stringResource(R.string.pref_aosp_notif_channels_title),
                         summary = stringResource(R.string.pref_aosp_notif_channels_summary),
                         checked = aospNotifChannels,
@@ -617,6 +575,20 @@ internal fun NativeUiScreen(
                         },
                     )
                 }
+            }
+        }
+        item(key = "pnl_back_gesture", contentType = "switch_row") {
+            SegmentedItem(SegmentPosition.Middle) {
+                SettingSwitchRow(
+                    icon = Icons.AutoMirrored.Outlined.ArrowBack,
+                    title = stringResource(R.string.pref_back_gesture_title),
+                    summary = stringResource(R.string.pref_back_gesture_summary),
+                    checked = backGesture,
+                    onCheckedChange = {
+                        backGesture = it
+                        AppPrefStore.setBool(context, PrefKeys.AOSP_BACK_GESTURE, it)
+                    },
+                )
             }
         }
         item(key = "pnl_volume", contentType = "expandable_row") {

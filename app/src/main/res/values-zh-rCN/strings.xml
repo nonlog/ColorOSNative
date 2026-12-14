@@ -80,22 +80,17 @@
 
     <!-- System Panels -->
     <string name="pref_aosp_qs_title">原生 AOSP 控制中心</string>
-    <string name="pref_aosp_qs_summary">替换为 Android 16/17 原生快捷设置、亮度条、媒体卡片与顶栏（需通知与控制中心合并经典模式，已修复重启崩溃）</string>
+    <string name="pref_aosp_qs_summary">替换为 Android 17 原生快捷设置、毛玻璃模糊、亮度条、媒体卡片与阻尼动效</string>
     <string name="pref_aosp_qs_details_title">原生磁贴二级展开面板</string>
     <string name="pref_aosp_qs_details_summary">支持互联网、蓝牙、音频输出、模式、手电筒亮度、隐私与多用户二级弹窗</string>
-    <string name="pref_aosp_qs_full_tiles_title">磁贴全填充高亮（经典 Pixel 样式）</string>
-    <string name="pref_aosp_qs_full_tiles_summary">开启后 Wi-Fi、蓝牙与移动数据激活时整块胶囊填充主题色，关闭则为 Android 17 双区样式</string>
-    <string name="pref_aosp_qs_hide_build_title">隐藏控制中心系统版本号</string>
-    <string name="pref_aosp_qs_hide_build_summary">隐藏展开控制中心底部的开发者系统构建号（如 17 CP2A…）</string>
 
     <string name="pref_aosp_notif_cards_title">原生聚合通知卡片</string>
-    <string name="pref_aosp_notif_cards_summary">Material You 磨砂动态取色、横滑卡片同步跟随与分组圆角聚合（外圆内方）</string>
-    <string name="pref_aosp_lock_notif_title">锁屏原生聚合通知卡片</string>
-    <string name="pref_aosp_lock_notif_summary">在锁屏界面同样启用原生分组圆角通知卡片并解除底部堆叠折叠</string>
-    <string name="pref_aosp_expand_pill_title">M3 Expressive 展开胶囊与紧凑标题</string>
-    <string name="pref_aosp_expand_pill_summary">将通知右上角裸箭头替换为 Android 17 原生圆角胶囊按钮并缩小静音分组标题</string>
+    <string name="pref_aosp_notif_cards_summary">统一接管通知栏、锁屏与悬浮横幅：M3 毛玻璃卡片、分组圆角、触摸水波纹与底部操作栏</string>
     <string name="pref_aosp_notif_channels_title">长按原生通知渠道面板</string>
     <string name="pref_aosp_notif_channels_summary">长按通知弹出原生 Android 渠道开关与静音设置</string>
+
+    <string name="pref_back_gesture_title">原生返回手势箭头</string>
+    <string name="pref_back_gesture_summary">替换为 Android 17 Material 3 悬浮胶囊返回箭头与原生边缘震感</string>
 
     <string name="pref_volume_panel_title">原生音量面板</string>
     <string name="pref_volume_panel_summary">替换为原生 Android 样式音量调节面板</string>
