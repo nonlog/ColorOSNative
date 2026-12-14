@@ -370,9 +370,23 @@ internal object C16StackedSignalHooker {
                 .getMethod("getCenterVertically")
                 .invoke(type("androidx.compose.ui.Alignment").getField("Companion").get(null))
             val aligned = alignInRow.invoke(rowScope, companion, centerVertically)
-            val horizontalPadding = type("androidx.compose.foundation.layout.PaddingKt")
-                .getMethod("padding-VpY3zN4", modifierType, Float::class.javaPrimitiveType, Float::class.javaPrimitiveType)
-            horizontalPadding.invoke(null, aligned, 1.5f, 0f)!!
+            val padding4 = runCatching {
+                type("androidx.compose.foundation.layout.PaddingKt").getMethod(
+                    "padding-qDBjuR0",
+                    modifierType,
+                    Float::class.javaPrimitiveType,
+                    Float::class.javaPrimitiveType,
+                    Float::class.javaPrimitiveType,
+                    Float::class.javaPrimitiveType,
+                )
+            }.getOrNull()
+            if (padding4 != null) {
+                padding4.invoke(null, aligned, 2.0f, 0f, 2.5f, 0f)!!
+            } else {
+                val horizontalPadding = type("androidx.compose.foundation.layout.PaddingKt")
+                    .getMethod("padding-VpY3zN4", modifierType, Float::class.javaPrimitiveType, Float::class.javaPrimitiveType)
+                horizontalPadding.invoke(null, aligned, 2.25f, 0f)!!
+            }
         }
 
         init {

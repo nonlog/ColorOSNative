@@ -2531,11 +2531,7 @@
 
     iget-object p2, p0, Ldev/oos/nativepanels/NotificationCards$Card;->row:Landroid/view/View;
 
-    invoke-virtual {p2}, Landroid/view/View;->getDrawableState()[I
-
-    move-result-object p2
-
-    invoke-virtual {p1, p2}, Landroid/graphics/drawable/RippleDrawable;->setState([I)Z
+    invoke-static {p1, p2}, Ldev/nonlog/colorosnative/nativeui/AospPanelsBridge;->syncCardSurfaceAndRipple(Landroid/graphics/drawable/RippleDrawable;Landroid/view/View;)V
 
     .line 1020
     iget-object p1, p0, Ldev/oos/nativepanels/NotificationCards$Card;->ripple:Landroid/graphics/drawable/RippleDrawable;

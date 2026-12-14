@@ -15,6 +15,7 @@ internal object AospVolumeHooker {
     fun hook(loader: ClassLoader) {
         AospVolumeOptionsHooker.hook(loader)
         AospVolumePanelHooker.hook(loader)
+        AospVolumeMotionHooker.hook(loader)
         runCatching {
             AospVolumeCallbackBridge.registerHotReload(loader)
             val type = HostClassLookup.load("com.oplus.systemui.dagger.DaggerOplusReferenceGlobalRootComponent\$OplusReferenceSysUIComponentImpl", false, loader)

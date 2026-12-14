@@ -3,13 +3,21 @@ package dev.nonlog.colorosnative.nativeui
 import android.content.Context
 import android.content.res.ColorStateList
 import android.content.res.Configuration
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Outline
 import android.graphics.PorterDuff
+import android.graphics.Rect
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.LayerDrawable
 import android.graphics.drawable.RippleDrawable
 import android.util.TypedValue
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewOutlineProvider
+import android.widget.Button
 import android.widget.ImageView
 import android.widget.TextView
 import dev.nonlog.colorosnative.xposed.HookLog
@@ -19,6 +27,7 @@ import io.github.libxposed.api.XposedInterface
 import java.lang.ref.WeakReference
 import java.lang.reflect.Executable
 import java.lang.reflect.Field
+import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 import java.util.Collections
 import java.util.WeakHashMap
@@ -27,13 +36,19 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
- * ColorOS 17 (`CPH2573_17.0.0.100`) Android 17 M3 Expressive Notification Card compatibility & UX suite:
- * 1. Contrast & color mode normalization across BOTH Shade (`state == 0`) AND Keyguard/Lockscreen (`state == 1`).
- * 2. Suppression of ColorOS 3D bottom stacking on BOTH `ShadeNotificationStackedRuler` and `KeyguardNotificationStackedRuler`.
- * 3. Horizontal swipe fix (`ExpandableNotificationRow#setTranslation` + `OplusCustomRow`): syncs `mBackgroundNormal`
- *    translationX, releases stationary outline clipping while swiping so right-edge text (`7m`) never clips,
- *    and smoothly rounds swiped card corners (`4dp -> 24dp`).
- * 4. M3 Expressive `32x22dp` expand pill `( v )` and compact Android 17 section header (`Silent`) styling.
+ * ColorOS 17 (`CPH2573_17.0.0.100`) Android 17 M3 Expressive Notification suite (Shade + Lockscreen + HUN):
+ * 1. Contrast & color mode normalization across Shade, Keyguard/Lockscreen, and Heads-Up Banner.
+ * 2. Suppression of ColorOS 3D bottom stacking on Shade + unstacked flat list on Lockscreen.
+ * 3. Lockscreen UDFPS fingerprint clearance (`isNeedNotificationOverlayFingerPrint -> false` + bottom padding cap)
+ *    so notification cards fold cleanly into the shelf above the UDFPS icon.
+ * 4. Complete suppression of ColorOS `ViewBlurProxy` / `AutoBlurDrawable` local frosted white glass blur,
+ *    native Android 17 M3 Heads-Up Banner (`28dp` opaque M3 card, no bottom `zoomDragView` drag handle,
+ *    M3 text/pill action buttons without ColorOS gray blur box).
+ * 5. `marble` notification card & group spacing (`2.0dp` card/child gap, `16.0dp` section divider gap).
+ * 6. Suppression of ColorOS touch shrink/rebound (`RowAnimationStateExImpl` + `COUISpringAnimation`) and
+ *    M3 Touch Ripple hotspot/state bridge.
+ * 7. Horizontal swipe 1:1 card translation & corner rounding, `32x20dp` M3 expand pill, compact `14sp` section headers,
+ *    and restoration of AOSP `FooterView` (`History` / `Settings` / `Clear all`) while hiding ColorOS's round `×`.
  *
  * IMPORTANT: Never read static fields (`Field.get(null)`) on `NotificationMaterialColorConfig` during `install(loader)`
  * before `SystemUIApplication.onCreate()` initializes `DependencyEx`!
@@ -43,6 +58,11 @@ internal object ColorOs17NotificationFixes {
     private val palettesInitialized = AtomicBoolean(false)
     private val savedClipState = Collections.synchronizedMap(WeakHashMap<View, ClipSnapshot>())
     private val styledExpandPills = Collections.synchronizedMap(WeakHashMap<View, Int>())
+    private val styledActionButtons = Collections.synchronizedMap(WeakHashMap<View, Int>())
+    private val touchScaleAnimators = Collections.synchronizedMap(WeakHashMap<Any, Boolean>())
+    private val surfaceOwners = Collections.synchronizedMap(WeakHashMap<View, WeakReference<View>>())
+    private val hunStyledRows = Collections.synchronizedMap(WeakHashMap<View, Boolean>())
+    private val drawingHunBg = ThreadLocal<Boolean>()
 
     private data class ClipSnapshot(
         val clipToOutline: Boolean,
@@ -50,11 +70,23 @@ internal object ColorOs17NotificationFixes {
         val clipToPadding: Boolean?,
     )
 
+    private class PillGradientDrawable : GradientDrawable() {
+        override fun onBoundsChange(bounds: Rect) {
+            super.onBoundsChange(bounds)
+            cornerRadius = (minOf(bounds.width(), bounds.height()).coerceAtLeast(0)) / 2f
+        }
+    }
+
     fun install(loader: ClassLoader) {
         installNotificationContrastFix(loader)
         installShadeAndKeyguardStackingFix(loader)
+        installLockscreenUdfpsCutoffFix(loader)
+        installLocalBlurSuppressionAndHunFix(loader)
+        installNotificationSpacingFix(loader)
+        installPressBounceSuppressionAndRippleBridge(loader)
         installHorizontalSwipeAndCornerFix(loader)
         installExpandPillAndSectionHeaderFix(loader)
+        installNativeFooterAndHideOplusClearAll(loader)
     }
 
     private fun deoptimizeSafe(executable: Executable) {
@@ -72,6 +104,49 @@ internal object ColorOs17NotificationFixes {
 
     private fun dp(view: View, dpVal: Float): Int =
         (dpVal * view.resources.displayMetrics.density).roundToInt()
+
+    private fun setIntFieldInHierarchy(target: Any, fieldName: String, value: Int) {
+        var cls: Class<*>? = target.javaClass
+        while (cls != null && cls != Any::class.java) {
+            val f = runCatching { cls.getDeclaredField(fieldName) }.getOrNull()
+            if (f != null) {
+                runCatching {
+                    f.isAccessible = true
+                    if (f.getInt(target) != value) {
+                        f.setInt(target, value)
+                    }
+                }
+                return
+            }
+            cls = cls.superclass
+        }
+    }
+
+    private fun getObjectFieldInHierarchy(target: Any, fieldName: String): Any? {
+        var cls: Class<*>? = target.javaClass
+        while (cls != null && cls != Any::class.java) {
+            val f = runCatching { cls.getDeclaredField(fieldName) }.getOrNull()
+            if (f != null) {
+                return runCatching {
+                    f.isAccessible = true
+                    f.get(target)
+                }.getOrNull()
+            }
+            cls = cls.superclass
+        }
+        return null
+    }
+
+    private fun resolvePrimaryAccentColor(ctx: Context): Int {
+        val isDark = (ctx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
+        val token = if (isDark) "system_primary_dark" else "system_primary_light"
+        val id = ctx.resources.getIdentifier(token, "color", "android")
+        if (id != 0) return ctx.getColor(id)
+        return ctx.getColor(
+            if (isDark) android.R.color.system_accent1_200 else android.R.color.system_accent1_600
+        )
+    }
 
     private fun installNotificationContrastFix(loader: ClassLoader) {
         runCatching {
@@ -135,29 +210,11 @@ internal object ColorOs17NotificationFixes {
                 loader
             )?.declaredMethods?.filter { it.name == "invokeSuspend" }?.forEach { deoptimizeSafe(it) }
 
-            val onKeyguardField: Field? = runCatching {
-                Reflect.findClassIfExists(
-                    "com.android.systemui.statusbar.notification.row.ExpandableNotificationRow",
-                    loader
-                )?.getDeclaredField("mOnKeyguard")?.apply { isAccessible = true }
-            }.getOrNull()
-
-            fun shouldNormalizeRow(row: View?): Boolean {
-                if (!AospPanelsBridge.isNotificationCardsEnabled()) return false
-                if (row == null) return true
-                val onKg = runCatching { onKeyguardField?.getBoolean(row) == true }.getOrDefault(false)
-                return !onKg || AospPanelsBridge.isLockscreenNotificationCardsEnabled()
-            }
-
-            // Apply across Shade (state == 0) and (when enabled) Keyguard/Lockscreen (state == 1, 2)
             ctrlClass.declaredMethods.firstOrNull {
                 it.name == "access\$updateMaterialColorMode" && it.parameterCount == 5
             }?.let { method ->
                 ModuleRuntime.hookFast("panels:cos17-notif-colormode", method, XposedInterface.Hooker { chain ->
-                    val state = (chain.args.getOrNull(1) as? Number)?.toInt() ?: 0
-                    val allow = AospPanelsBridge.isNotificationCardsEnabled() &&
-                        (state == 0 || AospPanelsBridge.isLockscreenNotificationCardsEnabled())
-                    if (allow) {
+                    if (AospPanelsBridge.isNotificationCardsEnabled()) {
                         ensureNormalPalettesLoaded()
                         val modified = chain.args.toTypedArray()
                         modified[4] = true
@@ -172,10 +229,7 @@ internal object ColorOs17NotificationFixes {
                 it.name == "access\$updateBlurMode" && it.parameterCount == 6
             }?.let { method ->
                 ModuleRuntime.hookFast("panels:cos17-notif-blurmode", method, XposedInterface.Hooker { chain ->
-                    val state = (chain.args.getOrNull(1) as? Number)?.toInt() ?: 0
-                    val allow = AospPanelsBridge.isNotificationCardsEnabled() &&
-                        (state == 0 || AospPanelsBridge.isLockscreenNotificationCardsEnabled())
-                    if (allow) {
+                    if (AospPanelsBridge.isNotificationCardsEnabled()) {
                         val modified = chain.args.toTypedArray()
                         modified[3] = true
                         chain.proceed(modified)
@@ -192,10 +246,9 @@ internal object ColorOs17NotificationFixes {
                 ModuleRuntime.hookFast("panels:cos17-notif-row-colormode", method, XposedInterface.Hooker { chain ->
                     val res = chain.proceed()
                     val row = chain.args.getOrNull(0) as? View
-                    if (!shouldNormalizeRow(row) || res == null) return@Hooker res
-                    val modeMaterial = enumConst(modeClass, "MATERIAL")
+                    if (!AospPanelsBridge.isNotificationCardsEnabled() || res == null) return@Hooker res
                     val modeAod = enumConst(modeClass, "PANORAMIC_AOD")
-                    if (res === modeMaterial || (res != null && res !== modeAod)) {
+                    if (res !== modeAod) {
                         ensureNormalPalettesLoaded()
                         val target = if (isNightContext(chain.thisObject, ctrlContextField, row)) {
                             enumConst(modeClass, "NORMAL_DARK")
@@ -216,7 +269,7 @@ internal object ColorOs17NotificationFixes {
                 ModuleRuntime.hookFast("panels:cos17-notif-row-blurmode", method, XposedInterface.Hooker { chain ->
                     val res = chain.proceed()
                     val row = chain.args.getOrNull(0) as? View
-                    if (!shouldNormalizeRow(row) || res == null) return@Hooker res
+                    if (!AospPanelsBridge.isNotificationCardsEnabled() || res == null) return@Hooker res
                     val blurAod = enumConst(blurClass, "PANORAMIC_AOD")
                     if (res !== blurAod) {
                         val target = if (isNightContext(chain.thisObject, ctrlContextField, row)) {
@@ -237,7 +290,7 @@ internal object ColorOs17NotificationFixes {
                 deoptimizeSafe(method)
                 ModuleRuntime.hookFast("panels:cos17-apply-row-colormode", method, XposedInterface.Hooker { chain ->
                     val row = chain.args.getOrNull(0) as? View
-                    if (!shouldNormalizeRow(row)) return@Hooker chain.proceed()
+                    if (!AospPanelsBridge.isNotificationCardsEnabled()) return@Hooker chain.proceed()
                     val mode = chain.args.getOrNull(1)
                     val modeAod = enumConst(modeClass, "PANORAMIC_AOD")
                     if (mode != null && mode !== modeAod) {
@@ -256,7 +309,7 @@ internal object ColorOs17NotificationFixes {
                     chain.proceed()
                 })
             }
-            HookLog.i(TAG, "Installed ColorOS 17 Shade + Lockscreen notification contrast hooks")
+            HookLog.i(TAG, "Installed ColorOS 17 Shade + Lockscreen + HUN notification contrast hooks")
         }.onFailure {
             HookLog.w(TAG, "ColorOS 17 notification contrast hook skipped", it)
         }
@@ -264,11 +317,6 @@ internal object ColorOs17NotificationFixes {
 
     private fun installShadeAndKeyguardStackingFix(loader: ClassLoader) {
         runCatching {
-            // IMPORTANT: Only suppress ShadeNotificationStackedRuler!
-            // On ColorOS 17 Keyguard, OplusStackedNotificationExImpl.updateShelfStateForStackedNotification
-            // requires KeyguardNotificationStackedRuler.currentIsStackedNotification == true so it sets
-            // NotificationShelf.yTranslation = screenHeight (3168f); forcing KeyguardNotificationStackedRuler
-            // false leaves NotificationShelf at y=0 and hides ALL lockscreen notifications!
             val rulerClass = Reflect.findClassIfExists(
                 "com.oplus.systemui.notification.stackednotification.ruler.ShadeNotificationStackedRuler",
                 loader
@@ -342,7 +390,6 @@ internal object ColorOs17NotificationFixes {
                 }
             }
 
-            // Ensure Lockscreen uses unstacked flat list mode (sinking disabled, list style 0 unless hidden==2)
             Reflect.findClassIfExists(
                 "com.oplus.systemui.statusbar.observer.LockScreenNotificationEnableSinkingObserver",
                 loader
@@ -351,7 +398,7 @@ internal object ColorOs17NotificationFixes {
             }?.let { method ->
                 deoptimizeSafe(method)
                 ModuleRuntime.hookFast("panels:cos17-ls-sinking-off", method, XposedInterface.Hooker { chain ->
-                    if (AospPanelsBridge.isLockscreenNotificationCardsEnabled()) {
+                    if (AospPanelsBridge.isNotificationCardsEnabled()) {
                         false
                     } else {
                         chain.proceed()
@@ -368,7 +415,7 @@ internal object ColorOs17NotificationFixes {
                 deoptimizeSafe(method)
                 ModuleRuntime.hookFast("panels:cos17-ls-style-cards", method, XposedInterface.Hooker { chain ->
                     val style = (chain.proceed() as? Number)?.toInt() ?: 0
-                    if (AospPanelsBridge.isLockscreenNotificationCardsEnabled() && style == 1) {
+                    if (AospPanelsBridge.isNotificationCardsEnabled() && style == 1) {
                         0
                     } else {
                         style
@@ -379,6 +426,871 @@ internal object ColorOs17NotificationFixes {
             HookLog.i(TAG, "Installed ColorOS 17 Shade stacking suppression + Lockscreen unstacked list observer hooks")
         }.onFailure {
             HookLog.w(TAG, "ColorOS 17 stacking suppression hook skipped", it)
+        }
+    }
+
+    /**
+     * Prevents flat Lockscreen notification cards from overlapping the white optical UDFPS circle
+     * (`1000009960.jpg`) by disabling ColorOS's `isNeedNotificationOverlayFingerPrint()` bypass and
+     * enforcing clean bottom clearance above `KeyguardFingerprintUtils.getIconMarginBottom()`.
+     */
+    private fun installLockscreenUdfpsCutoffFix(loader: ClassLoader) {
+        runCatching {
+            // 1. Hook OplusBiometricAuthController.isNeedNotificationOverlayFingerPrint -> false
+            listOf(
+                "com.oplus.systemui.biometrics.OplusBiometricAuthController",
+                "com.oplus.systemui.biometrics.OplusBiometricAuthControllerImpl",
+                "com.oplus.systemui.keyguard.biometrics.OplusBiometricAuthController",
+                "com.oplus.systemui.keyguard.biometrics.OplusBiometricAuthControllerImpl",
+            ).forEach { fqcn ->
+                Reflect.findClassIfExists(fqcn, loader)?.declaredMethods?.filter {
+                    it.name == "isNeedNotificationOverlayFingerPrint" &&
+                        it.parameterCount == 0 &&
+                        it.returnType == Boolean::class.javaPrimitiveType
+                }?.forEach { method ->
+                    deoptimizeSafe(method)
+                    ModuleRuntime.hookFast("panels:cos17-udfps-no-overlay:${method.declaringClass.simpleName}", method, XposedInterface.Hooker { chain ->
+                        if (AospPanelsBridge.isNotificationCardsEnabled()) {
+                            false
+                        } else {
+                            chain.proceed()
+                        }
+                    })
+                }
+            }
+
+            // 2. Enforce UDFPS top clearance in NotificationPanelViewControllerExImp.getKeyguardNotificationBottomPadding
+            val npvcExClass = Reflect.findClassIfExists(
+                "com.oplus.systemui.shade.NotificationPanelViewControllerExImp",
+                loader
+            )
+            if (npvcExClass != null) {
+                npvcExClass.declaredMethods.filter {
+                    it.name == "getUdfpsIconPadding" || it.name == "updateLockscreenNotificationBottomPadding"
+                }.forEach { deoptimizeSafe(it) }
+
+                val bioLazyField = runCatching {
+                    npvcExClass.getDeclaredField("oplusBiometricAuthControllerLazy").apply { isAccessible = true }
+                }.getOrNull()
+                val ctxField = runCatching {
+                    npvcExClass.getDeclaredField("context").apply { isAccessible = true }
+                }.getOrNull()
+                val fpUtilsClass = Reflect.findClassIfExists(
+                    "com.oplus.systemui.keyguard.finger.KeyguardFingerprintUtils",
+                    loader
+                )
+                val fpUtilsInstance = runCatching { fpUtilsClass?.getField("INSTANCE")?.get(null) }.getOrNull()
+                val getIconMarginBottom = runCatching {
+                    fpUtilsClass?.getMethod("getIconMarginBottom")
+                }.getOrNull()
+
+                npvcExClass.declaredMethods.firstOrNull {
+                    it.name == "getKeyguardNotificationBottomPadding" && it.parameterCount == 0
+                }?.let { method ->
+                    deoptimizeSafe(method)
+                    ModuleRuntime.hookFast("panels:cos17-udfps-bottom-pad", method, XposedInterface.Hooker { chain ->
+                        val rawPad = (chain.proceed() as? Number)?.toInt() ?: 0
+                        if (!AospPanelsBridge.isNotificationCardsEnabled()) return@Hooker rawPad
+                        val self = chain.thisObject ?: return@Hooker rawPad
+                        val minRequired = runCatching {
+                            val lazy = bioLazyField?.get(self)
+                            val bio = lazy?.javaClass?.methods?.firstOrNull {
+                                it.name == "get" && it.parameterCount == 0
+                            }?.invoke(lazy)
+                            val fpVisible = bio?.javaClass?.methods?.firstOrNull {
+                                it.name == "isFingerprintIconReallyVisible" && it.parameterCount == 0
+                            }?.invoke(bio) as? Boolean ?: false
+                            if (!fpVisible) return@runCatching 0
+                            val ctx = (ctxField?.get(self) as? Context) ?: AospPanelsBridge.hostApplicationContext() ?: return@runCatching 0
+                            val density = ctx.resources.displayMetrics.density
+                            val iconMarginBottom = (getIconMarginBottom?.invoke(fpUtilsInstance) as? Number)?.toInt() ?: 0
+                            val udfpsPadFromBio = (bio?.javaClass?.methods?.firstOrNull {
+                                it.name == "getUdfpsIconPadding" && it.parameterCount == 0
+                            }?.invoke(bio) as? Number)?.toFloat() ?: 0f
+                            // UDFPS white circle diameter is ~174px (~58dp) + 20dp visual clearance above circle
+                            val clearancePx = (24f * density).roundToInt()
+                            val fromMargin = if (iconMarginBottom > 0) iconMarginBottom + (64f * density).roundToInt() + clearancePx else 0
+                            val fromBio = if (udfpsPadFromBio > 0f) udfpsPadFromBio.roundToInt() + clearancePx else 0
+                            maxOf(fromMargin, fromBio)
+                        }.getOrDefault(0)
+                        maxOf(rawPad, minRequired)
+                    })
+                }
+            }
+            HookLog.i(TAG, "Installed ColorOS 17 Lockscreen UDFPS notification cutoff protection")
+        }.onFailure {
+            HookLog.w(TAG, "Lockscreen UDFPS cutoff hook skipped", it)
+        }
+    }
+
+    /**
+     * Strips ColorOS `ViewBlurProxy` / `AutoBlurDrawable` local frosted white glass blur across ALL
+     * notification surfaces (HUN, Lockscreen, Shade group overlays) and renders native Android 17 M3
+     * Heads-Up Notification cards (`28dp` corners, opaque M3 surface, no bottom `zoomDragView` bar,
+     * M3 text/pill action buttons).
+     */
+    private fun installLocalBlurSuppressionAndHunFix(loader: ClassLoader) {
+        runCatching {
+            val rowClass = Reflect.findClassIfExists(
+                "com.android.systemui.statusbar.notification.row.ExpandableNotificationRow",
+                loader
+            ) ?: return
+            val bgViewClass = Reflect.findClassIfExists(
+                "com.android.systemui.statusbar.notification.row.NotificationBackgroundView",
+                loader
+            )
+            val blurProxyClass = Reflect.findClassIfExists(
+                "com.oplusos.systemui.common.blurability.ViewBlurProxy",
+                loader
+            )
+            val headsUpLayoutClass = Reflect.findClassIfExists(
+                "com.oplus.systemui.notification.headsup.windowframe.HeadsUpLayout",
+                loader
+            )
+
+            val isHeadsUpField = runCatching {
+                rowClass.getDeclaredField("mIsHeadsUp").apply { isAccessible = true }
+            }.getOrNull()
+            val isPinnedField = runCatching {
+                rowClass.getDeclaredField("mIsPinned").apply { isAccessible = true }
+            }.getOrNull()
+            val headsUpAnimAwayField = runCatching {
+                rowClass.getDeclaredField("mHeadsUpAnimatingAway").apply { isAccessible = true }
+            }.getOrNull()
+            val isHeadsUpStateMethod = runCatching {
+                rowClass.getMethod("isHeadsUpState").apply { isAccessible = true }
+            }.getOrNull()
+            val customBgField = runCatching {
+                bgViewClass?.getDeclaredField("mBackground")?.apply { isAccessible = true }
+            }.getOrNull()
+            val tintColorField = runCatching {
+                bgViewClass?.getDeclaredField("mTintColor")?.apply { isAccessible = true }
+            }.getOrNull()
+
+            fun findOwningRow(view: View?): View? {
+                var cur: View? = view
+                while (cur != null) {
+                    if (rowClass.isInstance(cur)) return cur
+                    surfaceOwners[cur]?.get()?.let { return it }
+                    cur = cur.parent as? View
+                }
+                return null
+            }
+
+            fun isNotificationBlurTarget(view: View?): Boolean {
+                if (view == null || !AospPanelsBridge.isNotificationCardsEnabled()) return false
+                if (findOwningRow(view) != null) return true
+                val name = view.javaClass.name
+                return name.contains("Notification", ignoreCase = true) ||
+                    name.contains("HeadsUpLayout", ignoreCase = true) ||
+                    name.contains("GroupOverlayContainer", ignoreCase = true)
+            }
+
+            fun isHeadsUpRow(row: View): Boolean {
+                if (runCatching { isHeadsUpStateMethod?.invoke(row) as? Boolean == true }.getOrDefault(false)) return true
+                if (runCatching { isHeadsUpField?.getBoolean(row) == true }.getOrDefault(false)) return true
+                if (runCatching { isPinnedField?.getBoolean(row) == true }.getOrDefault(false)) return true
+                if (runCatching { headsUpAnimAwayField?.getBoolean(row) == true }.getOrDefault(false)) return true
+                var p = row.parent
+                while (p is View) {
+                    if (headsUpLayoutClass?.isInstance(p) == true || p.javaClass.name.endsWith("HeadsUpLayout")) {
+                        return true
+                    }
+                    p = p.parent
+                }
+                return false
+            }
+
+            fun extractDealiasedGradient(bgView: View): GradientDrawable? {
+                val drawable = runCatching { customBgField?.get(bgView) as? Drawable }.getOrNull() ?: return null
+                val fill = (if (drawable is LayerDrawable && drawable.numberOfLayers > 0) drawable.getDrawable(0) else drawable)
+                    as? GradientDrawable ?: return null
+                if (drawable is LayerDrawable && drawable.numberOfLayers > 1 && drawable.getDrawable(1) === fill) {
+                    val feedback = (fill.constantState?.newDrawable(bgView.resources)?.mutate() as? GradientDrawable)
+                        ?.takeUnless { it === fill } ?: GradientDrawable()
+                    feedback.cornerRadii = fill.cornerRadii
+                    if (fill.cornerRadii == null) feedback.cornerRadius = fill.cornerRadius
+                    feedback.setColor(Color.TRANSPARENT)
+                    drawable.setDrawable(1, feedback)
+                    fill.callback = drawable
+                }
+                return fill
+            }
+
+            fun styleHunRowAndBackground(row: View, bgView: View? = null): Boolean {
+                if (!AospPanelsBridge.isNotificationCardsEnabled()) return false
+                if (!isHeadsUpRow(row)) {
+                    if (hunStyledRows.remove(row) == true) {
+                        row.elevation = 0f
+                        if (row.foreground is RippleDrawable) {
+                            row.foreground = null
+                        }
+                    }
+                    return false
+                }
+                val ctx = row.context
+                val radiusPx = dp(row, 28f).toFloat()
+                val surfaceColor = AospPanelsBridge.resolveOpaqueNotificationSurfaceColor(ctx)
+                val targetBg = bgView ?: (getObjectFieldInHierarchy(row, "mBackgroundNormal") as? View)
+                if (targetBg != null) {
+                    targetBg.isForceDarkAllowed = false
+                    val fill = extractDealiasedGradient(targetBg)
+                    if (fill != null) {
+                        fill.clearColorFilter()
+                        fill.setTintList(null)
+                        fill.cornerRadii = null
+                        fill.cornerRadius = radiusPx
+                        if (fill.color?.defaultColor != surfaceColor) {
+                            fill.setColor(surfaceColor)
+                        }
+                    }
+                    runCatching { tintColorField?.setInt(targetBg, surfaceColor) }
+                }
+
+                // Apply crisp 28dp outline clipping, subtle HUN elevation, and M3 touch ripple foreground
+                val isDark = (ctx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+                    Configuration.UI_MODE_NIGHT_YES
+                if (hunStyledRows[row] != true || row.foreground !is RippleDrawable) {
+                    row.outlineProvider = object : ViewOutlineProvider() {
+                        override fun getOutline(view: View, outline: Outline) {
+                            val bottom = (targetBg?.bottom?.takeIf { it > 0 } ?: view.height).coerceAtLeast(1)
+                            outline.setRoundRect(0, 0, view.width.coerceAtLeast(1), bottom, radiusPx)
+                        }
+                    }
+                    row.clipToOutline = true
+                    row.elevation = dp(row, 6f).toFloat()
+                    val mask = GradientDrawable().apply {
+                        shape = GradientDrawable.RECTANGLE
+                        cornerRadius = radiusPx
+                        setColor(Color.WHITE)
+                    }
+                    val rippleColor = ColorStateList.valueOf(if (isDark) 0x33FFFFFF else 0x22000000)
+                    row.foreground = RippleDrawable(rippleColor, null, mask)
+                    hunStyledRows[row] = true
+                }
+                return true
+            }
+
+            // 1. Suppress ViewBlurProxy local white glass blur on ALL notification rows & overlays
+            if (blurProxyClass != null) {
+                val getViewMethod = runCatching {
+                    blurProxyClass.getDeclaredMethod("getView").apply { isAccessible = true }
+                }.getOrNull()
+                val getBlurEnabledMethod = runCatching {
+                    blurProxyClass.getDeclaredMethod("getBlurEnabled").apply { isAccessible = true }
+                }.getOrNull()
+                val setBlurEnabledMethod = runCatching {
+                    blurProxyClass.getDeclaredMethod("setBlurEnabled", Boolean::class.javaPrimitiveType).apply { isAccessible = true }
+                }.getOrNull()
+
+                fun disableProxy(proxy: Any?) {
+                    if (proxy == null || getBlurEnabledMethod == null || setBlurEnabledMethod == null) return
+                    runCatching {
+                        if (getBlurEnabledMethod.invoke(proxy) == true) {
+                            setBlurEnabledMethod.invoke(proxy, false)
+                        }
+                    }
+                }
+
+                setBlurEnabledMethod?.let { method ->
+                    deoptimizeSafe(method)
+                    ModuleRuntime.hookFast("panels:cos17-no-local-blur", method, XposedInterface.Hooker { chain ->
+                        val view = runCatching { getViewMethod?.invoke(chain.thisObject) as? View }.getOrNull()
+                        if (isNotificationBlurTarget(view)) {
+                            chain.proceed(arrayOf<Any?>(false))
+                        } else {
+                            chain.proceed()
+                        }
+                    })
+                }
+
+                blurProxyClass.declaredMethods.firstOrNull {
+                    it.name == "getBlurDrawable" && it.parameterCount == 1
+                }?.let { method ->
+                    deoptimizeSafe(method)
+                    ModuleRuntime.hookFast("panels:cos17-no-blur-drawable", method, XposedInterface.Hooker { chain ->
+                        val proxy = chain.thisObject
+                        val view = runCatching { getViewMethod?.invoke(proxy) as? View }.getOrNull()
+                        if (!isNotificationBlurTarget(view)) return@Hooker chain.proceed()
+                        disableProxy(proxy)
+                        val fallback = chain.args.getOrNull(0) as? Drawable
+                        val owner = findOwningRow(view)
+                        if (owner != null && view != null && bgViewClass?.isInstance(view) == true) {
+                            styleHunRowAndBackground(owner, view)
+                        } else if (owner != null && fallback is GradientDrawable) {
+                            fallback.setTintList(null)
+                            fallback.clearColorFilter()
+                            fallback.setColor(AospPanelsBridge.resolveOpaqueNotificationSurfaceColor(owner.context))
+                        }
+                        fallback
+                    })
+                }
+
+                Reflect.findClassIfExists(
+                    "com.oplus.systemui.notification.blur.ViewBlurManager",
+                    loader
+                )?.let { mgrClass ->
+                    mgrClass.declaredMethods.filter {
+                        it.name == "getBlurProxyForView" || it.name == "requireBlurProxyForView"
+                    }.forEach { method ->
+                        deoptimizeSafe(method)
+                        ModuleRuntime.hookFast("panels:cos17-blur-mgr:${method.name}:${method.parameterCount}", method, XposedInterface.Hooker { chain ->
+                            val proxy = chain.proceed()
+                            val view = chain.args.getOrNull(0) as? View
+                            if (proxy != null && isNotificationBlurTarget(view)) {
+                                disableProxy(proxy)
+                            }
+                            proxy
+                        })
+                    }
+                    mgrClass.declaredMethods.filter {
+                        it.name == "refreshCardBlurType" || it.name == "updateRowsBlur" || it.name == "blurForHeadsUp"
+                    }.forEach { deoptimizeSafe(it) }
+                }
+            }
+
+            // 2. Suppress HeadsUpLayout.setHeadsUpBlur directly
+            headsUpLayoutClass?.declaredMethods?.filter {
+                it.name == "setHeadsUpBlur"
+            }?.forEach { method ->
+                deoptimizeSafe(method)
+                ModuleRuntime.hookFast("panels:cos17-hun-no-blur:${method.parameterCount}", method, XposedInterface.Hooker { chain ->
+                    if (!AospPanelsBridge.isNotificationCardsEnabled()) return@Hooker chain.proceed()
+                    val args = chain.args.toTypedArray()
+                    if (args.size >= 2 && args[1] is Boolean) {
+                        args[1] = false
+                    }
+                    val res = chain.proceed(args)
+                    (args.getOrNull(0) as? View)?.let { styleHunRowAndBackground(it) }
+                    res
+                })
+            }
+
+            // 3. Suppress group transition RenderEffect / blur radio & spotlight
+            Reflect.findClassIfExists(
+                "com.oplus.systemui.statusbar.notification.row.OplusExpandableViewExImpl",
+                loader
+            )?.declaredMethods?.firstOrNull {
+                it.name == "setupBlurRadio" && it.parameterCount == 2
+            }?.let { method ->
+                deoptimizeSafe(method)
+                ModuleRuntime.hookFast("panels:cos17-group-no-blur-radio", method, XposedInterface.Hooker { chain ->
+                    val view = chain.args.getOrNull(1) as? View
+                    if (isNotificationBlurTarget(view)) {
+                        chain.proceed(arrayOf(0f, view))
+                    } else {
+                        chain.proceed()
+                    }
+                })
+            }
+
+            Reflect.findClassIfExists(
+                "com.oplus.systemui.notification.row.oplusgroup.OplusNotificationGroupExtImpl",
+                loader
+            )?.let { grpClass ->
+                val headerField = runCatching { grpClass.getDeclaredField("oplusExpandHeader").apply { isAccessible = true } }.getOrNull()
+                grpClass.declaredMethods.firstOrNull {
+                    it.name == "updateSummaryHeaderBlurRadius" && it.parameterCount == 1
+                }?.let { method ->
+                    deoptimizeSafe(method)
+                    ModuleRuntime.hookFast("panels:cos17-group-hdr-no-rendereffect", method, XposedInterface.Hooker { chain ->
+                        val res = chain.proceed()
+                        if (AospPanelsBridge.isNotificationCardsEnabled()) {
+                            runCatching { (headerField?.get(chain.thisObject) as? View)?.setRenderEffect(null) }
+                        }
+                        res
+                    })
+                }
+            }
+
+            Reflect.findClassIfExists(
+                "com.oplus.systemui.statusbar.notification.stack.OplusNotificationChildrenContainerOverlayExImpl",
+                loader
+            )?.let { overlayClass ->
+                val autoBlurClass = Reflect.findClassIfExists(
+                    "com.oplusos.systemui.common.blurability.drawable.AutoBlurDrawable",
+                    loader
+                )
+                val getDefaultDrawable = runCatching { autoBlurClass?.getMethod("getDefaultDrawable") }.getOrNull()
+                overlayClass.declaredMethods.firstOrNull {
+                    it.name == "flushBackground" && it.parameterCount == 3
+                }?.let { method ->
+                    deoptimizeSafe(method)
+                    ModuleRuntime.hookFast("panels:cos17-group-overlay-flush", method, XposedInterface.Hooker { chain ->
+                        val view = chain.args.getOrNull(0) as? View
+                        val owner = chain.args.getOrNull(1) as? View
+                        if (view != null && owner != null && AospPanelsBridge.isNotificationCardsEnabled()) {
+                            surfaceOwners[view] = WeakReference(owner)
+                            val res = chain.proceed()
+                            val bg = view.background
+                            val unwrapped = if (autoBlurClass?.isInstance(bg) == true) {
+                                runCatching { getDefaultDrawable?.invoke(bg) as? Drawable }.getOrNull()
+                            } else bg
+                            if (unwrapped is GradientDrawable) {
+                                unwrapped.setTintList(null)
+                                unwrapped.clearColorFilter()
+                                unwrapped.setColor(AospPanelsBridge.resolveOpaqueNotificationSurfaceColor(owner.context))
+                                if (view.background !== unwrapped) {
+                                    view.background = unwrapped
+                                }
+                            }
+                            res
+                        } else {
+                            chain.proceed()
+                        }
+                    })
+                }
+            }
+
+            Reflect.findClassIfExists(
+                "com.oplus.systemui.notification.material.NotificationSpotLightDelegate\$Companion",
+                loader
+            )?.declaredMethods?.filter { it.name == "draw" }?.forEach { method ->
+                deoptimizeSafe(method)
+                ModuleRuntime.hookFast("panels:cos17-no-spotlight:${method.parameterCount}", method, XposedInterface.Hooker { chain ->
+                    val view = chain.args.getOrNull(0) as? View
+                    if (isNotificationBlurTarget(view)) null else chain.proceed()
+                })
+            }
+
+            // 4. Hide ColorOS HUN bottom gray drag bar (zoomDragView) completely
+            Reflect.findClassIfExists(
+                "com.oplus.systemui.statusbar.notification.row.OplusExpandableNotificationRowExImpl",
+                loader
+            )?.let { rowExClass ->
+                val zoomDragField = runCatching {
+                    rowExClass.getDeclaredField("zoomDragView").apply { isAccessible = true }
+                }.getOrNull()
+                rowExClass.declaredMethods.filter {
+                    it.name == "onFinishInflate" ||
+                        it.name == "reInflateViews" ||
+                        it.name == "updateDragViewState" ||
+                        it.name == "updateZoomViewVisible"
+                }.forEach { method ->
+                    deoptimizeSafe(method)
+                    ModuleRuntime.hookFast("panels:cos17-hide-hun-drag:${method.name}:${method.parameterCount}", method, XposedInterface.Hooker { chain ->
+                        val res = chain.proceed()
+                        if (AospPanelsBridge.isNotificationCardsEnabled()) {
+                            runCatching {
+                                val drag = zoomDragField?.get(chain.thisObject) as? View ?: return@runCatching
+                                drag.alpha = 0f
+                                drag.visibility = View.GONE
+                            }
+                        }
+                        res
+                    })
+                }
+            }
+
+            // 5. Paint opaque M3 HUN card surface on NotificationBackgroundView & suppress Oplus material overwrite
+            if (bgViewClass != null) {
+                bgViewClass.declaredMethods.firstOrNull {
+                    it.name == "onDraw" && it.parameterCount == 1 && it.parameterTypes[0] == Canvas::class.java
+                }?.let { method ->
+                    deoptimizeSafe(method)
+                    ModuleRuntime.hookFast("panels:cos17-hun-bg-draw", method, XposedInterface.Hooker { chain ->
+                        val bgView = chain.thisObject as? View ?: return@Hooker chain.proceed()
+                        val owner = findOwningRow(bgView)
+                        val isHun = owner != null && styleHunRowAndBackground(owner, bgView)
+                        val prev = drawingHunBg.get()
+                        drawingHunBg.set(isHun)
+                        try {
+                            chain.proceed()
+                        } finally {
+                            if (prev == null) drawingHunBg.remove() else drawingHunBg.set(prev)
+                        }
+                    })
+                }
+
+                bgViewClass.declaredMethods.filter {
+                    it.name == "setCustomBackground" || it.name == "setTint"
+                }.forEach { method ->
+                    deoptimizeSafe(method)
+                    ModuleRuntime.hookFast("panels:cos17-hun-bg-${method.name}:${method.parameterCount}", method, XposedInterface.Hooker { chain ->
+                        val bgView = chain.thisObject as? View
+                        val owner = findOwningRow(bgView)
+                        if (method.name == "setTint" && owner != null && bgView != null && AospPanelsBridge.isNotificationCardsEnabled() && isHeadsUpRow(owner)) {
+                            val color = AospPanelsBridge.resolveOpaqueNotificationSurfaceColor(owner.context)
+                            val res = chain.proceed(arrayOf<Any?>(color))
+                            styleHunRowAndBackground(owner, bgView)
+                            return@Hooker res
+                        }
+                        val res = chain.proceed()
+                        if (owner != null && bgView != null) {
+                            styleHunRowAndBackground(owner, bgView)
+                        }
+                        res
+                    })
+                }
+
+                Reflect.findClassIfExists(
+                    "com.oplus.systemui.statusbar.notification.row.NotificationBackgroundViewExtImp",
+                    loader
+                )?.declaredMethods?.firstOrNull {
+                    it.name == "setDrawableMaterialColor" && it.parameterCount == 0
+                }?.let { method ->
+                    deoptimizeSafe(method)
+                    ModuleRuntime.hookFast("panels:cos17-hun-no-oplus-matcolor", method, XposedInterface.Hooker { chain ->
+                        if (drawingHunBg.get() == true) null else chain.proceed()
+                    })
+                }
+            }
+
+            rowClass.declaredMethods.filter {
+                it.name == "setHeadsUp" || it.name == "setPinned" || it.name == "onFinishInflate"
+            }.forEach { method ->
+                deoptimizeSafe(method)
+                ModuleRuntime.hookFast("panels:cos17-hun-state:${method.name}:${method.parameterCount}", method, XposedInterface.Hooker { chain ->
+                    val res = chain.proceed()
+                    (chain.thisObject as? View)?.let { styleHunRowAndBackground(it) }
+                    res
+                })
+            }
+
+            // 6. Style notification action buttons (strip ColorOS frosted gray box -> M3 transparent pill ripple + Monet accent text)
+            fun styleActionButton(btn: TextView) {
+                if (!AospPanelsBridge.isNotificationCardsEnabled()) return
+                if (btn.text.isNullOrBlank()) return
+                val ctx = btn.context
+                val isDark = (ctx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+                    Configuration.UI_MODE_NIGHT_YES
+                val accent = resolvePrimaryAccentColor(ctx)
+                btn.isForceDarkAllowed = false
+                btn.setTextColor(accent)
+                btn.setShadowLayer(0f, 0f, 0f, Color.TRANSPARENT)
+                btn.backgroundTintList = null
+                if (styledActionButtons[btn] != accent || btn.background !is RippleDrawable) {
+                    val content = PillGradientDrawable().apply {
+                        setColor(Color.TRANSPARENT)
+                    }
+                    val mask = PillGradientDrawable().apply {
+                        setColor(Color.WHITE)
+                    }
+                    val rippleTint = ColorStateList.valueOf(
+                        Color.argb(if (isDark) 42 else 30, Color.red(accent), Color.green(accent), Color.blue(accent))
+                    )
+                    btn.background = RippleDrawable(rippleTint, content, mask)
+                    val padH = dp(btn, 12f)
+                    if (btn.paddingStart < padH || btn.paddingEnd < padH) {
+                        btn.setPaddingRelative(padH, btn.paddingTop, padH, btn.paddingBottom)
+                    }
+                    styledActionButtons[btn] = accent
+                }
+            }
+
+            fun styleActionsInTree(root: View?) {
+                if (root == null || !AospPanelsBridge.isNotificationCardsEnabled()) return
+                val res = root.resources
+                for (idName in arrayOf("action0", "action1", "action2", "action3", "action4")) {
+                    val id = res.getIdentifier(idName, "id", "android")
+                    if (id != 0) {
+                        (root.findViewById<View>(id) as? TextView)?.let { styleActionButton(it) }
+                    }
+                }
+                val actionsId = res.getIdentifier("actions", "id", "android")
+                val actionsGroup = (if (actionsId != 0) root.findViewById<View>(actionsId) else null) as? ViewGroup
+                if (actionsGroup != null) {
+                    for (i in 0 until actionsGroup.childCount) {
+                        (actionsGroup.getChildAt(i) as? Button)?.let { styleActionButton(it) }
+                    }
+                }
+            }
+
+            Reflect.findClassIfExists(
+                "com.oplus.systemui.notification.row.material.wrapper.ButtonMaterialWrapper",
+                loader
+            )?.let { wrapperClass ->
+                wrapperClass.methods.filter {
+                    (it.name == "applyMaterial" || it.name == "applyNormal") && it.parameterCount >= 2
+                }.forEach { method ->
+                    deoptimizeSafe(method)
+                    ModuleRuntime.hookFast("panels:cos17-btn-wrapper:${method.name}:${method.parameterCount}", method, XposedInterface.Hooker { chain ->
+                        val res = chain.proceed()
+                        (chain.args.getOrNull(1) as? TextView)?.let { styleActionButton(it) }
+                        res
+                    })
+                }
+            }
+
+            Reflect.findClassIfExists(
+                "com.android.systemui.statusbar.notification.row.NotificationContentView",
+                loader
+            )?.let { contentViewClass ->
+                contentViewClass.declaredMethods.filter {
+                    (it.name == "setContractedChild" || it.name == "setExpandedChild" || it.name == "setHeadsUpChild") &&
+                        it.parameterCount == 1
+                }.forEach { method ->
+                    deoptimizeSafe(method)
+                    ModuleRuntime.hookFast("panels:cos17-content-actions:${method.name}", method, XposedInterface.Hooker { chain ->
+                        val res = chain.proceed()
+                        styleActionsInTree(chain.args.getOrNull(0) as? View)
+                        (chain.thisObject as? View)?.let { cv ->
+                            findOwningRow(cv)?.let { styleHunRowAndBackground(it) }
+                        }
+                        res
+                    })
+                }
+            }
+
+            HookLog.i(TAG, "Installed ColorOS 17 local blur suppression + Android 17 M3 Heads-Up Banner hooks")
+        }.onFailure {
+            HookLog.w(TAG, "Local blur suppression / HUN hook skipped", it)
+        }
+    }
+
+    /**
+     * Enforces `marble` Android 17 M3 notification spacing:
+     * - `2.0dp` between adjacent notification cards (`mPaddingBetweenElements = 2dp`)
+     * - `16.0dp` between Alerting and Silent sections (`mGapHeight = 16dp`)
+     * - `2.0dp` between expanded group children (`mChildPadding = 2dp`, `mDividerHeight = 2dp`)
+     */
+    private fun installNotificationSpacingFix(loader: ClassLoader) {
+        runCatching {
+            Reflect.findClassIfExists(
+                "com.android.systemui.statusbar.notification.stack.NotificationStackScrollLayout",
+                loader
+            )?.let { nsslClass ->
+                fun applyStackSpacing(nssl: View) {
+                    if (!AospPanelsBridge.isNotificationCardsEnabled()) return
+                    val cardGap = dp(nssl, 2f)
+                    val sectionGap = dp(nssl, 16f)
+                    setIntFieldInHierarchy(nssl, "mPaddingBetweenElements", cardGap)
+                    setIntFieldInHierarchy(nssl, "mGapHeight", sectionGap)
+                    getObjectFieldInHierarchy(nssl, "mStackScrollAlgorithm")?.let { algo ->
+                        setIntFieldInHierarchy(algo, "mPaddingBetweenElements", cardGap)
+                        setIntFieldInHierarchy(algo, "mGapHeight", sectionGap)
+                    }
+                }
+
+                nsslClass.declaredMethods.filter {
+                    it.name == "initView" || it.name == "onConfigurationChanged" || it.name == "onMeasure"
+                }.forEach { method ->
+                    deoptimizeSafe(method)
+                    val isMeasure = method.name == "onMeasure"
+                    ModuleRuntime.hookFast("panels:cos17-stack-spacing:${method.name}:${method.parameterCount}", method, XposedInterface.Hooker { chain ->
+                        if (isMeasure) {
+                            (chain.thisObject as? View)?.let { applyStackSpacing(it) }
+                            chain.proceed()
+                        } else {
+                            val res = chain.proceed()
+                            (chain.thisObject as? View)?.let {
+                                applyStackSpacing(it)
+                                it.requestLayout()
+                            }
+                            res
+                        }
+                    })
+                }
+            }
+
+            Reflect.findClassIfExists(
+                "com.android.systemui.statusbar.notification.stack.NotificationChildrenContainer",
+                loader
+            )?.let { childrenClass ->
+                fun applyGroupSpacing(container: View) {
+                    if (!AospPanelsBridge.isNotificationCardsEnabled()) return
+                    val gap = dp(container, 2f)
+                    setIntFieldInHierarchy(container, "mChildPadding", gap)
+                    setIntFieldInHierarchy(container, "mDividerHeight", gap)
+                }
+
+                childrenClass.declaredMethods.filter {
+                    it.name.startsWith("initDimens") || it.name == "onConfigurationChanged"
+                }.forEach { method ->
+                    deoptimizeSafe(method)
+                    ModuleRuntime.hookFast("panels:cos17-group-spacing:${method.name}:${method.parameterCount}", method, XposedInterface.Hooker { chain ->
+                        val res = chain.proceed()
+                        (chain.thisObject as? View)?.let {
+                            applyGroupSpacing(it)
+                            it.requestLayout()
+                        }
+                        res
+                    })
+                }
+            }
+            HookLog.i(TAG, "Installed Android 17 2dp card / 16dp section notification spacing hooks")
+        }.onFailure {
+            HookLog.w(TAG, "Notification spacing hook skipped", it)
+        }
+    }
+
+    /**
+     * Suppresses ColorOS's notification card touch shrink/rebound bounce (`scale_for_touch` +
+     * `COUISpringAnimation` + `setClickEffectAlpha`) and bridges touch coordinates & press state
+     * into `AospPanelsBridge` so every card tap emits a crisp Android 17 M3 `RippleDrawable` wave.
+     */
+    private fun installPressBounceSuppressionAndRippleBridge(loader: ClassLoader) {
+        runCatching {
+            val rowClass = Reflect.findClassIfExists(
+                "com.android.systemui.statusbar.notification.row.ExpandableNotificationRow",
+                loader
+            ) ?: return
+
+            // 1. Block RowAnimationStateExImpl.requestRowScale("scale_for_touch", ...) -> ScaleState(1f, 1f)
+            val scaleStateClass = Reflect.findClassIfExists(
+                "com.android.systemui.statusbar.notification.animation.ScaleState",
+                loader
+            )
+            val identityScaleState = runCatching {
+                scaleStateClass?.getConstructor(Float::class.javaPrimitiveType, Float::class.javaPrimitiveType)
+                    ?.newInstance(1.0f, 1.0f)
+            }.getOrNull()
+
+            if (identityScaleState != null) {
+                Reflect.findClassIfExists(
+                    "com.oplus.systemui.statusbar.notification.animation.RowAnimationStateExImpl",
+                    loader
+                )?.declaredMethods?.filter {
+                    it.name == "requestRowScale" && it.parameterCount >= 2
+                }?.forEach { method ->
+                    deoptimizeSafe(method)
+                    ModuleRuntime.hookFast("panels:cos17-no-row-touch-scale:${method.parameterCount}", method, XposedInterface.Hooker { chain ->
+                        if (AospPanelsBridge.isNotificationCardsEnabled() && chain.args.getOrNull(0) == "scale_for_touch") {
+                            val args = chain.args.toTypedArray()
+                            args[1] = identityScaleState
+                            chain.proceed(args)
+                        } else {
+                            chain.proceed()
+                        }
+                    })
+                }
+            }
+
+            // 2. Clamp OplusExpandableViewExImpl.getTouchScaleAnimator -> COUISpringAnimation.animateToFinalPosition(1f)
+            Reflect.findClassIfExists(
+                "com.oplus.systemui.statusbar.notification.row.OplusExpandableViewExImpl",
+                loader
+            )?.declaredMethods?.filter {
+                it.name == "getTouchScaleAnimator"
+            }?.forEach { method ->
+                deoptimizeSafe(method)
+                ModuleRuntime.hookFast("panels:cos17-track-touch-spring:${method.parameterCount}", method, XposedInterface.Hooker { chain ->
+                    val anim = chain.proceed()
+                    if (anim != null) {
+                        touchScaleAnimators[anim] = true
+                    }
+                    anim
+                })
+            }
+
+            Reflect.findClassIfExists(
+                "com.coui.appcompat.animation.dynamicanimation.COUISpringAnimation",
+                loader
+            )?.declaredMethods?.firstOrNull {
+                it.name == "animateToFinalPosition" && it.parameterCount == 1
+            }?.let { method ->
+                deoptimizeSafe(method)
+                ModuleRuntime.hookFast("panels:cos17-clamp-touch-spring", method, XposedInterface.Hooker { chain ->
+                    val self = chain.thisObject
+                    val target = (chain.args.getOrNull(0) as? Number)?.toFloat()
+                    if (self != null &&
+                        target != null &&
+                        target < 1.0f &&
+                        AospPanelsBridge.isNotificationCardsEnabled() &&
+                        touchScaleAnimators.containsKey(self)
+                    ) {
+                        chain.proceed(arrayOf<Any?>(1.0f))
+                    } else {
+                        chain.proceed()
+                    }
+                })
+            }
+
+            // 3. Suppress ColorOS flat gray click alpha overlay
+            Reflect.findClassIfExists(
+                "com.oplus.systemui.statusbar.notification.row.NotificationBackgroundViewExtImp",
+                loader
+            )?.declaredMethods?.filter {
+                it.name == "setClickEffectAlpha" && it.parameterCount == 1
+            }?.forEach { method ->
+                deoptimizeSafe(method)
+                ModuleRuntime.hookFast("panels:cos17-no-click-alpha", method, XposedInterface.Hooker { chain ->
+                    if (AospPanelsBridge.isNotificationCardsEnabled()) {
+                        chain.proceed(arrayOf<Any?>(0))
+                    } else {
+                        chain.proceed()
+                    }
+                })
+            }
+
+            // 4. Touch hotspot & ripple state bridge on ExpandableNotificationRow
+            fun hitsInteractiveChildControl(parent: View, x: Float, y: Float): Boolean {
+                if (parent !is ViewGroup) return false
+                for (i in parent.childCount - 1 downTo 0) {
+                    val child = parent.getChildAt(i) ?: continue
+                    if (child.visibility != View.VISIBLE || child.alpha <= 0.01f) continue
+                    val cx = x + parent.scrollX - child.left - child.translationX
+                    val cy = y + parent.scrollY - child.top - child.translationY
+                    if (cx < 0f || cy < 0f || cx >= child.width || cy >= child.height) continue
+                    val clsName = child.javaClass.name
+                    if (child is Button ||
+                        clsName.endsWith("NotificationExpandButton") ||
+                        clsName.contains("ExpandGroupHeader", ignoreCase = true) ||
+                        (child.isClickable && (child is ImageView || (child is TextView && child !is ViewGroup)))
+                    ) {
+                        return true
+                    }
+                    if (hitsInteractiveChildControl(child, cx, cy)) return true
+                }
+                return false
+            }
+
+            val dispatchTouch: Method? = generateSequence<Class<*>>(rowClass) { it.superclass }
+                .mapNotNull { c ->
+                    runCatching { c.getDeclaredMethod("dispatchTouchEvent", MotionEvent::class.java) }.getOrNull()
+                }.firstOrNull()
+
+            dispatchTouch?.let { method ->
+                deoptimizeSafe(method)
+                ModuleRuntime.hookFast("panels:cos17-row-ripple-touch", method, XposedInterface.Hooker { chain ->
+                    val view = chain.thisObject as? View
+                    val ev = chain.args.getOrNull(0) as? MotionEvent
+                    if (view != null && ev != null && rowClass.isInstance(view) && AospPanelsBridge.isNotificationCardsEnabled()) {
+                        val hitControl = if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
+                            hitsInteractiveChildControl(view, ev.x, ev.y)
+                        } else {
+                            false
+                        }
+                        AospPanelsBridge.onCardTouchEvent(view, ev, hitControl)
+                    }
+                    chain.proceed()
+                })
+            }
+
+            generateSequence<Class<*>>(rowClass) { it.superclass }
+                .mapNotNull { c -> runCatching { c.getDeclaredMethod("onDetachedFromWindow") }.getOrNull() }
+                .firstOrNull()?.let { method ->
+                    ModuleRuntime.hookFast("panels:cos17-row-ripple-detach", method, XposedInterface.Hooker { chain ->
+                        (chain.thisObject as? View)?.let {
+                            if (rowClass.isInstance(it)) AospPanelsBridge.clearCardTouchState(it)
+                        }
+                        chain.proceed()
+                    })
+                }
+
+            Reflect.findClassIfExists(
+                "com.oplus.systemui.notification.clickeffect.NotificationClickEffectControllerImpl",
+                loader
+            )?.declaredMethods?.filter {
+                it.name == "startClickAnimation" && it.parameterCount >= 2
+            }?.forEach { method ->
+                deoptimizeSafe(method)
+                ModuleRuntime.hookFast("panels:cos17-click-ripple-bridge:${method.parameterCount}", method, XposedInterface.Hooker { chain ->
+                    val res = chain.proceed()
+                    if (AospPanelsBridge.isNotificationCardsEnabled()) {
+                        val target = chain.args.getOrNull(0) as? View
+                        val reverse = chain.args.getOrNull(1) as? Boolean
+                        if (target != null && reverse != null && rowClass.isInstance(target)) {
+                            AospPanelsBridge.onSystemClickAnimation(target, reverse)
+                        }
+                    }
+                    res
+                })
+            }
+
+            HookLog.i(TAG, "Installed ColorOS 17 touch bounce suppression + M3 touch ripple bridge")
+        }.onFailure {
+            HookLog.w(TAG, "Press bounce suppression / ripple bridge skipped", it)
         }
     }
 
@@ -418,7 +1330,6 @@ internal object ColorOs17NotificationFixes {
                 rowClass.getMethod("getShowingLayout").apply { isAccessible = true }
             }.getOrNull()
 
-            // Deoptimize SwipeHelper / NotificationSwipeHelper callers so setTranslation is never AOT-inlined
             listOf(
                 "com.android.systemui.SwipeHelper",
                 "com.android.systemui.statusbar.notification.stack.NotificationSwipeHelper",
@@ -496,7 +1407,6 @@ internal object ColorOs17NotificationFixes {
                         ?: AospPanelsBridge.computeInnerContentSwipeTx(row)
                 }
 
-                // 1. Sync mBackgroundNormal & mBackgroundDimmed translationX so card surface moves 1:1 with text
                 val bgView = runCatching { bgNormalField?.get(row) as? View }.getOrNull()
                 if (bgView != null && bgView.translationX != rawTx) {
                     bgView.translationX = rawTx
@@ -508,7 +1418,6 @@ internal object ColorOs17NotificationFixes {
                     bgDimmed.invalidate()
                 }
 
-                // 2. Release stationary outline, clipChildren & clipBounds on row, showingLayout, and stack during active swipe
                 val showingLayout = runCatching { getShowingLayoutMethod?.invoke(row) as? View }.getOrNull()
                 val stack = findNotificationStack(row)
                 val swiping = abs(rawTx) > 0.5f || abs(row.translationX) > 0.5f
@@ -570,7 +1479,7 @@ internal object ColorOs17NotificationFixes {
 
     private fun installExpandPillAndSectionHeaderFix(loader: ClassLoader) {
         runCatching {
-            // 1. Compact Android 17 SectionHeaderView ("Silent" / "Alerting") & Clear-All pill
+            // 1. Compact Android 17 SectionHeaderView ("Silent" / "Alerting")
             Reflect.findClassIfExists(
                 "com.oplus.systemui.statusbar.notification.stack.SectionHeaderViewExImpl",
                 loader
@@ -581,8 +1490,7 @@ internal object ColorOs17NotificationFixes {
 
                 fun applySectionHeaderStyle(self: Any?) {
                     if (self == null) return
-                    if (!AospPanelsBridge.isNotificationExpandPillEnabled()) return
-                    if (!AospPanelsBridge.isNotificationCardsEnabled() && !AospPanelsBridge.isCombinedQsEnabled()) return
+                    if (!AospPanelsBridge.isNotificationCardsEnabled()) return
                     runCatching {
                         val label = (labelField?.get(self) as? WeakReference<*>)?.get() as? TextView ?: return@runCatching
                         val clearBtn = (clearBtnField?.get(self) as? WeakReference<*>)?.get() as? ImageView
@@ -594,7 +1502,6 @@ internal object ColorOs17NotificationFixes {
                         )
                         label.setTextColor(fg)
                         label.setShadowLayer(0f, 0f, 0f, 0)
-                        // Android 17 compact M3 section header scale (14sp instead of giant ColorOS 20sp heading)
                         label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
                         val padH = dp(label, 8f)
                         val padV = dp(label, 4f)
@@ -621,7 +1528,7 @@ internal object ColorOs17NotificationFixes {
 
             // 2. Android 17 M3 Expressive 32x20dp rounded pill around notification expand chevron `( v )`
             fun styleExpandButtonTarget(rootOrButton: View) {
-                if (!AospPanelsBridge.isNotificationCardsEnabled() || !AospPanelsBridge.isNotificationExpandPillEnabled()) return
+                if (!AospPanelsBridge.isNotificationCardsEnabled()) return
                 runCatching {
                     val res = rootOrButton.resources
                     val pillId = res.getIdentifier("expand_button_pill", "id", "android")
@@ -635,7 +1542,6 @@ internal object ColorOs17NotificationFixes {
                         else -> null
                     } ?: return@runCatching
 
-                    // Skip group summary's own collapse bar inside NotificationChildrenContainer
                     var anc = pillView.parent
                     while (anc is View) {
                         val name = anc.javaClass.simpleName
@@ -648,7 +1554,6 @@ internal object ColorOs17NotificationFixes {
                         anc = anc.parent
                     }
 
-                    // Allow 32x20dp pill to render cleanly without parent header row clipping
                     var clipParent = pillView.parent
                     var depth = 0
                     while (clipParent is ViewGroup && depth < 2) {
@@ -787,62 +1692,175 @@ internal object ColorOs17NotificationFixes {
                     })
                 }
             }
+        }.onFailure {
+            HookLog.w(TAG, "ColorOS 17 expand pill / section header hook skipped", it)
+        }
+    }
 
-            // 3. Clear-All tonal pill button
+    /**
+     * Un-hides native AOSP `FooterView` (`History` + `Settings` + `Clear all` pills at the bottom of
+     * the notification list, matching `marble`) while hiding ColorOS's floating bottom-center round `×`
+     * button (`ClearAllController` / `OplusCloseAllController`).
+     */
+    private fun installNativeFooterAndHideOplusClearAll(loader: ClassLoader) {
+        runCatching {
+            // 1. Short-circuit OplusNotificationFooterViewExImpl.hideFooterView -> return false
             Reflect.findClassIfExists(
-                "com.oplus.systemui.notification.clearall.ClearAllController",
+                "com.oplus.systemui.notification.container.OplusNotificationFooterViewExImpl",
                 loader
-            )?.let { clearClass ->
-                val clearAllField = runCatching { clearClass.getDeclaredField("clearAll").apply { isAccessible = true } }.getOrNull()
-                val ctxField = runCatching { clearClass.getDeclaredField("context").apply { isAccessible = true } }.getOrNull()
-                fun styleClearAllPill(ctrl: Any?) {
-                    if (ctrl == null || !AospPanelsBridge.isNotificationCardsEnabled()) return
-                    runCatching {
-                        val btn = clearAllField?.get(ctrl) as? ImageView ?: return@runCatching
-                        val ctx = (ctxField?.get(ctrl) as? Context) ?: btn.context
-                        val isDark = (ctx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
-                            Configuration.UI_MODE_NIGHT_YES
-                        val bgTokenName = if (isDark) {
-                            "system_surface_container_highest_dark"
-                        } else {
-                            "system_surface_container_highest_light"
-                        }
-                        val bgRes = ctx.resources.getIdentifier(bgTokenName, "color", "android")
-                        val bgColor = if (bgRes != 0) {
-                            ctx.getColor(bgRes)
-                        } else {
-                            ctx.getColor(if (isDark) android.R.color.system_neutral1_800 else android.R.color.system_neutral1_100)
-                        }
-                        val fgColor = ctx.getColor(
-                            if (isDark) android.R.color.system_neutral1_100 else android.R.color.system_neutral1_900
-                        )
-                        val pill = GradientDrawable().apply {
-                            shape = GradientDrawable.RECTANGLE
-                            cornerRadius = 999f * ctx.resources.displayMetrics.density
-                            setColor(bgColor)
-                        }
-                        btn.clipToOutline = true
-                        btn.background = pill
-                        btn.drawable?.mutate()?.setTint(fgColor)
-                        btn.imageTintList = ColorStateList.valueOf(fgColor)
+            )?.declaredMethods?.filter {
+                it.name == "hideFooterView"
+            }?.forEach { method ->
+                deoptimizeSafe(method)
+                ModuleRuntime.hookFast("panels:cos17-unhide-aosp-footer:${method.parameterCount}", method, XposedInterface.Hooker { chain ->
+                    if (AospPanelsBridge.isNotificationCardsEnabled()) {
+                        false
+                    } else {
+                        chain.proceed()
+                    }
+                })
+            }
+
+            // Deoptimize FooterViewBinder callers so hideFooterView is never AOT-inlined
+            listOf(
+                "com.android.systemui.statusbar.notification.footer.ui.viewbinder.FooterViewBinder",
+                "com.android.systemui.statusbar.notification.stack.ui.viewbinder.NotificationListViewBinder",
+            ).forEach { fqcn ->
+                Reflect.findClassIfExists(fqcn, loader)?.let { cls ->
+                    cls.declaredMethods.forEach { deoptimizeSafe(it) }
+                    cls.declaredClasses.forEach { inner ->
+                        inner.declaredMethods.filter { it.name == "invokeSuspend" || it.name == "emit" }
+                            .forEach { deoptimizeSafe(it) }
                     }
                 }
-                clearClass.declaredMethods.filter {
-                    it.name == "updatePlatformBlurDrawable" ||
-                        it.name == "updatePlatformBlurDrawable\$default" ||
-                        it.name == "updateClearAllBackgroundTint"
+            }
+
+            // Style AOSP FooterView pills cleanly for Android 17 M3 contrast
+            Reflect.findClassIfExists(
+                "com.android.systemui.statusbar.notification.footer.ui.view.FooterView",
+                loader
+            )?.let { footerClass ->
+                fun styleFooterButtons(footer: View) {
+                    if (!AospPanelsBridge.isNotificationCardsEnabled()) return
+                    val ctx = footer.context
+                    val isDark = (ctx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+                        Configuration.UI_MODE_NIGHT_YES
+                    val pillBg = AospPanelsBridge.resolveNotificationCardColor(ctx, 0)
+                    val fgColor = ctx.getColor(
+                        if (isDark) android.R.color.system_neutral1_100 else android.R.color.system_neutral1_900
+                    )
+                    val res = footer.resources
+                    for (btnName in arrayOf("manage_text", "history_button", "settings_button", "dismiss_text")) {
+                        val id = res.getIdentifier(btnName, "id", "com.android.systemui")
+                        val btn = (if (id != 0) footer.findViewById<View>(id) else null) ?: continue
+                        val fill = PillGradientDrawable().apply { setColor(pillBg) }
+                        val mask = PillGradientDrawable().apply { setColor(Color.WHITE) }
+                        val ripple = ColorStateList.valueOf(if (isDark) 0x33FFFFFF else 0x22000000)
+                        btn.background = RippleDrawable(ripple, fill, mask)
+                        if (btn is TextView) {
+                            btn.setTextColor(fgColor)
+                        }
+                    }
+                }
+
+                footerClass.declaredMethods.filter {
+                    it.name == "onFinishInflate" || it.name == "updateColors"
                 }.forEach { method ->
                     deoptimizeSafe(method)
-                    ModuleRuntime.hookFast("panels:cos17-clearall:${method.name}:${method.parameterCount}", method, XposedInterface.Hooker { chain ->
+                    ModuleRuntime.hookFast("panels:cos17-footer-style:${method.name}:${method.parameterCount}", method, XposedInterface.Hooker { chain ->
                         val res = chain.proceed()
-                        val ctrl = chain.thisObject ?: chain.args.firstOrNull()
-                        styleClearAllPill(ctrl)
+                        (chain.thisObject as? View)?.let { styleFooterButtons(it) }
                         res
                     })
                 }
             }
+
+            // 2. Hide ColorOS floating bottom-center round `x` button (ClearAllController & OplusCloseAllController)
+            Reflect.findClassIfExists(
+                "com.oplus.systemui.notification.clearall.ClearAllController",
+                loader
+            )?.let { clearClass ->
+                val clearAllField = runCatching {
+                    clearClass.getDeclaredField("clearAll").apply { isAccessible = true }
+                }.getOrNull()
+
+                fun hideOplusClearAll(ctrl: Any?) {
+                    if (ctrl == null || !AospPanelsBridge.isNotificationCardsEnabled()) return
+                    runCatching {
+                        val btn = clearAllField?.get(ctrl) as? View ?: return@runCatching
+                        btn.alpha = 0f
+                        btn.visibility = View.GONE
+                        btn.isClickable = false
+                    }
+                }
+
+                clearClass.declaredMethods.filter {
+                    it.name == "bindViews" ||
+                        it.name == "onHeightUpdated" ||
+                        it.name == "updatePlatformBlurDrawable" ||
+                        it.name == "updatePlatformBlurDrawable\$default" ||
+                        it.name == "updateClearAllBackgroundTint"
+                }.forEach { method ->
+                    deoptimizeSafe(method)
+                    ModuleRuntime.hookFast("panels:cos17-hide-clearall:${method.name}:${method.parameterCount}", method, XposedInterface.Hooker { chain ->
+                        val res = chain.proceed()
+                        val ctrl = chain.thisObject ?: chain.args.firstOrNull()
+                        hideOplusClearAll(ctrl)
+                        res
+                    })
+                }
+
+                clearClass.declaredMethods.filter {
+                    it.name == "setShowDismiss" || it.name == "setVisible"
+                }.forEach { method ->
+                    deoptimizeSafe(method)
+                    ModuleRuntime.hookFast("panels:cos17-block-clearall:${method.name}:${method.parameterCount}", method, XposedInterface.Hooker { chain ->
+                        if (!AospPanelsBridge.isNotificationCardsEnabled()) return@Hooker chain.proceed()
+                        val args = chain.args.toTypedArray()
+                        if (args.isNotEmpty() && args[0] is Boolean) {
+                            args[0] = false
+                        }
+                        val res = chain.proceed(args)
+                        hideOplusClearAll(chain.thisObject)
+                        res
+                    })
+                }
+            }
+
+            Reflect.findClassIfExists(
+                "com.oplus.systemui.notification.closeall.OplusCloseAllController",
+                loader
+            )?.let { closeClass ->
+                val btnFields = closeClass.declaredFields.filter { View::class.java.isAssignableFrom(it.type) }
+                    .onEach { it.isAccessible = true }
+                closeClass.declaredMethods.filter {
+                    it.name.contains("Visible", ignoreCase = true) ||
+                        it.name.contains("bind", ignoreCase = true) ||
+                        it.name.contains("update", ignoreCase = true)
+                }.forEach { method ->
+                    deoptimizeSafe(method)
+                    ModuleRuntime.hookFast("panels:cos17-hide-closeall:${method.name}:${method.parameterCount}", method, XposedInterface.Hooker { chain ->
+                        val res = chain.proceed()
+                        if (AospPanelsBridge.isNotificationCardsEnabled()) {
+                            val self = chain.thisObject ?: return@Hooker res
+                            btnFields.forEach { f ->
+                                runCatching {
+                                    (f.get(self) as? View)?.apply {
+                                        alpha = 0f
+                                        visibility = View.GONE
+                                        isClickable = false
+                                    }
+                                }
+                            }
+                        }
+                        res
+                    })
+                }
+            }
+
+            HookLog.i(TAG, "Installed native AOSP FooterView restore + ColorOS ClearAll round X button suppression")
         }.onFailure {
-            HookLog.w(TAG, "ColorOS 17 expand pill / section header hook skipped", it)
+            HookLog.w(TAG, "Native FooterView / ClearAll suppression hook skipped", it)
         }
     }
 }

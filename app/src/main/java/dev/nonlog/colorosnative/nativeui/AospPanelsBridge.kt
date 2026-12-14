@@ -2,12 +2,18 @@ package dev.nonlog.colorosnative.nativeui
 
 import android.app.Application
 import android.content.Context
+import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.LayerDrawable
+import android.graphics.drawable.RippleDrawable
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.WindowManager
 import dev.nonlog.colorosnative.xposed.HookLog
@@ -19,6 +25,8 @@ import io.github.libxposed.api.XposedModule
 import java.lang.ref.WeakReference
 import java.lang.reflect.Field
 import java.lang.reflect.Method
+import java.util.Collections
+import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
 
@@ -26,13 +34,33 @@ import kotlin.math.abs
  * Bridge, Android 17 M3 Expressive visual policy, and crash-hardening layer for the integrated
  * AOSP Panels engine (`dev.oos.nativepanels.*`):
  * - AOSP Quick Settings (`QSFragmentCompose` + combined header, brightness, media, footer & detail sheets)
- * - AOSP Notification Cards (Shade + Lockscreen, horizontal swipe sync, frosted surface & Monet tint)
+ * - AOSP Notification Cards (Shade + Lockscreen + Heads-Up Banner, M3 frosted surface, touch ripple & swipe sync)
  * - AOSP Status Bar Battery (`HomeBatteryHook` + `HomeStatusBattery`)
  * - AOSP Notification Channels long-press sheet & Optional Host Hooks (Bluetooth details, Permissions)
  */
 object AospPanelsBridge {
     private const val TAG = "ColorOSNative-Panels"
     private val loggedWarnings = ConcurrentHashMap.newKeySet<String>()
+
+    private val PRESSED_ENABLED_STATE = intArrayOf(
+        android.R.attr.state_enabled,
+        android.R.attr.state_pressed,
+    )
+    private val IDLE_ENABLED_STATE = intArrayOf(
+        android.R.attr.state_enabled,
+    )
+
+    internal data class CardTouchState(
+        var localX: Float = 0f,
+        var localY: Float = 0f,
+        var downX: Float = 0f,
+        var downY: Float = 0f,
+        var pressed: Boolean = false,
+        var suppressed: Boolean = false,
+    )
+
+    private val cardTouchStates = Collections.synchronizedMap(WeakHashMap<View, CardTouchState>())
+    private val configuredRipples = Collections.synchronizedMap(WeakHashMap<RippleDrawable, Int>())
 
     @Volatile private var hostAppRef: WeakReference<Application>? = null
     @Volatile private var cardsRef: WeakReference<Any>? = null
@@ -47,6 +75,7 @@ object AospPanelsBridge {
     @Volatile private var publicLayoutField: Field? = null
     @Volatile private var privateLayoutField: Field? = null
     @Volatile private var childrenContainerField: Field? = null
+    @Volatile private var onKeyguardField: Field? = null
     @Volatile private var rowHandlesResolved = false
 
     @JvmStatic
@@ -63,24 +92,20 @@ object AospPanelsBridge {
 
     @JvmStatic
     fun isLockscreenNotificationCardsEnabled(): Boolean =
-        isNotificationCardsEnabled() && ModuleRuntime.getBool(PrefKeys.AOSP_LOCKSCREEN_NOTIFICATION_CARDS, true)
+        isNotificationCardsEnabled()
 
     @JvmStatic
     fun isNotificationExpandPillEnabled(): Boolean =
-        ModuleRuntime.getBool(PrefKeys.AOSP_NOTIFICATION_EXPAND_PILL, true)
-
-    @JvmStatic
-    fun isQsFullActiveTilesEnabled(): Boolean =
-        isCombinedQsEnabled() && ModuleRuntime.getBool(PrefKeys.AOSP_QS_FULL_ACTIVE_TILES, false)
+        isNotificationCardsEnabled()
 
     @JvmStatic
     fun isQsHideBuildTextEnabled(): Boolean =
-        isCombinedQsEnabled() && ModuleRuntime.getBool(PrefKeys.AOSP_QS_HIDE_BUILD_TEXT, true)
+        isCombinedQsEnabled()
 
     @JvmStatic
     fun isRestrictedNotificationSurface(onKeyguard: Boolean, isHeadsUp: Boolean): Boolean {
         if (isHeadsUp) return true
-        if (onKeyguard && !isLockscreenNotificationCardsEnabled()) return true
+        if (onKeyguard && !isNotificationCardsEnabled()) return true
         return false
     }
 
@@ -151,11 +176,11 @@ object AospPanelsBridge {
     }
 
     /**
-     * Resolves Android 17 M3 Expressive frosted translucent notification card surface color
-     * (`alpha = 232` dark / `226` light when cross-window blur is enabled) for both Shade & Lockscreen.
+     * Resolves opaque Android 17 M3 notification card surface color (`alpha = 255`),
+     * used on Lockscreen (`crop_lock.jpg`), Heads-Up Banner (`crop_hun.jpg`), and non-blur fallback.
      */
     @JvmStatic
-    fun resolveNotificationCardColor(context: Context, colorResId: Int): Int {
+    fun resolveOpaqueNotificationSurfaceColor(context: Context, colorResId: Int = 0): Int {
         val isDark = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
             Configuration.UI_MODE_NIGHT_YES
         val preferredName = if (isDark) "system_surface_container_high_dark" else "system_surface_container_light"
@@ -165,14 +190,161 @@ object AospPanelsBridge {
             colorResId != 0 -> context.getColor(colorResId)
             else -> context.getColor(if (isDark) android.R.color.system_neutral1_800 else android.R.color.system_neutral1_50)
         }
+        return raw or -0x1000000
+    }
+
+    /**
+     * Resolves `marble` Android 17 M3 Expressive frosted translucent notification card surface color
+     * (`customColorSurfaceEffect1 = #8af8f9fe`, `alpha = 0x90 = 144` light / `0x9A = 154` dark when
+     * cross-window blur is enabled) for Dropdown Notification Shade.
+     */
+    @JvmStatic
+    fun resolveNotificationCardColor(context: Context, colorResId: Int): Int {
+        val isDark = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
+        val raw = resolveOpaqueNotificationSurfaceColor(context, colorResId)
         val blurEnabled = runCatching {
             context.getSystemService(WindowManager::class.java)?.isCrossWindowBlurEnabled == true
         }.getOrDefault(false)
         if (!blurEnabled) {
-            return raw or -0x1000000
+            return raw
         }
-        val targetAlpha = if (isDark) 232 else 226
+        val targetAlpha = if (isDark) 0x9A else 0x90
         return Color.argb(targetAlpha, Color.red(raw), Color.green(raw), Color.blue(raw))
+    }
+
+    /**
+     * Synchronizes surface opacity (translucent frosted `#90f8f9fe` in Dropdown Shade vs solid M3
+     * surface on Lockscreen, matching `marble`) and drives genuine M3 Touch Ripple (`setHotspot` +
+     * `PRESSED` state) for `NotificationCards$Card.prepare`.
+     */
+    @JvmStatic
+    fun syncCardSurfaceAndRipple(ripple: RippleDrawable?, row: View?) {
+        if (ripple == null || row == null) return
+        ensureRowHandles(row)
+        val ctx = row.context
+        val isDark = (ctx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
+
+        // 1. Differentiate Shade (frosted translucent over blurred ShadeBackdrop) vs Keyguard (crisp opaque M3 card)
+        val onKeyguard = runCatching { onKeyguardField?.getBoolean(row) == true }.getOrDefault(false)
+        val targetFillColor = if (onKeyguard) {
+            resolveOpaqueNotificationSurfaceColor(ctx)
+        } else {
+            resolveNotificationCardColor(ctx, 0)
+        }
+        val content = ripple.numberOfLayers.let { if (it > 0) ripple.getDrawable(0) else null }
+        val baseFill = when (content) {
+            is GradientDrawable -> content
+            is LayerDrawable -> if (content.numberOfLayers > 0) content.getDrawable(0) as? GradientDrawable else null
+            else -> null
+        }
+        if (baseFill != null && baseFill.color?.defaultColor != targetFillColor) {
+            baseFill.setColor(targetFillColor)
+        }
+
+        // 2. Ensure visible M3 touch ripple contrast
+        val rippleColor = if (isDark) 0x33FFFFFF else 0x22000000
+        if (configuredRipples[ripple] != rippleColor) {
+            ripple.setColor(ColorStateList.valueOf(rippleColor))
+            configuredRipples[ripple] = rippleColor
+        }
+
+        // 3. Drive hotspot & pressed state from touch tracker (cancelling automatically on swipe/scroll)
+        val touch = cardTouchStates[row]
+        val swiping = shouldForceSwipedOuterCorners(row)
+        if (touch != null && touch.pressed && !touch.suppressed && !swiping) {
+            ripple.setHotspot(touch.localX, touch.localY)
+            ripple.state = PRESSED_ENABLED_STATE
+        } else {
+            if (touch != null && swiping && touch.pressed) {
+                touch.pressed = false
+            }
+            val rowState = row.drawableState
+            val hasPressed = rowState.any { it == android.R.attr.state_pressed }
+            ripple.state = if (hasPressed && (touch?.suppressed == true || swiping)) {
+                IDLE_ENABLED_STATE
+            } else {
+                rowState
+            }
+        }
+    }
+
+    internal fun onCardTouchEvent(row: View, ev: MotionEvent, hitChildControl: Boolean) {
+        val state = cardTouchStates.getOrPut(row) { CardTouchState() }
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                state.downX = ev.x
+                state.downY = ev.y
+                state.localX = ev.x
+                state.localY = ev.y
+                state.suppressed = hitChildControl
+                state.pressed = !hitChildControl
+                updateHunForegroundRipple(row, state)
+                row.invalidate()
+                (row.parent as? View)?.invalidate()
+            }
+            MotionEvent.ACTION_MOVE -> {
+                state.localX = ev.x
+                state.localY = ev.y
+                if (state.pressed) {
+                    val slop = ViewConfiguration.get(row.context).scaledTouchSlop * 1.25f
+                    if (abs(ev.x - state.downX) > slop || abs(ev.y - state.downY) > slop || shouldForceSwipedOuterCorners(row)) {
+                        state.pressed = false
+                        updateHunForegroundRipple(row, state)
+                        row.invalidate()
+                        (row.parent as? View)?.invalidate()
+                    } else {
+                        updateHunForegroundRipple(row, state)
+                    }
+                }
+            }
+            MotionEvent.ACTION_UP,
+            MotionEvent.ACTION_CANCEL -> {
+                if (state.pressed) {
+                    state.pressed = false
+                    updateHunForegroundRipple(row, state)
+                    row.invalidate()
+                    (row.parent as? View)?.invalidate()
+                }
+                state.suppressed = false
+            }
+        }
+    }
+
+    internal fun onSystemClickAnimation(row: View, reverse: Boolean) {
+        val state = cardTouchStates.getOrPut(row) {
+            CardTouchState(
+                localX = row.width / 2f,
+                localY = row.height / 2f,
+            )
+        }
+        if (state.suppressed) return
+        val nextPressed = !reverse && !shouldForceSwipedOuterCorners(row)
+        if (state.pressed != nextPressed) {
+            state.pressed = nextPressed
+            updateHunForegroundRipple(row, state)
+            row.invalidate()
+            (row.parent as? View)?.invalidate()
+        }
+    }
+
+    internal fun clearCardTouchState(row: View) {
+        cardTouchStates.remove(row)?.let { state ->
+            state.pressed = false
+            updateHunForegroundRipple(row, state)
+        }
+    }
+
+    private fun updateHunForegroundRipple(row: View, state: CardTouchState) {
+        val fg = row.foreground as? RippleDrawable ?: return
+        if (state.pressed && !state.suppressed) {
+            fg.setHotspot(state.localX, state.localY)
+            fg.state = PRESSED_ENABLED_STATE
+        } else {
+            fg.state = IDLE_ENABLED_STATE
+        }
+        fg.invalidateSelf()
     }
 
     /**
@@ -214,7 +386,6 @@ object AospPanelsBridge {
 
     internal fun computeInnerContentSwipeTx(row: View): Float {
         ensureRowHandles(row)
-        // If ExpandableNotificationRow itself is already translated by row.translationX, inner views have tx == 0
         val rowTx = row.translationX
         val logical = runCatching { (getTranslationMethod?.invoke(row) as? Number)?.toFloat() }.getOrNull()
         if (logical != null && abs(logical) > 0.05f && abs(rowTx) < 0.05f) {
@@ -258,6 +429,9 @@ object AospPanelsBridge {
             }.getOrNull()
             childrenContainerField = runCatching {
                 rowCls.getDeclaredField("mChildrenContainer").apply { isAccessible = true }
+            }.getOrNull()
+            onKeyguardField = runCatching {
+                rowCls.getDeclaredField("mOnKeyguard").apply { isAccessible = true }
             }.getOrNull()
             rowHandlesResolved = true
         }
@@ -335,7 +509,7 @@ object AospPanelsBridge {
 
     internal fun driveWindowNotificationCards(shadeWindow: View) {
         val combinedQs = isCombinedQsEnabled()
-        if (combinedQs && !isLockscreenNotificationCardsEnabled()) return
+        if (combinedQs && !isNotificationCardsEnabled()) return
         val cards = cardsRef?.get() ?: return
         val enabled = isNotificationCardsEnabled()
         if (combinedQs && enabled) {
@@ -486,7 +660,7 @@ internal object AospPanelsHooker {
             }?.let { method ->
                 ModuleRuntime.hookFast("panels:standalone-notif-cards", method, XposedInterface.Hooker { chain ->
                     val view = chain.thisObject as? View
-                    if (view != null && (!AospPanelsBridge.isCombinedQsEnabled() || AospPanelsBridge.isLockscreenNotificationCardsEnabled())) {
+                    if (view != null && AospPanelsBridge.isNotificationCardsEnabled()) {
                         AospPanelsBridge.driveWindowNotificationCards(view)
                     }
                     chain.proceed()

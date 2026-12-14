@@ -1,9 +1,12 @@
 package dev.nonlog.colorosnative.nativeui
 
+import android.animation.Animator
+import android.animation.ValueAnimator
 import android.content.Context
 import android.content.res.Resources
 import android.graphics.drawable.Drawable
 import android.view.WindowManager
+import android.view.animation.PathInterpolator
 import dev.nonlog.colorosnative.R
 import dev.nonlog.colorosnative.xposed.HookLog
 import dev.nonlog.colorosnative.xposed.ModuleRuntime
@@ -13,6 +16,7 @@ import java.lang.reflect.Constructor
 import java.lang.reflect.Executable
 import java.lang.reflect.Field
 import java.lang.reflect.Modifier
+import kotlin.math.abs
 
 /**
  * ColorOS 17 Android 17 M3 Expressive fixes for AOSP Quick Settings (`QSFragmentCompose`):
@@ -21,22 +25,24 @@ import java.lang.reflect.Modifier
  *    `airplane`, `rotation`, `battery`, `nfc`, `cast`, `alarm`, `screenrecord`, `location`, `dark`,
  *    `qr_code_scanner`, `calculator`, `camera`, `mic`, `datasaver`, `night`, `vpn`, `ringer`) with
  *    authentic `marble` (Evolution X 12.4 Android 17) standalone `<vector>` drawables.
- * 3. Supports optional Full Active Pill Fill (`TileDefaults.activeDualTargetTileColors` -> `activeTileColors`).
- * 4. Hides engineering build string `"17 (CP2A.260605.016)"` in Expanded QS (`BuildNumberViewModel`).
- * 5. Unlocks `ScrimController.isBlurCurrentlySupported` when cross-window blur is active so
+ * 3. Hides engineering build string `"17 (CP2A.260605.016)"` in Expanded QS (`BuildNumberViewModel`).
+ * 4. Unlocks `ScrimController.isBlurCurrentlySupported` when cross-window blur is active so
  *    `ShadeBackdrop` renders real frosted wallpaper blur behind Quick Settings & Notification Shade.
+ * 5. Restores Android 17 M3 Expressive damped spatial physics on QS & Shade expand/collapse instead
+ *    of ColorOS's stiff `439f`/`986.96f` snap-shut springs and `200ms` close duration.
  */
 internal object ColorOs17QsFixes {
     private const val TAG = "ColorOSNative-QSIcons"
 
     @Volatile private var modResCache: Resources? = null
+    private val m3SpatialInterpolator by lazy { PathInterpolator(0.2f, 0f, 0f, 1f) }
 
     fun install(loader: ClassLoader) {
         installTileViewModelSpecStamp(loader)
         installQsTileIconReplacement(loader)
-        installQsActiveTileFillMode(loader)
         installQsBuildNumberSuppression(loader)
         installShadeBlurSupportFix(loader)
+        installQsAndShadeMotionFix(loader)
     }
 
     private fun deoptimizeSafe(executable: Executable) {
@@ -162,39 +168,6 @@ internal object ColorOs17QsFixes {
         }
     }
 
-    private fun installQsActiveTileFillMode(loader: ClassLoader) {
-        runCatching {
-            val tileDefaultsClass = Reflect.findClassIfExists(
-                "com.android.systemui.qs.panels.ui.compose.infinitegrid.TileDefaults",
-                loader
-            ) ?: return
-            val activeDualMethod = tileDefaultsClass.declaredMethods.firstOrNull {
-                it.name == "activeDualTargetTileColors" && it.parameterCount == 2
-            } ?: return
-            val activeFullMethod = tileDefaultsClass.declaredMethods.firstOrNull {
-                it.name == "activeTileColors" && it.parameterCount == 2
-            }?.apply { isAccessible = true } ?: return
-
-            tileDefaultsClass.declaredMethods.filter { it.name == "getColorForState" }.forEach { deoptimizeSafe(it) }
-            deoptimizeSafe(activeDualMethod)
-
-            ModuleRuntime.hookFast("panels:cos17-qs-full-active-tiles", activeDualMethod, XposedInterface.Hooker { chain ->
-                if (AospPanelsBridge.isQsFullActiveTilesEnabled()) {
-                    val self = chain.thisObject
-                    val composer = chain.args.getOrNull(0)
-                    val changed = (chain.args.getOrNull(1) as? Int) ?: 0
-                    if (self != null && composer != null) {
-                        return@Hooker activeFullMethod.invoke(self, composer, changed)
-                    }
-                }
-                chain.proceed()
-            })
-            HookLog.i(TAG, "Installed optional Full Active Pill Fill hook on TileDefaults")
-        }.onFailure {
-            HookLog.w(TAG, "TileDefaults full active fill hook skipped", it)
-        }
-    }
-
     private fun installQsBuildNumberSuppression(loader: ClassLoader) {
         runCatching {
             val buildVmClass = Reflect.findClassIfExists(
@@ -236,7 +209,9 @@ internal object ColorOs17QsFixes {
             deoptimizeSafe(blurSupportedMethod)
             ModuleRuntime.hookFast("panels:cos17-scrim-blur-supported", blurSupportedMethod, XposedInterface.Hooker { chain ->
                 val res = chain.proceed() as? Boolean ?: false
-                if (res || !AospPanelsBridge.isCombinedQsEnabled()) return@Hooker res
+                if (res || (!AospPanelsBridge.isCombinedQsEnabled() && !AospPanelsBridge.isNotificationCardsEnabled())) {
+                    return@Hooker res
+                }
                 val ctx = AospPanelsBridge.hostApplicationContext() ?: return@Hooker res
                 val wm = ctx.getSystemService(WindowManager::class.java)
                 wm?.isCrossWindowBlurEnabled == true
@@ -244,6 +219,170 @@ internal object ColorOs17QsFixes {
             HookLog.i(TAG, "Installed ColorOS 17 ShadeBackdrop blur support unlock")
         }.onFailure {
             HookLog.w(TAG, "ShadeBackdrop blur support unlock skipped", it)
+        }
+    }
+
+    /**
+     * Replaces ColorOS 17's aggressive Shade/QS close springs (`439f` / `986.96f` stiffness, `200ms`
+     * duration) with Android 17 M3 Expressive spatial motion (`stiffness = 240..300f`, `damping = 0.92f`,
+     * `380..480ms` damped spatial curve) so expanding and collapsing QS/Shade matches `marble`.
+     */
+    private fun installQsAndShadeMotionFix(loader: ClassLoader) {
+        runCatching {
+            val springAnimClass = Reflect.findClassIfExists("androidx.dynamicanimation.animation.SpringAnimation", loader)
+            val springForceClass = Reflect.findClassIfExists("androidx.dynamicanimation.animation.SpringForce", loader)
+            val getSpring = runCatching { springAnimClass?.getMethod("getSpring") }.getOrNull()
+            val setStiffness = runCatching {
+                springForceClass?.getMethod("setStiffness", Float::class.javaPrimitiveType)
+            }.getOrNull()
+            val setDamping = runCatching {
+                springForceClass?.getMethod("setDampingRatio", Float::class.javaPrimitiveType)
+            }.getOrNull()
+
+            fun tuneSpring(anim: Any?, stiffness: Float, damping: Float) {
+                if (anim == null || getSpring == null || setStiffness == null || setDamping == null) return
+                runCatching {
+                    val force = getSpring.invoke(anim) ?: return@runCatching
+                    setStiffness.invoke(force, stiffness)
+                    setDamping.invoke(force, damping)
+                }
+            }
+
+            // 1. OplusPanelAnimationExImpl: soften close duration & spring stiffness on Shade expand/collapse
+            Reflect.findClassIfExists(
+                "com.oplus.systemui.panelanimation.OplusPanelAnimationExImpl",
+                loader
+            )?.let { panelAnimClass ->
+                val oplusSpringClass = Reflect.findClassIfExists(
+                    "com.oplus.systemui.panelanimation.OplusSpringAnimation",
+                    loader
+                )
+                panelAnimClass.declaredMethods.firstOrNull {
+                    it.name == "setupPanelCloseAnimationDuration" && it.parameterCount == 1
+                }?.let { method ->
+                    deoptimizeSafe(method)
+                    ModuleRuntime.hookFast("panels:cos17-shade-close-dur", method, XposedInterface.Hooker { chain ->
+                        val res = chain.proceed()
+                        if (!AospPanelsBridge.isCombinedQsEnabled()) return@Hooker res
+                        val anim = chain.args.getOrNull(0) as? Animator ?: return@Hooker res
+                        if (oplusSpringClass?.isInstance(anim) != true) {
+                            val targetDur = (anim.duration * 1.45f).toLong().coerceIn(360L, 480L)
+                            anim.duration = targetDur
+                            if (anim is ValueAnimator) {
+                                anim.interpolator = m3SpatialInterpolator
+                            }
+                        }
+                        res
+                    })
+                }
+            }
+
+            Reflect.findClassIfExists(
+                "com.oplus.systemui.panelanimation.OplusPanelAnimationExImpl\$PanelExpandedFraction",
+                loader
+            )?.let { fracClass ->
+                val fracAnimField = runCatching {
+                    fracClass.getDeclaredField("fractionAnimation").apply { isAccessible = true }
+                }.getOrNull()
+                val blurAnimField = runCatching {
+                    fracClass.getDeclaredField("blurFractionAnimation").apply { isAccessible = true }
+                }.getOrNull()
+                fracClass.declaredMethods.firstOrNull {
+                    it.name == "expandedTo" && it.parameterCount == 1
+                }?.let { method ->
+                    deoptimizeSafe(method)
+                    ModuleRuntime.hookFast("panels:cos17-shade-frac-spring", method, XposedInterface.Hooker { chain ->
+                        val res = chain.proceed()
+                        if (!AospPanelsBridge.isCombinedQsEnabled()) return@Hooker res
+                        val self = chain.thisObject ?: return@Hooker res
+                        val target = (chain.args.getOrNull(0) as? Number)?.toFloat() ?: 0f
+                        val expanding = target > 0f
+                        val stiffness = if (expanding) 300f else 235f
+                        val damping = if (expanding) 0.90f else 0.94f
+                        tuneSpring(fracAnimField?.get(self), stiffness, damping)
+                        tuneSpring(blurAnimField?.get(self), stiffness, damping)
+                        res
+                    })
+                }
+            }
+
+            Reflect.findClassIfExists(
+                "com.oplus.systemui.panelanimation.OplusPanelAnimationExImpl\$PanelTranslationYValue",
+                loader
+            )?.let { transClass ->
+                val transAnimField = runCatching {
+                    transClass.getDeclaredField("translationYAnimation").apply { isAccessible = true }
+                }.getOrNull()
+                val kgAnimField = runCatching {
+                    transClass.getDeclaredField("keyguardHAnimation").apply { isAccessible = true }
+                }.getOrNull()
+                transClass.declaredMethods.filter {
+                    it.name == "animateToFinalPosition" || it.name == "animateExpandTranslationY"
+                }.forEach { method ->
+                    deoptimizeSafe(method)
+                    val isKgExpand = method.name == "animateExpandTranslationY"
+                    ModuleRuntime.hookFast("panels:cos17-shade-trans-spring:${method.name}", method, XposedInterface.Hooker { chain ->
+                        val res = chain.proceed()
+                        if (!AospPanelsBridge.isCombinedQsEnabled()) return@Hooker res
+                        val self = chain.thisObject ?: return@Hooker res
+                        val expanding = if (isKgExpand) {
+                            (chain.args.getOrNull(2) as? Boolean) ?: false
+                        } else {
+                            (chain.args.getOrNull(1) as? Boolean) ?: false
+                        }
+                        val stiffness = if (expanding) 280f else 235f
+                        val damping = if (expanding) 0.88f else 0.94f
+                        tuneSpring(transAnimField?.get(self), stiffness, damping)
+                        if (isKgExpand) {
+                            tuneSpring(kgAnimField?.get(self), if (expanding) 260f else 260f, damping)
+                        }
+                        res
+                    })
+                }
+            }
+
+            // 2. QuickSettingsControllerImpl.flingQs: smooth M3 spatial curve for expand & non-touch collapse
+            Reflect.findClassIfExists(
+                "com.android.systemui.shade.QuickSettingsControllerImpl",
+                loader
+            )?.let { qsCtrlClass ->
+                val expAnimField = runCatching {
+                    qsCtrlClass.getDeclaredField("mExpansionAnimator").apply { isAccessible = true }
+                }.getOrNull()
+                qsCtrlClass.declaredMethods.firstOrNull {
+                    it.name == "flingQs" && it.parameterCount == 4
+                }?.let { method ->
+                    deoptimizeSafe(method)
+                    ModuleRuntime.hookFast("panels:cos17-qs-fling-curve", method, XposedInterface.Hooker { chain ->
+                        val res = chain.proceed()
+                        if (!AospPanelsBridge.isCombinedQsEnabled()) return@Hooker res
+                        val immediate = (chain.args.getOrNull(3) as? Boolean) ?: false
+                        if (immediate) return@Hooker res
+                        val self = chain.thisObject ?: return@Hooker res
+                        val anim = runCatching { expAnimField?.get(self) as? ValueAnimator }.getOrNull() ?: return@Hooker res
+                        // Skip animators already sampled by LockscreenQsRelease (custom TimeInterpolator)
+                        val interpName = anim.interpolator?.javaClass?.name.orEmpty()
+                        if (interpName.startsWith("dev.oos.nativepanels.")) return@Hooker res
+                        val vel = abs((chain.args.getOrNull(0) as? Number)?.toFloat() ?: 0f)
+                        val flingType = (chain.args.getOrNull(1) as? Number)?.toInt() ?: 0
+                        val minDur = when {
+                            vel > 3200f -> 280L
+                            flingType != 0 -> 410L
+                            else -> 370L
+                        }
+                        if (anim.duration < minDur) {
+                            anim.duration = minDur
+                        }
+                        if (vel < 2600f) {
+                            anim.interpolator = m3SpatialInterpolator
+                        }
+                        res
+                    })
+                }
+            }
+            HookLog.i(TAG, "Installed Android 17 M3 Expressive QS & Shade expand/collapse motion hooks")
+        }.onFailure {
+            HookLog.w(TAG, "QS & Shade motion hook skipped", it)
         }
     }
 
