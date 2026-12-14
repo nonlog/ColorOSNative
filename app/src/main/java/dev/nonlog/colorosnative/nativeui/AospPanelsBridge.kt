@@ -386,6 +386,7 @@ object AospPanelsBridge {
     fun resolveNotificationCardColor(context: Context, colorResId: Int): Int =
         resolveCardColorForSurface(context, onKeyguard = false, colorResId = colorResId)
 
+    @android.annotation.SuppressLint("BlockedPrivateApi", "PrivateApi", "DiscouragedPrivateApi")
     private fun ensureBlurDrawableHandles() {
         if (blurHandlesResolved) return
         synchronized(this) {
