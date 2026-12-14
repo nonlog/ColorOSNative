@@ -1301,8 +1301,6 @@
     goto/16 :goto_7
 
     :cond_10
-    if-nez v3, :cond_11
-
     if-lez v8, :cond_clamp_collapsed_bg
 
     goto :goto_check_bottom_clip
@@ -1439,9 +1437,9 @@
 
     invoke-virtual {p1, v8, v3, v5, v2}, Landroid/graphics/Canvas;->clipRect(IIII)Z
 
-    move-result v2
+    move-result v9
 
-    if-nez v2, :cond_13
+    if-nez v9, :cond_13
 
     iget-object p0, p0, Ldev/oos/nativepanels/NotificationCards$Card;->this$0:Ldev/oos/nativepanels/NotificationCards;
 
@@ -1459,9 +1457,13 @@
     .line 942
     :cond_13
     :try_start_1
-    iget-object v2, p0, Ldev/oos/nativepanels/NotificationCards$Card;->ripple:Landroid/graphics/drawable/RippleDrawable;
+    iget-object v9, p0, Ldev/oos/nativepanels/NotificationCards$Card;->ripple:Landroid/graphics/drawable/RippleDrawable;
 
-    invoke-virtual {v2, v8, v1, v5, v6}, Landroid/graphics/drawable/RippleDrawable;->setBounds(IIII)V
+    invoke-virtual {v9, v8, v1, v5, v6}, Landroid/graphics/drawable/RippleDrawable;->setBounds(IIII)V
+
+    iget-object v9, p0, Ldev/oos/nativepanels/NotificationCards$Card;->row:Landroid/view/View;
+
+    invoke-static {v9, v8, v3, v5, v2}, Ldev/nonlog/colorosnative/nativeui/AospPanelsBridge;->applyCardClipBounds(Landroid/view/View;IIII)V
 
     .line 943
     iget-object p0, p0, Ldev/oos/nativepanels/NotificationCards$Card;->ripple:Landroid/graphics/drawable/RippleDrawable;

@@ -1,26 +1,29 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">ColorOS Native</string>
-    <string name="xposed_description">Native Android UI restoration and system font replacement for ColorOS 17</string>
+    <string name="xposed_description">Native Android 17 UI restoration and system font engine for ColorOS 17</string>
 
     <!-- Navigation & Top Bar -->
-    <string name="nav_native_ui">System UI</string>
+    <string name="nav_native_ui">Native UI</string>
     <string name="nav_system_fonts">Typography</string>
     <string name="action_restart_menu">Restart options</string>
     <string name="action_restart_systemui">Restart SystemUI</string>
-    <string name="action_restart_systemui_short">SystemUI</string>
+    <string name="action_restart_systemui_short">Restart SystemUI</string>
     <string name="action_soft_reboot">Soft Reboot Zygote</string>
-    <string name="action_soft_reboot_short">Zygote</string>
-    <string name="action_restart_systemui_desc">Apply status bar, panel, and capsule changes</string>
+    <string name="action_soft_reboot_short">Soft Reboot</string>
+    <string name="action_restart_systemui_desc">Apply status bar, Quick Settings, and notification card changes</string>
     <string name="action_soft_reboot_desc">Apply system font and framework changes</string>
+    <string name="action_done">Done</string>
 
-    <!-- Module Status -->
+    <!-- Module Status Hero -->
     <string name="status_pill_active">Active</string>
     <string name="status_pill_inactive">Inactive</string>
+    <string name="status_active_title">LSPosed Service Connected</string>
+    <string name="status_active_subtitle">%1$d of %2$d native features enabled · ColorOS 17</string>
     <string name="status_inactive_title">LSPosed Service Disconnected</string>
     <string name="status_inactive_subtitle">Enable this module in LSPosed Manager for System Framework, System UI, and Settings</string>
     <string name="status_quick_apply">Quick restart</string>
-    <string name="status_enabled_count">%1$d active</string>
+    <string name="status_enabled_count">%1$d / %2$d</string>
 
     <!-- Toast & Snackbar -->
     <string name="toast_systemui_restarted">SystemUI restarted</string>
@@ -36,129 +39,149 @@
     <string name="snackbar_action_restart_ui">Restart UI</string>
 
     <!-- Native UI Sections -->
-    <string name="section_status_bar">Status Bar &amp; Notifications</string>
-    <string name="section_system_panels">System Panels</string>
+    <string name="section_status_bar">Status Bar</string>
+    <string name="section_qs_notifications">Quick Settings &amp; Notifications</string>
+    <string name="section_system_panels">System Interaction</string>
     <string name="section_charging_feedback">Charging Feedback</string>
 
-    <!-- Status Bar & Notifications -->
+    <!-- Status Bar -->
     <string name="pref_stacked_signal_title">Stacked Dual-SIM Signal</string>
-    <string name="pref_stacked_signal_summary">Force stackable mode with native AOSP dual-row signal bars</string>
+    <string name="pref_stacked_signal_summary">Compact Android 17 dual-row stacked signal bars</string>
 
-    <string name="pref_signal_type_left_title">5G / Network Type on Left</string>
-    <string name="pref_signal_type_left_summary">Move 5G / LTE indicator to the left of signal strength bars (applies live)</string>
+    <string name="pref_signal_type_left_title">Network Type on Left</string>
+    <string name="pref_signal_type_left_summary">Place 5G / LTE indicator to the left of signal bars</string>
 
-    <string name="pref_network_font_title">Native 5G / Network Indicator</string>
-    <string name="pref_network_font_summary">Render Evolution X 17 (or custom icon pack) vector 5G / LTE glyphs, immune to custom fonts</string>
+    <string name="pref_network_font_title">Native 5G Vector Indicator</string>
+    <string name="pref_network_font_summary">Crisp Evolution X 17 vector network glyphs, immune to custom fonts</string>
     <string name="pref_network_style_vector">AOSP Vector</string>
     <string name="pref_network_style_font">Google Sans</string>
     <string name="pref_network_style_vector_hint">Renders Evolution X 17 (or active custom icon pack) vector 5G / LTE glyphs on Dual &amp; Single SIM</string>
-    <string name="pref_network_style_font_hint">Renders isolated Google Sans Rounded Bold from APK ByteBuffer, unaffected by PingFang / custom fonts</string>
+    <string name="pref_network_style_font_hint">Renders isolated Google Sans Rounded Bold from APK ByteBuffer, unaffected by custom fonts</string>
 
     <string name="pref_aosp_sb_icons_title">AOSP Status Bar Icons</string>
-    <string name="pref_aosp_sb_icons_summary">Replace Wi-Fi, Bluetooth, alarm, DND &amp; status icons with native vectors or custom pack</string>
+    <string name="pref_aosp_sb_icons_summary">Replace Wi-Fi, Bluetooth, DND &amp; status icons with native vectors</string>
+    <string name="pref_aosp_sb_icons_live_builtin">Evolution X 17 vectors · Tap for icon pack</string>
+    <string name="pref_aosp_sb_icons_live_custom">Pack: %1$s · Tap to configure</string>
     <string name="pref_sb_pack_builtin">Evolution X 17</string>
     <string name="pref_sb_pack_custom">Custom Pack</string>
-    <string name="pref_sb_pack_builtin_hint">Built-in Evolution X 12.4 (Android 17 marble) vector status bar icons</string>
+    <string name="pref_sb_pack_builtin_hint">Built-in Evolution X 12.4 (Android 17 marble) vector status bar icons with uniform optical spacing</string>
     <string name="pref_sb_pack_custom_active">Active pack: %1$s</string>
     <string name="pref_sb_pack_custom_none">No custom pack imported yet (using built-in Evolution X fallback)</string>
     <string name="pref_sb_pack_import_btn">Import Icon Pack (.apk / .zip)</string>
     <string name="snackbar_sb_pack_imported">Imported %1$s (%2$d icons) — applied live</string>
     <string name="toast_sb_pack_import_failed">Icon pack import failed: %1$s</string>
 
-    <string name="pref_aosp_battery_title">AOSP Status Bar Battery</string>
-    <string name="pref_aosp_battery_summary">Android 16/17 native status bar battery capsule and charging glyph</string>
+    <string name="pref_aosp_battery_title">AOSP Capsule Battery</string>
+    <string name="pref_aosp_battery_summary">Android 17 horizontal battery capsule with embedded percentage</string>
 
     <string name="pref_live_update_title">Native Live Updates</string>
-    <string name="pref_live_update_summary">Android 16/17 status bar chips for calls, screen recording, and promoted notifications</string>
-    <string name="pref_live_update_mode_hybrid">COS Fallback</string>
-    <string name="pref_live_update_mode_pure">Native Only</string>
-    <string name="pref_live_update_mode_hybrid_hint">Shows ColorOS Fluid Cloud for media, hotspot &amp; unsupported apps when no native chip is active</string>
-    <string name="pref_live_update_mode_pure_hint">Completely hides ColorOS Fluid Cloud in favor of AOSP chips</string>
+    <string name="pref_live_update_summary">Android 17 status bar chips for calls, recording &amp; promoted tasks</string>
+    <string name="pref_live_update_live_hybrid">Fluid Cloud fallback · Tap for mode</string>
+    <string name="pref_live_update_live_pure">Pure AOSP chips only · Tap for mode</string>
+    <string name="pref_live_update_mode_hybrid">Fluid Cloud Fallback</string>
+    <string name="pref_live_update_mode_pure">Pure Native</string>
+    <string name="pref_live_update_mode_hybrid_hint">Shows ColorOS Fluid Cloud for media, hotspot &amp; domestic apps when no native chip is active</string>
+    <string name="pref_live_update_mode_pure_hint">Completely hides ColorOS Fluid Cloud in favor of AOSP status bar chips</string>
 
-    <string name="pref_notify_icon_title">Native Notification Icons</string>
-    <string name="pref_notify_icon_summary">Monochrome AOSP small icons in the status bar (requires reboot)</string>
+    <string name="pref_notify_icon_title">Monochrome Notification Icons</string>
+    <string name="pref_notify_icon_summary">Tinted AOSP status bar small icons (requires reboot)</string>
 
-    <!-- System Panels -->
+    <!-- Quick Settings & Notifications -->
     <string name="pref_aosp_qs_title">AOSP Quick Settings</string>
-    <string name="pref_aosp_qs_summary">Native Android 17 Compose Quick Settings, frosted blur, brightness slider, media &amp; header</string>
-    <string name="pref_aosp_qs_details_title">AOSP Tile Detail Sheets</string>
-    <string name="pref_aosp_qs_details_summary">Expandable sheets for Internet, Bluetooth, Audio, Modes, Flashlight, Privacy &amp; Users</string>
+    <string name="pref_aosp_qs_summary">Android 17 Compose Quick Settings, frosted blur &amp; native fling physics</string>
+    <string name="pref_aosp_qs_live_details_on">Detail sheets enabled · Tap to configure</string>
+    <string name="pref_aosp_qs_live_details_off">Detail sheets off · Tap to configure</string>
+    <string name="pref_aosp_qs_details_title">Expandable Tile Detail Sheets</string>
+    <string name="pref_aosp_qs_details_summary">Inline sheets for Internet, Bluetooth, Audio, Modes, Flashlight &amp; Privacy</string>
 
     <string name="pref_aosp_notif_cards_title">AOSP Notification Cards</string>
-    <string name="pref_aosp_notif_cards_summary">Native Android 17 M3 cards, Monet scrim, Heads-Up banner, Lockscreen cards &amp; swipe haptics</string>
-    <string name="pref_aosp_notif_trans_shade_title">Transparent Shade Cards</string>
-    <string name="pref_aosp_notif_trans_shade_summary">Frosted translucent notification cards in Notification Center (opaque M3 by default)</string>
-    <string name="pref_aosp_notif_trans_ls_title">Transparent Lockscreen Cards</string>
-    <string name="pref_aosp_notif_trans_ls_summary">Frosted translucent notification cards on Lockscreen (opaque M3 by default)</string>
-    <string name="pref_aosp_notif_channels_title">AOSP Notification Channels</string>
-    <string name="pref_aosp_notif_channels_summary">Show native Android notification channel sheet on long-press</string>
+    <string name="pref_aosp_notif_cards_summary">Android 17 M3 grouped cards, flat lockscreen stack &amp; NotificationShelf</string>
+    <string name="pref_aosp_notif_live_both_blur">Shade &amp; Lockscreen frosted glass · Tap for options</string>
+    <string name="pref_aosp_notif_live_shade_blur">Shade frosted glass · Tap for options</string>
+    <string name="pref_aosp_notif_live_ls_blur">Lockscreen frosted glass · Tap for options</string>
+    <string name="pref_aosp_notif_live_opaque">Opaque M3 tonal surface · Tap for options</string>
+    <string name="pref_aosp_notif_trans_shade_title">Frosted Shade Cards</string>
+    <string name="pref_aosp_notif_trans_shade_summary">Translucent blurred notification cards in Notification Shade</string>
+    <string name="pref_aosp_notif_trans_ls_title">Frosted Lockscreen Cards</string>
+    <string name="pref_aosp_notif_trans_ls_summary">Translucent blurred notification cards on Lockscreen</string>
+    <string name="pref_aosp_notif_channels_title">Native Channel Sheet on Long-Press</string>
+    <string name="pref_aosp_notif_channels_summary">Open stock Android notification channel controls on long-press</string>
 
-    <string name="pref_back_gesture_title">Native Back Gesture</string>
-    <string name="pref_back_gesture_summary">Android 17 Material 3 floating pill back arrow and AOSP edge haptics</string>
+    <string name="pref_bubbles_title">Conversation Bubbles</string>
+    <string name="pref_bubbles_summary">Allow floating Android conversation bubbles in framework (requires reboot)</string>
 
-    <string name="pref_volume_panel_title">Native Volume Panel</string>
-    <string name="pref_volume_panel_summary">Replace ColorOS slider with the native Android volume dialog</string>
+    <!-- System Interaction -->
+    <string name="pref_back_gesture_title">Native Back Gesture Pill</string>
+    <string name="pref_back_gesture_summary">Android 17 Material 3 expressive edge pill and crisp haptics</string>
+
+    <string name="pref_volume_panel_title">Native Volume Dialog</string>
+    <string name="pref_volume_panel_summary">Stock Android floating volume slider</string>
+    <string name="pref_volume_live_summary">Scale %1$d%% · Tap to adjust</string>
     <string name="pref_volume_scale_title">Dialog Scale</string>
-    <string name="pref_volume_hide_qs_title">Hide in Quick Settings</string>
-    <string name="pref_volume_hide_qs_summary">Auto-hide floating slider while Quick Settings is expanded</string>
+    <string name="pref_volume_hide_qs_title">Hide While Quick Settings Open</string>
+    <string name="pref_volume_hide_qs_summary">Suppress floating volume dialog when QS slider is visible</string>
 
     <string name="pref_power_menu_title">Native Power Menu</string>
-    <string name="pref_power_menu_summary">Stock Android power actions sheet (GlobalActionsDialogLite)</string>
+    <string name="pref_power_menu_summary">Stock Android GlobalActions power sheet</string>
 
     <string name="pref_clipboard_title">Native Clipboard Overlay</string>
-    <string name="pref_clipboard_summary">Force-enable bottom-left Android clipboard preview chip</string>
+    <string name="pref_clipboard_summary">Bottom-left Android clipboard preview &amp; quick edit chip</string>
 
-    <string name="pref_bubbles_title">Native Notification Bubbles</string>
-    <string name="pref_bubbles_summary">Allow Android conversation bubbles in framework (requires reboot)</string>
-
-    <string name="pref_floating_toolbar_title">Native Text Selection Menu</string>
-    <string name="pref_floating_toolbar_summary">Restore stock Android FloatingToolbar on long-press text selection</string>
+    <string name="pref_floating_toolbar_title">Native Text Selection Toolbar</string>
+    <string name="pref_floating_toolbar_summary">Stock Android FloatingToolbar on long-press text selection</string>
 
     <string name="pref_ime_switcher_title">Native Keyboard Switcher</string>
-    <string name="pref_ime_switcher_summary">Enable stock Android input method picker dialog (applies immediately via root)</string>
+    <string name="pref_ime_switcher_summary">Stock Android input method picker dialog (applies via Root)</string>
 
-    <string name="pref_settings_theme_title">Native Settings &amp; Bluetooth Sheets</string>
-    <string name="pref_settings_theme_summary">Preserve Material You dynamic palette in Settings &amp; native Bluetooth/Permission dialogs</string>
+    <string name="pref_settings_theme_title">Settings Monet &amp; Native Sheets</string>
+    <string name="pref_settings_theme_summary">Preserve Material You dynamic palette in Settings &amp; Bluetooth dialogs</string>
 
     <!-- Charging Feedback -->
     <string name="pref_charging_effect_title">Native Charging Ripple</string>
-    <string name="pref_charging_effect_summary">Native AOSP wired charging ripple animation</string>
-    <string name="pref_charging_sound_title">Pixel Charging Sound</string>
-    <string name="pref_charging_sound_summary">Authentic Google Pixel USB charging chime</string>
+    <string name="pref_charging_effect_summary">AOSP wired plug-in surface ripple animation</string>
+    <string name="pref_charging_sound_title">Pixel Charging Chime</string>
+    <string name="pref_charging_sound_summary">Authentic Google Pixel USB charging audio cue</string>
     <string name="action_preview_charging_sound">Preview Pixel charging sound</string>
 
-    <!-- System Fonts Tab -->
-    <string name="section_unified_font">Unified Import</string>
-    <string name="unified_font_title">Replace CJK &amp; Latin Together</string>
-    <string name="unified_font_summary">Single-file import for full-coverage fonts like PingFangOne VF (up to 256 MB)</string>
-    <string name="unified_font_active">Active: %1$s</string>
-    <string name="unified_font_button">Import Font File</string>
+    <!-- Typography Tab -->
+    <string name="font_specimen_badge">LIVE SPECIMEN</string>
+    <string name="font_specimen_headline">永和九年，岁在癸丑 · Android 17</string>
+    <string name="font_specimen_body">The quick brown fox jumps over 09:41 · Expressive UI</string>
+    <string name="font_specimen_mono">val flingVelocity = 4800f // 120Hz tnum</string>
 
-    <string name="section_font_slots">Font Slots</string>
+    <string name="section_unified_font">Unified CJK &amp; Latin</string>
+    <string name="unified_font_title">Single-File Full Coverage</string>
+    <string name="unified_font_summary">Replace Chinese &amp; Latin together with variable or full-coverage fonts up to 256 MB</string>
+    <string name="unified_font_active">Active: %1$s</string>
+    <string name="unified_font_button">Import Unified Font</string>
+
+    <string name="section_font_slots">Typography Slots</string>
     <string name="font_slot_zh">Chinese</string>
     <string name="font_slot_latin">Latin</string>
     <string name="font_slot_mono">Monospace</string>
     <string name="font_slot_emoji">Emoji</string>
+    <string name="font_slot_customized">Custom</string>
 
-    <string name="font_picker_zh">Choose Chinese Font</string>
-    <string name="font_picker_latin">Choose Latin Font</string>
-    <string name="font_picker_mono">Choose Monospace Font</string>
-    <string name="font_picker_emoji">Choose Emoji Font</string>
+    <string name="font_picker_zh">Chinese Font</string>
+    <string name="font_picker_latin">Latin Font</string>
+    <string name="font_picker_mono">Monospace Font</string>
+    <string name="font_picker_emoji">Emoji Font</string>
 
     <string name="font_opt_oppo_default">OPPO Sans (Default)</string>
     <string name="font_opt_noto_cjk">Noto Sans CJK</string>
     <string name="font_opt_system_default">System Default</string>
-    <string name="font_opt_custom_import">Import Custom (.ttf / .otf / .ttc)</string>
-    <string name="font_opt_custom_import_ttf">Import Custom (.ttf)</string>
+    <string name="font_opt_custom_import">Import File (.ttf / .otf / .ttc)</string>
+    <string name="font_opt_custom_import_ttf">Import File (.ttf)</string>
     <string name="font_label_custom_named">%1$s</string>
     <string name="font_label_custom">Custom</string>
 
     <string name="section_font_override">Compatibility &amp; Mounts</string>
-    <string name="pref_disable_oem_font_title">Disable ColorOS Font Override</string>
-    <string name="pref_disable_oem_font_summary">Stop OEM font hijacking &amp; faux-bold weights, preserving native fallback</string>
+    <string name="pref_disable_oem_font_title">Block ColorOS Font Hijack</string>
+    <string name="pref_disable_oem_font_summary">Prevent OEM font override &amp; faux-bold weight synthesis</string>
 
-    <string name="pref_webview_mount_title">WebView &amp; Chrome Font Mount</string>
-    <string name="pref_webview_mount_summary">Bind-mount custom fonts.xml into isolated browser &amp; WebView namespaces (requires Root)</string>
+    <string name="pref_webview_mount_title">WebView &amp; Browser Mount</string>
+    <string name="pref_webview_mount_summary">Bind-mount custom fonts.xml into isolated browser namespaces</string>
+    <string name="pref_webview_mount_live">%1$d target app(s) · Tap to edit packages</string>
     <string name="pref_webview_mount_targets">Target packages (%1$d)</string>
     <string name="action_edit">Edit</string>
     <string name="action_save">Save</string>
@@ -170,8 +193,8 @@
     <string name="snackbar_webview_mount_disabled">WebView font mount disabled and restored</string>
     <string name="snackbar_webview_targets_saved">Updated %1$d mount target(s)</string>
 
-    <string name="pref_ksu_dir_mount_title">Mount to /system/fonts (KSU/Magisk)</string>
-    <string name="pref_ksu_dir_mount_summary">Expose custom imported fonts via KernelSU/Magisk overlay for native apps like Tern (requires full reboot)</string>
+    <string name="pref_ksu_dir_mount_title">Mount to /system/fonts</string>
+    <string name="pref_ksu_dir_mount_summary">Expose custom fonts via KernelSU / Magisk overlay (requires full reboot)</string>
     <string name="snackbar_ksu_mount_synced">Mounted %1$d custom font(s) to /system/fonts — full reboot required</string>
     <string name="snackbar_ksu_mount_empty">No custom imported fonts found to mount</string>
     <string name="snackbar_ksu_mount_removed">Removed /system/fonts mount module — reboot to clean up</string>

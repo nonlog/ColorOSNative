@@ -30,6 +30,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
@@ -56,9 +57,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.nonlog.colorosnative.font.SystemFontStore
 import dev.nonlog.colorosnative.ui.ColorOSNativeTheme
-import dev.nonlog.colorosnative.ui.ModuleStatusPill
 import dev.nonlog.colorosnative.ui.NativeUiScreen
 import dev.nonlog.colorosnative.ui.SystemFontsScreen
+import dev.nonlog.colorosnative.ui.VersionPill
+import dev.nonlog.colorosnative.ui.navBarSurfaceColor
+import dev.nonlog.colorosnative.ui.pageBackgroundColor
 import dev.nonlog.colorosnative.xposed.AppPrefStore
 import kotlinx.coroutines.launch
 
@@ -183,16 +186,18 @@ private fun ColorOSNativeApp() {
         }
     }
 
+    val bgColor = pageBackgroundColor()
+
     Scaffold(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
-        containerColor = MaterialTheme.colorScheme.surface,
+        containerColor = bgColor,
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 scrollBehavior = scrollBehavior,
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    containerColor = bgColor,
+                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                 ),
                 title = {
                     Row(
@@ -201,12 +206,13 @@ private fun ColorOSNativeApp() {
                     ) {
                         Text(
                             text = stringResource(if (tab == 0) R.string.app_name else R.string.nav_system_fonts),
+                            style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false),
                         )
-                        ModuleStatusPill(serviceState = serviceState)
+                        VersionPill(versionName = BuildConfig.VERSION_NAME)
                     }
                 },
                 actions = {
@@ -227,7 +233,7 @@ private fun ColorOSNativeApp() {
                                     Text(
                                         text = stringResource(R.string.action_restart_systemui),
                                         style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.Medium,
+                                        fontWeight = FontWeight.SemiBold,
                                     )
                                     Text(
                                         text = stringResource(R.string.action_restart_systemui_desc),
@@ -248,7 +254,7 @@ private fun ColorOSNativeApp() {
                                     Text(
                                         text = stringResource(R.string.action_soft_reboot),
                                         style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.Medium,
+                                        fontWeight = FontWeight.SemiBold,
                                     )
                                     Text(
                                         text = stringResource(R.string.action_soft_reboot_desc),
@@ -267,28 +273,51 @@ private fun ColorOSNativeApp() {
             )
         },
         bottomBar = {
-            NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
+            NavigationBar(
+                containerColor = navBarSurfaceColor(),
+                tonalElevation = 0.dp,
+            ) {
                 NavigationBarItem(
                     selected = tab == 0,
                     onClick = { tab = 0 },
+                    colors = NavigationBarItemDefaults.colors(
+                        indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                        selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        selectedTextColor = MaterialTheme.colorScheme.primary,
+                    ),
                     icon = {
                         Icon(
                             imageVector = if (tab == 0) Icons.Rounded.Tune else Icons.Outlined.Tune,
                             contentDescription = null,
                         )
                     },
-                    label = { Text(stringResource(R.string.nav_native_ui)) },
+                    label = {
+                        Text(
+                            text = stringResource(R.string.nav_native_ui),
+                            fontWeight = if (tab == 0) FontWeight.SemiBold else FontWeight.Normal,
+                        )
+                    },
                 )
                 NavigationBarItem(
                     selected = tab == 1,
                     onClick = { tab = 1 },
+                    colors = NavigationBarItemDefaults.colors(
+                        indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                        selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        selectedTextColor = MaterialTheme.colorScheme.primary,
+                    ),
                     icon = {
                         Icon(
                             imageVector = if (tab == 1) Icons.Rounded.FontDownload else Icons.Outlined.FontDownload,
                             contentDescription = null,
                         )
                     },
-                    label = { Text(stringResource(R.string.nav_system_fonts)) },
+                    label = {
+                        Text(
+                            text = stringResource(R.string.nav_system_fonts),
+                            fontWeight = if (tab == 1) FontWeight.SemiBold else FontWeight.Normal,
+                        )
+                    },
                 )
             }
         },

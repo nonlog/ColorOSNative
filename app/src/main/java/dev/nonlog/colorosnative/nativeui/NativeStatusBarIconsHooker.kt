@@ -576,7 +576,7 @@ internal object NativeStatusBarIconsHooker {
         }
         val origPad = container.getTag(TAG_ORIG_WIFI_PAD) as? IntArray
         if (origPad != null) {
-            val extraPx = if (hideOplusBadges) (res.displayMetrics.density * 2.0f).roundToInt() else 0
+            val extraPx = if (hideOplusBadges) (res.displayMetrics.density * 2.25f).roundToInt() else 0
             val targetLeft = origPad[0] + extraPx
             val targetRight = origPad[1] + extraPx
             if (container.paddingLeft != targetLeft || container.paddingRight != targetRight) {

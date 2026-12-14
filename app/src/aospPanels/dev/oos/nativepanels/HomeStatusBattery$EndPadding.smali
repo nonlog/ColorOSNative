@@ -102,10 +102,16 @@
     iput p1, p0, Ldev/oos/nativepanels/HomeStatusBattery$EndPadding;->extra:I
 
     .line 344
+    if-ltz p1, :cond_restore_base
+
+    move v1, p1
+
+    goto :goto_store_last
+
+    :cond_restore_base
     iget v1, p0, Ldev/oos/nativepanels/HomeStatusBattery$EndPadding;->base:I
 
-    add-int/2addr v1, p1
-
+    :goto_store_last
     iput v1, p0, Ldev/oos/nativepanels/HomeStatusBattery$EndPadding;->last:I
 
     if-eq v0, v1, :cond_1
