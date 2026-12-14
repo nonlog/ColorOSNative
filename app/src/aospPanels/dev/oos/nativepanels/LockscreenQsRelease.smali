@@ -382,7 +382,7 @@
 
     move-result-object p1
 
-    const-string v1, "slowSpatialSpec"
+    const-string v1, "defaultSpatialSpec"
 
     new-array v2, v10, [Ljava/lang/Class;
 

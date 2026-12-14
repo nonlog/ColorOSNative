@@ -2307,7 +2307,7 @@
 
     move-result p1
 
-    if-ltz p1, :cond_8
+    if-lez p1, :cond_8
 
     const/4 v2, 0x2
 

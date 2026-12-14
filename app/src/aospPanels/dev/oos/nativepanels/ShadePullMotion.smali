@@ -783,6 +783,17 @@
 
     move-result-object p0
 
+    sget-object p1, Ldev/oos/nativepanels/ShadePullMotion$Pane;->PORTRAIT:Ldev/oos/nativepanels/ShadePullMotion$Pane;
+
+    if-ne p0, p1, :cond_1
+
+    const p0, 0x3e333333    # 0.175f
+
+    mul-float/2addr v0, p0
+
+    goto :cond_0
+
+    :cond_1
     sget-object p1, Ldev/oos/nativepanels/ShadePullMotion$Pane;->STOCK:Ldev/oos/nativepanels/ShadePullMotion$Pane;
 
     if-eq p0, p1, :cond_0
