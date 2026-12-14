@@ -232,13 +232,6 @@ internal object NativeStatusBarIconsHooker {
                 val entryName = resolveIconEntryName(view.context, platformIcon)
                 val key = mapSystemStatusSlot(slot, entryName) ?: return@Hooker chain.proceed()
                 val replacement = loadPackDrawable(view.context, key) ?: return@Hooker chain.proceed()
-                val padPx = (view.resources.displayMetrics.density * 1.5f).roundToInt().coerceAtLeast(1)
-                if (view.paddingStart != padPx || view.paddingEnd != padPx) {
-                    view.setPaddingRelative(padPx, view.paddingTop, padPx, view.paddingBottom)
-                }
-                if (view.scaleType != ImageView.ScaleType.CENTER_INSIDE) {
-                    view.scaleType = ImageView.ScaleType.CENTER_INSIDE
-                }
                 replacement
             })
             HookLog.i(TAG, "Hooked StatusBarIconView.getIcon for AOSP system icons")
