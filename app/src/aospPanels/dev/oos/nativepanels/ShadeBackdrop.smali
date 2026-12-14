@@ -970,35 +970,13 @@
 
     .line 152
     :cond_7
-    iget-object v2, p0, Ldev/oos/nativepanels/ShadeBackdrop;->color:Ljava/lang/reflect/Method;
+    iget-object v1, p0, Ldev/oos/nativepanels/ShadeBackdrop;->behind:Landroid/view/View;
 
-    iget-object v3, p0, Ldev/oos/nativepanels/ShadeBackdrop;->behind:Landroid/view/View;
-
-    invoke-virtual {v3}, Landroid/view/View;->getContext()Landroid/content/Context;
-
-    move-result-object v3
-
-    invoke-static {p1}, Ljava/lang/Boolean;->valueOf(Z)Ljava/lang/Boolean;
-
-    move-result-object v4
-
-    const/4 v5, 0x1
-
-    invoke-static {v5}, Ljava/lang/Boolean;->valueOf(Z)Ljava/lang/Boolean;
-
-    move-result-object v5
-
-    filled-new-array {v3, v4, v5}, [Ljava/lang/Object;
-
-    move-result-object v3
-
-    invoke-virtual {v2, v1, v3}, Ljava/lang/reflect/Method;->invoke(Ljava/lang/Object;[Ljava/lang/Object;)Ljava/lang/Object;
+    invoke-virtual {v1}, Landroid/view/View;->getContext()Landroid/content/Context;
 
     move-result-object v1
 
-    check-cast v1, Ljava/lang/Integer;
-
-    invoke-virtual {v1}, Ljava/lang/Integer;->intValue()I
+    invoke-static {v1, p1}, Ldev/nonlog/colorosnative/nativeui/AospPanelsBridge;->resolveShadeBackdropColor(Landroid/content/Context;Z)I
 
     move-result v1
 

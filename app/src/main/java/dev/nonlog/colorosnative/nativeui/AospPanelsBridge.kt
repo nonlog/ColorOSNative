@@ -6,17 +6,22 @@ import android.content.SharedPreferences
 import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
 import android.graphics.drawable.RippleDrawable
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.text.format.DateFormat
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.widget.TextClock
+import android.widget.TextView
 import dev.nonlog.colorosnative.xposed.HookLog
 import dev.nonlog.colorosnative.xposed.ModuleRuntime
 import dev.nonlog.colorosnative.xposed.PrefKeys
@@ -27,9 +32,11 @@ import java.lang.ref.WeakReference
 import java.lang.reflect.Field
 import java.lang.reflect.Method
 import java.util.Collections
+import java.util.Locale
 import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /**
  * Bridge, Android 17 M3 Expressive visual policy, and crash-hardening layer for the integrated
@@ -60,8 +67,23 @@ object AospPanelsBridge {
         var suppressed: Boolean = false,
     )
 
+    private data class BlurCardEntry(
+        val viewRoot: Any,
+        val drawable: Drawable,
+        val attachListener: View.OnAttachStateChangeListener,
+    )
+
     private val cardTouchStates = Collections.synchronizedMap(WeakHashMap<View, CardTouchState>())
     private val configuredRipples = Collections.synchronizedMap(WeakHashMap<RippleDrawable, Int>())
+    private val blurCardEntries = Collections.synchronizedMap(WeakHashMap<View, BlurCardEntry>())
+
+    @Volatile private var blurHandlesResolved = false
+    @Volatile private var getViewRootImplMethod: Method? = null
+    @Volatile private var createBlurDrawableMethod: Method? = null
+    @Volatile private var blurSetRadiusMethod: Method? = null
+    @Volatile private var blurSetColorMethod: Method? = null
+    @Volatile private var blurSetCornerRadiusMethod: Method? = null
+    @Volatile private var headerMediumTypeface: Typeface? = null
 
     @Volatile private var hostAppRef: WeakReference<Application>? = null
     @Volatile private var cardsRef: WeakReference<Any>? = null
@@ -109,6 +131,49 @@ object AospPanelsBridge {
     fun portraitQsPullAlpha(progress: Float): Float {
         if (!progress.isFinite()) return 1f
         return ((progress - 0.08f) / 0.62f).coerceIn(0f, 1f)
+    }
+
+    @JvmStatic
+    fun resolveStockPaneQsPullAlpha(stockAlpha: Float, progress: Float): Float {
+        val safeStock = if (stockAlpha.isFinite()) stockAlpha else 0f
+        return maxOf(safeStock, portraitQsPullAlpha(progress)).coerceIn(0f, 1f)
+    }
+
+    @JvmStatic
+    fun resolveFullShadeQsAlpha(stockAlpha: Float, progress: Float): Float {
+        if (!progress.isFinite() || progress >= 0.98f) return 1f
+        val safeStock = if (stockAlpha.isFinite()) stockAlpha else 0f
+        return maxOf(safeStock, portraitQsPullAlpha(progress)).coerceIn(0f, 1f)
+    }
+
+    @JvmStatic
+    fun styleShadeHeaderViews(
+        clock: TextView?,
+        expandedClock: TextView?,
+        date: TextClock?,
+        battery: TextView?,
+        locale: Locale?,
+    ) {
+        val tf = headerMediumTypeface ?: Typeface.create("sans-serif-medium", Typeface.NORMAL).also {
+            headerMediumTypeface = it
+        }
+        clock?.typeface = tf
+        expandedClock?.typeface = tf
+        date?.typeface = tf
+        battery?.typeface = tf
+        if (date != null && locale != null) {
+            val pattern = if (locale.language.equals("en", ignoreCase = true)) {
+                "EEE, MMM d"
+            } else {
+                DateFormat.getBestDateTimePattern(locale, "MMMEd")
+            }
+            if (date.format12Hour?.toString() != pattern) {
+                date.format12Hour = pattern
+            }
+            if (date.format24Hour?.toString() != pattern) {
+                date.format24Hour = pattern
+            }
+        }
     }
 
     @JvmStatic
@@ -174,38 +239,94 @@ object AospPanelsBridge {
         }.getOrDefault(true)
     }
 
+    private fun blendRgb(c1: Int, c2: Int, ratioC1: Float): Int {
+        val r1 = ratioC1.coerceIn(0f, 1f)
+        val r2 = 1f - r1
+        val r = (Color.red(c1) * r1 + Color.red(c2) * r2).roundToInt().coerceIn(0, 255)
+        val g = (Color.green(c1) * r1 + Color.green(c2) * r2).roundToInt().coerceIn(0, 255)
+        val b = (Color.blue(c1) * r1 + Color.blue(c2) * r2).roundToInt().coerceIn(0, 255)
+        return Color.rgb(r, g, b)
+    }
+
     /**
-     * Resolves Android 17 dynamic Monet wallpaper notification scrim color (`system_accent1_100`
-     * light / `system_accent1_900` dark, composited by `NotificationStackScrim` at `surfaceAlpha = 128`
-     * ~50% over blurred `ShadeBackdrop`, matching `marble` `0x7fa1cbf3` while adapting dynamically to
-     * OnePlus 12's teal-green wallpaper accent).
+     * Resolves Android 17 `Style.AOSP` (`marble` 1:1) `ShadeBackdrop` panel color:
+     * neutral dark charcoal-slate in Dark Mode (`~#D41D252D`, rendering as `~#27343E` over frosted
+     * wallpaper without ColorOS's emerald-green cast) and frosted cool slate in Light Mode.
+     */
+    @JvmStatic
+    fun resolveShadeBackdropColor(context: Context, blurSupported: Boolean): Int {
+        val isDark = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
+        val baseRgb = if (isDark) {
+            val n1 = context.getColor(android.R.color.system_neutral1_900)
+            val n2 = context.getColor(android.R.color.system_neutral2_800)
+            blendRgb(n1, n2, 0.55f)
+        } else {
+            val n1 = context.getColor(android.R.color.system_neutral1_100)
+            val n2 = context.getColor(android.R.color.system_neutral2_100)
+            blendRgb(n1, n2, 0.65f)
+        }
+        val alpha = when {
+            !blurSupported -> 0xFF
+            isDark -> 0xD4
+            else -> 0xD6
+        }
+        return Color.argb(alpha, Color.red(baseRgb), Color.green(baseRgb), Color.blue(baseRgb))
+    }
+
+    /**
+     * Resolves Android 17 `Style.AOSP` (`marble` 1:1) `NotificationStackScrim` base color
+     * (composited at `surfaceAlpha = 128` ~50% over blurred `ShadeBackdrop`, yielding `#263442`
+     * Dark sheet behind `#192128` cards and `#EDF1F6` Light sheet behind `#F9FBFE` white cards).
      */
     @JvmStatic
     fun resolveNotificationScrimColor(context: Context): Int {
         val isDark = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
             Configuration.UI_MODE_NIGHT_YES
-        val base = context.getColor(
-            if (isDark) android.R.color.system_accent1_900 else android.R.color.system_accent1_100
-        )
+        val base = if (isDark) {
+            val n2 = context.getColor(android.R.color.system_neutral2_800)
+            val n1 = context.getColor(android.R.color.system_neutral1_800)
+            blendRgb(n2, n1, 0.72f)
+        } else {
+            val n1 = context.getColor(android.R.color.system_neutral1_100)
+            val n0 = context.getColor(android.R.color.system_neutral1_50)
+            blendRgb(n1, n0, 0.55f)
+        }
         return base or -0x1000000
     }
 
     /**
-     * Resolves opaque Android 17 M3 notification card surface color (`alpha = 255`),
-     * used by default across Shade, Lockscreen, and Heads-Up Banner.
+     * Resolves opaque Android 17 M3 notification card surface color (`alpha = 255`), matching
+     * `marble` (`#192128` / `#1B242A` neutral obsidian in Dark Mode, `#F9FBFE` crisp white in Light Mode).
      */
     @JvmStatic
     fun resolveOpaqueNotificationSurfaceColor(context: Context, colorResId: Int = 0): Int {
         val isDark = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
             Configuration.UI_MODE_NIGHT_YES
-        val preferredName = if (isDark) "system_surface_container_high_dark" else "system_surface_container_light"
-        val prefId = context.resources.getIdentifier(preferredName, "color", "android")
+        if (isDark) {
+            val n1 = context.getColor(android.R.color.system_neutral1_900)
+            val n2 = context.getColor(android.R.color.system_neutral2_900)
+            return blendRgb(n1, n2, 0.80f) or -0x1000000
+        }
+        val preferredId = context.resources.getIdentifier("system_surface_container_lowest_light", "color", "android")
         val raw = when {
-            prefId != 0 -> context.getColor(prefId)
+            preferredId != 0 -> context.getColor(preferredId)
             colorResId != 0 -> context.getColor(colorResId)
-            else -> context.getColor(if (isDark) android.R.color.system_neutral1_800 else android.R.color.system_neutral1_50)
+            else -> blendRgb(Color.WHITE, context.getColor(android.R.color.system_neutral1_50), 0.75f)
         }
         return raw or -0x1000000
+    }
+
+    private fun resolveBlurTintForSurface(context: Context): Int {
+        val isDark = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
+        val opaque = resolveOpaqueNotificationSurfaceColor(context)
+        return if (isDark) {
+            Color.argb(0x7A, Color.red(opaque), Color.green(opaque), Color.blue(opaque))
+        } else {
+            val lightTint = blendRgb(Color.WHITE, context.getColor(android.R.color.system_neutral1_100), 0.65f)
+            Color.argb(0x8E, Color.red(lightTint), Color.green(lightTint), Color.blue(lightTint))
+        }
     }
 
     @JvmStatic
@@ -224,13 +345,11 @@ object AospPanelsBridge {
         val blurEnabled = runCatching {
             context.getSystemService(WindowManager::class.java)?.isCrossWindowBlurEnabled == true
         }.getOrDefault(false)
-        val targetAlpha = when {
-            blurEnabled && isDark -> 0x96
-            blurEnabled -> 0x8A
-            isDark -> 0xB8
-            else -> 0xB0
+        if (blurEnabled) {
+            return resolveBlurTintForSurface(context)
         }
-        return Color.argb(targetAlpha, Color.red(raw), Color.green(raw), Color.blue(raw))
+        val fallbackAlpha = if (isDark) 0xC4 else 0xCA
+        return Color.argb(fallbackAlpha, Color.red(raw), Color.green(raw), Color.blue(raw))
     }
 
     internal fun isRowOnKeyguard(row: View): Boolean {
@@ -267,29 +386,180 @@ object AospPanelsBridge {
     fun resolveNotificationCardColor(context: Context, colorResId: Int): Int =
         resolveCardColorForSurface(context, onKeyguard = false, colorResId = colorResId)
 
-    /**
-     * Synchronizes surface opacity (honoring `AOSP_NOTIF_TRANSPARENCY_SHADE` and
-     * `AOSP_NOTIF_TRANSPARENCY_LOCKSCREEN` independently) and drives genuine M3 Touch Ripple
-     * (`setHotspot` + `PRESSED` state) for `NotificationCards$Card.prepare`.
-     */
+    private fun ensureBlurDrawableHandles() {
+        if (blurHandlesResolved) return
+        synchronized(this) {
+            if (blurHandlesResolved) return
+            runCatching {
+                getViewRootImplMethod = View::class.java.getMethod("getViewRootImpl").apply {
+                    isAccessible = true
+                }
+                val vriClass = Class.forName("android.view.ViewRootImpl")
+                createBlurDrawableMethod = vriClass.getDeclaredMethod("createBackgroundBlurDrawable").apply {
+                    isAccessible = true
+                }
+                val blurClass = Class.forName("com.android.internal.graphics.drawable.BackgroundBlurDrawable")
+                blurSetRadiusMethod = blurClass.getMethod("setBlurRadius", Int::class.javaPrimitiveType).apply {
+                    isAccessible = true
+                }
+                blurSetColorMethod = blurClass.getMethod("setColor", Int::class.javaPrimitiveType).apply {
+                    isAccessible = true
+                }
+                blurSetCornerRadiusMethod = blurClass.getMethod(
+                    "setCornerRadius",
+                    Float::class.javaPrimitiveType,
+                    Float::class.javaPrimitiveType,
+                    Float::class.javaPrimitiveType,
+                    Float::class.javaPrimitiveType,
+                ).apply { isAccessible = true }
+            }.onFailure {
+                onPanelWarning("background-blur-drawable", it)
+            }
+            blurHandlesResolved = true
+        }
+    }
+
+    private fun releaseBlurCardEntry(row: View) {
+        blurCardEntries.remove(row)?.let { entry ->
+            runCatching { row.removeOnAttachStateChangeListener(entry.attachListener) }
+            runCatching { entry.drawable.setVisible(false, false) }
+        }
+    }
+
+    private fun obtainConfiguredBlurDrawable(row: View, radii: FloatArray?): Drawable? {
+        if (!row.isAttachedToWindow) {
+            releaseBlurCardEntry(row)
+            return null
+        }
+        val ctx = row.context
+        val crossBlur = runCatching {
+            ctx.getSystemService(WindowManager::class.java)?.isCrossWindowBlurEnabled == true
+        }.getOrDefault(false)
+        if (!crossBlur) {
+            releaseBlurCardEntry(row)
+            return null
+        }
+        ensureBlurDrawableHandles()
+        val getVri = getViewRootImplMethod ?: return null
+        val createBlur = createBlurDrawableMethod ?: return null
+        val vri = runCatching { getVri.invoke(row) }.getOrNull() ?: return null
+
+        var entry = blurCardEntries[row]
+        if (entry != null && entry.viewRoot !== vri) {
+            releaseBlurCardEntry(row)
+            entry = null
+        }
+        if (entry == null) {
+            val created = runCatching { createBlur.invoke(vri) as? Drawable }.getOrNull() ?: return null
+            val listener = object : View.OnAttachStateChangeListener {
+                override fun onViewAttachedToWindow(v: View) {}
+                override fun onViewDetachedFromWindow(v: View) {
+                    releaseBlurCardEntry(v)
+                }
+            }
+            row.addOnAttachStateChangeListener(listener)
+            entry = BlurCardEntry(vri, created, listener)
+            blurCardEntries[row] = entry
+        }
+
+        val blurDrawable = entry.drawable
+        val radiusPx = (25f * ctx.resources.displayMetrics.density).roundToInt().coerceAtLeast(1)
+        val tintColor = resolveBlurTintForSurface(ctx)
+        runCatching {
+            blurSetRadiusMethod?.invoke(blurDrawable, radiusPx)
+            blurSetColorMethod?.invoke(blurDrawable, tintColor)
+            if (radii != null && radii.size >= 8) {
+                // BackgroundBlurDrawable expects (topLeft, topRight, bottomLeft, bottomRight),
+                // whereas GradientDrawable radii[] is [TLx, TLy, TRx, TRy, BRx, BRy, BLx, BLy].
+                blurSetCornerRadiusMethod?.invoke(blurDrawable, radii[0], radii[2], radii[6], radii[4])
+            }
+            blurDrawable.setVisible(true, false)
+        }.onFailure {
+            onPanelWarning("configure-blur-drawable", it)
+            releaseBlurCardEntry(row)
+            return null
+        }
+        return blurDrawable
+    }
+
     @JvmStatic
     fun syncCardSurfaceAndRipple(ripple: RippleDrawable?, row: View?) {
+        val content = ripple?.let { if (it.numberOfLayers > 0) it.getDrawable(0) else null }
+        val art = content as? LayerDrawable
+        val base = when (content) {
+            is GradientDrawable -> content
+            is LayerDrawable -> if (content.numberOfLayers > 0) content.getDrawable(0) as? GradientDrawable else null
+            else -> null
+        }
+        syncCardSurfaceAndRipple(ripple, row, art, base, base?.cornerRadii)
+    }
+
+    /**
+     * Synchronizes surface opacity & real hardware `BackgroundBlurDrawable` frosted glass (honoring
+     * `AOSP_NOTIF_TRANSPARENCY_SHADE` and `AOSP_NOTIF_TRANSPARENCY_LOCKSCREEN` independently),
+     * updates the rounded ripple mask, and drives genuine M3 Touch Ripple (`setHotspot` + `PRESSED`).
+     */
+    @JvmStatic
+    fun syncCardSurfaceAndRipple(
+        ripple: RippleDrawable?,
+        row: View?,
+        art: LayerDrawable?,
+        base: GradientDrawable?,
+        radii: FloatArray?,
+    ) {
         if (ripple == null || row == null) return
         ensureRowHandles(row)
         val ctx = row.context
         val isDark = (ctx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
             Configuration.UI_MODE_NIGHT_YES
-
-        // 1. Differentiate Shade vs Keyguard honoring the two independent transparency switches
-        val targetFillColor = resolveCardColorForRow(row)
-        val content = ripple.numberOfLayers.let { if (it > 0) ripple.getDrawable(0) else null }
-        val baseFill = when (content) {
-            is GradientDrawable -> content
-            is LayerDrawable -> if (content.numberOfLayers > 0) content.getDrawable(0) as? GradientDrawable else null
-            else -> null
+        val onKeyguard = isRowOnKeyguard(row)
+        val wantTranslucent = if (onKeyguard) {
+            isLockscreenCardTransparencyEnabled()
+        } else {
+            isShadeCardTransparencyEnabled()
         }
-        if (baseFill != null && baseFill.color?.defaultColor != targetFillColor) {
-            baseFill.setColor(targetFillColor)
+
+        // Sync RippleDrawable rounded mask so ripple clips identically on opaque & frosted-blur cards
+        (ripple.findDrawableByLayerId(android.R.id.mask) as? GradientDrawable)?.let { maskDrawable ->
+            if (radii != null && radii.size >= 8) {
+                maskDrawable.cornerRadii = radii
+            }
+        }
+
+        val blurDrawable = if (wantTranslucent && art != null) {
+            obtainConfiguredBlurDrawable(row, radii)
+        } else {
+            releaseBlurCardEntry(row)
+            null
+        }
+
+        if (blurDrawable != null && art != null && art.numberOfLayers > 0) {
+            base?.setColor(Color.TRANSPARENT)
+            if (art.getDrawable(0) !== blurDrawable) {
+                art.setDrawable(0, blurDrawable)
+                blurDrawable.callback = art
+            }
+            if (blurDrawable.bounds != art.bounds) {
+                blurDrawable.bounds = art.bounds
+            }
+        } else {
+            if (art != null && base != null && art.numberOfLayers > 0 && art.getDrawable(0) !== base) {
+                art.setDrawable(0, base)
+                base.callback = art
+                base.bounds = art.bounds
+            }
+            val targetFillColor = resolveCardColorForSurface(ctx, onKeyguard)
+            val baseFill = base ?: run {
+                val content = if (ripple.numberOfLayers > 0) ripple.getDrawable(0) else null
+                when (content) {
+                    is GradientDrawable -> content
+                    is LayerDrawable -> if (content.numberOfLayers > 0) content.getDrawable(0) as? GradientDrawable else null
+                    else -> null
+                }
+            }
+            if (baseFill != null && baseFill.color?.defaultColor != targetFillColor) {
+                baseFill.setColor(targetFillColor)
+            }
         }
 
         // 2. Ensure visible M3 touch ripple contrast
@@ -559,6 +829,13 @@ object AospPanelsBridge {
                             key == PrefKeys.AOSP_NOTIF_TRANSPARENCY_LOCKSCREEN
                         ) {
                             lastWindowDriveUptimeMs = 0L
+                            Handler(Looper.getMainLooper()).post {
+                                val activeRows = synchronized(blurCardEntries) { blurCardEntries.keys.toList() }
+                                activeRows.forEach { r ->
+                                    r.invalidate()
+                                    (r.parent as? View)?.invalidate()
+                                }
+                            }
                         }
                     }
                     transparencyPrefListener = l

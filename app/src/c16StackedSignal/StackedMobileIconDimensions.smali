@@ -49,9 +49,9 @@
 
     sput-object v0, Lcom/mi/onextbox/port/c16/StackedMobileIconDimensions;->INSTANCE:Lcom/mi/onextbox/port/c16/StackedMobileIconDimensions;
 
-    const/16 v0, 0xc
+    const-wide v0, 0x4026800000000000L    # 11.25
 
-    invoke-static {v0}, Landroidx/compose/ui/unit/TextUnitKt;->getSp(I)J
+    invoke-static {v0, v1}, Landroidx/compose/ui/unit/TextUnitKt;->getSp(D)J
 
     move-result-wide v0
 
@@ -73,7 +73,7 @@
 
     sput-wide v1, Lcom/mi/onextbox/port/c16/StackedMobileIconDimensions;->IconSpacingSp:J
 
-    const-wide/high16 v1, 0x3ff8000000000000L    # 1.5
+    const-wide v1, 0x3ff4000000000000L    # 1.25
 
     invoke-static {v1, v2}, Landroidx/compose/ui/unit/TextUnitKt;->getSp(D)J
 
@@ -81,71 +81,73 @@
 
     sput-wide v3, Lcom/mi/onextbox/port/c16/StackedMobileIconDimensions;->BarsVerticalPaddingSp:J
 
-    const/4 v3, 0x1
+    const-wide v3, 0x3fec000000000000L    # 0.875
 
-    invoke-static {v3}, Landroidx/compose/ui/unit/TextUnitKt;->getSp(I)J
+    invoke-static {v3, v4}, Landroidx/compose/ui/unit/TextUnitKt;->getSp(D)J
 
-    move-result-wide v4
+    move-result-wide v5
 
-    sput-wide v4, Lcom/mi/onextbox/port/c16/StackedMobileIconDimensions;->BarsLevelIncrementSp:J
+    sput-wide v5, Lcom/mi/onextbox/port/c16/StackedMobileIconDimensions;->BarsLevelIncrementSp:J
 
-    const/4 v4, 0x3
+    const-wide v5, 0x4005000000000000L    # 2.625
 
-    invoke-static {v4}, Landroidx/compose/ui/unit/TextUnitKt;->getSp(I)J
+    invoke-static {v5, v6}, Landroidx/compose/ui/unit/TextUnitKt;->getSp(D)J
 
-    move-result-wide v4
+    move-result-wide v5
 
-    sput-wide v4, Lcom/mi/onextbox/port/c16/StackedMobileIconDimensions;->SecondaryBarHeightSp:J
+    sput-wide v5, Lcom/mi/onextbox/port/c16/StackedMobileIconDimensions;->SecondaryBarHeightSp:J
 
-    const/4 v4, 0x5
+    const-wide v5, 0x4011800000000000L    # 4.375
 
-    invoke-static {v4}, Landroidx/compose/ui/unit/TextUnitKt;->getSp(I)J
+    invoke-static {v5, v6}, Landroidx/compose/ui/unit/TextUnitKt;->getSp(D)J
 
-    move-result-wide v4
+    move-result-wide v5
 
-    sput-wide v4, Lcom/mi/onextbox/port/c16/StackedMobileIconDimensions;->ExclamationCutoutRadiusSp:J
+    sput-wide v5, Lcom/mi/onextbox/port/c16/StackedMobileIconDimensions;->ExclamationCutoutRadiusSp:J
+
+    const-wide v1, 0x3ff6000000000000L    # 1.375
 
     invoke-static {v1, v2}, Landroidx/compose/ui/unit/TextUnitKt;->getSp(D)J
 
-    move-result-wide v4
+    move-result-wide v5
 
-    sput-wide v4, Lcom/mi/onextbox/port/c16/StackedMobileIconDimensions;->ExclamationDiameterSp:J
+    sput-wide v5, Lcom/mi/onextbox/port/c16/StackedMobileIconDimensions;->ExclamationDiameterSp:J
 
-    const-wide/high16 v4, 0x4012000000000000L    # 4.5
+    const-wide v5, 0x4010000000000000L    # 4.0
 
-    invoke-static {v4, v5}, Landroidx/compose/ui/unit/TextUnitKt;->getSp(D)J
+    invoke-static {v5, v6}, Landroidx/compose/ui/unit/TextUnitKt;->getSp(D)J
 
-    move-result-wide v6
+    move-result-wide v5
 
-    sput-wide v6, Lcom/mi/onextbox/port/c16/StackedMobileIconDimensions;->ExclamationHeightSp:J
+    sput-wide v5, Lcom/mi/onextbox/port/c16/StackedMobileIconDimensions;->ExclamationHeightSp:J
 
-    invoke-static {v3}, Landroidx/compose/ui/unit/TextUnitKt;->getSp(I)J
+    invoke-static {v3, v4}, Landroidx/compose/ui/unit/TextUnitKt;->getSp(D)J
 
-    move-result-wide v6
+    move-result-wide v5
 
-    sput-wide v6, Lcom/mi/onextbox/port/c16/StackedMobileIconDimensions;->ExclamationVerticalSpacing:J
+    sput-wide v5, Lcom/mi/onextbox/port/c16/StackedMobileIconDimensions;->ExclamationVerticalSpacing:J
 
-    invoke-static {v3}, Landroidx/compose/ui/unit/TextUnitKt;->getSp(I)J
+    invoke-static {v3, v4}, Landroidx/compose/ui/unit/TextUnitKt;->getSp(D)J
 
-    move-result-wide v6
+    move-result-wide v5
 
-    sput-wide v6, Lcom/mi/onextbox/port/c16/StackedMobileIconDimensions;->ExclamationHorizontalOffset:J
+    sput-wide v5, Lcom/mi/onextbox/port/c16/StackedMobileIconDimensions;->ExclamationHorizontalOffset:J
 
-    const-wide v6, 0x4032800000000000L    # 18.5
+    const-wide v5, 0x4030400000000000L    # 16.25
 
-    invoke-static {v6, v7}, Landroidx/compose/ui/unit/TextUnitKt;->getSp(D)J
+    invoke-static {v5, v6}, Landroidx/compose/ui/unit/TextUnitKt;->getSp(D)J
 
-    move-result-wide v6
+    move-result-wide v5
 
-    sput-wide v6, Lcom/mi/onextbox/port/c16/StackedMobileIconDimensions;->IconWidthFiveBarsSp:J
+    sput-wide v5, Lcom/mi/onextbox/port/c16/StackedMobileIconDimensions;->IconWidthFiveBarsSp:J
 
-    const/16 v3, 0x10
+    const-wide v5, 0x402c000000000000L    # 14.0
 
-    invoke-static {v3}, Landroidx/compose/ui/unit/TextUnitKt;->getSp(I)J
+    invoke-static {v5, v6}, Landroidx/compose/ui/unit/TextUnitKt;->getSp(D)J
 
-    move-result-wide v6
+    move-result-wide v5
 
-    sput-wide v6, Lcom/mi/onextbox/port/c16/StackedMobileIconDimensions;->IconWidthFourBarsSp:J
+    sput-wide v5, Lcom/mi/onextbox/port/c16/StackedMobileIconDimensions;->IconWidthFourBarsSp:J
 
     invoke-static {v1, v2}, Landroidx/compose/ui/unit/TextUnitKt;->getSp(D)J
 
@@ -153,25 +155,29 @@
 
     sput-wide v1, Lcom/mi/onextbox/port/c16/StackedMobileIconDimensions;->HorizontalPaddingFiveBarsSp:J
 
-    invoke-static {v0}, Landroidx/compose/ui/unit/TextUnitKt;->getSp(I)J
+    const-wide v1, 0x3ffc000000000000L    # 1.75
 
-    move-result-wide v0
+    invoke-static {v1, v2}, Landroidx/compose/ui/unit/TextUnitKt;->getSp(D)J
 
-    sput-wide v0, Lcom/mi/onextbox/port/c16/StackedMobileIconDimensions;->HorizontalPaddingFourBarsSp:J
+    move-result-wide v1
 
-    const-wide/high16 v0, 0x400c000000000000L    # 3.5
+    sput-wide v1, Lcom/mi/onextbox/port/c16/StackedMobileIconDimensions;->HorizontalPaddingFourBarsSp:J
 
-    invoke-static {v0, v1}, Landroidx/compose/ui/unit/TextUnitKt;->getSp(D)J
+    const-wide v1, 0x4009000000000000L    # 3.125
 
-    move-result-wide v0
+    invoke-static {v1, v2}, Landroidx/compose/ui/unit/TextUnitKt;->getSp(D)J
 
-    sput-wide v0, Lcom/mi/onextbox/port/c16/StackedMobileIconDimensions;->BarBaseHeightFiveBarsSp:J
+    move-result-wide v1
 
-    invoke-static {v4, v5}, Landroidx/compose/ui/unit/TextUnitKt;->getSp(D)J
+    sput-wide v1, Lcom/mi/onextbox/port/c16/StackedMobileIconDimensions;->BarBaseHeightFiveBarsSp:J
 
-    move-result-wide v0
+    const-wide v1, 0x4010000000000000L    # 4.0
 
-    sput-wide v0, Lcom/mi/onextbox/port/c16/StackedMobileIconDimensions;->BarBaseHeightFourBarsSp:J
+    invoke-static {v1, v2}, Landroidx/compose/ui/unit/TextUnitKt;->getSp(D)J
+
+    move-result-wide v1
+
+    sput-wide v1, Lcom/mi/onextbox/port/c16/StackedMobileIconDimensions;->BarBaseHeightFourBarsSp:J
 
     return-void
 .end method
