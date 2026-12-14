@@ -1,15 +1,12 @@
 package dev.nonlog.colorosnative.nativeui
 
-import android.animation.Animator
 import android.animation.ValueAnimator
 import android.content.Context
 import android.content.res.Resources
 import android.graphics.drawable.Drawable
 import android.view.MotionEvent
 import android.view.View
-import android.view.ViewConfiguration
 import android.view.WindowManager
-import android.view.animation.PathInterpolator
 import dev.nonlog.colorosnative.R
 import dev.nonlog.colorosnative.xposed.HookLog
 import dev.nonlog.colorosnative.xposed.ModuleRuntime
@@ -18,8 +15,10 @@ import io.github.libxposed.api.XposedInterface
 import java.lang.reflect.Constructor
 import java.lang.reflect.Executable
 import java.lang.reflect.Field
+import java.lang.reflect.Method
 import java.lang.reflect.Modifier
-import kotlin.math.abs
+import java.util.Collections
+import java.util.WeakHashMap
 
 /**
  * ColorOS 17 Android 17 M3 Expressive fixes for AOSP Quick Settings (`QSFragmentCompose`):
@@ -31,16 +30,13 @@ import kotlin.math.abs
  * 3. Hides engineering build string `"17 (CP2A.260605.016)"` in Expanded QS (`BuildNumberViewModel`).
  * 4. Unlocks `ScrimController.isBlurCurrentlySupported` when cross-window blur is active so
  *    `ShadeBackdrop` renders real frosted wallpaper blur behind Quick Settings & Notification Shade.
- * 5. Restores Android 17 M3 Expressive damped spatial physics on QS & Shade expand/collapse instead
- *    of ColorOS's stiff `439f`/`986.96f` snap-shut springs and `200ms` close duration.
+ * 5. Restores 1:1 `marble` Android 17 Notification Shade & Control Center enter/exit motion, velocity
+ *    continuity, and `FlingAnimationUtils` parameters without `OplusSpringAnimation` or layered jumps.
  */
 internal object ColorOs17QsFixes {
     private const val TAG = "ColorOSNative-QSIcons"
 
     @Volatile private var modResCache: Resources? = null
-    @Volatile private var directCollapseFromExpandedQs: Boolean = false
-    @Volatile private var directCollapseImmediateOwned: Boolean = false
-    private val m3SpatialInterpolator by lazy { PathInterpolator(0.2f, 0f, 0f, 1f) }
 
     fun install(loader: ClassLoader) {
         installTileViewModelSpecStamp(loader)
@@ -49,12 +45,20 @@ internal object ColorOs17QsFixes {
         installShadeBlurSupportFix(loader)
         installOplusNotificationScrimSuppression(loader)
         installQsAndShadeMotionFix(loader)
-        installExpandedQsDirectCollapseFix(loader)
     }
 
     private fun deoptimizeSafe(executable: Executable) {
         if (Modifier.isAbstract(executable.modifiers) || Modifier.isNative(executable.modifiers)) return
         runCatching { ModuleRuntime.requireModule().deoptimize(executable) }
+    }
+
+    private fun findHierarchyMethod(startClass: Class<*>?, name: String, paramCount: Int): Method? {
+        var cur = startClass
+        while (cur != null && cur != Any::class.java) {
+            cur.declaredMethods.firstOrNull { it.name == name && it.parameterCount == paramCount }?.let { return it }
+            cur = cur.superclass
+        }
+        return null
     }
 
     private fun installTileViewModelSpecStamp(loader: ClassLoader) {
@@ -277,38 +281,77 @@ internal object ColorOs17QsFixes {
     }
 
     /**
-     * Restores 1:1 `marble` Android 17 Shade & Control Center drag distance and damped fling physics:
-     * 1. Eliminates ColorOS's `distanceRange` 3.5x drag multiplier (`getAdjustExpandedHeight`) and
-     *    `0.2f` hair-trigger auto-expand (`shouldExpandedWhenNoFling -> fraction > 0.5f`).
-     * 2. Replaces ColorOS's stiff `OplusSpringAnimation` (`986.96f`/`439f` stiffness) with AOSP's
-     *    velocity-continuous `ValueAnimator` + `FlingAnimationUtils` (`0.6s`/`0.5s`, `speedUpFactor = 0.6f`),
-     *    and blocks ColorOS from forcing `200ms` close duration or `EASE_OUT_SINE` interpolators.
+     * Restores 1:1 `marble` Android 17 Shade & Control Center enter/exit speed and velocity continuity:
+     * 1. Disables ColorOS layered panel/row overrides on unlocked Shade (`state != 1`) while keeping
+     *    `KEYGUARD` (`state == 1`) layered hooks intact for `LockscreenQsMotion` (`updateKeyguardQs`),
+     *    and disables `OplusNotificationRowShowAnimationExImpl.getUseLayeredAnimation()` +
+     *    `NotificationStackScrollLayoutExtImpl.getShouldNsslAlphaAnimation()` so top-padding never jumps
+     *    by `-threshold + firstViewMoveDistance` and `ShadePullMotion` always uses `Pane.PORTRAIT`.
+     * 2. Replaces `OplusSpringAnimation` in `getHeightAnimator` with standard `ValueAnimator.ofFloat`
+     *    via `resetHeightAnimator()` WITHOUT hooking `isEndHeightAnimator` (preventing synchronous
+     *    `ValueAnimator.end()` -> `setExpandedHeightInternal(0f)` infinite recursion crash).
+     * 3. Aligns `NPVC` `FlingAnimationUtils` instances (`mFlingAnimationUtils` `0.4s/0.0`,
+     *    `mQSFlingAnimationUtils` `0.4s/0.0`, `mFlingAnimationUtilsClosing` `0.6s/0.6`,
+     *    `mFlingAnimationUtilsDismissing` `0.5s/0.6`) 1:1 with `marble` Android 17 without artificial
+     *    duration floors or `EASE_OUT_SINE` / `200..350ms` velocity-blind overrides.
      */
     private fun installQsAndShadeMotionFix(loader: ClassLoader) {
         runCatching {
-            fun tuneSpring(anim: Any?, stiffness: Float, damping: Float) {
-                if (anim == null) return
-                runCatching {
-                    val getSpring = anim.javaClass.methods.firstOrNull {
-                        it.name == "getSpring" && it.parameterCount == 0
-                    } ?: return@runCatching
-                    val force = getSpring.invoke(anim) ?: return@runCatching
-                    force.javaClass.methods.firstOrNull {
-                        it.name == "setStiffness" && it.parameterCount == 1
-                    }?.invoke(force, stiffness)
-                    force.javaClass.methods.firstOrNull {
-                        it.name == "setDampingRatio" && it.parameterCount == 1
-                    }?.invoke(force, damping)
-                }
-            }
+            val constructedPanelAnims = Collections.synchronizedSet(
+                Collections.newSetFromMap(WeakHashMap<Any, Boolean>())
+            )
+            var pullDownEndMethod: Method? = null
 
             Reflect.findClassIfExists(
                 "com.oplus.systemui.panelanimation.OplusPanelAnimationExImpl",
                 loader
             )?.let { panelAnimClass ->
+                val sbStateCtrlField = runCatching {
+                    panelAnimClass.getDeclaredField("statusBarStateController").apply { isAccessible = true }
+                }.getOrNull()
+                val resetHeightAnimMethod = runCatching {
+                    panelAnimClass.getDeclaredMethod("resetHeightAnimator").apply { isAccessible = true }
+                }.getOrNull()
                 val oplusSpringField = runCatching {
                     panelAnimClass.getDeclaredField("oplusSpringAnimation").apply { isAccessible = true }
                 }.getOrNull()
+                pullDownEndMethod = runCatching {
+                    panelAnimClass.getDeclaredMethod("pullDownNotificationPanelAnimatorEnd").apply { isAccessible = true }
+                }.getOrNull()
+                @Volatile var cachedGetStateMethod: Method? = null
+
+                fun currentBarState(panelAnim: Any): Int {
+                    val ctrl = runCatching { sbStateCtrlField?.get(panelAnim) }.getOrNull() ?: return 0
+                    val getter = cachedGetStateMethod ?: ctrl.javaClass.methods.firstOrNull {
+                        it.name == "getState" && it.parameterCount == 0
+                    }?.also { cachedGetStateMethod = it }
+                    return runCatching { (getter?.invoke(ctrl) as? Number)?.toInt() ?: 0 }.getOrDefault(0)
+                }
+
+                panelAnimClass.declaredConstructors.forEachIndexed { idx, ctor ->
+                    ModuleRuntime.hookFast("panels:cos17-panel-anim-ctor:$idx", ctor, XposedInterface.Hooker { chain ->
+                        val res = chain.proceed()
+                        chain.thisObject?.let { constructedPanelAnims.add(it) }
+                        res
+                    })
+                }
+
+                // Disable ColorOS layered animation overrides on unlocked Shade (state != 1) while
+                // preserving Keyguard (state == 1) for LockscreenQsMotion.updateKeyguardQs
+                findHierarchyMethod(panelAnimClass, "getUseLayeredAnimation", 0)?.let { method ->
+                    deoptimizeSafe(method)
+                    ModuleRuntime.hookFast("panels:cos17-panel-use-layered", method, XposedInterface.Hooker { chain ->
+                        val self = chain.thisObject
+                        if (self != null &&
+                            constructedPanelAnims.contains(self) &&
+                            AospPanelsBridge.isCombinedQsEnabled() &&
+                            currentBarState(self) != 1
+                        ) {
+                            return@Hooker false
+                        }
+                        chain.proceed()
+                    })
+                }
 
                 // 1:1 finger drag distance instead of (f * maxDist) / distanceRange 3.5x amplification
                 panelAnimClass.declaredMethods.firstOrNull {
@@ -336,7 +379,9 @@ internal object ColorOs17QsFixes {
                     })
                 }
 
-                // Bypass OplusSpringAnimation in getHeightAnimator -> restore native NPVC FlingAnimationUtils
+                // Bypass OplusSpringAnimation in getHeightAnimator -> restore native NPVC FlingAnimationUtils.
+                // IMPORTANT: Do NOT hook isEndHeightAnimator (let stock return false when oplusSpringAnimation == null)
+                // so ValueAnimator.end() is never re-entered synchronously from setExpandedHeightInternal!
                 panelAnimClass.declaredMethods.firstOrNull {
                     it.name == "getHeightAnimator" && it.parameterCount == 5
                 }?.let { method ->
@@ -346,41 +391,56 @@ internal object ColorOs17QsFixes {
                         val current = (chain.args.getOrNull(0) as? Number)?.toFloat() ?: return@Hooker chain.proceed()
                         val target = (chain.args.getOrNull(1) as? Number)?.toFloat() ?: return@Hooker chain.proceed()
                         chain.thisObject?.let { self ->
-                            runCatching { oplusSpringField?.set(self, null) }
+                            runCatching {
+                                if (resetHeightAnimMethod != null) {
+                                    resetHeightAnimMethod.invoke(self)
+                                } else {
+                                    oplusSpringField?.set(self, null)
+                                }
+                            }
                         }
                         ValueAnimator.ofFloat(current, target)
                     })
                 }
 
-                panelAnimClass.declaredMethods.firstOrNull {
-                    it.name == "isEndHeightAnimator" && it.parameterCount == 2
-                }?.let { method ->
-                    deoptimizeSafe(method)
-                    ModuleRuntime.hookFast("panels:cos17-is-end-height-anim", method, XposedInterface.Hooker { chain ->
-                        if (!AospPanelsBridge.isCombinedQsEnabled()) return@Hooker chain.proceed()
-                        val height = (chain.args.getOrNull(0) as? Number)?.toFloat() ?: 0f
-                        val closing = (chain.args.getOrNull(1) as? Boolean) ?: false
-                        closing && height <= 0.5f
-                    })
-                }
-
-                // Prevent ColorOS from overwriting mFlingAnimationUtilsClosing duration with 200ms
+                // Completely bypass ColorOS's velocity-blind (rawFraction * 350ms).coerceAtLeast(200ms) override
                 panelAnimClass.declaredMethods.firstOrNull {
                     it.name == "setupPanelCloseAnimationDuration" && it.parameterCount == 1
                 }?.let { method ->
                     deoptimizeSafe(method)
                     ModuleRuntime.hookFast("panels:cos17-shade-close-dur", method, XposedInterface.Hooker { chain ->
-                        if (!AospPanelsBridge.isCombinedQsEnabled()) return@Hooker chain.proceed()
-                        val anim = chain.args.getOrNull(0) as? Animator ?: return@Hooker null
-                        if (anim.duration in 1L..279L) {
-                            anim.duration = 320L
-                        }
-                        null
+                        if (AospPanelsBridge.isCombinedQsEnabled()) null else chain.proceed()
                     })
                 }
             }
 
-            // Preserve FlingAnimationUtils velocity-matched spline interpolator on open flings
+            // Eliminate NPVC.requestScrollerTopPaddingUpdate translationYValue + firstViewMoveDistance jump
+            Reflect.findClassIfExists(
+                "com.oplus.systemui.panelanimation.notification.OplusNotificationRowShowAnimationExImpl",
+                loader
+            )?.let { rowShowAnimClass ->
+                findHierarchyMethod(rowShowAnimClass, "getUseLayeredAnimation", 0)?.let { method ->
+                    deoptimizeSafe(method)
+                    ModuleRuntime.hookFast("panels:cos17-row-no-layered-pad", method, XposedInterface.Hooker { chain ->
+                        if (AospPanelsBridge.isCombinedQsEnabled()) false else chain.proceed()
+                    })
+                }
+            }
+
+            // Ensure ShadePullMotion.listPane always selects Pane.PORTRAIT instead of falling back to STOCK
+            Reflect.findClassIfExists(
+                "com.oplus.systemui.statusbar.notification.stack.NotificationStackScrollLayoutExtImpl",
+                loader
+            )?.let { nsslExtClass ->
+                findHierarchyMethod(nsslExtClass, "getShouldNsslAlphaAnimation", 0)?.let { method ->
+                    deoptimizeSafe(method)
+                    ModuleRuntime.hookFast("panels:cos17-nssl-no-stock-alpha", method, XposedInterface.Hooker { chain ->
+                        if (AospPanelsBridge.isCombinedQsEnabled()) false else chain.proceed()
+                    })
+                }
+            }
+
+            // Preserve FlingAnimationUtils velocity-matched cubic-bezier spline interpolator on open flings
             Reflect.findClassIfExists(
                 "com.oplus.systemui.shade.NotificationPanelViewControllerExImp",
                 loader
@@ -393,80 +453,11 @@ internal object ColorOs17QsFixes {
                 })
             }
 
-            Reflect.findClassIfExists(
-                "com.oplus.systemui.panelanimation.OplusPanelAnimationExImpl\$PanelExpandedFraction",
-                loader
-            )?.let { fracClass ->
-                val fracAnimField = runCatching {
-                    fracClass.getDeclaredField("fractionAnimation").apply { isAccessible = true }
-                }.getOrNull()
-                val blurAnimField = runCatching {
-                    fracClass.getDeclaredField("blurFractionAnimation").apply { isAccessible = true }
-                }.getOrNull()
-
-                fracClass.declaredMethods.filter {
-                    (it.name == "getFractionAnimationStiffness" || it.name == "getBlurFractionAnimationStiffness") &&
-                        it.parameterCount == 0
-                }.forEach { method ->
-                    deoptimizeSafe(method)
-                    ModuleRuntime.hookFast("panels:cos17-frac-stiff:${method.name}", method, XposedInterface.Hooker { chain ->
-                        if (AospPanelsBridge.isCombinedQsEnabled()) 260f else chain.proceed()
-                    })
-                }
-
-                fracClass.declaredMethods.filter {
-                    it.name == "expandedTo" && it.parameterCount >= 1
-                }.forEach { method ->
-                    deoptimizeSafe(method)
-                    ModuleRuntime.hookFast("panels:cos17-shade-frac-spring:${method.parameterCount}", method, XposedInterface.Hooker { chain ->
-                        if (!AospPanelsBridge.isCombinedQsEnabled()) return@Hooker chain.proceed()
-                        val self = chain.thisObject
-                        val target = (chain.args.getOrNull(0) as? Number)?.toFloat() ?: 0f
-                        val stiffness = if (target > 0.05f) 260f else 230f
-                        if (self != null) {
-                            tuneSpring(fracAnimField?.get(self), stiffness, 0.96f)
-                            tuneSpring(blurAnimField?.get(self), stiffness, 0.96f)
-                        }
-                        chain.proceed()
-                    })
-                }
-            }
-
-            Reflect.findClassIfExists(
-                "com.oplus.systemui.panelanimation.OplusPanelAnimationExImpl\$PanelTranslationYValue",
-                loader
-            )?.let { transClass ->
-                val transAnimField = runCatching {
-                    transClass.getDeclaredField("translationYAnimation").apply { isAccessible = true }
-                }.getOrNull()
-                val kgAnimField = runCatching {
-                    transClass.getDeclaredField("keyguardHAnimation").apply { isAccessible = true }
-                }.getOrNull()
-
-                transClass.declaredMethods.filter {
-                    it.name == "animateToFinalPosition" ||
-                        it.name == "animateExpandTranslationY" ||
-                        it.name == "updateKeyguardQs"
-                }.forEach { method ->
-                    deoptimizeSafe(method)
-                    ModuleRuntime.hookFast("panels:cos17-shade-trans-spring:${method.name}:${method.parameterCount}", method, XposedInterface.Hooker { chain ->
-                        if (!AospPanelsBridge.isCombinedQsEnabled()) return@Hooker chain.proceed()
-                        val self = chain.thisObject
-                        if (self != null) {
-                            tuneSpring(transAnimField?.get(self), 260f, 0.96f)
-                            tuneSpring(kgAnimField?.get(self), 260f, 0.96f)
-                        }
-                        val res = chain.proceed()
-                        if (self != null) {
-                            tuneSpring(transAnimField?.get(self), 260f, 0.96f)
-                            tuneSpring(kgAnimField?.get(self), 260f, 0.96f)
-                        }
-                        res
-                    })
-                }
-            }
-
-            // Upgrade mQSFlingAnimationUtils (0.4f -> 0.6f maxLength + 0.6f speedUpFactor) & smooth gentle QS releases
+            // Match marble Android 17 exact FlingAnimationUtils physics on NPVC:
+            // - mFlingAnimationUtils (open): maxLengthSeconds = 0.4f, speedUpFactor = 0.0f
+            // - mQSFlingAnimationUtils (QS open/close): maxLengthSeconds = 0.4f, speedUpFactor = 0.0f
+            // - mFlingAnimationUtilsClosing (close): maxLengthSeconds = 0.6f, speedUpFactor = 0.6f
+            // - mFlingAnimationUtilsDismissing: maxLengthSeconds = 0.5f, speedUpFactor = 0.6f
             val flingUtilsClass = Reflect.findClassIfExists("com.android.wm.shell.animation.FlingAnimationUtils", loader)
             val maxLenField = runCatching {
                 flingUtilsClass?.getDeclaredField("mMaxLengthSeconds")?.apply { isAccessible = true }
@@ -475,15 +466,11 @@ internal object ColorOs17QsFixes {
                 flingUtilsClass?.getDeclaredField("mSpeedUpFactor")?.apply { isAccessible = true }
             }.getOrNull()
 
-            fun upgradeQsFlingUtils(utils: Any?) {
+            fun configureFlingUtils(utils: Any?, maxLen: Float, speedUp: Float) {
                 if (utils == null) return
                 runCatching {
-                    if (maxLenField != null && maxLenField.getFloat(utils) < 0.55f) {
-                        maxLenField.setFloat(utils, 0.58f)
-                    }
-                    if (speedUpField != null && speedUpField.getFloat(utils) < 0.5f) {
-                        speedUpField.setFloat(utils, 0.6f)
-                    }
+                    maxLenField?.setFloat(utils, maxLen)
+                    speedUpField?.setFloat(utils, speedUp)
                 }
             }
 
@@ -492,232 +479,128 @@ internal object ColorOs17QsFixes {
                 loader
             )?.let { npvcClass ->
                 npvcClass.declaredMethods.filter {
-                    it.name == "flingToHeight" || it.name == "createHeightAnimator" || it.name == "endMotionEvent"
+                    it.name == "flingToHeight" ||
+                        it.name == "createHeightAnimator" ||
+                        it.name == "endMotionEvent" ||
+                        it.name == "requestScrollerTopPaddingUpdate" ||
+                        it.name == "onFlingEnd"
                 }.forEach { deoptimizeSafe(it) }
 
+                val openFlingField = runCatching {
+                    npvcClass.getDeclaredField("mFlingAnimationUtils").apply { isAccessible = true }
+                }.getOrNull()
                 val qsFlingField = runCatching {
                     npvcClass.getDeclaredField("mQSFlingAnimationUtils").apply { isAccessible = true }
                 }.getOrNull()
+                val closeFlingField = runCatching {
+                    npvcClass.getDeclaredField("mFlingAnimationUtilsClosing").apply { isAccessible = true }
+                }.getOrNull()
+                val dismissFlingField = runCatching {
+                    npvcClass.getDeclaredField("mFlingAnimationUtilsDismissing").apply { isAccessible = true }
+                }.getOrNull()
+                val panelAnimExField = runCatching {
+                    npvcClass.getDeclaredField("mPanelAnimationEx").apply { isAccessible = true }
+                }.getOrNull()
+
+                fun syncMarbleFlingConfigs(npvc: Any) {
+                    if (!AospPanelsBridge.isCombinedQsEnabled()) return
+                    configureFlingUtils(openFlingField?.get(npvc), 0.4f, 0.0f)
+                    configureFlingUtils(qsFlingField?.get(npvc), 0.4f, 0.0f)
+                    configureFlingUtils(closeFlingField?.get(npvc), 0.6f, 0.6f)
+                    configureFlingUtils(dismissFlingField?.get(npvc), 0.5f, 0.6f)
+                }
+
                 npvcClass.declaredConstructors.forEachIndexed { idx, ctor ->
-                    ModuleRuntime.hookFast("panels:cos17-npvc-qs-fling-init:$idx", ctor, XposedInterface.Hooker { chain ->
+                    ModuleRuntime.hookFast("panels:cos17-npvc-fling-init:$idx", ctor, XposedInterface.Hooker { chain ->
                         val res = chain.proceed()
-                        chain.thisObject?.let { upgradeQsFlingUtils(qsFlingField?.get(it)) }
+                        chain.thisObject?.let { syncMarbleFlingConfigs(it) }
+                        res
+                    })
+                }
+
+                npvcClass.declaredMethods.firstOrNull {
+                    it.name == "flingToHeight" && it.parameterCount == 5
+                }?.let { method ->
+                    ModuleRuntime.hookFast("panels:cos17-npvc-fling-sync", method, XposedInterface.Hooker { chain ->
+                        chain.thisObject?.let { syncMarbleFlingConfigs(it) }
+                        chain.proceed()
+                    })
+                }
+
+                npvcClass.declaredMethods.firstOrNull {
+                    it.name == "onFlingEnd" && it.parameterCount == 1
+                }?.let { method ->
+                    ModuleRuntime.hookFast("panels:cos17-npvc-fling-end-cleanup", method, XposedInterface.Hooker { chain ->
+                        val res = chain.proceed()
+                        if (AospPanelsBridge.isCombinedQsEnabled()) {
+                            val npvc = chain.thisObject
+                            val panelAnim = runCatching { if (npvc != null) panelAnimExField?.get(npvc) else null }.getOrNull()
+                            if (panelAnim != null) {
+                                runCatching { pullDownEndMethod?.invoke(panelAnim) }
+                            }
+                        }
                         res
                     })
                 }
             }
 
+            // Rapid two-swipe exit polish: if QS -> QQS collapse is in its final <8% settling tail when
+            // the user immediately starts a second upward swipe to close Notification Shade, snap the
+            // remaining tail cleanly on ACTION_DOWN so NPVC handles the Shade close without eating the swipe.
             Reflect.findClassIfExists(
                 "com.android.systemui.shade.QuickSettingsControllerImpl",
                 loader
             )?.let { qsCtrlClass ->
+                val animatingField = runCatching {
+                    qsCtrlClass.getDeclaredField("mAnimating").apply { isAccessible = true }
+                }.getOrNull()
+                val animExpandField = runCatching {
+                    qsCtrlClass.getDeclaredField("mAnimatorExpand").apply { isAccessible = true }
+                }.getOrNull()
                 val expAnimField = runCatching {
                     qsCtrlClass.getDeclaredField("mExpansionAnimator").apply { isAccessible = true }
                 }.getOrNull()
-                val qsFlingField = runCatching {
-                    qsCtrlClass.getDeclaredField("mFlingAnimationUtils").apply { isAccessible = true }
+                val barStateField = runCatching {
+                    qsCtrlClass.getDeclaredField("mBarState").apply { isAccessible = true }
                 }.getOrNull()
+                val computeFracMethod = runCatching {
+                    qsCtrlClass.getMethod("computeExpansionFraction")
+                }.getOrNull()
+
+                qsCtrlClass.declaredMethods.filter {
+                    it.name == "flingQs" || it.name == "handleTouch" || it.name == "onIntercept"
+                }.forEach { deoptimizeSafe(it) }
+
                 qsCtrlClass.declaredMethods.firstOrNull {
-                    it.name == "flingQs" && it.parameterCount == 4
+                    it.name == "onIntercept" && it.parameterCount == 1 && it.parameterTypes[0] == MotionEvent::class.java
                 }?.let { method ->
-                    deoptimizeSafe(method)
-                    ModuleRuntime.hookFast("panels:cos17-qs-fling-curve", method, XposedInterface.Hooker { chain ->
+                    ModuleRuntime.hookFast("panels:cos17-qs-tail-settle", method, XposedInterface.Hooker { chain ->
                         val self = chain.thisObject
-                        if (self != null && AospPanelsBridge.isCombinedQsEnabled()) {
-                            upgradeQsFlingUtils(qsFlingField?.get(self))
+                        val ev = chain.args.getOrNull(0) as? MotionEvent
+                        if (self != null &&
+                            ev != null &&
+                            ev.actionMasked == MotionEvent.ACTION_DOWN &&
+                            AospPanelsBridge.isCombinedQsEnabled()
+                        ) {
+                            runCatching {
+                                val barState = barStateField?.getInt(self) ?: 0
+                                val animating = animatingField?.getBoolean(self) == true
+                                val expanding = animExpandField?.getBoolean(self) == true
+                                if (barState == 0 && animating && !expanding) {
+                                    val frac = (computeFracMethod?.invoke(self) as? Number)?.toFloat() ?: 1f
+                                    if (frac in 0.0001f..0.08f) {
+                                        (expAnimField?.get(self) as? ValueAnimator)?.end()
+                                    }
+                                }
+                            }
                         }
-                        val res = chain.proceed()
-                        if (!AospPanelsBridge.isCombinedQsEnabled() || self == null) return@Hooker res
-                        val immediate = (chain.args.getOrNull(3) as? Boolean) ?: false
-                        if (immediate) return@Hooker res
-                        val anim = runCatching { expAnimField?.get(self) as? ValueAnimator }.getOrNull() ?: return@Hooker res
-                        val interpName = anim.interpolator?.javaClass?.name.orEmpty()
-                        if (interpName.startsWith("dev.oos.nativepanels.")) return@Hooker res
-                        val vel = abs((chain.args.getOrNull(0) as? Number)?.toFloat() ?: 0f)
-                        if (vel < 350f) {
-                            if (anim.duration < 360L) anim.duration = 360L
-                            anim.interpolator = m3SpatialInterpolator
-                        } else if (anim.duration < 280L) {
-                            anim.duration = 280L
-                        }
-                        res
+                        chain.proceed()
                     })
                 }
             }
-            HookLog.i(TAG, "Installed 1:1 marble Shade/QS drag distance & AOSP FlingAnimationUtils physics hooks")
+            HookLog.i(TAG, "Installed 1:1 marble Android 17 Shade & Control Center motion/fling physics")
         }.onFailure {
             HookLog.w(TAG, "QS & Shade motion hook skipped", it)
-        }
-    }
-
-    /**
-     * Enables single-swipe direct collapse when Expanded Control Center (QS) is open on unlocked
-     * screen (`mBarState == 0 && !mSplitShadeEnabled`), matching `marble` so swiping up closes the
-     * entire panel in one continuous gesture instead of stopping in Notification Center (QQS) first.
-     */
-    private fun installExpandedQsDirectCollapseFix(loader: ClassLoader) {
-        runCatching {
-            val qsCtrlClass = Reflect.findClassIfExists(
-                "com.android.systemui.shade.QuickSettingsControllerImpl",
-                loader
-            ) ?: return
-            val npvcClass = Reflect.findClassIfExists(
-                "com.android.systemui.shade.NotificationPanelViewController",
-                loader
-            )
-
-            val barStateField = runCatching { qsCtrlClass.getDeclaredField("mBarState").apply { isAccessible = true } }.getOrNull()
-            val splitField = runCatching { qsCtrlClass.getDeclaredField("mSplitShadeEnabled").apply { isAccessible = true } }.getOrNull()
-            val initTouchYField = runCatching { qsCtrlClass.getDeclaredField("mInitialTouchY").apply { isAccessible = true } }.getOrNull()
-            val initTouchXField = runCatching { qsCtrlClass.getDeclaredField("mInitialTouchX").apply { isAccessible = true } }.getOrNull()
-            val panelViewField = runCatching { qsCtrlClass.getDeclaredField("mPanelView").apply { isAccessible = true } }.getOrNull()
-
-            val getExpandedMethod = runCatching { qsCtrlClass.getMethod("getExpanded") }.getOrNull()
-            val computeFracMethod = runCatching { qsCtrlClass.getMethod("computeExpansionFraction") }.getOrNull()
-            val isCustomizingMethod = runCatching { qsCtrlClass.getMethod("isCustomizing") }.getOrNull()
-            val isExpandImmediateMethod = runCatching { qsCtrlClass.getMethod("isExpandImmediate") }.getOrNull()
-            val setExpandImmediateMethod = runCatching {
-                qsCtrlClass.getMethod("setExpandImmediate", Boolean::class.javaPrimitiveType)
-            }.getOrNull()
-            val setTrackingMethod = runCatching {
-                qsCtrlClass.getDeclaredMethod("setTracking", Boolean::class.javaPrimitiveType).apply { isAccessible = true }
-            }.getOrNull()
-            val closeQsMethod = runCatching { qsCtrlClass.getMethod("closeQs") }.getOrNull()
-
-            fun isUnlockedExpandedQs(qsCtrl: Any): Boolean {
-                val barState = runCatching { barStateField?.getInt(qsCtrl) }.getOrNull() ?: return false
-                if (barState != 0) return false
-                if (runCatching { splitField?.getBoolean(qsCtrl) == true }.getOrDefault(false)) return false
-                if (runCatching { isCustomizingMethod?.invoke(qsCtrl) == true }.getOrDefault(false)) return false
-                val expanded = runCatching { getExpandedMethod?.invoke(qsCtrl) == true }.getOrDefault(false)
-                if (!expanded) return false
-                val frac = runCatching { (computeFracMethod?.invoke(qsCtrl) as? Number)?.toFloat() ?: 0f }.getOrDefault(0f)
-                return frac >= 0.95f
-            }
-
-            fun engageDirectCollapseImmediate(qsCtrl: Any) {
-                val already = runCatching { isExpandImmediateMethod?.invoke(qsCtrl) == true }.getOrDefault(false)
-                if (!already) {
-                    runCatching { setExpandImmediateMethod?.invoke(qsCtrl, true) }
-                    directCollapseImmediateOwned = true
-                }
-                runCatching { setTrackingMethod?.invoke(qsCtrl, false) }
-            }
-
-            fun releaseDirectCollapseImmediate(qsCtrl: Any?, fullyCollapsed: Boolean) {
-                directCollapseFromExpandedQs = false
-                if (qsCtrl == null) {
-                    directCollapseImmediateOwned = false
-                    return
-                }
-                if (fullyCollapsed) {
-                    directCollapseImmediateOwned = false
-                    runCatching { closeQsMethod?.invoke(qsCtrl) }
-                    runCatching { setExpandImmediateMethod?.invoke(qsCtrl, false) }
-                } else if (directCollapseImmediateOwned) {
-                    directCollapseImmediateOwned = false
-                    runCatching { setExpandImmediateMethod?.invoke(qsCtrl, false) }
-                }
-            }
-
-            qsCtrlClass.declaredMethods.firstOrNull {
-                it.name == "onIntercept" && it.parameterCount == 1 && it.parameterTypes[0] == MotionEvent::class.java
-            }?.let { method ->
-                deoptimizeSafe(method)
-                ModuleRuntime.hookFast("panels:cos17-qs-direct-collapse-intercept", method, XposedInterface.Hooker { chain ->
-                    val qsCtrl = chain.thisObject ?: return@Hooker chain.proceed()
-                    val ev = chain.args.getOrNull(0) as? MotionEvent ?: return@Hooker chain.proceed()
-                    if (!AospPanelsBridge.isCombinedQsEnabled()) {
-                        directCollapseFromExpandedQs = false
-                        return@Hooker chain.proceed()
-                    }
-                    when (ev.actionMasked) {
-                        MotionEvent.ACTION_DOWN -> {
-                            directCollapseFromExpandedQs = isUnlockedExpandedQs(qsCtrl)
-                        }
-                        MotionEvent.ACTION_MOVE -> {
-                            if (directCollapseFromExpandedQs) {
-                                val panelView = runCatching { panelViewField?.get(qsCtrl) as? View }.getOrNull()
-                                val slop = if (panelView != null) {
-                                    ViewConfiguration.get(panelView.context).scaledTouchSlop.toFloat()
-                                } else {
-                                    24f
-                                }
-                                val downY = runCatching { initTouchYField?.getFloat(qsCtrl) }.getOrNull() ?: ev.y
-                                val downX = runCatching { initTouchXField?.getFloat(qsCtrl) }.getOrNull() ?: ev.x
-                                val dy = ev.y - downY
-                                val dx = ev.x - downX
-                                if (dy < -slop && abs(dy) > abs(dx)) {
-                                    engageDirectCollapseImmediate(qsCtrl)
-                                    return@Hooker false
-                                }
-                            }
-                        }
-                        MotionEvent.ACTION_UP,
-                        MotionEvent.ACTION_CANCEL -> {
-                            directCollapseFromExpandedQs = false
-                        }
-                    }
-                    chain.proceed()
-                })
-            }
-
-            qsCtrlClass.declaredMethods.filter {
-                it.name == "shouldQuickSettingsIntercept" && it.parameterCount >= 3
-            }.forEach { method ->
-                deoptimizeSafe(method)
-                ModuleRuntime.hookFast("panels:cos17-qs-direct-collapse-should:${method.parameterCount}", method, XposedInterface.Hooker { chain ->
-                    val qsCtrl = chain.thisObject ?: return@Hooker chain.proceed()
-                    if (AospPanelsBridge.isCombinedQsEnabled() && (directCollapseFromExpandedQs || isUnlockedExpandedQs(qsCtrl))) {
-                        val yDiff = (chain.args.getOrNull(2) as? Number)?.toFloat() ?: 0f
-                        if (yDiff <= 0f) {
-                            if (yDiff < 0f) {
-                                engageDirectCollapseImmediate(qsCtrl)
-                            }
-                            return@Hooker false
-                        }
-                    }
-                    chain.proceed()
-                })
-            }
-
-            qsCtrlClass.declaredMethods.firstOrNull {
-                it.name == "closeQs" && it.parameterCount == 0
-            }?.let { method ->
-                deoptimizeSafe(method)
-                ModuleRuntime.hookFast("panels:cos17-qs-direct-collapse-close", method, XposedInterface.Hooker { chain ->
-                    directCollapseFromExpandedQs = false
-                    directCollapseImmediateOwned = false
-                    chain.proceed()
-                })
-            }
-
-            if (npvcClass != null) {
-                val qsCtrlField = runCatching { npvcClass.getDeclaredField("mQsController").apply { isAccessible = true } }.getOrNull()
-                val isFullyCollapsedMethod = runCatching { npvcClass.getMethod("isFullyCollapsed") }.getOrNull()
-                npvcClass.declaredClasses.forEach { inner ->
-                    inner.declaredMethods.filter { it.name == "onTouch" || it.name == "onInterceptTouchEvent" }
-                        .forEach { deoptimizeSafe(it) }
-                }
-                npvcClass.declaredMethods.filter {
-                    it.name == "onExpandingFinished" || it.name == "notifyExpandingFinished"
-                }.forEach { method ->
-                    deoptimizeSafe(method)
-                    ModuleRuntime.hookFast("panels:cos17-npvc-direct-collapse-end:${method.name}", method, XposedInterface.Hooker { chain ->
-                        val res = chain.proceed()
-                        val npvc = chain.thisObject
-                        if (npvc != null && (directCollapseFromExpandedQs || directCollapseImmediateOwned)) {
-                            val qsCtrl = runCatching { qsCtrlField?.get(npvc) }.getOrNull()
-                            val collapsed = runCatching { isFullyCollapsedMethod?.invoke(npvc) == true }.getOrDefault(false)
-                            releaseDirectCollapseImmediate(qsCtrl, collapsed)
-                        }
-                        res
-                    })
-                }
-            }
-            HookLog.i(TAG, "Installed Expanded QS single-swipe direct collapse hook")
-        }.onFailure {
-            HookLog.w(TAG, "Expanded QS direct collapse hook skipped", it)
         }
     }
 
