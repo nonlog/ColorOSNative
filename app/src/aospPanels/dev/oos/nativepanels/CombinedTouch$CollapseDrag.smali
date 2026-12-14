@@ -119,31 +119,33 @@
     .line 418
     iget-object v0, p0, Ldev/oos/nativepanels/CombinedTouch$CollapseDrag;->frame:Landroid/view/ViewGroup;
 
+    if-nez v0, :cond_start
+
+    return-void
+
+    :cond_start
     const/4 v1, 0x0
 
     invoke-virtual {v0, v1}, Landroid/view/ViewGroup;->requestDisallowInterceptTouchEvent(Z)V
 
     .line 419
-    iget-object v0, p0, Ldev/oos/nativepanels/CombinedTouch$CollapseDrag;->frame:Landroid/view/ViewGroup;
-
     invoke-virtual {v0}, Landroid/view/ViewGroup;->getParent()Landroid/view/ViewParent;
 
     move-result-object v0
 
-    if-eqz v0, :cond_0
-
-    iget-object v0, p0, Ldev/oos/nativepanels/CombinedTouch$CollapseDrag;->frame:Landroid/view/ViewGroup;
-
-    invoke-virtual {v0}, Landroid/view/ViewGroup;->getParent()Landroid/view/ViewParent;
-
-    move-result-object v0
+    :goto_loop
+    if-eqz v0, :cond_done
 
     invoke-interface {v0, v1}, Landroid/view/ViewParent;->requestDisallowInterceptTouchEvent(Z)V
 
-    .line 420
-    :cond_0
-    invoke-virtual {p0}, Ldev/oos/nativepanels/CombinedTouch$CollapseDrag;->clear()V
+    invoke-interface {v0}, Landroid/view/ViewParent;->getParent()Landroid/view/ViewParent;
 
+    move-result-object v0
+
+    goto :goto_loop
+
+    .line 420
+    :cond_done
     return-void
 .end method
 

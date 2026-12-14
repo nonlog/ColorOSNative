@@ -72,6 +72,8 @@ internal object ColorOs17NotificationFixes {
     private val hunStyledRows = Collections.synchronizedMap(WeakHashMap<View, Boolean>())
     private val swipeThresholdArmed = Collections.synchronizedMap(WeakHashMap<View, Boolean>())
     private val watchedTimeViews = Collections.synchronizedMap(WeakHashMap<TextView, Boolean>())
+    private val recordedDateTimeMillis = Collections.synchronizedMap(WeakHashMap<TextView, Long>())
+    private val keyguardHiddenHeaders = Collections.synchronizedMap(WeakHashMap<View, Boolean>())
     private val drawingHunBg = ThreadLocal<Boolean>()
 
     private data class ClipSnapshot(
@@ -96,6 +98,7 @@ internal object ColorOs17NotificationFixes {
         installShadeAndKeyguardStackingFix(loader)
         installLockscreenUdfpsCutoffFix(loader)
         installLockscreenVisibilityAndShelfFix(loader)
+        installFlashlightNotificationSuppression(loader)
         installLocalBlurSuppressionAndHunFix(loader)
         installNotificationSpacingFix(loader)
         installPressBounceSuppressionAndRippleBridge(loader)
@@ -459,48 +462,74 @@ internal object ColorOs17NotificationFixes {
                 })
             }
 
-            // Report unstacked to StackScrollAlgorithm.updateViewWithShelf & OplusStackedNotificationExImpl
-            // so overflowing Lockscreen cards fold cleanly into AOSP NotificationShelf above UDFPS instead
-            // of pushing NotificationShelf off-screen to getScreenHeight()
-            Reflect.findClassIfExists(
-                "com.oplus.systemui.notification.stackednotification.OplusStackedNotificationExImpl",
-                loader
-            )?.let { stackedExClass ->
-                stackedExClass.declaredMethods.filter {
-                    it.name.startsWith("isStackedNotification") &&
-                        it.parameterCount == 0 &&
-                        it.returnType == Boolean::class.javaPrimitiveType
-                }.forEach { method ->
-                    deoptimizeSafe(method)
-                    ModuleRuntime.hookFast("panels:cos17-stacked-ex-bool:${method.name}", method, XposedInterface.Hooker { chain ->
-                        if (AospPanelsBridge.isNotificationCardsEnabled()) false else chain.proceed()
-                    })
-                }
-
-                stackedExClass.declaredMethods.firstOrNull {
-                    it.name == "updateShelfStateForStackedNotification" && it.parameterCount == 3
-                }?.let { method ->
-                    deoptimizeSafe(method)
-                    ModuleRuntime.hookFast("panels:cos17-stacked-ex-keep-aosp-shelf", method, XposedInterface.Hooker { chain ->
-                        if (AospPanelsBridge.isNotificationCardsEnabled()) null else chain.proceed()
-                    })
-                }
-            }
-
-            Reflect.findClassIfExists(
-                "com.android.systemui.statusbar.notification.stack.StackScrollAlgorithm",
-                loader
-            )?.declaredMethods?.filter {
-                it.name == "updateViewWithShelf" || it.name == "updateShelfState"
-            }?.forEach { deoptimizeSafe(it) }
-
-            // Bypass TopStackUpdater / SinkingStackUpdater 3D card tucking while keeping
-            // KeyguardNotificationStackedRuler -> LockScreenNotificationRectManager height reporting intact
+            // Keep OplusStackedNotificationExImpl & KeyguardNotificationStackedRuler.shelfPosition intact
+            // (so StackScrollAlgorithm never traps Lockscreen cards behind a y=893 shelf), while bypassing
+            // TopStackUpdater / SinkingStackUpdater 3D card tucking and cleanly hiding overflowing cards
+            // whose bottom would cross stackedBottomBorder (UDFPS clearance) on Lockscreen.
             val stackTypeClass = Reflect.findClassIfExists(
                 "com.oplus.systemui.notification.lockscreen.stack.StackCardControl\$StackType",
                 loader
             )
             val notStackEnum = enumConst(stackTypeClass, "NOT_STACK")
+
+            fun syncSectionHeaderKeyguardVisibility(headerView: View, hideOnKeyguard: Boolean) {
+                keyguardHiddenHeaders[headerView] = hideOnKeyguard
+                val contents = getObjectFieldInHierarchy(headerView, "mContents") as? View
+                if (hideOnKeyguard) {
+                    contents?.visibility = View.INVISIBLE
+                    contents?.alpha = 0f
+                    headerView.alpha = 0f
+                } else {
+                    if (contents?.visibility == View.INVISIBLE) {
+                        contents.visibility = View.VISIBLE
+                    }
+                    if ((contents?.alpha ?: 1f) < 1f) {
+                        contents?.alpha = 1f
+                    }
+                }
+            }
+
+            Reflect.findClassIfExists(
+                "com.oplus.systemui.notification.stackednotification.ruler.KeyguardNotificationStackedRuler",
+                loader
+            )?.let { kgRulerClass ->
+                val shadeTransField = runCatching {
+                    kgRulerClass.getDeclaredField("shadeTransitionControllerEx").apply { isAccessible = true }
+                }.getOrNull()
+                kgRulerClass.declaredMethods.firstOrNull {
+                    it.name == "fixSectionHeaderPosition" && it.parameterCount == 3
+                }?.let { method ->
+                    deoptimizeSafe(method)
+                    ModuleRuntime.hookFast("panels:cos17-kg-hide-section-header", method, XposedInterface.Hooker { chain ->
+                        val res = chain.proceed()
+                        if (!AospPanelsBridge.isNotificationCardsEnabled()) return@Hooker res
+                        val self = chain.thisObject
+                        val dragAmount = runCatching {
+                            val ctrl = if (self != null) shadeTransField?.get(self) else null
+                            val m = ctrl?.javaClass?.methods?.firstOrNull {
+                                it.name == "getNotificationDragAmount" && it.parameterCount == 0
+                            }
+                            (m?.invoke(ctrl) as? Number)?.toFloat() ?: 0f
+                        }.getOrDefault(0f)
+                        val list = chain.args.getOrNull(1) as? Iterable<*>
+                        val hideHdr = dragAmount < 0.35f
+                        list?.forEach { item ->
+                            val v = item as? View ?: return@forEach
+                            if (v.javaClass.simpleName.contains("SectionHeader")) {
+                                syncSectionHeaderKeyguardVisibility(v, hideHdr)
+                                runCatching {
+                                    val vs = v.javaClass.getMethod("getViewState").invoke(v)
+                                    if (hideHdr && vs != null) {
+                                        setViewStateAlpha(vs, 0f)
+                                    }
+                                }
+                            }
+                        }
+                        res
+                    })
+                }
+            }
+
             listOf(
                 "com.oplus.systemui.notification.lockscreen.stack.updater.TopStackUpdater",
                 "com.oplus.systemui.notification.lockscreen.stack.updater.SinkingStackUpdater",
@@ -514,6 +543,12 @@ internal object ColorOs17NotificationFixes {
                 }
                 val overlayField = runCatching {
                     updaterClass.getDeclaredField("overlayInteractor").apply { isAccessible = true }
+                }.getOrNull()
+                val nsslExtLazyField = runCatching {
+                    updaterClass.getDeclaredField("nsslExt").apply { isAccessible = true }
+                }.getOrNull()
+                val shadeTransField = runCatching {
+                    updaterClass.getDeclaredField("shadeTransitionControllerEx").apply { isAccessible = true }
                 }.getOrNull()
 
                 updaterClass.declaredMethods.firstOrNull {
@@ -534,13 +569,63 @@ internal object ColorOs17NotificationFixes {
                                     it.name == "setOverlayInfo" && it.parameterCount == 2
                                 }?.invoke(overlay, null, null)
                             }
+                            runCatching {
+                                val lazyObj = nsslExtLazyField?.get(self)
+                                val nsslExt = lazyObj?.javaClass?.methods?.firstOrNull {
+                                    it.name == "get" && it.parameterCount == 0
+                                }?.invoke(lazyObj)
+                                val bottomBorder = (nsslExt?.javaClass?.methods?.firstOrNull {
+                                    it.name == "getStackedBottomBorder" && it.parameterCount == 0
+                                }?.invoke(nsslExt) as? Number)?.toFloat() ?: 0f
+
+                                val shadeCtrl = shadeTransField?.get(self)
+                                val dragAmount = (shadeCtrl?.javaClass?.methods?.firstOrNull {
+                                    it.name == "getNotificationDragAmount" && it.parameterCount == 0
+                                }?.invoke(shadeCtrl) as? Number)?.toFloat() ?: 0f
+
+                                val list = chain.args.getOrNull(0) as? Iterable<*>
+                                if (list != null && bottomBorder > 100f && dragAmount < 0.95f) {
+                                    var visibleCardCount = 0
+                                    for (item in list) {
+                                        val view = item as? View ?: continue
+                                        val simple = view.javaClass.simpleName
+                                        if (simple == "EmptyShadeView") continue
+                                        val vs = runCatching { view.javaClass.getMethod("getViewState").invoke(view) }.getOrNull()
+                                            ?: continue
+                                        if (simple.contains("SectionHeader")) {
+                                            val hideHdr = dragAmount < 0.35f
+                                            syncSectionHeaderKeyguardVisibility(view, hideHdr)
+                                            if (hideHdr) {
+                                                setViewStateAlpha(vs, 0f)
+                                            }
+                                            continue
+                                        }
+                                        val hiddenField = findFieldInHierarchy(vs.javaClass, "hidden")
+                                        if (hiddenField?.getBoolean(vs) == true) continue
+                                        val yTrans = (vs.javaClass.methods.firstOrNull {
+                                            it.name == "getYTranslation" && it.parameterCount == 0
+                                        }?.invoke(vs) as? Number)?.toFloat() ?: 0f
+                                        val h = (findFieldInHierarchy(vs.javaClass, "height")?.getInt(vs) ?: view.height).toFloat()
+                                        if (visibleCardCount > 0 && (yTrans + h) > bottomBorder) {
+                                            if (dragAmount < 0.08f) {
+                                                hiddenField?.setBoolean(vs, true)
+                                                setViewStateAlpha(vs, 0f)
+                                            } else {
+                                                val fade = ((dragAmount - 0.08f) / 0.55f).coerceIn(0f, 1f)
+                                                setViewStateAlpha(vs, fade)
+                                            }
+                                        }
+                                        visibleCardCount++
+                                    }
+                                }
+                            }
                         }
                         null
                     })
                 }
             }
 
-            HookLog.i(TAG, "Installed ColorOS 17 flat full-width Lockscreen & Shade stack + AOSP NotificationShelf folding")
+            HookLog.i(TAG, "Installed ColorOS 17 flat full-width Lockscreen & Shade stack with clean UDFPS boundary")
         }.onFailure {
             HookLog.w(TAG, "ColorOS 17 stacking suppression hook skipped", it)
         }
@@ -583,42 +668,89 @@ internal object ColorOs17NotificationFixes {
         }
     }
 
+    private fun findFieldInHierarchy(startClass: Class<*>?, fieldName: String): Field? {
+        var cur = startClass
+        while (cur != null && cur != Any::class.java) {
+            runCatching { cur.getDeclaredField(fieldName).apply { isAccessible = true } }.getOrNull()?.let { return it }
+            cur = cur.superclass
+        }
+        return null
+    }
+
+    private fun setViewStateAlpha(viewState: Any, alpha: Float) {
+        runCatching {
+            val m2 = viewState.javaClass.methods.firstOrNull {
+                it.name == "setAlpha" && it.parameterCount == 2 && it.parameterTypes[0] == Float::class.javaPrimitiveType
+            }
+            if (m2 != null) {
+                m2.invoke(viewState, alpha, "ColorOSNative")
+                return
+            }
+            val m1 = viewState.javaClass.methods.firstOrNull {
+                it.name == "setAlpha" && it.parameterCount == 1 && it.parameterTypes[0] == Float::class.javaPrimitiveType
+            }
+            if (m1 != null) {
+                m1.invoke(viewState, alpha)
+                return
+            }
+            findFieldInHierarchy(viewState.javaClass, "mAlpha")?.setFloat(viewState, alpha)
+        }
+    }
+
     /**
-     * 1. Restores AOSP `NotificationShelf` folding (`OplusShelfExImpl`) so overflowing Lockscreen /
-     *    Shade cards fold into an M3 shelf pill above UDFPS instead of leaving a 24px sliced bar.
-     * 2. Stops ColorOS domestic ROM from hiding Lockscreen notifications after unlock/re-lock
+     * Suppresses ColorOS's non-AOSP `FlashlightNotification` & Fluid Cloud `FlashlightSeedlingChecker`
+     * ("On / Torch" giant dark-teal banner card on Lockscreen/Shade) when AOSP Notification Cards are
+     * active, matching stock Android 17 (`marble`) where Torch is controlled strictly via QS tile / lockscreen shortcut.
+     */
+    private fun installFlashlightNotificationSuppression(loader: ClassLoader) {
+        runCatching {
+            Reflect.findClassIfExists(
+                "com.oplus.systemui.notification.flashlight.FlashlightNotification",
+                loader
+            )?.let { flashNotifClass ->
+                val cancelMethod = flashNotifClass.declaredMethods.firstOrNull {
+                    it.name.startsWith("cancelNotification") && it.parameterCount == 0
+                }?.apply { isAccessible = true }
+
+                flashNotifClass.declaredMethods.filter {
+                    it.name == "onFlashlightChanged" || it.name.startsWith("sendNotification")
+                }.forEach { method ->
+                    deoptimizeSafe(method)
+                    ModuleRuntime.hookFast("panels:cos17-suppress-torch-notif:${method.name}:${method.parameterCount}", method, XposedInterface.Hooker { chain ->
+                        if (!AospPanelsBridge.isNotificationCardsEnabled()) return@Hooker chain.proceed()
+                        runCatching {
+                            chain.thisObject?.let { cancelMethod?.invoke(it) }
+                        }
+                        null
+                    })
+                }
+            }
+
+            Reflect.findClassIfExists(
+                "com.oplus.systemui.notification.flashlight.FlashlightSeedlingChecker",
+                loader
+            )?.declaredMethods?.filter {
+                it.name == "triggerFlashlightSeedling"
+            }?.forEach { method ->
+                deoptimizeSafe(method)
+                ModuleRuntime.hookFast("panels:cos17-suppress-torch-seedling:${method.parameterCount}", method, XposedInterface.Hooker { chain ->
+                    if (AospPanelsBridge.isNotificationCardsEnabled()) false else chain.proceed()
+                })
+            }
+            HookLog.i(TAG, "Installed ColorOS FlashlightNotification / Torch Fluid Cloud card suppression")
+        }.onFailure {
+            HookLog.w(TAG, "FlashlightNotification suppression hook skipped", it)
+        }
+    }
+
+    /**
+     * 1. Styles `NotificationShelf` (`mBackgroundNormal`) with Android 17 M3 surface tint.
+     * 2. Stops ColorOS ROM from hiding Lockscreen notifications after unlock/re-lock
      *    (`OplusNotificationDebug.getSkipCheckPostedBeforeLock -> true`) and respects AOSP
      *    `lock_screen_show_silent_notifications` (`OplusKeyguardNotificationVisibilityProviderExImpl`).
      */
     private fun installLockscreenVisibilityAndShelfFix(loader: ClassLoader) {
         runCatching {
-            // 1. Restore AOSP NotificationShelf instead of OplusShelfExImpl's mid-card guillotine clip
-            Reflect.findClassIfExists(
-                "com.oplus.systemui.notification.row.OplusShelfExImpl",
-                loader
-            )?.let { shelfExClass ->
-                shelfExClass.declaredMethods.firstOrNull {
-                    it.name == "tryForceDisableFeature" && it.parameterCount == 2
-                }?.let { method ->
-                    deoptimizeSafe(method)
-                    ModuleRuntime.hookFast("panels:cos17-shelf-enable", method, XposedInterface.Hooker { chain ->
-                        if (!AospPanelsBridge.isNotificationCardsEnabled()) return@Hooker chain.proceed()
-                        (chain.args.getOrNull(0) as? View)?.let { if (it.visibility == View.INVISIBLE) it.visibility = View.VISIBLE }
-                        (chain.args.getOrNull(1) as? View)?.let { if (it.visibility != View.VISIBLE) it.visibility = View.VISIBLE }
-                        null
-                    })
-                }
-
-                shelfExClass.declaredMethods.firstOrNull {
-                    it.name == "updateAppearanceJustClipChildren"
-                }?.let { method ->
-                    deoptimizeSafe(method)
-                    ModuleRuntime.hookFast("panels:cos17-shelf-aosp-fold", method, XposedInterface.Hooker { chain ->
-                        if (AospPanelsBridge.isNotificationCardsEnabled()) false else chain.proceed()
-                    })
-                }
-            }
-
             Reflect.findClassIfExists(
                 "com.android.systemui.statusbar.NotificationShelf",
                 loader
@@ -1392,8 +1524,11 @@ internal object ColorOs17NotificationFixes {
                         }
                         if (currName.contains("SectionHeader")) {
                             val density = curr.resources.displayMetrics.density
+                            val fractionToShade = ((chain.args.getOrNull(4) as? Number)?.toFloat() ?: 0f).coerceIn(0f, 1f)
                             val onKeyguard = (chain.args.getOrNull(5) as? Boolean) ?: false
-                            return@Hooker if (onKeyguard) 12f * density else 16f * density
+                            // On Lockscreen (fractionToShade == 0), 0f extra gap ensures KeyguardNotificationStackedRuler
+                            // shifts Silent cards to exact 2.0dp below Alerting cards (unified marble M3 card stack!)
+                            return@Hooker if (onKeyguard) (16f * density * fractionToShade) else (16f * density)
                         }
                         val begins = runCatching {
                             sectionProvider.javaClass.methods.firstOrNull {
@@ -1405,8 +1540,7 @@ internal object ColorOs17NotificationFixes {
                         val onKeyguard = (chain.args.getOrNull(5) as? Boolean) ?: false
                         val density = curr.resources.displayMetrics.density
                         val shadeGap = 16f * density
-                        val lsGap = 12f * density
-                        if (onKeyguard) lsGap + (shadeGap - lsGap) * fractionToShade else shadeGap
+                        if (onKeyguard) shadeGap * fractionToShade else shadeGap
                     })
                 }
             }
@@ -1843,29 +1977,20 @@ internal object ColorOs17NotificationFixes {
         }
     }
 
-    private fun formatCompactNotificationTime(timeTv: TextView): String? {
-        if (!dateTimeFieldResolved) {
-            synchronized(this) {
-                if (!dateTimeFieldResolved) {
-                    dateTimeMillisField = runCatching {
-                        Class.forName("android.widget.DateTimeView")
-                            .getDeclaredField("mTimeMillis")
-                            .apply { isAccessible = true }
-                    }.getOrNull()
-                    dateTimeFieldResolved = true
-                }
-            }
-        }
-        val field = dateTimeMillisField ?: return null
-        if (!field.declaringClass.isInstance(timeTv)) return null
-        val timeMs = runCatching { field.getLong(timeTv) }.getOrDefault(0L)
-        if (timeMs <= 0L) return null
-        val diffMs = System.currentTimeMillis() - timeMs
+    private val RELATIVE_EN_REGEX = Regex(
+        """^\s*(\d+)\s*(?:m|min|mins|minute|minutes|h|hr|hrs|hour|hours|d|day|days)(?:\.)?\s*ago\s*$""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val RELATIVE_EN_UNIT_REGEX = Regex(
+        """^\s*(\d+)\s*([mhd])""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val RELATIVE_ZH_REGEX = Regex(
+        """^\s*(\d+)\s*(分钟|小时|天)前\s*$"""
+    )
+
+    private fun formatCompactFromDiffMs(diffMs: Long, isZh: Boolean): String? {
         if (diffMs < -60_000L || diffMs >= 7L * 86_400_000L) return null
-        val lang = timeTv.resources.configuration.locales.let {
-            if (!it.isEmpty) it[0].language else "en"
-        }
-        val isZh = lang.startsWith("zh", ignoreCase = true)
         return when {
             diffMs < 60_000L -> if (isZh) "刚刚" else "now"
             diffMs < 3_600_000L -> {
@@ -1881,6 +2006,56 @@ internal object ColorOs17NotificationFixes {
                 if (isZh) "${d}天" else "${d}d"
             }
         }
+    }
+
+    private fun formatCompactNotificationTime(timeTv: TextView): String? {
+        val lang = timeTv.resources.configuration.locales.let {
+            if (!it.isEmpty) it[0].language else "en"
+        }
+        val isZh = lang.startsWith("zh", ignoreCase = true)
+
+        recordedDateTimeMillis[timeTv]?.takeIf { it > 0L }?.let { recordedMs ->
+            formatCompactFromDiffMs(System.currentTimeMillis() - recordedMs, isZh)?.let { return it }
+        }
+
+        if (!dateTimeFieldResolved) {
+            synchronized(this) {
+                if (!dateTimeFieldResolved) {
+                    dateTimeMillisField = runCatching {
+                        Class.forName("android.widget.DateTimeView")
+                            .getDeclaredField("mTimeMillis")
+                            .apply { isAccessible = true }
+                    }.getOrNull()
+                    dateTimeFieldResolved = true
+                }
+            }
+        }
+        dateTimeMillisField?.let { field ->
+            if (field.declaringClass.isInstance(timeTv)) {
+                val timeMs = runCatching { field.getLong(timeTv) }.getOrDefault(0L)
+                if (timeMs > 0L) {
+                    formatCompactFromDiffMs(System.currentTimeMillis() - timeMs, isZh)?.let { return it }
+                }
+            }
+        }
+
+        // Fallback parser for pre-formatted strings ("Just now", "3 minutes ago", "42 mins ago", "3 分钟前")
+        val raw = timeTv.text?.toString()?.trim().orEmpty()
+        if (raw.isEmpty()) return null
+        if (raw.equals("just now", ignoreCase = true) || raw.equals("now", ignoreCase = true)) {
+            return if (isZh) "刚刚" else "now"
+        }
+        if (raw == "刚刚") return "刚刚"
+        if (RELATIVE_EN_REGEX.matches(raw)) {
+            val unitMatch = RELATIVE_EN_UNIT_REGEX.find(raw) ?: return null
+            val num = unitMatch.groupValues[1]
+            val unit = unitMatch.groupValues[2].lowercase()
+            return "$num$unit"
+        }
+        RELATIVE_ZH_REGEX.matchEntire(raw)?.let { m ->
+            return "${m.groupValues[1]}${m.groupValues[2]}"
+        }
+        return null
     }
 
     private fun applyCompactTimeIfPossible(timeTv: TextView) {
@@ -1928,16 +2103,16 @@ internal object ColorOs17NotificationFixes {
                         val contents = label.parent as? ViewGroup
                         if (contents != null) {
                             val existingMarginStart = (contents.layoutParams as? ViewGroup.MarginLayoutParams)?.marginStart ?: 0
-                            val targetStart = (dp(label, 32f) - existingMarginStart).coerceAtLeast(dp(label, 16f))
-                            val targetEnd = (dp(label, 28f) - existingMarginStart).coerceAtLeast(dp(label, 12f))
-                            val padTop = dp(label, 10f)
-                            val padBottom = dp(label, 10f)
+                            val targetStart = (dp(label, 24f) - existingMarginStart).coerceAtLeast(dp(label, 12f))
+                            val targetEnd = (dp(label, 20f) - existingMarginStart).coerceAtLeast(dp(label, 10f))
+                            val padTop = dp(label, 6f)
+                            val padBottom = dp(label, 6f)
                             if (contents.paddingStart != targetStart || contents.paddingEnd != targetEnd ||
                                 contents.paddingTop != padTop || contents.paddingBottom != padBottom
                             ) {
                                 contents.setPaddingRelative(targetStart, padTop, targetEnd, padBottom)
                             }
-                            label.setPaddingRelative(0, dp(label, 2f), 0, dp(label, 2f))
+                            label.setPaddingRelative(0, 0, 0, 0)
                         }
                         clearBtn?.background = null
                         clearBtn?.drawable?.mutate()?.setTint(fg)
@@ -1957,25 +2132,137 @@ internal object ColorOs17NotificationFixes {
                 }
             }
 
+            // Hide SectionHeaderView ("Silent" + "X") completely on Lockscreen & block invisible touch hits
+            Reflect.findClassIfExists(
+                "com.android.systemui.statusbar.notification.stack.SectionHeaderView",
+                loader
+            )?.let { sectionHeaderClass ->
+                val contentsField = runCatching {
+                    sectionHeaderClass.getDeclaredField("mContents").apply { isAccessible = true }
+                }.getOrNull()
+
+                fun isHiddenOnKeyguard(hdr: View): Boolean =
+                    AospPanelsBridge.isNotificationCardsEnabled() &&
+                        (keyguardHiddenHeaders[hdr] == true || (AospPanelsBridge.isRowOnKeyguard(hdr) && hdr.alpha < 0.1f))
+
+                sectionHeaderClass.declaredMethods.firstOrNull {
+                    it.name == "setAlpha" && it.parameterCount == 1 && it.parameterTypes[0] == Float::class.javaPrimitiveType
+                }?.let { method ->
+                    deoptimizeSafe(method)
+                    ModuleRuntime.hookFast("panels:cos17-section-hdr-alpha", method, XposedInterface.Hooker { chain ->
+                        val hdr = chain.thisObject as? View ?: return@Hooker chain.proceed()
+                        val reqAlpha = (chain.args.getOrNull(0) as? Number)?.toFloat() ?: 1f
+                        if (!AospPanelsBridge.isNotificationCardsEnabled()) return@Hooker chain.proceed()
+                        val onKg = AospPanelsBridge.isRowOnKeyguard(hdr)
+                        if (!onKg && keyguardHiddenHeaders[hdr] == true) {
+                            keyguardHiddenHeaders[hdr] = false
+                        }
+                        val hide = onKg && (keyguardHiddenHeaders[hdr] == true || reqAlpha <= 0.05f)
+                        val contents = runCatching { contentsField?.get(hdr) as? View }.getOrNull()
+                        if (hide) {
+                            contents?.visibility = View.INVISIBLE
+                            contents?.alpha = 0f
+                            return@Hooker chain.proceed(arrayOf<Any?>(0f))
+                        } else {
+                            if (contents?.visibility == View.INVISIBLE) {
+                                contents.visibility = View.VISIBLE
+                            }
+                            contents?.alpha = 1f
+                        }
+                        chain.proceed()
+                    })
+                }
+
+                generateSequence<Class<*>>(sectionHeaderClass) { it.superclass }
+                    .mapNotNull { c -> runCatching { c.getDeclaredMethod("dispatchTouchEvent", MotionEvent::class.java) }.getOrNull() }
+                    .firstOrNull()?.let { method ->
+                        ModuleRuntime.hookFast("panels:cos17-section-hdr-touch-guard", method, XposedInterface.Hooker { chain ->
+                            val hdr = chain.thisObject as? View
+                            if (hdr != null && sectionHeaderClass.isInstance(hdr) && isHiddenOnKeyguard(hdr)) {
+                                return@Hooker false
+                            }
+                            chain.proceed()
+                        })
+                    }
+            }
+
             // Compact Android 17 relative timestamps (`now`, `1m`, `13m`, `3h`, `2d`) on DateTimeView
             Reflect.findClassIfExists(
                 "android.widget.DateTimeView",
                 loader
-            )?.declaredMethods?.firstOrNull {
-                it.name == "update" && it.parameterCount == 0
-            }?.let { method ->
+            )?.let { dtClass ->
                 val timeResId = Resources.getSystem().getIdentifier("time", "id", "android")
-                ModuleRuntime.hookFast("panels:cos17-compact-datetime", method, XposedInterface.Hooker { chain ->
-                    val res = chain.proceed()
-                    val tv = chain.thisObject as? TextView
-                    if (tv != null && (timeResId == 0 || tv.id == timeResId) && AospPanelsBridge.isNotificationCardsEnabled()) {
-                        applyCompactTimeIfPossible(tv)
-                    }
-                    res
-                })
+
+                dtClass.declaredMethods.firstOrNull {
+                    it.name == "setTime" && it.parameterCount == 1 && it.parameterTypes[0] == Long::class.javaPrimitiveType
+                }?.let { setTimeMethod ->
+                    ModuleRuntime.hookFast("panels:cos17-datetime-record", setTimeMethod, XposedInterface.Hooker { chain ->
+                        val tv = chain.thisObject as? TextView
+                        val ms = (chain.args.getOrNull(0) as? Number)?.toLong() ?: 0L
+                        if (tv != null && ms > 0L) {
+                            recordedDateTimeMillis[tv] = ms
+                        }
+                        val res = chain.proceed()
+                        if (tv != null && (timeResId == 0 || tv.id == timeResId) && AospPanelsBridge.isNotificationCardsEnabled()) {
+                            applyCompactTimeIfPossible(tv)
+                        }
+                        res
+                    })
+                }
+
+                dtClass.declaredMethods.firstOrNull {
+                    it.name == "update" && it.parameterCount == 0
+                }?.let { method ->
+                    ModuleRuntime.hookFast("panels:cos17-compact-datetime", method, XposedInterface.Hooker { chain ->
+                        val res = chain.proceed()
+                        val tv = chain.thisObject as? TextView
+                        if (tv != null && (timeResId == 0 || tv.id == timeResId) && AospPanelsBridge.isNotificationCardsEnabled()) {
+                            applyCompactTimeIfPossible(tv)
+                        }
+                        res
+                    })
+                }
             }
 
-            // 2. Android 17 M3 inline timestamp (`Title • 4m`) + compact 26x18dp tonal expand pill `( v )`
+            // 2. Android 17 M3 inline timestamp (`Title • 4m`) across BOTH NotificationTopLineView AND ConversationLayout/NotificationHeaderView
+            fun bindDividerStyleAndWatcher(dividerTv: TextView, timeTv: TextView, hostGroup: ViewGroup) {
+                if (dividerTv.text?.toString() != "•") {
+                    dividerTv.text = "•"
+                }
+                val pad4 = dp(hostGroup, 4f)
+                (dividerTv.layoutParams as? ViewGroup.MarginLayoutParams)?.let { dlp ->
+                    if (dlp.leftMargin != pad4 || dlp.rightMargin != pad4) {
+                        dlp.leftMargin = pad4
+                        dlp.rightMargin = pad4
+                        dlp.marginStart = pad4
+                        dlp.marginEnd = pad4
+                        dividerTv.layoutParams = dlp
+                    }
+                }
+                dividerTv.setPaddingRelative(0, 0, 0, 0)
+                dividerTv.setTextColor(timeTv.currentTextColor)
+                dividerTv.setTextSize(TypedValue.COMPLEX_UNIT_PX, timeTv.textSize)
+                dividerTv.typeface = timeTv.typeface
+                applyCompactTimeIfPossible(timeTv)
+                val shouldShow = timeTv.visibility == View.VISIBLE && !timeTv.text.isNullOrBlank()
+                val targetVis = if (shouldShow) View.VISIBLE else View.GONE
+                if (dividerTv.visibility != targetVis) {
+                    dividerTv.visibility = targetVis
+                }
+                if (watchedTimeViews[timeTv] != true) {
+                    watchedTimeViews[timeTv] = true
+                    timeTv.addTextChangedListener(object : TextWatcher {
+                        override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                        override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+                        override fun afterTextChanged(s: Editable?) {
+                            applyCompactTimeIfPossible(timeTv)
+                            val vis = if (timeTv.visibility == View.VISIBLE && !timeTv.text.isNullOrBlank()) View.VISIBLE else View.GONE
+                            if (dividerTv.visibility != vis) dividerTv.visibility = vis
+                        }
+                    })
+                }
+            }
+
             fun syncInlineTimestampInContainer(anchorView: View) {
                 if (!AospPanelsBridge.isNotificationCardsEnabled()) return
                 runCatching {
@@ -1983,108 +2270,132 @@ internal object ColorOs17NotificationFixes {
                     val topLineId = res.getIdentifier("notification_top_line", "id", "android")
                     val timeId = res.getIdentifier("time", "id", "android")
                     val dividerId = res.getIdentifier("time_divider", "id", "android")
-                    if (topLineId == 0 || timeId == 0) return@runCatching
+                    val headerDividerId = res.getIdentifier("header_text_divider", "id", "android")
+                    if (timeId == 0) return@runCatching
 
-                    var container: ViewGroup? = null
+                    var topLineHost: ViewGroup? = null
+                    var fallbackRoot: ViewGroup? = null
                     var cur: Any? = anchorView
                     var steps = 0
-                    while (cur is View && steps < 6) {
-                        if (cur is ViewGroup && cur.findViewById<View>(topLineId) != null && cur.findViewById<View>(timeId) != null) {
-                            container = cur
-                            break
+                    while (cur is View && steps < 7) {
+                        if (cur is ViewGroup && cur.findViewById<View>(timeId) != null) {
+                            if (fallbackRoot == null) fallbackRoot = cur
+                            if (topLineId != 0 && cur.findViewById<View>(topLineId) != null) {
+                                topLineHost = cur
+                                break
+                            }
                         }
                         val sName = cur.javaClass.simpleName
                         if (sName.endsWith("ExpandableNotificationRow") || sName.endsWith("NotificationContentView")) break
                         cur = cur.parent
                         steps++
                     }
-                    val host = container ?: return@runCatching
-                    val topLine = host.findViewById<View>(topLineId) as? ViewGroup ?: return@runCatching
-                    val timeTv = host.findViewById<View>(timeId) as? TextView ?: return@runCatching
 
-                    val headerlessRowId = res.getIdentifier("notification_headerless_view_row", "id", "android")
-                    if (headerlessRowId != 0 && (host.id == headerlessRowId || host.findViewById<View>(headerlessRowId) != null)) {
-                        (topLine.layoutParams as? ViewGroup.MarginLayoutParams)?.let { tlp ->
-                            val minEnd = dp(topLine, 44f)
-                            if (tlp.marginEnd < minEnd) {
-                                tlp.marginEnd = minEnd
-                                topLine.layoutParams = tlp
+                    val host = topLineHost
+                    if (host != null && topLineId != 0) {
+                        val topLine = host.findViewById<View>(topLineId) as? ViewGroup ?: return@runCatching
+                        val timeTv = host.findViewById<View>(timeId) as? TextView ?: return@runCatching
+
+                        val headerlessRowId = res.getIdentifier("notification_headerless_view_row", "id", "android")
+                        if (headerlessRowId != 0 && (host.id == headerlessRowId || host.findViewById<View>(headerlessRowId) != null)) {
+                            (topLine.layoutParams as? ViewGroup.MarginLayoutParams)?.let { tlp ->
+                                val minEnd = dp(topLine, 44f)
+                                if (tlp.marginEnd < minEnd) {
+                                    tlp.marginEnd = minEnd
+                                    topLine.layoutParams = tlp
+                                }
                             }
                         }
+
+                        var dividerTv = topLine.findViewWithTag<View>("cosnative_time_divider") as? TextView
+                            ?: (if (dividerId != 0) topLine.findViewById<View>(dividerId) as? TextView else null)
+
+                        if (timeTv.parent !== topLine) {
+                            (timeTv.parent as? ViewGroup)?.removeView(timeTv)
+                            if (dividerTv == null) {
+                                dividerTv = TextView(topLine.context).apply {
+                                    tag = "cosnative_time_divider"
+                                    text = "•"
+                                    isSingleLine = true
+                                    includeFontPadding = false
+                                }
+                            } else {
+                                dividerTv.tag = "cosnative_time_divider"
+                                (dividerTv.parent as? ViewGroup)?.removeView(dividerTv)
+                            }
+                            val pad4 = dp(topLine, 4f)
+                            val divLp = ViewGroup.MarginLayoutParams(
+                                ViewGroup.LayoutParams.WRAP_CONTENT,
+                                ViewGroup.LayoutParams.WRAP_CONTENT,
+                            ).apply {
+                                leftMargin = pad4
+                                rightMargin = pad4
+                                marginStart = pad4
+                                marginEnd = pad4
+                            }
+                            topLine.addView(dividerTv, divLp)
+                            timeTv.setPaddingRelative(0, 0, 0, 0)
+                            timeTv.isSingleLine = true
+                            val timeLp = ViewGroup.MarginLayoutParams(
+                                ViewGroup.LayoutParams.WRAP_CONTENT,
+                                ViewGroup.LayoutParams.WRAP_CONTENT,
+                            )
+                            topLine.addView(timeTv, timeLp)
+                        }
+
+                        dividerTv?.let { bindDividerStyleAndWatcher(it, timeTv, topLine) }
+                        return@runCatching
                     }
 
-                    var dividerTv = topLine.findViewWithTag<View>("cosnative_time_divider") as? TextView
-                        ?: (if (dividerId != 0) topLine.findViewById<View>(dividerId) as? TextView else null)
+                    // ConversationLayout / MessagingLayout / NotificationHeaderView branch (e.g. Gemini, Gmail, Messages)
+                    val convRoot = fallbackRoot ?: return@runCatching
+                    val timeTv = convRoot.findViewById<View>(timeId) as? TextView ?: return@runCatching
+                    applyCompactTimeIfPossible(timeTv)
+                    val timeParent = timeTv.parent as? ViewGroup ?: return@runCatching
+                    var dividerTv = timeParent.findViewWithTag<View>("cosnative_time_divider") as? TextView
+                        ?: (if (dividerId != 0) timeParent.findViewById<View>(dividerId) as? TextView else null)
 
-                    if (timeTv.parent !== topLine) {
-                        (timeTv.parent as? ViewGroup)?.removeView(timeTv)
-                        if (dividerTv == null) {
-                            dividerTv = TextView(topLine.context).apply {
+                    if (dividerTv == null) {
+                        val timeIdx = timeParent.indexOfChild(timeTv)
+                        val prevChild = if (timeIdx > 0) timeParent.getChildAt(timeIdx - 1) as? TextView else null
+                        if (prevChild != null && (prevChild.id == headerDividerId || prevChild.text?.toString()?.trim() == "•")) {
+                            dividerTv = prevChild.also { it.tag = "cosnative_time_divider" }
+                        } else if (timeIdx > 0 && (timeParent is LinearLayout || timeParent.javaClass.name.endsWith("NotificationHeaderView"))) {
+                            val pad4 = dp(timeParent, 4f)
+                            val created = TextView(timeParent.context).apply {
                                 tag = "cosnative_time_divider"
                                 text = "•"
                                 isSingleLine = true
                                 includeFontPadding = false
                             }
-                        } else {
-                            dividerTv.tag = "cosnative_time_divider"
-                            (dividerTv.parent as? ViewGroup)?.removeView(dividerTv)
-                        }
-                        val pad4 = dp(topLine, 4f)
-                        val divLp = ViewGroup.MarginLayoutParams(
-                            ViewGroup.LayoutParams.WRAP_CONTENT,
-                            ViewGroup.LayoutParams.WRAP_CONTENT,
-                        ).apply {
-                            leftMargin = pad4
-                            rightMargin = pad4
-                            marginStart = pad4
-                            marginEnd = pad4
-                        }
-                        topLine.addView(dividerTv, divLp)
-                        timeTv.setPaddingRelative(0, 0, 0, 0)
-                        timeTv.isSingleLine = true
-                        val timeLp = ViewGroup.MarginLayoutParams(
-                            ViewGroup.LayoutParams.WRAP_CONTENT,
-                            ViewGroup.LayoutParams.WRAP_CONTENT,
-                        )
-                        topLine.addView(timeTv, timeLp)
-                    }
-
-                    dividerTv?.let { div ->
-                        if (div.text?.toString() != "•") {
-                            div.text = "•"
-                        }
-                        val pad4 = dp(topLine, 4f)
-                        (div.layoutParams as? ViewGroup.MarginLayoutParams)?.let { dlp ->
-                            if (dlp.leftMargin != pad4 || dlp.rightMargin != pad4) {
-                                dlp.leftMargin = pad4
-                                dlp.rightMargin = pad4
-                                dlp.marginStart = pad4
-                                dlp.marginEnd = pad4
-                                div.layoutParams = dlp
-                            }
-                        }
-                        div.setTextColor(timeTv.currentTextColor)
-                        div.setTextSize(TypedValue.COMPLEX_UNIT_PX, timeTv.textSize)
-                        div.typeface = timeTv.typeface
-                        applyCompactTimeIfPossible(timeTv)
-                        val shouldShow = timeTv.visibility == View.VISIBLE && !timeTv.text.isNullOrBlank()
-                        val targetVis = if (shouldShow) View.VISIBLE else View.GONE
-                        if (div.visibility != targetVis) {
-                            div.visibility = targetVis
-                        }
-                        if (watchedTimeViews[timeTv] != true) {
-                            watchedTimeViews[timeTv] = true
-                            timeTv.addTextChangedListener(object : TextWatcher {
-                                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-                                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
-                                override fun afterTextChanged(s: Editable?) {
-                                    applyCompactTimeIfPossible(timeTv)
-                                    val vis = if (timeTv.visibility == View.VISIBLE && !timeTv.text.isNullOrBlank()) View.VISIBLE else View.GONE
-                                    if (div.visibility != vis) div.visibility = vis
+                            val lp = if (timeParent is LinearLayout) {
+                                LinearLayout.LayoutParams(
+                                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                                ).apply {
+                                    gravity = Gravity.CENTER_VERTICAL
+                                    leftMargin = pad4
+                                    rightMargin = pad4
+                                    marginStart = pad4
+                                    marginEnd = pad4
                                 }
-                            })
+                            } else {
+                                ViewGroup.MarginLayoutParams(
+                                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                                ).apply {
+                                    leftMargin = pad4
+                                    rightMargin = pad4
+                                    marginStart = pad4
+                                    marginEnd = pad4
+                                }
+                            }
+                            timeTv.setPaddingRelative(0, 0, 0, 0)
+                            timeParent.addView(created, timeIdx, lp)
+                            dividerTv = created
                         }
                     }
+                    dividerTv?.let { bindDividerStyleAndWatcher(it, timeTv, timeParent) }
                 }
             }
 
@@ -2287,6 +2598,23 @@ internal object ColorOs17NotificationFixes {
                         (chain.thisObject as? View)?.let { styleExpandButtonTarget(it) }
                         res
                     })
+                }
+            }
+
+            listOf(
+                "com.android.internal.widget.ConversationLayout",
+                "com.android.internal.widget.MessagingLayout",
+            ).forEach { fqcn ->
+                Reflect.findClassIfExists(fqcn, loader)?.let { convClass ->
+                    convClass.declaredMethods.filter {
+                        it.name == "onFinishInflate" || it.name == "onLayout"
+                    }.forEach { method ->
+                        ModuleRuntime.hookFast("panels:cos17-conv-header:${convClass.simpleName}:${method.name}", method, XposedInterface.Hooker { chain ->
+                            val res = chain.proceed()
+                            (chain.thisObject as? View)?.let { styleExpandButtonTarget(it) }
+                            res
+                        })
+                    }
                 }
             }
         }.onFailure {

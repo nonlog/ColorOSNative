@@ -1116,6 +1116,8 @@
 
     invoke-virtual {v4}, Ldev/oos/nativepanels/CombinedTouch$CollapseDrag;->handBack()V
 
+    invoke-virtual {p0}, Ldev/oos/nativepanels/CombinedTouch;->cancelSplitGesture()V
+
     goto :goto_1
 
     .line 106
