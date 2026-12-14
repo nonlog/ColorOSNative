@@ -2067,20 +2067,11 @@
     return-object p0
 
     :cond_4
-    const/4 p0, 0x0
+    invoke-static {p1}, Ldev/nonlog/colorosnative/nativeui/AospPanelsBridge;->portraitQsPullAlpha(F)F
 
-    cmpl-float p1, p1, p0
+    move-result p0
 
-    if-lez p1, :cond_5
-
-    goto :goto_0
-
-    :cond_5
-    move p2, p0
-
-    .line 138
-    :goto_0
-    invoke-static {p2}, Ljava/lang/Float;->valueOf(F)Ljava/lang/Float;
+    invoke-static {p0}, Ljava/lang/Float;->valueOf(F)Ljava/lang/Float;
 
     move-result-object p0
 

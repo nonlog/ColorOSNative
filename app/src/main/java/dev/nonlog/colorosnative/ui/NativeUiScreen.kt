@@ -93,7 +93,6 @@ internal fun NativeUiScreen(
     var stackedSignal by remember { mutableStateOf(AppPrefStore.getBool(context, PrefKeys.C16_STACKED_SIGNAL)) }
     var signalTypeLeft by remember { mutableStateOf(AppPrefStore.getBool(context, PrefKeys.SIGNAL_TYPE_LEFT)) }
     var networkTypeFont by remember { mutableStateOf(AppPrefStore.getBool(context, PrefKeys.NATIVE_NETWORK_TYPE_FONT, true)) }
-    var networkTypeStyle by remember { mutableIntStateOf(AppPrefStore.getInt(context, PrefKeys.NETWORK_TYPE_STYLE, 0)) }
     var aospSbIcons by remember { mutableStateOf(AppPrefStore.getBool(context, PrefKeys.AOSP_STATUS_BAR_ICONS)) }
     var sbPackMode by remember { mutableIntStateOf(StatusBarIconPackStore.currentMode(context)) }
     var sbPackLabel by remember { mutableStateOf(StatusBarIconPackStore.currentCustomLabel(context)) }
@@ -106,6 +105,8 @@ internal fun NativeUiScreen(
     var aospQs by remember { mutableStateOf(AppPrefStore.getBool(context, PrefKeys.AOSP_QS_PANEL)) }
     var aospQsDetails by remember { mutableStateOf(AppPrefStore.getBool(context, PrefKeys.AOSP_QS_DETAIL_PANELS, true)) }
     var aospNotifCards by remember { mutableStateOf(AppPrefStore.getBool(context, PrefKeys.AOSP_NOTIFICATION_CARDS)) }
+    var aospNotifTransShade by remember { mutableStateOf(AppPrefStore.getBool(context, PrefKeys.AOSP_NOTIF_TRANSPARENCY_SHADE, false)) }
+    var aospNotifTransLs by remember { mutableStateOf(AppPrefStore.getBool(context, PrefKeys.AOSP_NOTIF_TRANSPARENCY_LOCKSCREEN, false)) }
     var aospNotifChannels by remember { mutableStateOf(AppPrefStore.getBool(context, PrefKeys.AOSP_NOTIFICATION_CHANNELS)) }
     var backGesture by remember { mutableStateOf(AppPrefStore.getBool(context, PrefKeys.AOSP_BACK_GESTURE, true)) }
     var volume by remember { mutableStateOf(AppPrefStore.getBool(context, PrefKeys.AOSP_VOLUME)) }
@@ -262,7 +263,7 @@ internal fun NativeUiScreen(
                 )
             }
         }
-        item(key = "sb_network_font", contentType = "expandable_row") {
+        item(key = "sb_network_font", contentType = "switch_row") {
             SegmentedItem(SegmentPosition.Middle) {
                 SettingSwitchRow(
                     icon = Icons.Outlined.SignalCellularAlt,
@@ -272,58 +273,9 @@ internal fun NativeUiScreen(
                     onCheckedChange = {
                         networkTypeFont = it
                         AppPrefStore.setBool(context, PrefKeys.NATIVE_NETWORK_TYPE_FONT, it)
+                        AppPrefStore.setInt(context, PrefKeys.NETWORK_TYPE_STYLE, 0)
                     },
                 )
-                InlineExpandedPanel(visible = networkTypeFont) {
-                    InsetDivider()
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        val isVector = networkTypeStyle == 0
-                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                            SegmentedButton(
-                                selected = isVector,
-                                onClick = {
-                                    networkTypeStyle = 0
-                                    AppPrefStore.setInt(context, PrefKeys.NETWORK_TYPE_STYLE, 0)
-                                },
-                                shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.pref_network_style_vector),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            SegmentedButton(
-                                selected = !isVector,
-                                onClick = {
-                                    networkTypeStyle = 1
-                                    AppPrefStore.setInt(context, PrefKeys.NETWORK_TYPE_STYLE, 1)
-                                },
-                                shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.pref_network_style_font),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
-                        Text(
-                            text = stringResource(
-                                if (isVector) R.string.pref_network_style_vector_hint
-                                else R.string.pref_network_style_font_hint
-                            ),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 2.dp),
-                        )
-                    }
-                }
             }
         }
         item(key = "sb_aosp_icons", contentType = "expandable_row") {
@@ -565,6 +517,24 @@ internal fun NativeUiScreen(
                 )
                 InlineExpandedPanel(visible = aospNotifCards) {
                     InsetDivider()
+                    SettingSubSwitchRow(
+                        title = stringResource(R.string.pref_aosp_notif_trans_shade_title),
+                        summary = stringResource(R.string.pref_aosp_notif_trans_shade_summary),
+                        checked = aospNotifTransShade,
+                        onCheckedChange = {
+                            aospNotifTransShade = it
+                            AppPrefStore.setBool(context, PrefKeys.AOSP_NOTIF_TRANSPARENCY_SHADE, it)
+                        },
+                    )
+                    SettingSubSwitchRow(
+                        title = stringResource(R.string.pref_aosp_notif_trans_ls_title),
+                        summary = stringResource(R.string.pref_aosp_notif_trans_ls_summary),
+                        checked = aospNotifTransLs,
+                        onCheckedChange = {
+                            aospNotifTransLs = it
+                            AppPrefStore.setBool(context, PrefKeys.AOSP_NOTIF_TRANSPARENCY_LOCKSCREEN, it)
+                        },
+                    )
                     SettingSubSwitchRow(
                         title = stringResource(R.string.pref_aosp_notif_channels_title),
                         summary = stringResource(R.string.pref_aosp_notif_channels_summary),

@@ -1897,7 +1897,7 @@
 
     add-int/2addr v1, v3
 
-    iget v3, p0, Ldev/oos/nativepanels/ShadeDecor;->top:I
+    const/4 v3, 0x0
 
     iget v4, p0, Ldev/oos/nativepanels/ShadeDecor;->sideRight:I
 
@@ -1907,7 +1907,11 @@
 
     add-int/2addr v4, v2
 
-    const/4 v2, 0x0
+    const/high16 v2, 0x41000000    # 8.0f
+
+    invoke-direct {p0, v2}, Ldev/oos/nativepanels/ShadeDecor;->dp(F)I
+
+    move-result v2
 
     invoke-virtual {v0, v1, v3, v4, v2}, Landroid/widget/LinearLayout;->setPadding(IIII)V
 
@@ -3578,6 +3582,10 @@
 
     move-result v0
 
+    iget v3, p0, Ldev/oos/nativepanels/ShadeDecor;->top:I
+
+    add-int/2addr v0, v3
+
     const/high16 v1, 0x42300000    # 44.0f
 
     invoke-direct {p0, v1}, Ldev/oos/nativepanels/ShadeDecor;->dp(F)I
@@ -3723,6 +3731,10 @@
 
     move-result v1
 
+    invoke-static {v0, v1}, Ljava/lang/Math;->max(II)I
+
+    move-result v1
+
     iget-object v2, p0, Ldev/oos/nativepanels/ShadeDecor;->clock:Landroid/widget/TextClock;
 
     invoke-virtual {v2}, Landroid/widget/TextClock;->getLineHeight()I
@@ -3743,21 +3755,15 @@
 
     invoke-direct {p0, v3}, Ldev/oos/nativepanels/ShadeDecor;->dp(F)I
 
-    move-result p0
+    move-result v3
 
-    add-int/2addr v2, p0
+    add-int/2addr v2, v3
 
-    int-to-float p0, v2
+    invoke-static {v1, v2}, Ljava/lang/Math;->max(II)I
 
-    invoke-static {p0}, Ljava/lang/Math;->round(F)I
+    move-result v0
 
-    move-result p0
-
-    invoke-static {v1, p0}, Ljava/lang/Math;->max(II)I
-
-    move-result p0
-
-    add-int/2addr v0, p0
+    add-int/2addr v0, v3
 
     return v0
 .end method
@@ -4062,13 +4068,19 @@
 
     move-result v3
 
-    iget v4, p0, Ldev/oos/nativepanels/ShadeDecor;->top:I
+    const/4 v1, 0x0
+
+    const/high16 v4, 0x41000000    # 8.0f
+
+    invoke-direct {p0, v4}, Ldev/oos/nativepanels/ShadeDecor;->dp(F)I
+
+    move-result v4
 
     invoke-direct {p0, v2}, Ldev/oos/nativepanels/ShadeDecor;->dp(F)I
 
     move-result v5
 
-    invoke-virtual {v0, v3, v4, v5, v1}, Landroid/widget/LinearLayout;->setPadding(IIII)V
+    invoke-virtual {v0, v3, v1, v5, v4}, Landroid/widget/LinearLayout;->setPadding(IIII)V
 
     .line 394
     iget-object v0, p0, Ldev/oos/nativepanels/ShadeDecor;->header:Landroid/widget/LinearLayout;
@@ -4097,6 +4109,10 @@
     invoke-virtual {p0}, Ldev/oos/nativepanels/ShadeDecor;->headerHeight()I
 
     move-result v3
+
+    sub-int/2addr v1, v3
+
+    iget v3, p0, Ldev/oos/nativepanels/ShadeDecor;->top:I
 
     sub-int/2addr v1, v3
 
@@ -4487,26 +4503,6 @@
 
     if-eqz v4, :cond_d
 
-    iget-object v4, p0, Ldev/oos/nativepanels/ShadeDecor;->layout:Ldev/oos/nativepanels/ShadeLayout;
-
-    iget-object v4, v4, Ldev/oos/nativepanels/ShadeLayout;->notificationScrim:Ldev/oos/nativepanels/NotificationStackScrim;
-
-    invoke-virtual {v4}, Ldev/oos/nativepanels/NotificationStackScrim;->isSplit()Z
-
-    move-result v4
-
-    if-nez v4, :cond_c
-
-    iget v4, p0, Ldev/oos/nativepanels/ShadeDecor;->fraction:F
-
-    const/high16 v5, 0x3f800000    # 1.0f
-
-    cmpl-float v4, v4, v5
-
-    if-ltz v4, :cond_c
-
-    goto :goto_6
-
     .line 744
     :cond_c
     iget-object v4, p0, Ldev/oos/nativepanels/ShadeDecor;->layout:Ldev/oos/nativepanels/ShadeLayout;
@@ -4717,7 +4713,13 @@
 
     add-int/2addr v8, v3
 
-    invoke-virtual {v5, v7, v4, v8, v2}, Landroid/widget/LinearLayout;->setPadding(IIII)V
+    const/high16 v4, 0x41000000    # 8.0f
+
+    invoke-direct {p0, v4}, Ldev/oos/nativepanels/ShadeDecor;->dp(F)I
+
+    move-result v4
+
+    invoke-virtual {v5, v7, v2, v8, v4}, Landroid/widget/LinearLayout;->setPadding(IIII)V
 
     .line 768
     iget-object v2, p0, Ldev/oos/nativepanels/ShadeDecor;->header:Landroid/widget/LinearLayout;
@@ -4777,6 +4779,10 @@
     invoke-virtual {p0}, Ldev/oos/nativepanels/ShadeDecor;->headerHeight()I
 
     move-result v3
+
+    sub-int/2addr v0, v3
+
+    iget v3, p0, Ldev/oos/nativepanels/ShadeDecor;->top:I
 
     sub-int/2addr v0, v3
 

@@ -381,11 +381,11 @@ internal object C16StackedSignalHooker {
                 )
             }.getOrNull()
             if (padding4 != null) {
-                padding4.invoke(null, aligned, 2.0f, 0f, 2.5f, 0f)!!
+                padding4.invoke(null, aligned, 1.5f, 0f, 1.75f, 0f)!!
             } else {
                 val horizontalPadding = type("androidx.compose.foundation.layout.PaddingKt")
                     .getMethod("padding-VpY3zN4", modifierType, Float::class.javaPrimitiveType, Float::class.javaPrimitiveType)
-                horizontalPadding.invoke(null, aligned, 2.25f, 0f)!!
+                horizontalPadding.invoke(null, aligned, 1.6f, 0f)!!
             }
         }
 
@@ -511,8 +511,10 @@ internal object C16StackedSignalHooker {
             val dims = if (bars == 5) five else four
             val density = consume.invoke(composer, densityLocal)
             val aligned = alignInRow.invoke(rowScope, args[4], centerVertically)
-            val spaced = horizontalPadding.invoke(null, aligned, toDp.invoke(density, iconSpacing), 0f)
-            val modifier = size.invoke(null, spaced, toDp.invoke(density, width.invoke(dims)), toDp.invoke(density, height))
+            val spaced = horizontalPadding.invoke(null, aligned, 1.6f, 0f)
+            val compactW = ((toDp.invoke(density, width.invoke(dims)) as Number).toFloat()) * 0.85f
+            val compactH = ((toDp.invoke(density, height) as Number).toFloat()) * 0.85f
+            val modifier = size.invoke(null, spaced, compactW, compactH)
             canvas.invoke(null, modifier, callback.newInstance(dims, bars, dual, args[2]), composer, 0)
             if (!reported) {
                 reported = true

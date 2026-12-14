@@ -2,6 +2,7 @@ package dev.nonlog.colorosnative.nativeui
 
 import android.app.Application
 import android.content.Context
+import android.content.SharedPreferences
 import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Color
@@ -76,7 +77,9 @@ object AospPanelsBridge {
     @Volatile private var privateLayoutField: Field? = null
     @Volatile private var childrenContainerField: Field? = null
     @Volatile private var onKeyguardField: Field? = null
+    @Volatile private var stackStatusBarStateField: Field? = null
     @Volatile private var rowHandlesResolved = false
+    @Volatile private var transparencyPrefListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
 
     @JvmStatic
     fun isCombinedQsEnabled(): Boolean =
@@ -93,6 +96,20 @@ object AospPanelsBridge {
     @JvmStatic
     fun isLockscreenNotificationCardsEnabled(): Boolean =
         isNotificationCardsEnabled()
+
+    @JvmStatic
+    fun isShadeCardTransparencyEnabled(): Boolean =
+        ModuleRuntime.getBool(PrefKeys.AOSP_NOTIF_TRANSPARENCY_SHADE, false)
+
+    @JvmStatic
+    fun isLockscreenCardTransparencyEnabled(): Boolean =
+        ModuleRuntime.getBool(PrefKeys.AOSP_NOTIF_TRANSPARENCY_LOCKSCREEN, false)
+
+    @JvmStatic
+    fun portraitQsPullAlpha(progress: Float): Float {
+        if (!progress.isFinite()) return 1f
+        return ((progress - 0.08f) / 0.62f).coerceIn(0f, 1f)
+    }
 
     @JvmStatic
     fun isNotificationExpandPillEnabled(): Boolean =
@@ -158,26 +175,24 @@ object AospPanelsBridge {
     }
 
     /**
-     * Resolves `marble` Android 17 M3 Expressive neutral notification scrim color instead of
-     * ColorOS 17's saturated accent-teal `ShadeColors.classicShadeNotificationScrimBg`.
+     * Resolves Android 17 dynamic Monet wallpaper notification scrim color (`system_accent1_100`
+     * light / `system_accent1_900` dark, composited by `NotificationStackScrim` at `surfaceAlpha = 128`
+     * ~50% over blurred `ShadeBackdrop`, matching `marble` `0x7fa1cbf3` while adapting dynamically to
+     * OnePlus 12's teal-green wallpaper accent).
      */
     @JvmStatic
     fun resolveNotificationScrimColor(context: Context): Int {
         val isDark = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
             Configuration.UI_MODE_NIGHT_YES
-        val tokenName = if (isDark) "system_surface_container_low_dark" else "system_surface_container_low_light"
-        val resId = context.resources.getIdentifier(tokenName, "color", "android")
-        val base = if (resId != 0) {
-            context.getColor(resId)
-        } else {
-            context.getColor(if (isDark) android.R.color.system_neutral1_900 else android.R.color.system_neutral1_50)
-        }
+        val base = context.getColor(
+            if (isDark) android.R.color.system_accent1_900 else android.R.color.system_accent1_100
+        )
         return base or -0x1000000
     }
 
     /**
      * Resolves opaque Android 17 M3 notification card surface color (`alpha = 255`),
-     * used on Lockscreen (`crop_lock.jpg`), Heads-Up Banner (`crop_hun.jpg`), and non-blur fallback.
+     * used by default across Shade, Lockscreen, and Heads-Up Banner.
      */
     @JvmStatic
     fun resolveOpaqueNotificationSurfaceColor(context: Context, colorResId: Int = 0): Int {
@@ -193,30 +208,69 @@ object AospPanelsBridge {
         return raw or -0x1000000
     }
 
-    /**
-     * Resolves `marble` Android 17 M3 Expressive frosted translucent notification card surface color
-     * (`customColorSurfaceEffect1 = #8af8f9fe`, `alpha = 0x90 = 144` light / `0x9A = 154` dark when
-     * cross-window blur is enabled) for Dropdown Notification Shade.
-     */
     @JvmStatic
-    fun resolveNotificationCardColor(context: Context, colorResId: Int): Int {
+    fun resolveCardColorForSurface(context: Context, onKeyguard: Boolean, colorResId: Int = 0): Int {
+        val raw = resolveOpaqueNotificationSurfaceColor(context, colorResId)
+        val wantTranslucent = if (onKeyguard) {
+            isLockscreenCardTransparencyEnabled()
+        } else {
+            isShadeCardTransparencyEnabled()
+        }
+        if (!wantTranslucent) {
+            return raw
+        }
         val isDark = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
             Configuration.UI_MODE_NIGHT_YES
-        val raw = resolveOpaqueNotificationSurfaceColor(context, colorResId)
         val blurEnabled = runCatching {
             context.getSystemService(WindowManager::class.java)?.isCrossWindowBlurEnabled == true
         }.getOrDefault(false)
-        if (!blurEnabled) {
-            return raw
+        val targetAlpha = when {
+            blurEnabled && isDark -> 0x96
+            blurEnabled -> 0x8A
+            isDark -> 0xB8
+            else -> 0xB0
         }
-        val targetAlpha = if (isDark) 0x9A else 0x90
         return Color.argb(targetAlpha, Color.red(raw), Color.green(raw), Color.blue(raw))
     }
 
+    internal fun isRowOnKeyguard(row: View): Boolean {
+        ensureRowHandles(row)
+        if (runCatching { onKeyguardField?.getBoolean(row) == true }.getOrDefault(false)) {
+            return true
+        }
+        var p = row.parent
+        while (p is View) {
+            if (p.javaClass.name.endsWith("NotificationStackScrollLayout")) {
+                val sf = stackStatusBarStateField ?: runCatching {
+                    generateSequence<Class<*>>(p.javaClass) { it.superclass }
+                        .mapNotNull { c -> runCatching { c.getDeclaredField("mStatusBarState") }.getOrNull() }
+                        .firstOrNull()?.apply { isAccessible = true }
+                }.getOrNull().also { stackStatusBarStateField = it }
+                val state = runCatching { sf?.getInt(p) }.getOrNull()
+                if (state != null) return state == 1
+                break
+            }
+            p = p.parent
+        }
+        return false
+    }
+
+    @JvmStatic
+    fun resolveCardColorForRow(row: View): Int =
+        resolveCardColorForSurface(row.context, isRowOnKeyguard(row))
+
     /**
-     * Synchronizes surface opacity (translucent frosted `#90f8f9fe` in Dropdown Shade vs solid M3
-     * surface on Lockscreen, matching `marble`) and drives genuine M3 Touch Ripple (`setHotspot` +
-     * `PRESSED` state) for `NotificationCards$Card.prepare`.
+     * Resolves Android 17 M3 notification card surface color for Dropdown Notification Shade,
+     * honoring `AOSP_NOTIF_TRANSPARENCY_SHADE` (default `false` = opaque M3 surface).
+     */
+    @JvmStatic
+    fun resolveNotificationCardColor(context: Context, colorResId: Int): Int =
+        resolveCardColorForSurface(context, onKeyguard = false, colorResId = colorResId)
+
+    /**
+     * Synchronizes surface opacity (honoring `AOSP_NOTIF_TRANSPARENCY_SHADE` and
+     * `AOSP_NOTIF_TRANSPARENCY_LOCKSCREEN` independently) and drives genuine M3 Touch Ripple
+     * (`setHotspot` + `PRESSED` state) for `NotificationCards$Card.prepare`.
      */
     @JvmStatic
     fun syncCardSurfaceAndRipple(ripple: RippleDrawable?, row: View?) {
@@ -226,13 +280,8 @@ object AospPanelsBridge {
         val isDark = (ctx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
             Configuration.UI_MODE_NIGHT_YES
 
-        // 1. Differentiate Shade (frosted translucent over blurred ShadeBackdrop) vs Keyguard (crisp opaque M3 card)
-        val onKeyguard = runCatching { onKeyguardField?.getBoolean(row) == true }.getOrDefault(false)
-        val targetFillColor = if (onKeyguard) {
-            resolveOpaqueNotificationSurfaceColor(ctx)
-        } else {
-            resolveNotificationCardColor(ctx, 0)
-        }
+        // 1. Differentiate Shade vs Keyguard honoring the two independent transparency switches
+        val targetFillColor = resolveCardColorForRow(row)
         val content = ripple.numberOfLayers.let { if (it > 0) ripple.getDrawable(0) else null }
         val baseFill = when (content) {
             is GradientDrawable -> content
@@ -501,6 +550,21 @@ object AospPanelsBridge {
                 isAccessible = true
             }
             cardsRef = WeakReference(notificationCards)
+            if (transparencyPrefListener == null) {
+                ModuleRuntime.nativePrefs()?.let { prefs ->
+                    val l = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+                        if (key == null ||
+                            key == PrefKeys.AOSP_NOTIFICATION_CARDS ||
+                            key == PrefKeys.AOSP_NOTIF_TRANSPARENCY_SHADE ||
+                            key == PrefKeys.AOSP_NOTIF_TRANSPARENCY_LOCKSCREEN
+                        ) {
+                            lastWindowDriveUptimeMs = 0L
+                        }
+                    }
+                    transparencyPrefListener = l
+                    prefs.registerOnSharedPreferenceChangeListener(l)
+                }
+            }
             HookLog.i(TAG, "AOSP Panels runtime attached to ${app.packageName}")
         }.onFailure {
             HookLog.w(TAG, "Failed to bind NotificationCards reflection handles", it)
@@ -508,19 +572,20 @@ object AospPanelsBridge {
     }
 
     internal fun driveWindowNotificationCards(shadeWindow: View) {
+        val root = shadeWindow.rootView ?: shadeWindow
         val combinedQs = isCombinedQsEnabled()
         if (combinedQs && !isNotificationCardsEnabled()) return
         val cards = cardsRef?.get() ?: return
         val enabled = isNotificationCardsEnabled()
         if (combinedQs && enabled) {
             val now = SystemClock.uptimeMillis()
-            if (now - lastWindowDriveUptimeMs < 8L) return
+            if (now - lastWindowDriveUptimeMs < 4L) return
             lastWindowDriveUptimeMs = now
         }
         runCatching {
             cardsSetEnabled?.invoke(cards, enabled)
             if (enabled) {
-                cardsUpdate?.invoke(cards, shadeWindow)
+                cardsUpdate?.invoke(cards, root)
             } else if (!combinedQs) {
                 cardsClear?.invoke(cards)
             }
@@ -651,20 +716,22 @@ internal object AospPanelsHooker {
 
     private fun installStandaloneNotificationCardsDriver(loader: ClassLoader) {
         runCatching {
-            val shadeWindowClass = Reflect.findClassIfExists(
+            listOf(
                 "com.android.systemui.shade.NotificationShadeWindowView",
-                loader
-            ) ?: return
-            shadeWindowClass.declaredMethods.firstOrNull {
-                it.name == "dispatchDraw" && it.parameterCount == 1
-            }?.let { method ->
-                ModuleRuntime.hookFast("panels:standalone-notif-cards", method, XposedInterface.Hooker { chain ->
-                    val view = chain.thisObject as? View
-                    if (view != null && AospPanelsBridge.isNotificationCardsEnabled()) {
-                        AospPanelsBridge.driveWindowNotificationCards(view)
-                    }
-                    chain.proceed()
-                })
+                "com.android.systemui.statusbar.notification.stack.NotificationStackScrollLayout",
+            ).forEach { fqcn ->
+                val cls = Reflect.findClassIfExists(fqcn, loader) ?: return@forEach
+                cls.declaredMethods.firstOrNull {
+                    it.name == "dispatchDraw" && it.parameterCount == 1
+                }?.let { method ->
+                    ModuleRuntime.hookFast("panels:standalone-notif-cards:${cls.simpleName}", method, XposedInterface.Hooker { chain ->
+                        val view = chain.thisObject as? View
+                        if (view != null && AospPanelsBridge.isNotificationCardsEnabled()) {
+                            AospPanelsBridge.driveWindowNotificationCards(view)
+                        }
+                        chain.proceed()
+                    })
+                }
             }
         }.onFailure {
             HookLog.w(TAG, "Standalone notification cards driver skipped", it)

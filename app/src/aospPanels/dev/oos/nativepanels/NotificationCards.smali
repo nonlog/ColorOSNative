@@ -6365,13 +6365,7 @@
     iput-object v0, p0, Ldev/oos/nativepanels/NotificationCards;->userLocked:Ljava/lang/reflect/Method;
 
     .line 153
-    iget-object v0, p0, Ldev/oos/nativepanels/NotificationCards;->rowType:Ljava/lang/Class;
-
-    const-string v2, "mDrawingAppearAnimation"
-
-    invoke-static {v0, v2}, Ldev/oos/nativepanels/Reflect;->optionalField(Ljava/lang/Class;Ljava/lang/String;)Ljava/lang/reflect/Field;
-
-    move-result-object v0
+    const/4 v0, 0x0
 
     iput-object v0, p0, Ldev/oos/nativepanels/NotificationCards;->appearing:Ljava/lang/reflect/Field;
 
