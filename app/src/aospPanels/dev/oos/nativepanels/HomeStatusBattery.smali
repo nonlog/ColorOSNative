@@ -2049,12 +2049,12 @@
 
     if-eqz v1, :cond_home_slot
 
-    const/high16 v1, 0x40c80000    # 6.25f
+    const/high16 v1, 0x41480000    # 12.5f
 
     goto :goto_calc_slot
 
     :cond_home_slot
-    const/high16 v1, 0x40a80000    # 5.25f
+    const/high16 v1, 0x41380000    # 11.5f
 
     :goto_calc_slot
     mul-float/2addr v0, v1
