@@ -44,6 +44,7 @@ internal object NativeStatusBarIconsHooker {
     private const val TAG_LAST_RES_ID = 0x434F5331 // 'COS1'
     private const val TAG_ORIG_LP = 0x434F5332     // 'COS2'
     private const val TAG_ORIG_ORDER = 0x434F5333  // 'COS3'
+    private const val TAG_ORIG_WIFI_PAD = 0x434F5334 // 'COS4'
 
     private val trackedStatusIcons = Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap<View, Boolean>()))
     private val trackedWifiContainers = Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap<ViewGroup, Boolean>()))
@@ -570,6 +571,18 @@ internal object NativeStatusBarIconsHooker {
 
     private fun syncWifiExtras(container: ViewGroup, hideOplusBadges: Boolean) {
         val res = container.resources
+        if (container.getTag(TAG_ORIG_WIFI_PAD) == null) {
+            container.setTag(TAG_ORIG_WIFI_PAD, intArrayOf(container.paddingLeft, container.paddingRight))
+        }
+        val origPad = container.getTag(TAG_ORIG_WIFI_PAD) as? IntArray
+        if (origPad != null) {
+            val extraPx = if (hideOplusBadges) (res.displayMetrics.density * 2.0f).roundToInt() else 0
+            val targetLeft = origPad[0] + extraPx
+            val targetRight = origPad[1] + extraPx
+            if (container.paddingLeft != targetLeft || container.paddingRight != targetRight) {
+                container.setPadding(targetLeft, container.paddingTop, targetRight, container.paddingBottom)
+            }
+        }
         val ids = wifiExtraIds(res)
         for (id in ids) {
             if (id == 0) continue

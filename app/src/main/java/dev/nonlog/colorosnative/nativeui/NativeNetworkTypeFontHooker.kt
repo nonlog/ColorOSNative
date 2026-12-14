@@ -5,9 +5,11 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffColorFilter
+import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.fonts.Font
 import android.graphics.fonts.FontFamily
@@ -35,6 +37,7 @@ import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
 import java.util.zip.ZipFile
 import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.roundToInt
 
 /**
@@ -147,7 +150,7 @@ internal object NativeNetworkTypeFontHooker {
         val packMode = ModuleRuntime.getInt(PrefKeys.STATUS_BAR_ICON_PACK_MODE, StatusBarIconPackStore.MODE_BUILTIN_EVOX)
         val packFile = ModuleRuntime.getString(PrefKeys.STATUS_BAR_ICON_PACK_FILE, "") ?: ""
         val dpi = hostContext.resources.displayMetrics.densityDpi
-        val cacheKey = "$dpi:$packMode:$packFile:${label.uppercase()}"
+        val cacheKey = "vec:$dpi:$packMode:$packFile:${label.uppercase()}"
         synchronized(vectorBitmapCache) {
             vectorBitmapCache.get(cacheKey)?.let { if (!it.isRecycled) return it }
         }
@@ -188,6 +191,97 @@ internal object NativeNetworkTypeFontHooker {
             vectorBitmapCache.put(cacheKey, bmp)
         }
         return bmp
+    }
+
+    private fun splitNetworkBadgeParts(rawLabel: String): Pair<String, String?> {
+        val trimmed = rawLabel.trim()
+        val upper = trimmed.uppercase().replace(" ", "").replace("_", "").replace("-", "")
+        return when (upper) {
+            "5GSA", "NR5GSA" -> "5G" to "SA"
+            "5GA" -> "5G" to "A"
+            "5GUW", "5GUWB" -> "5G" to "UW"
+            "5GUC" -> "5G" to "UC"
+            "5GE" -> "5G" to "E"
+            else -> trimmed to null
+        }
+    }
+
+    private fun buildGoogleSansBadgeBitmap(hostContext: Context, rawLabel: String): Bitmap? {
+        if (rawLabel.isBlank()) return null
+        val dpi = hostContext.resources.displayMetrics.densityDpi
+        val cacheKey = "font:$dpi:${rawLabel.trim().uppercase()}"
+        synchronized(vectorBitmapCache) {
+            vectorBitmapCache.get(cacheKey)?.let { if (!it.isRecycled) return it }
+        }
+        val tf = loadGoogleSansRoundedTypeface() ?: return null
+        val density = hostContext.resources.displayMetrics.density
+        val (mainText, superText) = splitNetworkBadgeParts(rawLabel)
+        if (mainText.isBlank()) return null
+
+        val refSize = density * 24f
+        val mainPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
+            typeface = tf
+            color = Color.WHITE
+            isFakeBoldText = false
+            textSize = refSize
+        }
+        val refCapBounds = Rect()
+        mainPaint.getTextBounds("5G", 0, 2, refCapBounds)
+        val targetCapPx = (density * 10.8f).coerceAtLeast(10f)
+        mainPaint.textSize = refSize * (targetCapPx / refCapBounds.height().coerceAtLeast(1).toFloat())
+
+        val mainBounds = Rect()
+        mainPaint.getTextBounds(mainText, 0, mainText.length, mainBounds)
+        if (mainBounds.width() <= 0 || mainBounds.height() <= 0) return null
+
+        var superPaint: Paint? = null
+        val superBounds = Rect()
+        var superGapPx = 0f
+        if (!superText.isNullOrBlank()) {
+            val sp = Paint(mainPaint).apply { textSize = refSize }
+            val refSuperBounds = Rect()
+            sp.getTextBounds(superText, 0, superText.length, refSuperBounds)
+            val targetSuperCapPx = (density * 3.4f).coerceAtLeast(4f)
+            sp.textSize = refSize * (targetSuperCapPx / refSuperBounds.height().coerceAtLeast(1).toFloat())
+            sp.getTextBounds(superText, 0, superText.length, superBounds)
+            if (superBounds.width() > 0 && superBounds.height() > 0) {
+                superPaint = sp
+                superGapPx = (density * 0.65f).coerceAtLeast(1f)
+            }
+        }
+
+        val padX = ceil(density * 0.5f).toInt().coerceAtLeast(1)
+        val totalInkW = mainBounds.width() + (if (superPaint != null) ceil(superGapPx).toInt() + superBounds.width() else 0)
+        val bmpW = (totalInkW + padX * 2).coerceAtLeast(2)
+        val bmpH = ceil(density * 11.4f).toInt().coerceAtLeast(mainBounds.height() + 4)
+        val topOffset = (bmpH - mainBounds.height()) / 2f
+
+        val bmp = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        val drawMainX = padX - mainBounds.left.toFloat()
+        val drawMainY = topOffset - mainBounds.top.toFloat()
+        canvas.drawText(mainText, drawMainX, drawMainY, mainPaint)
+
+        if (superPaint != null && superText != null) {
+            val superLeft = padX + mainBounds.width().toFloat() + superGapPx
+            val drawSuperX = superLeft - superBounds.left.toFloat()
+            val drawSuperY = (topOffset + density * 0.1f) - superBounds.top.toFloat()
+            canvas.drawText(superText, drawSuperX, drawSuperY, superPaint)
+        }
+
+        bmp.density = dpi
+        synchronized(vectorBitmapCache) {
+            vectorBitmapCache.put(cacheKey, bmp)
+        }
+        return bmp
+    }
+
+    private fun buildBadgeBitmapForCurrentStyle(hostContext: Context, label: String): Bitmap? {
+        return if (currentStyle() == STYLE_FONT) {
+            buildGoogleSansBadgeBitmap(hostContext, label) ?: buildCenteredVectorBitmap(hostContext, label)
+        } else {
+            buildCenteredVectorBitmap(hostContext, label) ?: buildGoogleSansBadgeBitmap(hostContext, label)
+        }
     }
 
     private fun extractNetworkTypeLabel(model: Any?): String? {
@@ -243,6 +337,26 @@ internal object NativeNetworkTypeFontHooker {
      * whenever the active data SIM is registered directly on NR Standalone (`NETWORK_TYPE_NR == 20`),
      * whereas ColorOS 17 maps NR Standalone to `FiveG.INSTANCE` (`"5G"`) outside T-Mobile US.
      */
+    private fun queryIsActiveDataNrStandalone(hostContext: Context): Boolean {
+        return runCatching {
+            val tm = hostContext.getSystemService(TelephonyManager::class.java) ?: return false
+            val activeSub = SubscriptionManager.getActiveDataSubscriptionId()
+                .takeIf { it != SubscriptionManager.INVALID_SUBSCRIPTION_ID }
+                ?: SubscriptionManager.getDefaultDataSubscriptionId()
+            val subTm = if (activeSub != SubscriptionManager.INVALID_SUBSCRIPTION_ID) {
+                tm.createForSubscriptionId(activeSub)
+            } else {
+                tm
+            }
+            if (subTm.dataNetworkType == TelephonyManager.NETWORK_TYPE_NR) return true
+            if (subTm.voiceNetworkType == TelephonyManager.NETWORK_TYPE_NR) return true
+            val ss = subTm.serviceState ?: return false
+            ss.networkRegistrationInfoList?.any { reg ->
+                reg.isNetworkRegistered && reg.accessNetworkTechnology == TelephonyManager.NETWORK_TYPE_NR
+            } == true
+        }.getOrDefault(false)
+    }
+
     private fun upgradeStandalone5gIfNeeded(hostContext: Context, rawLabel: String?): String? {
         if (rawLabel.isNullOrBlank()) return rawLabel
         val norm = rawLabel.trim().uppercase().replace(" ", "").replace("_", "")
@@ -251,16 +365,7 @@ internal object NativeNetworkTypeFontHooker {
         val now = SystemClock.uptimeMillis()
         if (now - lastNrSaCheckUptimeMs >= 2000L) {
             lastNrSaCheckUptimeMs = now
-            cachedActiveSubIsNrSa = runCatching {
-                val tm = hostContext.getSystemService(TelephonyManager::class.java) ?: return@runCatching false
-                val subId = SubscriptionManager.getActiveDataSubscriptionId()
-                val subTm = if (subId != SubscriptionManager.INVALID_SUBSCRIPTION_ID) {
-                    tm.createForSubscriptionId(subId)
-                } else {
-                    tm
-                }
-                subTm.dataNetworkType == TelephonyManager.NETWORK_TYPE_NR
-            }.getOrDefault(false)
+            cachedActiveSubIsNrSa = queryIsActiveDataNrStandalone(hostContext)
         }
         return if (cachedActiveSubIsNrSa) "5GSA" else rawLabel
     }
@@ -336,8 +441,10 @@ internal object NativeNetworkTypeFontHooker {
                 if (!isEnabled()) return@Hooker chain.proceed()
                 val args = chain.args.toTypedArray()
 
-                // Style 0: Authentic Android 17 marble / custom icon pack vector glyph
-                if (currentStyle() == STYLE_VECTOR &&
+                // Both STYLE_VECTOR (marble / custom pack vector) and STYLE_FONT (Google Sans Rounded Bold
+                // with superscript SA & 10.8dp optical cap height matching !!!!) render via Compose Icon(ImageBitmap)
+                val style = currentStyle()
+                if ((style == STYLE_VECTOR || style == STYLE_FONT) &&
                     iconKtBitmapMethod != null &&
                     androidImageBitmapCtor != null &&
                     startRestartGroup != null &&
@@ -354,10 +461,10 @@ internal object NativeNetworkTypeFontHooker {
                         val packMode = ModuleRuntime.getInt(PrefKeys.STATUS_BAR_ICON_PACK_MODE, StatusBarIconPackStore.MODE_BUILTIN_EVOX)
                         val packFile = ModuleRuntime.getString(PrefKeys.STATUS_BAR_ICON_PACK_FILE, "") ?: ""
                         val dpi = ctx.resources.displayMetrics.densityDpi
-                        val cacheKey = "$dpi:$packMode:$packFile:${label.uppercase()}"
+                        val cacheKey = "$style:$dpi:$packMode:$packFile:${label.uppercase()}"
                         var imgBmp = synchronized(composeImageBitmapCache) { composeImageBitmapCache.get(cacheKey) }
                         if (imgBmp == null) {
-                            val bmp = buildCenteredVectorBitmap(ctx, label)
+                            val bmp = buildBadgeBitmapForCurrentStyle(ctx, label)
                             if (bmp != null) {
                                 imgBmp = runCatching { androidImageBitmapCtor.newInstance(bmp) }.getOrNull()
                                 if (imgBmp != null) {
@@ -464,9 +571,9 @@ internal object NativeNetworkTypeFontHooker {
                     tv.setPaddingRelative(pad, tv.paddingTop, pad, tv.paddingBottom)
                 }
                 val rawText = tv.text?.toString().orEmpty()
-                if (currentStyle() == STYLE_VECTOR && rawText.isNotBlank()) {
+                if (rawText.isNotBlank()) {
                     val label = upgradeStandalone5gIfNeeded(tv.context, extractNetworkTypeLabel(modelArg) ?: rawText) ?: rawText
-                    val bmp = buildCenteredVectorBitmap(tv.context, label)
+                    val bmp = buildBadgeBitmapForCurrentStyle(tv.context, label)
                     if (bmp != null) {
                         val span = DynamicTintBitmapSpan(bmp, (tv.resources.displayMetrics.density * 1.0f).roundToInt())
                         val ss = SpannableString(rawText)
