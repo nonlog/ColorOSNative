@@ -439,9 +439,7 @@
 
     iget p0, p0, Landroid/util/DisplayMetrics;->density:F
 
-    const/4 v1, 0x1
-
-    invoke-static {v1, p1, p0}, Ldev/oos/nativepanels/HomeStatusBattery;->cellInset(ZZF)I
+    invoke-static {p1, p1, p0}, Ldev/oos/nativepanels/HomeStatusBattery;->cellInset(ZZF)I
 
     move-result p0
 
@@ -498,16 +496,7 @@
 
     if-eqz p0, :cond_0
 
-    if-eqz p1, :cond_0
-
-    const/high16 p0, 0x3f800000    # 1.0f
-
-    mul-float/2addr p2, p0
-
-    .line 357
-    invoke-static {p2}, Ljava/lang/Math;->round(F)I
-
-    move-result p0
+    const/4 p0, 0x0
 
     return p0
 
@@ -698,6 +687,10 @@
     invoke-virtual {v1, p1, v2, p3}, Ldev/oos/nativepanels/HomeStatusBattery;->addView(Landroid/view/View;ILandroid/view/ViewGroup$LayoutParams;)V
 
     .line 69
+    invoke-virtual {v0, v2}, Landroid/view/ViewGroup;->setClipChildren(Z)V
+
+    invoke-virtual {v0, v2}, Landroid/view/ViewGroup;->setClipToPadding(Z)V
+
     invoke-virtual {v0, v1, p0, p2}, Landroid/widget/LinearLayout;->addView(Landroid/view/View;ILandroid/view/ViewGroup$LayoutParams;)V
     :try_end_0
     .catchall {:try_start_0 .. :try_end_0} :catchall_0
@@ -2052,7 +2045,27 @@
 
     iget v0, v0, Landroid/util/DisplayMetrics;->density:F
 
-    invoke-static {p2, v0}, Ldev/oos/nativepanels/HomeStatusBattery;->slotWidth(IF)I
+    iget-boolean v1, p0, Ldev/oos/nativepanels/HomeStatusBattery;->keyguard:Z
+
+    if-eqz v1, :cond_home_slot
+
+    const/high16 v1, 0x40c80000    # 6.25f
+
+    goto :goto_calc_slot
+
+    :cond_home_slot
+    const/high16 v1, 0x40a80000    # 5.25f
+
+    :goto_calc_slot
+    mul-float/2addr v0, v1
+
+    invoke-static {v0}, Ljava/lang/Math;->round(F)I
+
+    move-result v0
+
+    sub-int/2addr p2, v0
+
+    invoke-static {v2, p2}, Ljava/lang/Math;->max(II)I
 
     move-result p2
 
