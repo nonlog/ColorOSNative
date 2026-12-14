@@ -512,8 +512,8 @@ internal object C16StackedSignalHooker {
             val density = consume.invoke(composer, densityLocal)
             val aligned = alignInRow.invoke(rowScope, args[4], centerVertically)
             val spaced = horizontalPadding.invoke(null, aligned, 1.6f, 0f)
-            val compactW = ((toDp.invoke(density, width.invoke(dims)) as Number).toFloat()) * 0.85f
-            val compactH = ((toDp.invoke(density, height) as Number).toFloat()) * 0.85f
+            val compactW = (toDp.invoke(density, width.invoke(dims)) as Number).toFloat()
+            val compactH = (toDp.invoke(density, height) as Number).toFloat()
             val modifier = size.invoke(null, spaced, compactW, compactH)
             canvas.invoke(null, modifier, callback.newInstance(dims, bars, dual, args[2]), composer, 0)
             if (!reported) {

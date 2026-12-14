@@ -3,15 +3,18 @@ package dev.nonlog.colorosnative.nativeui
 import android.content.Context
 import android.content.res.ColorStateList
 import android.content.res.Configuration
+import android.content.res.Resources
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Outline
 import android.graphics.PorterDuff
 import android.graphics.Rect
+import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
 import android.graphics.drawable.RippleDrawable
+import android.provider.Settings
 import android.text.Editable
 import android.text.TextWatcher
 import android.util.TypedValue
@@ -84,10 +87,15 @@ internal object ColorOs17NotificationFixes {
         }
     }
 
+    private val updatingCompactTime = ThreadLocal<Boolean>()
+    @Volatile private var dateTimeMillisField: Field? = null
+    @Volatile private var dateTimeFieldResolved = false
+
     fun install(loader: ClassLoader) {
         installNotificationContrastFix(loader)
         installShadeAndKeyguardStackingFix(loader)
         installLockscreenUdfpsCutoffFix(loader)
+        installLockscreenVisibilityAndShelfFix(loader)
         installLocalBlurSuppressionAndHunFix(loader)
         installNotificationSpacingFix(loader)
         installPressBounceSuppressionAndRippleBridge(loader)
@@ -443,12 +451,14 @@ internal object ColorOs17NotificationFixes {
 
     /**
      * Prevents flat Lockscreen notification cards from overlapping the white optical UDFPS circle
-     * (`1000009960.jpg`) by disabling ColorOS's `isNeedNotificationOverlayFingerPrint()` bypass and
-     * enforcing clean bottom clearance above `KeyguardFingerprintUtils.getIconMarginBottom()`.
+     * by disabling ColorOS's `isNeedNotificationOverlayFingerPrint()` bypass. ColorOS's own
+     * `getUdfpsIconPadding()` already includes `keyguard_notification_margin_bottom_with_udfps` when
+     * `isNeedNotificationOverlayFingerPrint == false` — we intentionally do NOT add extra bottom
+     * padding in `getKeyguardNotificationBottomPadding` and NEVER touch `stackScrollerPadding` or
+     * `getMaxVerticalSpaceForLockScreenNotification` (`Pixel AOD` zero-conflict contract).
      */
     private fun installLockscreenUdfpsCutoffFix(loader: ClassLoader) {
         runCatching {
-            // 1. Hook OplusBiometricAuthController.isNeedNotificationOverlayFingerPrint -> false
             listOf(
                 "com.oplus.systemui.biometrics.OplusBiometricAuthController",
                 "com.oplus.systemui.biometrics.OplusBiometricAuthControllerImpl",
@@ -470,71 +480,152 @@ internal object ColorOs17NotificationFixes {
                     })
                 }
             }
+            HookLog.i(TAG, "Installed ColorOS 17 Lockscreen UDFPS overlay suppression (zero-conflict)")
+        }.onFailure {
+            HookLog.w(TAG, "Lockscreen UDFPS cutoff hook skipped", it)
+        }
+    }
 
-            // 2. Enforce UDFPS top clearance in NotificationPanelViewControllerExImp.getKeyguardNotificationBottomPadding
-            val npvcExClass = Reflect.findClassIfExists(
-                "com.oplus.systemui.shade.NotificationPanelViewControllerExImp",
+    /**
+     * 1. Restores AOSP `NotificationShelf` folding (`OplusShelfExImpl`) so overflowing Lockscreen /
+     *    Shade cards fold into an M3 shelf pill above UDFPS instead of leaving a 24px sliced bar.
+     * 2. Stops ColorOS domestic ROM from hiding Lockscreen notifications after unlock/re-lock
+     *    (`OplusNotificationDebug.getSkipCheckPostedBeforeLock -> true`) and respects AOSP
+     *    `lock_screen_show_silent_notifications` (`OplusKeyguardNotificationVisibilityProviderExImpl`).
+     */
+    private fun installLockscreenVisibilityAndShelfFix(loader: ClassLoader) {
+        runCatching {
+            // 1. Restore AOSP NotificationShelf instead of OplusShelfExImpl's mid-card guillotine clip
+            Reflect.findClassIfExists(
+                "com.oplus.systemui.notification.row.OplusShelfExImpl",
                 loader
-            )
-            if (npvcExClass != null) {
-                npvcExClass.declaredMethods.filter {
-                    it.name == "getUdfpsIconPadding" || it.name == "updateLockscreenNotificationBottomPadding"
-                }.forEach { deoptimizeSafe(it) }
-
-                val bioLazyField = runCatching {
-                    npvcExClass.getDeclaredField("oplusBiometricAuthControllerLazy").apply { isAccessible = true }
-                }.getOrNull()
-                val ctxField = runCatching {
-                    npvcExClass.getDeclaredField("context").apply { isAccessible = true }
-                }.getOrNull()
-                val fpUtilsClass = Reflect.findClassIfExists(
-                    "com.oplus.systemui.keyguard.finger.KeyguardFingerprintUtils",
-                    loader
-                )
-                val fpUtilsInstanceField = runCatching {
-                    fpUtilsClass?.getField("INSTANCE")?.apply { isAccessible = true }
-                }.getOrNull()
-                val getIconMarginBottom = runCatching {
-                    fpUtilsClass?.getMethod("getIconMarginBottom")
-                }.getOrNull()
-
-                npvcExClass.declaredMethods.firstOrNull {
-                    it.name == "getKeyguardNotificationBottomPadding" && it.parameterCount == 0
+            )?.let { shelfExClass ->
+                shelfExClass.declaredMethods.firstOrNull {
+                    it.name == "tryForceDisableFeature" && it.parameterCount == 2
                 }?.let { method ->
                     deoptimizeSafe(method)
-                    ModuleRuntime.hookFast("panels:cos17-udfps-bottom-pad", method, XposedInterface.Hooker { chain ->
-                        val rawPad = (chain.proceed() as? Number)?.toInt() ?: 0
-                        if (!AospPanelsBridge.isNotificationCardsEnabled()) return@Hooker rawPad
-                        val self = chain.thisObject ?: return@Hooker rawPad
-                        val minRequired = runCatching {
-                            val lazy = bioLazyField?.get(self)
-                            val bio = lazy?.javaClass?.methods?.firstOrNull {
-                                it.name == "get" && it.parameterCount == 0
-                            }?.invoke(lazy)
-                            val fpVisible = bio?.javaClass?.methods?.firstOrNull {
-                                it.name == "isFingerprintIconReallyVisible" && it.parameterCount == 0
-                            }?.invoke(bio) as? Boolean ?: false
-                            if (!fpVisible) return@runCatching 0
-                            val ctx = (ctxField?.get(self) as? Context) ?: AospPanelsBridge.hostApplicationContext() ?: return@runCatching 0
-                            val density = ctx.resources.displayMetrics.density
-                            val fpInst = runCatching { fpUtilsInstanceField?.get(null) }.getOrNull()
-                            val iconMarginBottom = (if (fpInst != null) getIconMarginBottom?.invoke(fpInst) as? Number else null)?.toInt() ?: 0
-                            val udfpsPadFromBio = (bio?.javaClass?.methods?.firstOrNull {
-                                it.name == "getUdfpsIconPadding" && it.parameterCount == 0
-                            }?.invoke(bio) as? Number)?.toFloat() ?: 0f
-                            // UDFPS white circle diameter is ~174px (~58dp) + 20dp visual clearance above circle
-                            val clearancePx = (24f * density).roundToInt()
-                            val fromMargin = if (iconMarginBottom > 0) iconMarginBottom + (64f * density).roundToInt() + clearancePx else 0
-                            val fromBio = if (udfpsPadFromBio > 0f) udfpsPadFromBio.roundToInt() + clearancePx else 0
-                            maxOf(fromMargin, fromBio)
-                        }.getOrDefault(0)
-                        maxOf(rawPad, minRequired)
+                    ModuleRuntime.hookFast("panels:cos17-shelf-enable", method, XposedInterface.Hooker { chain ->
+                        if (!AospPanelsBridge.isNotificationCardsEnabled()) return@Hooker chain.proceed()
+                        (chain.args.getOrNull(0) as? View)?.let { if (it.visibility == View.INVISIBLE) it.visibility = View.VISIBLE }
+                        (chain.args.getOrNull(1) as? View)?.let { if (it.visibility != View.VISIBLE) it.visibility = View.VISIBLE }
+                        null
+                    })
+                }
+
+                shelfExClass.declaredMethods.firstOrNull {
+                    it.name == "updateAppearanceJustClipChildren"
+                }?.let { method ->
+                    deoptimizeSafe(method)
+                    ModuleRuntime.hookFast("panels:cos17-shelf-aosp-fold", method, XposedInterface.Hooker { chain ->
+                        if (AospPanelsBridge.isNotificationCardsEnabled()) false else chain.proceed()
                     })
                 }
             }
-            HookLog.i(TAG, "Installed ColorOS 17 Lockscreen UDFPS notification cutoff protection")
+
+            Reflect.findClassIfExists(
+                "com.android.systemui.statusbar.NotificationShelf",
+                loader
+            )?.let { shelfClass ->
+                val customBgField = Reflect.findClassIfExists(
+                    "com.android.systemui.statusbar.notification.row.NotificationBackgroundView",
+                    loader
+                )?.let { bgCls ->
+                    runCatching { bgCls.getDeclaredField("mBackground").apply { isAccessible = true } }.getOrNull()
+                }
+
+                fun styleShelfSurface(shelf: View) {
+                    if (!AospPanelsBridge.isNotificationCardsEnabled()) return
+                    val onKg = AospPanelsBridge.isRowOnKeyguard(shelf)
+                    val color = AospPanelsBridge.resolveCardColorForSurface(shelf.context, onKeyguard = onKg)
+                    val bgNormal = getObjectFieldInHierarchy(shelf, "mBackgroundNormal") as? View ?: return
+                    val rawDrawable = runCatching { customBgField?.get(bgNormal) as? Drawable }.getOrNull()
+                    val grad = (if (rawDrawable is LayerDrawable && rawDrawable.numberOfLayers > 0) rawDrawable.getDrawable(0) else rawDrawable)
+                        as? GradientDrawable
+                    grad?.setColor(color)
+                }
+
+                shelfClass.declaredMethods.filter {
+                    it.name == "updateAppearance" || it.name == "onFinishInflate"
+                }.forEach { method ->
+                    deoptimizeSafe(method)
+                    ModuleRuntime.hookFast("panels:cos17-shelf-style:${method.name}", method, XposedInterface.Hooker { chain ->
+                        val res = chain.proceed()
+                        (chain.thisObject as? View)?.let { styleShelfSurface(it) }
+                        res
+                    })
+                }
+            }
+
+            // 2. Prevent ColorOS from hiding Lockscreen notifications posted before unlock/re-lock
+            listOf(
+                "com.oplus.systemui.statusbar.notification.OplusNotificationDebug",
+                "com.oplus.systemui.statusbar.notification.OplusNotificationDebug\$Companion",
+                "com.oplusos.systemui.notification.util.OplusNotificationDebug",
+                "com.oplusos.systemui.notification.util.OplusNotificationDebug\$Companion",
+            ).forEach { fqcn ->
+                Reflect.findClassIfExists(fqcn, loader)?.declaredMethods?.filter {
+                    it.name == "getSkipCheckPostedBeforeLock" &&
+                        it.parameterCount == 0 &&
+                        it.returnType == Boolean::class.javaPrimitiveType
+                }?.forEach { method ->
+                    deoptimizeSafe(method)
+                    ModuleRuntime.hookFast("panels:cos17-ls-keep-before-lock:${method.declaringClass.simpleName}", method, XposedInterface.Hooker { chain ->
+                        if (AospPanelsBridge.isNotificationCardsEnabled()) true else chain.proceed()
+                    })
+                }
+            }
+
+            listOf(
+                "com.oplus.systemui.statusbar.notification.helper.NotificationKeyguardHelper",
+                "com.oplusos.systemui.notification.helper.NotificationKeyguardHelper",
+            ).forEach { fqcn ->
+                Reflect.findClassIfExists(fqcn, loader)?.declaredMethods?.filter {
+                    it.name.contains("Keyguard", ignoreCase = true) ||
+                        it.name.contains("Lock", ignoreCase = true) ||
+                        it.name.contains("Show", ignoreCase = true)
+                }?.forEach { deoptimizeSafe(it) }
+            }
+
+            Reflect.findClassIfExists(
+                "com.oplus.systemui.statusbar.notification.interruption.OplusKeyguardNotificationVisibilityProviderExImpl",
+                loader
+            )?.let { visExClass ->
+                val ctxField = runCatching {
+                    visExClass.getDeclaredField("context").apply { isAccessible = true }
+                }.getOrNull()
+
+                visExClass.declaredMethods.filter {
+                    it.name == "shouldHideNotification" || it.name == "shouldForceHideNotification"
+                }.forEach { deoptimizeSafe(it) }
+
+                visExClass.declaredMethods.firstOrNull {
+                    it.name == "shouldShowSilentNotification" && it.parameterCount == 0
+                }?.let { method ->
+                    deoptimizeSafe(method)
+                    ModuleRuntime.hookFast("panels:cos17-ls-show-silent", method, XposedInterface.Hooker { chain ->
+                        if (AospPanelsBridge.isNotificationCardsEnabled()) true else chain.proceed()
+                    })
+                }
+
+                visExClass.declaredMethods.firstOrNull {
+                    it.name == "shouldHideSilentNotification" && it.parameterCount == 1
+                }?.let { method ->
+                    deoptimizeSafe(method)
+                    ModuleRuntime.hookFast("panels:cos17-ls-hide-silent-setting", method, XposedInterface.Hooker { chain ->
+                        if (!AospPanelsBridge.isNotificationCardsEnabled()) return@Hooker chain.proceed()
+                        val ctx = (chain.thisObject?.let { runCatching { ctxField?.get(it) as? Context }.getOrNull() })
+                            ?: AospPanelsBridge.hostApplicationContext()
+                            ?: return@Hooker false
+                        val showSilent = runCatching {
+                            Settings.Secure.getInt(ctx.contentResolver, "lock_screen_show_silent_notifications", 1)
+                        }.getOrDefault(1)
+                        showSilent == 0
+                    })
+                }
+            }
+            HookLog.i(TAG, "Installed AOSP NotificationShelf restore + Lockscreen notification persistence hooks")
         }.onFailure {
-            HookLog.w(TAG, "Lockscreen UDFPS cutoff hook skipped", it)
+            HookLog.w(TAG, "Lockscreen visibility / NotificationShelf hook skipped", it)
         }
     }
 
@@ -1204,8 +1295,13 @@ internal object ColorOs17NotificationFixes {
                         if (visibleIdx <= 0) return@Hooker rawGap
                         val prevName = prev.javaClass.simpleName
                         val currName = curr.javaClass.simpleName
-                        if (prevName.contains("SectionHeader") || currName.contains("SectionHeader") || currName.contains("FooterView")) {
+                        if (prevName.contains("SectionHeader") || currName.contains("FooterView")) {
                             return@Hooker rawGap
+                        }
+                        if (currName.contains("SectionHeader")) {
+                            val density = curr.resources.displayMetrics.density
+                            val onKeyguard = (chain.args.getOrNull(5) as? Boolean) ?: false
+                            return@Hooker if (onKeyguard) 12f * density else 16f * density
                         }
                         val begins = runCatching {
                             sectionProvider.javaClass.methods.firstOrNull {
@@ -1655,9 +1751,64 @@ internal object ColorOs17NotificationFixes {
         }
     }
 
+    private fun formatCompactNotificationTime(timeTv: TextView): String? {
+        if (!dateTimeFieldResolved) {
+            synchronized(this) {
+                if (!dateTimeFieldResolved) {
+                    dateTimeMillisField = runCatching {
+                        Class.forName("android.widget.DateTimeView")
+                            .getDeclaredField("mTimeMillis")
+                            .apply { isAccessible = true }
+                    }.getOrNull()
+                    dateTimeFieldResolved = true
+                }
+            }
+        }
+        val field = dateTimeMillisField ?: return null
+        if (!field.declaringClass.isInstance(timeTv)) return null
+        val timeMs = runCatching { field.getLong(timeTv) }.getOrDefault(0L)
+        if (timeMs <= 0L) return null
+        val diffMs = System.currentTimeMillis() - timeMs
+        if (diffMs < -60_000L || diffMs >= 7L * 86_400_000L) return null
+        val lang = timeTv.resources.configuration.locales.let {
+            if (!it.isEmpty) it[0].language else "en"
+        }
+        val isZh = lang.startsWith("zh", ignoreCase = true)
+        return when {
+            diffMs < 60_000L -> if (isZh) "刚刚" else "now"
+            diffMs < 3_600_000L -> {
+                val m = (diffMs / 60_000L).coerceAtLeast(1L)
+                if (isZh) "${m}分钟" else "${m}m"
+            }
+            diffMs < 86_400_000L -> {
+                val h = (diffMs / 3_600_000L).coerceAtLeast(1L)
+                if (isZh) "${h}小时" else "${h}h"
+            }
+            else -> {
+                val d = (diffMs / 86_400_000L).coerceAtLeast(1L)
+                if (isZh) "${d}天" else "${d}d"
+            }
+        }
+    }
+
+    private fun applyCompactTimeIfPossible(timeTv: TextView) {
+        if (updatingCompactTime.get() == true) return
+        val compact = formatCompactNotificationTime(timeTv) ?: return
+        if (timeTv.text?.toString() != compact) {
+            updatingCompactTime.set(true)
+            try {
+                timeTv.text = compact
+            } finally {
+                updatingCompactTime.remove()
+            }
+        }
+    }
+
     private fun installExpandPillAndSectionHeaderFix(loader: ClassLoader) {
         runCatching {
-            // 1. Compact Android 17 SectionHeaderView ("Silent" / "Alerting")
+            val mediumTf = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+
+            // 1. Android 17 M3 SectionHeaderView ("Silent" / "Alerting") aligned to 32dp card icon column
             Reflect.findClassIfExists(
                 "com.oplus.systemui.statusbar.notification.stack.SectionHeaderViewExImpl",
                 loader
@@ -1667,8 +1818,7 @@ internal object ColorOs17NotificationFixes {
                 val ctxField = runCatching { headerExClass.getDeclaredField("context").apply { isAccessible = true } }.getOrNull()
 
                 fun applySectionHeaderStyle(self: Any?) {
-                    if (self == null) return
-                    if (!AospPanelsBridge.isNotificationCardsEnabled()) return
+                    if (self == null || !AospPanelsBridge.isNotificationCardsEnabled()) return
                     runCatching {
                         val label = (labelField?.get(self) as? WeakReference<*>)?.get() as? TextView ?: return@runCatching
                         val clearBtn = (clearBtnField?.get(self) as? WeakReference<*>)?.get() as? ImageView
@@ -1679,12 +1829,23 @@ internal object ColorOs17NotificationFixes {
                             if (isDark) android.R.color.system_neutral1_100 else android.R.color.system_neutral1_800
                         )
                         label.setTextColor(fg)
+                        label.typeface = mediumTf
                         label.setShadowLayer(0f, 0f, 0f, 0)
                         label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-                        val padH = dp(label, 8f)
-                        val padV = dp(label, 4f)
-                        if (label.paddingTop > padV * 2 || label.paddingBottom > padV * 2) {
-                            label.setPaddingRelative(padH, padV, padH, padV)
+
+                        val contents = label.parent as? ViewGroup
+                        if (contents != null) {
+                            val existingMarginStart = (contents.layoutParams as? ViewGroup.MarginLayoutParams)?.marginStart ?: 0
+                            val targetStart = (dp(label, 32f) - existingMarginStart).coerceAtLeast(dp(label, 16f))
+                            val targetEnd = (dp(label, 28f) - existingMarginStart).coerceAtLeast(dp(label, 12f))
+                            val padTop = dp(label, 10f)
+                            val padBottom = dp(label, 10f)
+                            if (contents.paddingStart != targetStart || contents.paddingEnd != targetEnd ||
+                                contents.paddingTop != padTop || contents.paddingBottom != padBottom
+                            ) {
+                                contents.setPaddingRelative(targetStart, padTop, targetEnd, padBottom)
+                            }
+                            label.setPaddingRelative(0, dp(label, 2f), 0, dp(label, 2f))
                         }
                         clearBtn?.background = null
                         clearBtn?.drawable?.mutate()?.setTint(fg)
@@ -1702,6 +1863,24 @@ internal object ColorOs17NotificationFixes {
                         res
                     })
                 }
+            }
+
+            // Compact Android 17 relative timestamps (`now`, `1m`, `13m`, `3h`, `2d`) on DateTimeView
+            Reflect.findClassIfExists(
+                "android.widget.DateTimeView",
+                loader
+            )?.declaredMethods?.firstOrNull {
+                it.name == "update" && it.parameterCount == 0
+            }?.let { method ->
+                val timeResId = Resources.getSystem().getIdentifier("time", "id", "android")
+                ModuleRuntime.hookFast("panels:cos17-compact-datetime", method, XposedInterface.Hooker { chain ->
+                    val res = chain.proceed()
+                    val tv = chain.thisObject as? TextView
+                    if (tv != null && (timeResId == 0 || tv.id == timeResId) && AospPanelsBridge.isNotificationCardsEnabled()) {
+                        applyCompactTimeIfPossible(tv)
+                    }
+                    res
+                })
             }
 
             // 2. Android 17 M3 inline timestamp (`Title • 4m`) + compact 26x18dp tonal expand pill `( v )`
@@ -1795,6 +1974,7 @@ internal object ColorOs17NotificationFixes {
                         div.setTextColor(timeTv.currentTextColor)
                         div.setTextSize(TypedValue.COMPLEX_UNIT_PX, timeTv.textSize)
                         div.typeface = timeTv.typeface
+                        applyCompactTimeIfPossible(timeTv)
                         val shouldShow = timeTv.visibility == View.VISIBLE && !timeTv.text.isNullOrBlank()
                         val targetVis = if (shouldShow) View.VISIBLE else View.GONE
                         if (div.visibility != targetVis) {
@@ -1806,7 +1986,8 @@ internal object ColorOs17NotificationFixes {
                                 override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
                                 override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
                                 override fun afterTextChanged(s: Editable?) {
-                                    val vis = if (timeTv.visibility == View.VISIBLE && !s.isNullOrBlank()) View.VISIBLE else View.GONE
+                                    applyCompactTimeIfPossible(timeTv)
+                                    val vis = if (timeTv.visibility == View.VISIBLE && !timeTv.text.isNullOrBlank()) View.VISIBLE else View.GONE
                                     if (div.visibility != vis) div.visibility = vis
                                 }
                             })
@@ -2069,7 +2250,7 @@ internal object ColorOs17NotificationFixes {
                     val ctx = footer.context
                     val isDark = (ctx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
                         Configuration.UI_MODE_NIGHT_YES
-                    val pillBg = AospPanelsBridge.resolveNotificationCardColor(ctx, 0)
+                    val pillBg = AospPanelsBridge.resolveOpaqueNotificationSurfaceColor(ctx, 0)
                     val fgColor = ctx.getColor(
                         if (isDark) android.R.color.system_neutral1_100 else android.R.color.system_neutral1_900
                     )

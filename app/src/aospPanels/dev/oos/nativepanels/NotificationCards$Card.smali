@@ -315,6 +315,16 @@
 
     .line 878
     :goto_2
+    new-instance v4, Landroid/graphics/drawable/GradientDrawable;
+
+    invoke-direct {v4}, Landroid/graphics/drawable/GradientDrawable;-><init>()V
+
+    const/4 v5, -0x1
+
+    invoke-virtual {v4, v5}, Landroid/graphics/drawable/GradientDrawable;->setColor(I)V
+
+    const/4 v5, 0x0
+
     new-instance v7, Landroid/graphics/drawable/RippleDrawable;
 
     invoke-static {v3}, Landroid/content/res/ColorStateList;->valueOf(I)Landroid/content/res/ColorStateList;
@@ -2460,11 +2470,17 @@
 
     .line 1019
     :cond_4
-    iget-object p1, p0, Ldev/oos/nativepanels/NotificationCards$Card;->ripple:Landroid/graphics/drawable/RippleDrawable;
+    iget-object v0, p0, Ldev/oos/nativepanels/NotificationCards$Card;->ripple:Landroid/graphics/drawable/RippleDrawable;
 
-    iget-object p2, p0, Ldev/oos/nativepanels/NotificationCards$Card;->row:Landroid/view/View;
+    iget-object v1, p0, Ldev/oos/nativepanels/NotificationCards$Card;->row:Landroid/view/View;
 
-    invoke-static {p1, p2}, Ldev/nonlog/colorosnative/nativeui/AospPanelsBridge;->syncCardSurfaceAndRipple(Landroid/graphics/drawable/RippleDrawable;Landroid/view/View;)V
+    iget-object v2, p0, Ldev/oos/nativepanels/NotificationCards$Card;->art:Landroid/graphics/drawable/LayerDrawable;
+
+    iget-object v3, p0, Ldev/oos/nativepanels/NotificationCards$Card;->base:Landroid/graphics/drawable/GradientDrawable;
+
+    iget-object p1, p0, Ldev/oos/nativepanels/NotificationCards$Card;->radii:[F
+
+    invoke-static {v0, v1, v2, v3, p1}, Ldev/nonlog/colorosnative/nativeui/AospPanelsBridge;->syncCardSurfaceAndRipple(Landroid/graphics/drawable/RippleDrawable;Landroid/view/View;Landroid/graphics/drawable/LayerDrawable;Landroid/graphics/drawable/GradientDrawable;[F)V
 
     .line 1020
     iget-object p1, p0, Ldev/oos/nativepanels/NotificationCards$Card;->ripple:Landroid/graphics/drawable/RippleDrawable;

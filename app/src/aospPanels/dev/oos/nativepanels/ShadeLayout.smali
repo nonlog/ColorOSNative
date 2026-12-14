@@ -2048,7 +2048,11 @@
     if-eq p0, p2, :cond_3
 
     .line 140
-    invoke-static {v0}, Ljava/lang/Float;->valueOf(F)Ljava/lang/Float;
+    invoke-static {v0, p1}, Ldev/nonlog/colorosnative/nativeui/AospPanelsBridge;->resolveStockPaneQsPullAlpha(FF)F
+
+    move-result p0
+
+    invoke-static {p0}, Ljava/lang/Float;->valueOf(F)Ljava/lang/Float;
 
     move-result-object p0
 
@@ -2080,7 +2084,11 @@
     .line 136
     :cond_6
     :goto_1
-    invoke-static {v0}, Ljava/lang/Float;->valueOf(F)Ljava/lang/Float;
+    invoke-static {v0, p1}, Ldev/nonlog/colorosnative/nativeui/AospPanelsBridge;->resolveFullShadeQsAlpha(FF)F
+
+    move-result p0
+
+    invoke-static {p0}, Ljava/lang/Float;->valueOf(F)Ljava/lang/Float;
 
     move-result-object p0
 

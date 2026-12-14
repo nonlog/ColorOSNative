@@ -2147,6 +2147,18 @@
 
     invoke-virtual {v0, v1}, Landroid/widget/TextClock;->setTextColor(I)V
 
+    iget-object v0, p0, Ldev/oos/nativepanels/ShadeDecor;->clock:Landroid/widget/TextClock;
+
+    iget-object v1, p0, Ldev/oos/nativepanels/ShadeDecor;->expandedClock:Landroid/widget/TextClock;
+
+    iget-object v2, p0, Ldev/oos/nativepanels/ShadeDecor;->date:Landroid/widget/TextClock;
+
+    iget-object v3, p0, Ldev/oos/nativepanels/ShadeDecor;->battery:Landroid/widget/TextView;
+
+    iget-object v4, p0, Ldev/oos/nativepanels/ShadeDecor;->locale:Ljava/util/Locale;
+
+    invoke-static {v0, v1, v2, v3, v4}, Ldev/nonlog/colorosnative/nativeui/AospPanelsBridge;->styleShadeHeaderViews(Landroid/widget/TextView;Landroid/widget/TextView;Landroid/widget/TextClock;Landroid/widget/TextView;Ljava/util/Locale;)V
+
     .line 438
     iget-object v0, p0, Ldev/oos/nativepanels/ShadeDecor;->buttons:Ljava/util/Map;
 
