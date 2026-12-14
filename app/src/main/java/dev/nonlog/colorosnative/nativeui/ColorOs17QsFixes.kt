@@ -46,6 +46,7 @@ internal object ColorOs17QsFixes {
     fun install(loader: ClassLoader) {
         installTileViewModelSpecStamp(loader)
         installQsTileIconReplacement(loader)
+        installQsSurfaceEffectPaletteFix(loader)
         installQsBuildNumberSuppression(loader)
         installShadeBlurSupportFix(loader)
         installOplusNotificationScrimSuppression(loader)
@@ -181,6 +182,100 @@ internal object ColorOs17QsFixes {
             HookLog.i(TAG, "Installed Android 17 marble QS tile icon replacement hook (25+ tile types)")
         }.onFailure {
             HookLog.w(TAG, "QS tile icon replacement hook skipped", it)
+        }
+    }
+
+    /**
+     * Replaces ColorOS's mis-mapped `datepicker_default_pressed_text_color_material_*` resource IDs
+     * inside `com.android.compose.theme.AndroidColorScheme` (`surfaceEffect1` & `surfaceEffect2`) with
+     * `marble`'s authentic Android 17 M3 Expressive tile capsule & inactive dual-target icon colors
+     * (`#1C2329` capsule body + `#353E46` inactive circle over `ShadeBackdrop`, never `#0A0B0D` pure black),
+     * while keeping `TileDefaults.activeDualTargetTileColors`'s left-square `MaterialTheme.colorScheme.primary`
+     * highlight 100% intact.
+     */
+    private fun installQsSurfaceEffectPaletteFix(loader: ClassLoader) {
+        runCatching {
+            val schemeClass = Reflect.findClassIfExists(
+                "com.android.compose.theme.AndroidColorScheme",
+                loader
+            ) ?: return
+            val companionClass = Reflect.findClassIfExists(
+                "com.android.compose.theme.AndroidColorScheme\$Companion",
+                loader
+            )
+            val colorKtClass = Reflect.findClassIfExists(
+                "androidx.compose.ui.graphics.ColorKt",
+                loader
+            ) ?: return
+            val toComposeColor = colorKtClass.declaredMethods.firstOrNull {
+                it.name == "Color" && it.parameterCount == 1 && it.parameterTypes[0] == Int::class.javaPrimitiveType
+            }?.apply { isAccessible = true } ?: return
+
+            val effect1Field = runCatching {
+                schemeClass.getDeclaredField("surfaceEffect1").apply { isAccessible = true }
+            }.getOrNull()
+            val effect2Field = runCatching {
+                schemeClass.getDeclaredField("surfaceEffect2").apply { isAccessible = true }
+            }.getOrNull()
+
+            Reflect.findClassIfExists(
+                "com.android.systemui.qs.panels.ui.compose.infinitegrid.TileDefaults",
+                loader
+            )?.declaredMethods?.filter {
+                it.name == "activeDualTargetTileColors" ||
+                    it.name == "inactiveDualTargetTileColors" ||
+                    it.name == "inactiveTileColors" ||
+                    it.name == "getColorForState"
+            }?.forEach { deoptimizeSafe(it) }
+
+            companionClass?.declaredMethods?.firstOrNull {
+                it.name == "invoke" && it.parameterCount == 1 && Context::class.java.isAssignableFrom(it.parameterTypes[0])
+            }?.let { invokeMethod ->
+                deoptimizeSafe(invokeMethod)
+                ModuleRuntime.hookFast("panels:cos17-qs-scheme-invoke", invokeMethod, XposedInterface.Hooker { chain ->
+                    val scheme = chain.proceed() ?: return@Hooker null
+                    if (!AospPanelsBridge.isCombinedQsEnabled()) return@Hooker scheme
+                    val ctx = (chain.args.getOrNull(0) as? Context)
+                        ?: AospPanelsBridge.hostApplicationContext()
+                        ?: return@Hooker scheme
+                    runCatching {
+                        val c1 = toComposeColor.invoke(null, AospPanelsBridge.resolveMarbleQsSurfaceEffect1(ctx)) as? Long
+                        val c2 = toComposeColor.invoke(null, AospPanelsBridge.resolveMarbleQsSurfaceEffect2(ctx)) as? Long
+                        if (c1 != null) effect1Field?.setLong(scheme, c1)
+                        if (c2 != null) effect2Field?.setLong(scheme, c2)
+                    }
+                    scheme
+                })
+            }
+
+            schemeClass.declaredMethods.firstOrNull {
+                it.name.startsWith("getSurfaceEffect1") && it.parameterCount == 0 && it.returnType == Long::class.javaPrimitiveType
+            }?.let { getter1 ->
+                deoptimizeSafe(getter1)
+                ModuleRuntime.hookFast("panels:cos17-qs-surface-effect1", getter1, XposedInterface.Hooker { chain ->
+                    if (!AospPanelsBridge.isCombinedQsEnabled()) return@Hooker chain.proceed()
+                    val ctx = AospPanelsBridge.hostApplicationContext() ?: return@Hooker chain.proceed()
+                    (runCatching {
+                        toComposeColor.invoke(null, AospPanelsBridge.resolveMarbleQsSurfaceEffect1(ctx)) as? Long
+                    }.getOrNull()) ?: chain.proceed()
+                })
+            }
+
+            schemeClass.declaredMethods.firstOrNull {
+                it.name.startsWith("getSurfaceEffect2") && it.parameterCount == 0 && it.returnType == Long::class.javaPrimitiveType
+            }?.let { getter2 ->
+                deoptimizeSafe(getter2)
+                ModuleRuntime.hookFast("panels:cos17-qs-surface-effect2", getter2, XposedInterface.Hooker { chain ->
+                    if (!AospPanelsBridge.isCombinedQsEnabled()) return@Hooker chain.proceed()
+                    val ctx = AospPanelsBridge.hostApplicationContext() ?: return@Hooker chain.proceed()
+                    (runCatching {
+                        toComposeColor.invoke(null, AospPanelsBridge.resolveMarbleQsSurfaceEffect2(ctx)) as? Long
+                    }.getOrNull()) ?: chain.proceed()
+                })
+            }
+            HookLog.i(TAG, "Installed marble AndroidColorScheme surfaceEffect1/surfaceEffect2 QS tile palette hook")
+        }.onFailure {
+            HookLog.w(TAG, "AndroidColorScheme QS tile palette hook skipped", it)
         }
     }
 
@@ -552,6 +647,15 @@ internal object ColorOs17QsFixes {
                         if (AospPanelsBridge.isCombinedQsEnabled()) null else chain.proceed()
                     })
                 }
+
+                panelAnimClass.declaredMethods.firstOrNull {
+                    it.name == "isNotInterceptTouchEvent" && it.parameterCount == 1
+                }?.let { method ->
+                    deoptimizeSafe(method)
+                    ModuleRuntime.hookFast("panels:cos17-panel-allow-intercept", method, XposedInterface.Hooker { chain ->
+                        if (AospPanelsBridge.isCombinedQsEnabled()) false else chain.proceed()
+                    })
+                }
             }
 
             Reflect.findClassIfExists(
@@ -599,6 +703,16 @@ internal object ColorOs17QsFixes {
                     deoptimizeSafe(method)
                     ModuleRuntime.hookFast("panels:cos17-keep-fling-interp", method, XposedInterface.Hooker { chain ->
                         if (AospPanelsBridge.isCombinedQsEnabled()) null else chain.proceed()
+                    })
+                }
+
+                // Prevent ColorOS QSFragmentHelper overscroll from swallowing upward collapse drag in QS
+                npvcExClass.declaredMethods.firstOrNull {
+                    it.name == "handleQsTouch" && it.parameterCount == 1 && it.parameterTypes[0] == MotionEvent::class.java
+                }?.let { method ->
+                    deoptimizeSafe(method)
+                    ModuleRuntime.hookFast("panels:cos17-bypass-oplus-handle-qs-touch", method, XposedInterface.Hooker { chain ->
+                        if (AospPanelsBridge.isCombinedQsEnabled()) false else chain.proceed()
                     })
                 }
             }
@@ -746,6 +860,18 @@ internal object ColorOs17QsFixes {
                 val initHeightOnTouchField = runCatching {
                     qsCtrlClass.getDeclaredField("mInitialHeightOnTouch").apply { isAccessible = true }
                 }.getOrNull()
+                val initTouchYField = runCatching {
+                    qsCtrlClass.getDeclaredField("mInitialTouchY").apply { isAccessible = true }
+                }.getOrNull()
+                val trackingPointerField = runCatching {
+                    qsCtrlClass.getDeclaredField("mTrackingPointer").apply { isAccessible = true }
+                }.getOrNull()
+                val trackingMethod = runCatching {
+                    qsCtrlClass.getMethod("isTracking")
+                }.getOrNull()
+                val expandImmediateMethod = runCatching {
+                    qsCtrlClass.getMethod("isExpandImmediate")
+                }.getOrNull()
                 val computeFracMethod = runCatching {
                     qsCtrlClass.getMethod("computeExpansionFraction")
                 }.getOrNull()
@@ -795,19 +921,36 @@ internal object ColorOs17QsFixes {
                     ModuleRuntime.hookFast("panels:cos17-qs-tail-settle", method, XposedInterface.Hooker { chain ->
                         val self = chain.thisObject
                         val ev = chain.args.getOrNull(0) as? MotionEvent
-                        if (self != null &&
-                            ev != null &&
-                            ev.actionMasked == MotionEvent.ACTION_DOWN &&
-                            AospPanelsBridge.isCombinedQsEnabled()
-                        ) {
-                            runCatching {
-                                val barState = barStateField?.getInt(self) ?: 0
-                                val animating = animatingField?.getBoolean(self) == true
-                                val expanding = animExpandField?.getBoolean(self) == true
-                                if (barState == 0 && animating && !expanding) {
-                                    val frac = (computeFracMethod?.invoke(self) as? Number)?.toFloat() ?: 1f
-                                    if (frac in 0.0001f..0.15f) {
-                                        (expAnimField?.get(self) as? ValueAnimator)?.end()
+                        if (self != null && ev != null && AospPanelsBridge.isCombinedQsEnabled()) {
+                            when (ev.actionMasked) {
+                                MotionEvent.ACTION_DOWN -> {
+                                    runCatching {
+                                        val barState = barStateField?.getInt(self) ?: 0
+                                        val animating = animatingField?.getBoolean(self) == true
+                                        val expanding = animExpandField?.getBoolean(self) == true
+                                        if (barState == 0 && animating && !expanding) {
+                                            val frac = (computeFracMethod?.invoke(self) as? Number)?.toFloat() ?: 1f
+                                            if (frac in 0.0001f..0.15f) {
+                                                (expAnimField?.get(self) as? ValueAnimator)?.end()
+                                            }
+                                        }
+                                    }
+                                }
+                                MotionEvent.ACTION_MOVE -> {
+                                    // Restore AOSP !isExpandImmediate() guard: when Control Center was opened
+                                    // directly via top-right swipe (isExpandImmediate == true), QuickSettingsControllerImpl
+                                    // MUST NOT intercept upward collapse drags (otherwise NPVC.mTracking stays false and
+                                    // handleTouch skips isExpandImmediate, freezing panel until ACTION_UP).
+                                    val isImm = runCatching { expandImmediateMethod?.invoke(self) as? Boolean == true }.getOrDefault(false)
+                                    val alreadyTracking = runCatching { trackingMethod?.invoke(self) as? Boolean == true }.getOrDefault(false)
+                                    if (isImm && !alreadyTracking) {
+                                        val ptrId = runCatching { trackingPointerField?.getInt(self) ?: -1 }.getOrDefault(-1)
+                                        val idx = ev.findPointerIndex(ptrId).let { if (it < 0) 0 else it }
+                                        val initY = runCatching { initTouchYField?.getFloat(self) ?: ev.y }.getOrDefault(ev.y)
+                                        val dy = ev.getY(idx) - initY
+                                        if (dy < 0f) {
+                                            return@Hooker false
+                                        }
                                     }
                                 }
                             }

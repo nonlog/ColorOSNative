@@ -374,7 +374,9 @@
     iput v3, p0, Ldev/oos/nativepanels/NotificationCards$Card;->innerRadius:I
 
     .line 890
-    invoke-virtual {p0, v4}, Ldev/oos/nativepanels/NotificationCards$Card;->dp(I)I
+    const/4 v0, 0x6
+
+    invoke-virtual {p0, v0}, Ldev/oos/nativepanels/NotificationCards$Card;->dp(I)I
 
     move-result v0
 
@@ -392,7 +394,7 @@
     iput v0, p0, Ldev/oos/nativepanels/NotificationCards$Card;->alignmentTolerance:I
 
     .line 893
-    const/16 p2, 0x18
+    const/16 p2, 0x1c
 
     invoke-virtual {p0, p2}, Ldev/oos/nativepanels/NotificationCards$Card;->dp(I)I
 
