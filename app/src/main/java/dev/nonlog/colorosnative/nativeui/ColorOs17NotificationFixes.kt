@@ -332,8 +332,6 @@ internal object ColorOs17NotificationFixes {
         runCatching {
             listOf(
                 "com.oplus.systemui.notification.stackednotification.ruler.ShadeNotificationStackedRuler",
-                "com.oplus.systemui.notification.stackednotification.ruler.KeyguardNotificationStackedRuler",
-                "com.oplus.systemui.notification.stackednotification.ruler.BaseNotificationStackedRuler",
             ).forEach { rulerFqcn ->
                 val rulerClass = Reflect.findClassIfExists(rulerFqcn, loader) ?: return@forEach
                 val tagSlug = rulerClass.simpleName
@@ -402,19 +400,6 @@ internal object ColorOs17NotificationFixes {
                         }
                     })
                 }
-            }
-
-            Reflect.findClassIfExists(
-                "com.oplus.systemui.notification.stackednotification.OplusStackedNotificationExImpl",
-                loader
-            )?.declaredMethods?.filter {
-                (it.name == "isStackedNotification" || it.name == "isKeyguardStackedNotification") &&
-                    it.returnType == Boolean::class.javaPrimitiveType
-            }?.forEach { method ->
-                deoptimizeSafe(method)
-                ModuleRuntime.hookFast("panels:cos17-stacked-ex:${method.name}:${method.parameterCount}", method, XposedInterface.Hooker { chain ->
-                    if (AospPanelsBridge.isNotificationCardsEnabled()) false else chain.proceed()
-                })
             }
 
             Reflect.findClassIfExists(
@@ -1757,8 +1742,8 @@ internal object ColorOs17NotificationFixes {
                         }
                     }
 
-                    var dividerTv = (if (dividerId != 0) topLine.findViewById<View>(dividerId) as? TextView else null)
-                        ?: (topLine.findViewWithTag<View>("cosnative_time_divider") as? TextView)
+                    var dividerTv = topLine.findViewWithTag<View>("cosnative_time_divider") as? TextView
+                        ?: (if (dividerId != 0) topLine.findViewById<View>(dividerId) as? TextView else null)
 
                     if (timeTv.parent !== topLine) {
                         (timeTv.parent as? ViewGroup)?.removeView(timeTv)
@@ -1769,18 +1754,21 @@ internal object ColorOs17NotificationFixes {
                                 isSingleLine = true
                                 includeFontPadding = false
                             }
-                        }
-                        if (dividerTv.parent !== topLine) {
+                        } else {
+                            dividerTv.tag = "cosnative_time_divider"
                             (dividerTv.parent as? ViewGroup)?.removeView(dividerTv)
-                            val divLp = ViewGroup.MarginLayoutParams(
-                                ViewGroup.LayoutParams.WRAP_CONTENT,
-                                ViewGroup.LayoutParams.WRAP_CONTENT,
-                            ).apply {
-                                marginStart = dp(topLine, 4f)
-                                marginEnd = dp(topLine, 4f)
-                            }
-                            topLine.addView(dividerTv, divLp)
                         }
+                        val pad4 = dp(topLine, 4f)
+                        val divLp = ViewGroup.MarginLayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ).apply {
+                            leftMargin = pad4
+                            rightMargin = pad4
+                            marginStart = pad4
+                            marginEnd = pad4
+                        }
+                        topLine.addView(dividerTv, divLp)
                         timeTv.setPaddingRelative(0, 0, 0, 0)
                         timeTv.isSingleLine = true
                         val timeLp = ViewGroup.MarginLayoutParams(
@@ -1791,6 +1779,19 @@ internal object ColorOs17NotificationFixes {
                     }
 
                     dividerTv?.let { div ->
+                        if (div.text?.toString() != "•") {
+                            div.text = "•"
+                        }
+                        val pad4 = dp(topLine, 4f)
+                        (div.layoutParams as? ViewGroup.MarginLayoutParams)?.let { dlp ->
+                            if (dlp.leftMargin != pad4 || dlp.rightMargin != pad4) {
+                                dlp.leftMargin = pad4
+                                dlp.rightMargin = pad4
+                                dlp.marginStart = pad4
+                                dlp.marginEnd = pad4
+                                div.layoutParams = dlp
+                            }
+                        }
                         div.setTextColor(timeTv.currentTextColor)
                         div.setTextSize(TypedValue.COMPLEX_UNIT_PX, timeTv.textSize)
                         div.typeface = timeTv.typeface
