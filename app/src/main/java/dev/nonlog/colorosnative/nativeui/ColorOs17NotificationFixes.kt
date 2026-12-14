@@ -479,7 +479,9 @@ internal object ColorOs17NotificationFixes {
                     "com.oplus.systemui.keyguard.finger.KeyguardFingerprintUtils",
                     loader
                 )
-                val fpUtilsInstance = runCatching { fpUtilsClass?.getField("INSTANCE")?.get(null) }.getOrNull()
+                val fpUtilsInstanceField = runCatching {
+                    fpUtilsClass?.getField("INSTANCE")?.apply { isAccessible = true }
+                }.getOrNull()
                 val getIconMarginBottom = runCatching {
                     fpUtilsClass?.getMethod("getIconMarginBottom")
                 }.getOrNull()
@@ -503,7 +505,8 @@ internal object ColorOs17NotificationFixes {
                             if (!fpVisible) return@runCatching 0
                             val ctx = (ctxField?.get(self) as? Context) ?: AospPanelsBridge.hostApplicationContext() ?: return@runCatching 0
                             val density = ctx.resources.displayMetrics.density
-                            val iconMarginBottom = (getIconMarginBottom?.invoke(fpUtilsInstance) as? Number)?.toInt() ?: 0
+                            val fpInst = runCatching { fpUtilsInstanceField?.get(null) }.getOrNull()
+                            val iconMarginBottom = (if (fpInst != null) getIconMarginBottom?.invoke(fpInst) as? Number else null)?.toInt() ?: 0
                             val udfpsPadFromBio = (bio?.javaClass?.methods?.firstOrNull {
                                 it.name == "getUdfpsIconPadding" && it.parameterCount == 0
                             }?.invoke(bio) as? Number)?.toFloat() ?: 0f
@@ -579,11 +582,7 @@ internal object ColorOs17NotificationFixes {
 
             fun isNotificationBlurTarget(view: View?): Boolean {
                 if (view == null || !AospPanelsBridge.isNotificationCardsEnabled()) return false
-                if (findOwningRow(view) != null) return true
-                val name = view.javaClass.name
-                return name.contains("Notification", ignoreCase = true) ||
-                    name.contains("HeadsUpLayout", ignoreCase = true) ||
-                    name.contains("GroupOverlayContainer", ignoreCase = true)
+                return findOwningRow(view) != null
             }
 
             fun isHeadsUpRow(row: View): Boolean {
