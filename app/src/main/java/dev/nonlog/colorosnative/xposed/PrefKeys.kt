@@ -26,6 +26,8 @@ object PrefKeys {
     const val AOSP_QS_PANEL = "systemui_aosp_qs_panel"
     const val AOSP_QS_DETAIL_PANELS = "systemui_aosp_qs_detail_panels"
     const val AOSP_NOTIFICATION_CARDS = "systemui_aosp_notification_cards"
+    const val AOSP_NOTIF_TRANSPARENCY_SHADE = "systemui_aosp_notif_transparency_shade"
+    const val AOSP_NOTIF_TRANSPARENCY_LOCKSCREEN = "systemui_aosp_notif_transparency_lockscreen"
     const val AOSP_NOTIFICATION_CHANNELS = "systemui_aosp_notification_channels"
     const val AOSP_BACK_GESTURE = "systemui_aosp_back_gesture"
     const val FORCE_NATIVE_CLIPBOARD = "systemui_force_native_clipboard_overlay"

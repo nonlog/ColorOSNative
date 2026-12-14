@@ -356,69 +356,18 @@
 
     const/4 v4, 0x4
 
-    if-nez v3, :cond_3
-
     .line 888
     invoke-virtual {p0, v4}, Ldev/oos/nativepanels/NotificationCards$Card;->dp(I)I
 
     move-result v3
 
-    goto :goto_3
-
-    :cond_3
-    invoke-virtual {v2, v3}, Landroid/content/res/Resources;->getDimensionPixelSize(I)I
-
-    move-result v3
-
-    :goto_3
     iput v3, p0, Ldev/oos/nativepanels/NotificationCards$Card;->innerRadius:I
 
-    .line 889
-    invoke-virtual {p2}, Landroid/view/View;->getContext()Landroid/content/Context;
-
-    move-result-object v3
-
-    invoke-virtual {v3}, Landroid/content/Context;->getPackageName()Ljava/lang/String;
-
-    move-result-object v3
-
-    const-string v8, "notification_divider_height"
-
-    invoke-virtual {v2, v8, v7, v3}, Landroid/content/res/Resources;->getIdentifier(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)I
-
-    move-result v3
-
-    if-nez v3, :cond_4
-
     .line 890
-    invoke-virtual {p0, v0}, Ldev/oos/nativepanels/NotificationCards$Card;->dp(I)I
-
-    move-result v0
-
-    goto :goto_4
-
-    :cond_4
     invoke-virtual {p0, v4}, Ldev/oos/nativepanels/NotificationCards$Card;->dp(I)I
 
-    move-result v8
-
-    invoke-virtual {p0, v0}, Ldev/oos/nativepanels/NotificationCards$Card;->dp(I)I
-
     move-result v0
 
-    invoke-virtual {v2, v3}, Landroid/content/res/Resources;->getDimensionPixelSize(I)I
-
-    move-result v3
-
-    invoke-static {v0, v3}, Ljava/lang/Math;->min(II)I
-
-    move-result v0
-
-    invoke-static {v8, v0}, Ljava/lang/Math;->max(II)I
-
-    move-result v0
-
-    :goto_4
     iput v0, p0, Ldev/oos/nativepanels/NotificationCards$Card;->joinGap:I
 
     .line 891
@@ -432,38 +381,13 @@
 
     iput v0, p0, Ldev/oos/nativepanels/NotificationCards$Card;->alignmentTolerance:I
 
-    .line 892
-    invoke-virtual {p2}, Landroid/view/View;->getContext()Landroid/content/Context;
-
-    move-result-object p2
-
-    invoke-virtual {p2}, Landroid/content/Context;->getPackageName()Ljava/lang/String;
-
-    move-result-object p2
-
-    const-string v0, "notification_corner_radius"
-
-    invoke-virtual {v2, v0, v7, p2}, Landroid/content/res/Resources;->getIdentifier(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)I
-
-    move-result p2
-
-    if-nez p2, :cond_5
-
-    const/16 p2, 0x10
-
     .line 893
+    const/16 p2, 0x18
+
     invoke-virtual {p0, p2}, Ldev/oos/nativepanels/NotificationCards$Card;->dp(I)I
 
     move-result p2
 
-    goto :goto_5
-
-    :cond_5
-    invoke-virtual {v2, p2}, Landroid/content/res/Resources;->getDimensionPixelSize(I)I
-
-    move-result p2
-
-    :goto_5
     iput p2, p0, Ldev/oos/nativepanels/NotificationCards$Card;->outerRadius:I
 
     const/high16 p2, -0x40800000    # -1.0f
@@ -1369,8 +1293,16 @@
     :cond_10
     if-nez v3, :cond_11
 
-    if-lez v8, :cond_11
+    if-lez v8, :cond_clamp_collapsed_bg
 
+    goto :goto_check_bottom_clip
+
+    :cond_clamp_collapsed_bg
+    move v6, v2
+
+    goto :goto_done_bottom_clamp
+
+    :goto_check_bottom_clip
     .line 932
     iget-object v8, p0, Ldev/oos/nativepanels/NotificationCards$Card;->this$0:Ldev/oos/nativepanels/NotificationCards;
 
@@ -1421,6 +1353,7 @@
 
     .line 934
     :cond_11
+    :goto_done_bottom_clamp
     iget-object v8, p0, Ldev/oos/nativepanels/NotificationCards$Card;->this$0:Ldev/oos/nativepanels/NotificationCards;
 
     invoke-static {v8}, Ldev/oos/nativepanels/NotificationCards;->-$$Nest$fgetalignRight(Ldev/oos/nativepanels/NotificationCards;)Ljava/lang/reflect/Method;
@@ -3080,9 +3013,7 @@
     move-result v3
 
     :goto_3
-    const/16 v4, 0x1c
-
-    if-eqz v0, :cond_4
+    const/16 v4, 0x18
 
     .line 1049
     invoke-virtual {p0, v4}, Ldev/oos/nativepanels/NotificationCards$Card;->dp(I)I
@@ -3091,62 +3022,9 @@
 
     int-to-float v1, v1
 
-    goto :goto_4
-
-    :cond_4
-    iget v6, p0, Ldev/oos/nativepanels/NotificationCards$Card;->innerRadius:I
-
-    int-to-float v6, v6
-
-    iget v7, p0, Ldev/oos/nativepanels/NotificationCards$Card;->outerRadius:I
-
-    int-to-float v7, v7
-
-    invoke-virtual {p0, v4}, Ldev/oos/nativepanels/NotificationCards$Card;->dp(I)I
-
-    move-result v8
-
-    int-to-float v8, v8
-
-    invoke-static {v1, v6, v7, v8}, Ldev/oos/nativepanels/NotificationCards;->scaleRadius(FFFF)F
-
-    move-result v1
-
-    :goto_4
     move v7, v1
 
-    if-eqz v0, :cond_5
-
-    .line 1050
-    invoke-virtual {p0, v4}, Ldev/oos/nativepanels/NotificationCards$Card;->dp(I)I
-
-    move-result v0
-
-    int-to-float v0, v0
-
-    goto :goto_5
-
-    :cond_5
-    iget v0, p0, Ldev/oos/nativepanels/NotificationCards$Card;->innerRadius:I
-
-    int-to-float v0, v0
-
-    iget v1, p0, Ldev/oos/nativepanels/NotificationCards$Card;->outerRadius:I
-
-    int-to-float v1, v1
-
-    invoke-virtual {p0, v4}, Ldev/oos/nativepanels/NotificationCards$Card;->dp(I)I
-
-    move-result v4
-
-    int-to-float v4, v4
-
-    invoke-static {v3, v0, v1, v4}, Ldev/oos/nativepanels/NotificationCards;->scaleRadius(FFFF)F
-
-    move-result v0
-
-    :goto_5
-    move v8, v0
+    move v8, v1
 
     .line 1053
     iget-object v6, p0, Ldev/oos/nativepanels/NotificationCards$Card;->nativeCornerTransition:Ldev/oos/nativepanels/NotificationCornerTransition;

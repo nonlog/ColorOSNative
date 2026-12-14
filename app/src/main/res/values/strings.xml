@@ -48,7 +48,7 @@
     <string name="pref_signal_type_left_summary">Move 5G / LTE indicator to the left of signal strength bars (applies live)</string>
 
     <string name="pref_network_font_title">Native 5G / Network Indicator</string>
-    <string name="pref_network_font_summary">Immune to custom Latin fonts; choose Android 17 vector artwork or Google Sans Rounded</string>
+    <string name="pref_network_font_summary">Render Evolution X 17 (or custom icon pack) vector 5G / LTE glyphs, immune to custom fonts</string>
     <string name="pref_network_style_vector">AOSP Vector</string>
     <string name="pref_network_style_font">Google Sans</string>
     <string name="pref_network_style_vector_hint">Renders Evolution X 17 (or active custom icon pack) vector 5G / LTE glyphs on Dual &amp; Single SIM</string>
@@ -85,7 +85,11 @@
     <string name="pref_aosp_qs_details_summary">Expandable sheets for Internet, Bluetooth, Audio, Modes, Flashlight, Privacy &amp; Users</string>
 
     <string name="pref_aosp_notif_cards_title">AOSP Notification Cards</string>
-    <string name="pref_aosp_notif_cards_summary">Native Android 17 frosted M3 cards, Heads-Up banner, Lockscreen cards, touch ripple &amp; footer</string>
+    <string name="pref_aosp_notif_cards_summary">Native Android 17 M3 cards, Monet scrim, Heads-Up banner, Lockscreen cards &amp; swipe haptics</string>
+    <string name="pref_aosp_notif_trans_shade_title">Transparent Shade Cards</string>
+    <string name="pref_aosp_notif_trans_shade_summary">Frosted translucent notification cards in Notification Center (opaque M3 by default)</string>
+    <string name="pref_aosp_notif_trans_ls_title">Transparent Lockscreen Cards</string>
+    <string name="pref_aosp_notif_trans_ls_summary">Frosted translucent notification cards on Lockscreen (opaque M3 by default)</string>
     <string name="pref_aosp_notif_channels_title">AOSP Notification Channels</string>
     <string name="pref_aosp_notif_channels_summary">Show native Android notification channel sheet on long-press</string>
 

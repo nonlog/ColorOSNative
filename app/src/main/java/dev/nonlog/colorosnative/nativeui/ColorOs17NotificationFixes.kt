@@ -12,13 +12,18 @@ import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
 import android.graphics.drawable.RippleDrawable
+import android.text.Editable
+import android.text.TextWatcher
 import android.util.TypedValue
+import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
 import android.widget.Button
 import android.widget.ImageView
+import android.widget.LinearLayout
 import android.widget.TextView
 import dev.nonlog.colorosnative.xposed.HookLog
 import dev.nonlog.colorosnative.xposed.ModuleRuntime
@@ -62,6 +67,8 @@ internal object ColorOs17NotificationFixes {
     private val touchScaleAnimators = Collections.synchronizedMap(WeakHashMap<Any, Boolean>())
     private val surfaceOwners = Collections.synchronizedMap(WeakHashMap<View, WeakReference<View>>())
     private val hunStyledRows = Collections.synchronizedMap(WeakHashMap<View, Boolean>())
+    private val swipeThresholdArmed = Collections.synchronizedMap(WeakHashMap<View, Boolean>())
+    private val watchedTimeViews = Collections.synchronizedMap(WeakHashMap<TextView, Boolean>())
     private val drawingHunBg = ThreadLocal<Boolean>()
 
     private data class ClipSnapshot(
@@ -105,15 +112,21 @@ internal object ColorOs17NotificationFixes {
     private fun dp(view: View, dpVal: Float): Int =
         (dpVal * view.resources.displayMetrics.density).roundToInt()
 
-    private fun setIntFieldInHierarchy(target: Any, fieldName: String, value: Int) {
+    private fun setNumericFieldInHierarchy(target: Any, fieldName: String, value: Int) {
         var cls: Class<*>? = target.javaClass
         while (cls != null && cls != Any::class.java) {
             val f = runCatching { cls.getDeclaredField(fieldName) }.getOrNull()
             if (f != null) {
                 runCatching {
                     f.isAccessible = true
-                    if (f.getInt(target) != value) {
-                        f.setInt(target, value)
+                    when (f.type) {
+                        Int::class.javaPrimitiveType, Int::class.javaObjectType -> {
+                            if (f.getInt(target) != value) f.setInt(target, value)
+                        }
+                        Float::class.javaPrimitiveType, Float::class.javaObjectType -> {
+                            val fv = value.toFloat()
+                            if (f.getFloat(target) != fv) f.setFloat(target, fv)
+                        }
                     }
                 }
                 return
@@ -317,11 +330,12 @@ internal object ColorOs17NotificationFixes {
 
     private fun installShadeAndKeyguardStackingFix(loader: ClassLoader) {
         runCatching {
-            val rulerClass = Reflect.findClassIfExists(
+            listOf(
                 "com.oplus.systemui.notification.stackednotification.ruler.ShadeNotificationStackedRuler",
-                loader
-            )
-            if (rulerClass != null) {
+                "com.oplus.systemui.notification.stackednotification.ruler.KeyguardNotificationStackedRuler",
+                "com.oplus.systemui.notification.stackednotification.ruler.BaseNotificationStackedRuler",
+            ).forEach { rulerFqcn ->
+                val rulerClass = Reflect.findClassIfExists(rulerFqcn, loader) ?: return@forEach
                 val tagSlug = rulerClass.simpleName
                 val curStackedField = runCatching {
                     generateSequence<Class<*>>(rulerClass) { it.superclass }
@@ -334,7 +348,7 @@ internal object ColorOs17NotificationFixes {
                         .firstOrNull()?.apply { isAccessible = true }
                 }.getOrNull()
 
-                fun forceShadeUnstacked(ruler: Any?) {
+                fun forceUnstacked(ruler: Any?) {
                     if (ruler == null) return
                     runCatching { curStackedField?.setBoolean(ruler, false) }
                     runCatching {
@@ -349,7 +363,7 @@ internal object ColorOs17NotificationFixes {
                     ModuleRuntime.hookFast("panels:cos17-ruler-init:$tagSlug:$idx", ctor, XposedInterface.Hooker { chain ->
                         val res = chain.proceed()
                         if (AospPanelsBridge.isNotificationCardsEnabled()) {
-                            forceShadeUnstacked(chain.thisObject)
+                            forceUnstacked(chain.thisObject)
                         }
                         res
                     })
@@ -381,13 +395,26 @@ internal object ColorOs17NotificationFixes {
                     deoptimizeSafe(method)
                     ModuleRuntime.hookFast("panels:cos17-ruler-bool:$tagSlug:${method.name}", method, XposedInterface.Hooker { chain ->
                         if (AospPanelsBridge.isNotificationCardsEnabled()) {
-                            forceShadeUnstacked(chain.thisObject)
+                            forceUnstacked(chain.thisObject)
                             false
                         } else {
                             chain.proceed()
                         }
                     })
                 }
+            }
+
+            Reflect.findClassIfExists(
+                "com.oplus.systemui.notification.stackednotification.OplusStackedNotificationExImpl",
+                loader
+            )?.declaredMethods?.filter {
+                (it.name == "isStackedNotification" || it.name == "isKeyguardStackedNotification") &&
+                    it.returnType == Boolean::class.javaPrimitiveType
+            }?.forEach { method ->
+                deoptimizeSafe(method)
+                ModuleRuntime.hookFast("panels:cos17-stacked-ex:${method.name}:${method.parameterCount}", method, XposedInterface.Hooker { chain ->
+                    if (AospPanelsBridge.isNotificationCardsEnabled()) false else chain.proceed()
+                })
             }
 
             Reflect.findClassIfExists(
@@ -624,6 +651,31 @@ internal object ColorOs17NotificationFixes {
                 return fill
             }
 
+            fun ensureFallbackRowSurfaceFill(row: View, bgView: View? = null) {
+                if (!AospPanelsBridge.isNotificationCardsEnabled() || isHeadsUpRow(row)) return
+                val surfaceColor = AospPanelsBridge.resolveCardColorForRow(row)
+                val targets = if (bgView != null) {
+                    listOf(bgView)
+                } else {
+                    listOfNotNull(
+                        getObjectFieldInHierarchy(row, "mBackgroundNormal") as? View,
+                        getObjectFieldInHierarchy(row, "mBackgroundDimmed") as? View,
+                    )
+                }
+                for (t in targets) {
+                    t.isForceDarkAllowed = false
+                    val fill = extractDealiasedGradient(t)
+                    if (fill != null) {
+                        fill.clearColorFilter()
+                        fill.setTintList(null)
+                        if (fill.color?.defaultColor != surfaceColor) {
+                            fill.setColor(surfaceColor)
+                        }
+                    }
+                    runCatching { tintColorField?.setInt(t, surfaceColor) }
+                }
+            }
+
             fun styleHunRowAndBackground(row: View, bgView: View? = null): Boolean {
                 if (!AospPanelsBridge.isNotificationCardsEnabled()) return false
                 if (!isHeadsUpRow(row)) {
@@ -722,12 +774,27 @@ internal object ColorOs17NotificationFixes {
                         disableProxy(proxy)
                         val fallback = chain.args.getOrNull(0) as? Drawable
                         val owner = findOwningRow(view)
-                        if (owner != null && view != null && bgViewClass?.isInstance(view) == true) {
-                            styleHunRowAndBackground(owner, view)
-                        } else if (owner != null && fallback is GradientDrawable) {
-                            fallback.setTintList(null)
-                            fallback.clearColorFilter()
-                            fallback.setColor(AospPanelsBridge.resolveOpaqueNotificationSurfaceColor(owner.context))
+                        if (owner != null) {
+                            val color = if (isHeadsUpRow(owner)) {
+                                AospPanelsBridge.resolveOpaqueNotificationSurfaceColor(owner.context)
+                            } else {
+                                AospPanelsBridge.resolveCardColorForRow(owner)
+                            }
+                            val grad = when (fallback) {
+                                is GradientDrawable -> fallback
+                                is LayerDrawable -> if (fallback.numberOfLayers > 0) fallback.getDrawable(0) as? GradientDrawable else null
+                                else -> null
+                            }
+                            if (grad != null) {
+                                grad.setTintList(null)
+                                grad.clearColorFilter()
+                                grad.setColor(color)
+                            }
+                            if (view != null && bgViewClass?.isInstance(view) == true) {
+                                if (!styleHunRowAndBackground(owner, view)) {
+                                    ensureFallbackRowSurfaceFill(owner, view)
+                                }
+                            }
                         }
                         fallback
                     })
@@ -899,8 +966,11 @@ internal object ColorOs17NotificationFixes {
                         val bgView = chain.thisObject as? View ?: return@Hooker chain.proceed()
                         val owner = findOwningRow(bgView)
                         val isHun = owner != null && styleHunRowAndBackground(owner, bgView)
+                        if (!isHun && owner != null) {
+                            ensureFallbackRowSurfaceFill(owner, bgView)
+                        }
                         val prev = drawingHunBg.get()
-                        drawingHunBg.set(isHun)
+                        drawingHunBg.set(isHun || (owner != null && AospPanelsBridge.isNotificationCardsEnabled()))
                         try {
                             chain.proceed()
                         } finally {
@@ -924,7 +994,9 @@ internal object ColorOs17NotificationFixes {
                         }
                         val res = chain.proceed()
                         if (owner != null && bgView != null) {
-                            styleHunRowAndBackground(owner, bgView)
+                            if (!styleHunRowAndBackground(owner, bgView)) {
+                                ensureFallbackRowSurfaceFill(owner, bgView)
+                            }
                         }
                         res
                     })
@@ -949,7 +1021,11 @@ internal object ColorOs17NotificationFixes {
                 deoptimizeSafe(method)
                 ModuleRuntime.hookFast("panels:cos17-hun-state:${method.name}:${method.parameterCount}", method, XposedInterface.Hooker { chain ->
                     val res = chain.proceed()
-                    (chain.thisObject as? View)?.let { styleHunRowAndBackground(it) }
+                    (chain.thisObject as? View)?.let {
+                        if (!styleHunRowAndBackground(it)) {
+                            ensureFallbackRowSurfaceFill(it)
+                        }
+                    }
                     res
                 })
             }
@@ -1053,19 +1129,31 @@ internal object ColorOs17NotificationFixes {
      */
     private fun installNotificationSpacingFix(loader: ClassLoader) {
         runCatching {
+            fun applyAlgorithmDimens(algo: Any, density: Float) {
+                val cardGap = (2f * density).roundToInt()
+                val sectionGap = (16f * density).roundToInt()
+                val lsSectionGap = (12f * density).roundToInt()
+                setNumericFieldInHierarchy(algo, "mPaddingBetweenElements", cardGap)
+                setNumericFieldInHierarchy(algo, "mGapHeight", sectionGap)
+                setNumericFieldInHierarchy(algo, "mGapHeightOnLockscreen", lsSectionGap)
+                setNumericFieldInHierarchy(algo, "mBundleGapHeight", cardGap)
+                setNumericFieldInHierarchy(algo, "mBundleExpandedGapHeight", cardGap)
+                setNumericFieldInHierarchy(algo, "mGroupingDisabledSectionGapHeight", sectionGap)
+            }
+
             Reflect.findClassIfExists(
                 "com.android.systemui.statusbar.notification.stack.NotificationStackScrollLayout",
                 loader
             )?.let { nsslClass ->
                 fun applyStackSpacing(nssl: View) {
                     if (!AospPanelsBridge.isNotificationCardsEnabled()) return
-                    val cardGap = dp(nssl, 2f)
-                    val sectionGap = dp(nssl, 16f)
-                    setIntFieldInHierarchy(nssl, "mPaddingBetweenElements", cardGap)
-                    setIntFieldInHierarchy(nssl, "mGapHeight", sectionGap)
+                    val density = nssl.resources.displayMetrics.density
+                    val cardGap = (2f * density).roundToInt()
+                    val sectionGap = (16f * density).roundToInt()
+                    setNumericFieldInHierarchy(nssl, "mPaddingBetweenElements", cardGap)
+                    setNumericFieldInHierarchy(nssl, "mGapHeight", sectionGap)
                     getObjectFieldInHierarchy(nssl, "mStackScrollAlgorithm")?.let { algo ->
-                        setIntFieldInHierarchy(algo, "mPaddingBetweenElements", cardGap)
-                        setIntFieldInHierarchy(algo, "mGapHeight", sectionGap)
+                        applyAlgorithmDimens(algo, density)
                     }
                 }
 
@@ -1091,14 +1179,74 @@ internal object ColorOs17NotificationFixes {
             }
 
             Reflect.findClassIfExists(
+                "com.android.systemui.statusbar.notification.stack.StackScrollAlgorithm",
+                loader
+            )?.let { algoClass ->
+                algoClass.declaredMethods.filter {
+                    it.name == "updatePositionsForState" || it.name == "resetViewStates"
+                }.forEach { deoptimizeSafe(it) }
+
+                algoClass.declaredMethods.filter {
+                    it.name == "initView" && it.parameterCount >= 1 && Context::class.java.isAssignableFrom(it.parameterTypes[0])
+                }.forEach { method ->
+                    deoptimizeSafe(method)
+                    ModuleRuntime.hookFast("panels:cos17-algo-init:${method.parameterCount}", method, XposedInterface.Hooker { chain ->
+                        val res = chain.proceed()
+                        if (AospPanelsBridge.isNotificationCardsEnabled()) {
+                            val ctx = chain.args.getOrNull(0) as? Context
+                            val self = chain.thisObject
+                            if (ctx != null && self != null) {
+                                applyAlgorithmDimens(self, ctx.resources.displayMetrics.density)
+                            }
+                        }
+                        res
+                    })
+                }
+
+                algoClass.declaredMethods.firstOrNull {
+                    it.name == "getGapHeightForChild" && it.parameterCount == 6
+                }?.let { method ->
+                    deoptimizeSafe(method)
+                    ModuleRuntime.hookFast("panels:cos17-algo-section-gap", method, XposedInterface.Hooker { chain ->
+                        val rawGap = (chain.proceed() as? Number)?.toFloat() ?: 0f
+                        if (!AospPanelsBridge.isNotificationCardsEnabled() || rawGap > 0.5f) {
+                            return@Hooker rawGap
+                        }
+                        val sectionProvider = chain.args.getOrNull(0) ?: return@Hooker rawGap
+                        val visibleIdx = (chain.args.getOrNull(1) as? Number)?.toInt() ?: 0
+                        val curr = chain.args.getOrNull(2) as? View ?: return@Hooker rawGap
+                        val prev = chain.args.getOrNull(3) as? View ?: return@Hooker rawGap
+                        if (visibleIdx <= 0) return@Hooker rawGap
+                        val prevName = prev.javaClass.simpleName
+                        val currName = curr.javaClass.simpleName
+                        if (prevName.contains("SectionHeader") || currName.contains("SectionHeader") || currName.contains("FooterView")) {
+                            return@Hooker rawGap
+                        }
+                        val begins = runCatching {
+                            sectionProvider.javaClass.methods.firstOrNull {
+                                it.name == "beginsSection" && it.parameterCount == 2
+                            }?.invoke(sectionProvider, curr, prev) as? Boolean
+                        }.getOrDefault(false) ?: false
+                        if (!begins) return@Hooker rawGap
+                        val fractionToShade = ((chain.args.getOrNull(4) as? Number)?.toFloat() ?: 0f).coerceIn(0f, 1f)
+                        val onKeyguard = (chain.args.getOrNull(5) as? Boolean) ?: false
+                        val density = curr.resources.displayMetrics.density
+                        val shadeGap = 16f * density
+                        val lsGap = 12f * density
+                        if (onKeyguard) lsGap + (shadeGap - lsGap) * fractionToShade else shadeGap
+                    })
+                }
+            }
+
+            Reflect.findClassIfExists(
                 "com.android.systemui.statusbar.notification.stack.NotificationChildrenContainer",
                 loader
             )?.let { childrenClass ->
                 fun applyGroupSpacing(container: View) {
                     if (!AospPanelsBridge.isNotificationCardsEnabled()) return
                     val gap = dp(container, 2f)
-                    setIntFieldInHierarchy(container, "mChildPadding", gap)
-                    setIntFieldInHierarchy(container, "mDividerHeight", gap)
+                    setNumericFieldInHierarchy(container, "mChildPadding", gap)
+                    setNumericFieldInHierarchy(container, "mDividerHeight", gap)
                 }
 
                 childrenClass.declaredMethods.filter {
@@ -1427,7 +1575,45 @@ internal object ColorOs17NotificationFixes {
 
                 val showingLayout = runCatching { getShowingLayoutMethod?.invoke(row) as? View }.getOrNull()
                 val stack = findNotificationStack(row)
-                val swiping = abs(rawTx) > 0.5f || abs(row.translationX) > 0.5f
+                val absTx = maxOf(abs(rawTx), abs(row.translationX))
+                val swiping = absTx > 0.5f
+
+                // Android 17 magnetic detach / re-attach horizontal swipe haptics
+                val density = row.resources.displayMetrics.density
+                val detachThresholdPx = if (row.width > 0) {
+                    minOf(96f * density, row.width * 0.28f).coerceAtLeast(64f * density)
+                } else {
+                    84f * density
+                }
+                val reattachThresholdPx = detachThresholdPx * 0.70f
+                val wasArmed = swipeThresholdArmed[row] == true
+                if (!wasArmed && absTx >= detachThresholdPx) {
+                    swipeThresholdArmed[row] = true
+                    val ok = row.performHapticFeedback(
+                        HapticFeedbackConstants.GESTURE_THRESHOLD_ACTIVATE,
+                        HapticFeedbackConstants.FLAG_IGNORE_VIEW_SETTING,
+                    )
+                    if (!ok) {
+                        row.performHapticFeedback(
+                            HapticFeedbackConstants.CLOCK_TICK,
+                            HapticFeedbackConstants.FLAG_IGNORE_VIEW_SETTING,
+                        )
+                    }
+                } else if (wasArmed && absTx <= 2f * density) {
+                    swipeThresholdArmed[row] = false
+                } else if (wasArmed && absTx < reattachThresholdPx && row.isPressed) {
+                    swipeThresholdArmed[row] = false
+                    val ok = row.performHapticFeedback(
+                        HapticFeedbackConstants.GESTURE_THRESHOLD_DEACTIVATE,
+                        HapticFeedbackConstants.FLAG_IGNORE_VIEW_SETTING,
+                    )
+                    if (!ok) {
+                        row.performHapticFeedback(
+                            HapticFeedbackConstants.CLOCK_TICK,
+                            HapticFeedbackConstants.FLAG_IGNORE_VIEW_SETTING,
+                        )
+                    }
+                }
                 if (swiping) {
                     releaseClipForSwipe(row)
                     if (showingLayout != null) {
@@ -1533,9 +1719,104 @@ internal object ColorOs17NotificationFixes {
                 }
             }
 
-            // 2. Android 17 M3 Expressive 32x20dp rounded pill around notification expand chevron `( v )`
+            // 2. Android 17 M3 inline timestamp (`Title • 4m`) + compact 26x18dp tonal expand pill `( v )`
+            fun syncInlineTimestampInContainer(anchorView: View) {
+                if (!AospPanelsBridge.isNotificationCardsEnabled()) return
+                runCatching {
+                    val res = anchorView.resources
+                    val topLineId = res.getIdentifier("notification_top_line", "id", "android")
+                    val timeId = res.getIdentifier("time", "id", "android")
+                    val dividerId = res.getIdentifier("time_divider", "id", "android")
+                    if (topLineId == 0 || timeId == 0) return@runCatching
+
+                    var container: ViewGroup? = null
+                    var cur: Any? = anchorView
+                    var steps = 0
+                    while (cur is View && steps < 6) {
+                        if (cur is ViewGroup && cur.findViewById<View>(topLineId) != null && cur.findViewById<View>(timeId) != null) {
+                            container = cur
+                            break
+                        }
+                        val sName = cur.javaClass.simpleName
+                        if (sName.endsWith("ExpandableNotificationRow") || sName.endsWith("NotificationContentView")) break
+                        cur = cur.parent
+                        steps++
+                    }
+                    val host = container ?: return@runCatching
+                    val topLine = host.findViewById<View>(topLineId) as? ViewGroup ?: return@runCatching
+                    val timeTv = host.findViewById<View>(timeId) as? TextView ?: return@runCatching
+
+                    val headerlessRowId = res.getIdentifier("notification_headerless_view_row", "id", "android")
+                    if (headerlessRowId != 0 && (host.id == headerlessRowId || host.findViewById<View>(headerlessRowId) != null)) {
+                        (topLine.layoutParams as? ViewGroup.MarginLayoutParams)?.let { tlp ->
+                            val minEnd = dp(topLine, 44f)
+                            if (tlp.marginEnd < minEnd) {
+                                tlp.marginEnd = minEnd
+                                topLine.layoutParams = tlp
+                            }
+                        }
+                    }
+
+                    var dividerTv = (if (dividerId != 0) topLine.findViewById<View>(dividerId) as? TextView else null)
+                        ?: (topLine.findViewWithTag<View>("cosnative_time_divider") as? TextView)
+
+                    if (timeTv.parent !== topLine) {
+                        (timeTv.parent as? ViewGroup)?.removeView(timeTv)
+                        if (dividerTv == null) {
+                            dividerTv = TextView(topLine.context).apply {
+                                tag = "cosnative_time_divider"
+                                text = "•"
+                                isSingleLine = true
+                                includeFontPadding = false
+                            }
+                        }
+                        if (dividerTv.parent !== topLine) {
+                            (dividerTv.parent as? ViewGroup)?.removeView(dividerTv)
+                            val divLp = ViewGroup.MarginLayoutParams(
+                                ViewGroup.LayoutParams.WRAP_CONTENT,
+                                ViewGroup.LayoutParams.WRAP_CONTENT,
+                            ).apply {
+                                marginStart = dp(topLine, 4f)
+                                marginEnd = dp(topLine, 4f)
+                            }
+                            topLine.addView(dividerTv, divLp)
+                        }
+                        timeTv.setPaddingRelative(0, 0, 0, 0)
+                        timeTv.isSingleLine = true
+                        val timeLp = ViewGroup.MarginLayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                        )
+                        topLine.addView(timeTv, timeLp)
+                    }
+
+                    dividerTv?.let { div ->
+                        div.setTextColor(timeTv.currentTextColor)
+                        div.setTextSize(TypedValue.COMPLEX_UNIT_PX, timeTv.textSize)
+                        div.typeface = timeTv.typeface
+                        val shouldShow = timeTv.visibility == View.VISIBLE && !timeTv.text.isNullOrBlank()
+                        val targetVis = if (shouldShow) View.VISIBLE else View.GONE
+                        if (div.visibility != targetVis) {
+                            div.visibility = targetVis
+                        }
+                        if (watchedTimeViews[timeTv] != true) {
+                            watchedTimeViews[timeTv] = true
+                            timeTv.addTextChangedListener(object : TextWatcher {
+                                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+                                override fun afterTextChanged(s: Editable?) {
+                                    val vis = if (timeTv.visibility == View.VISIBLE && !s.isNullOrBlank()) View.VISIBLE else View.GONE
+                                    if (div.visibility != vis) div.visibility = vis
+                                }
+                            })
+                        }
+                    }
+                }
+            }
+
             fun styleExpandButtonTarget(rootOrButton: View) {
                 if (!AospPanelsBridge.isNotificationCardsEnabled()) return
+                syncInlineTimestampInContainer(rootOrButton)
                 runCatching {
                     val res = rootOrButton.resources
                     val pillId = res.getIdentifier("expand_button_pill", "id", "android")
@@ -1573,32 +1854,39 @@ internal object ColorOs17NotificationFixes {
                     val ctx = pillView.context
                     val isDark = (ctx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
                         Configuration.UI_MODE_NIGHT_YES
-                    val pillColor = if (isDark) {
-                        val tokenRes = ctx.resources.getIdentifier("system_surface_container_highest_dark", "color", "android")
-                        val c = if (tokenRes != 0) ctx.getColor(tokenRes) else ctx.getColor(android.R.color.system_neutral1_700)
-                        Color.argb(216, Color.red(c), Color.green(c), Color.blue(c))
-                    } else {
-                        val tokenRes = ctx.resources.getIdentifier("system_surface_container_highest_light", "color", "android")
-                        val c = if (tokenRes != 0) ctx.getColor(tokenRes) else ctx.getColor(android.R.color.system_neutral1_100)
-                        Color.argb(228, Color.red(c), Color.green(c), Color.blue(c))
-                    }
+                    val accentTone = ctx.getColor(
+                        if (isDark) android.R.color.system_accent2_100 else android.R.color.system_accent2_800
+                    )
+                    val pillColor = Color.argb(
+                        if (isDark) 44 else 30,
+                        Color.red(accentTone),
+                        Color.green(accentTone),
+                        Color.blue(accentTone),
+                    )
                     val fgColor = ctx.getColor(
                         if (isDark) android.R.color.system_neutral1_100 else android.R.color.system_neutral1_800
                     )
 
-                    val wPx = dp(pillView, 32f)
-                    val hPx = dp(pillView, 20f)
-                    val padX = dp(pillView, 3f)
-                    val padY = dp(pillView, 2f)
-                    if (pillView.minimumWidth != wPx) pillView.minimumWidth = wPx
+                    val numId = res.getIdentifier("expand_button_number", "id", "android")
+                    val numTv = if (numId != 0) (rootOrButton.findViewById<TextView>(numId) ?: pillView.findViewById(numId)) else null
+                    val hasNumberBadge = numTv != null && numTv.visibility == View.VISIBLE && !numTv.text.isNullOrBlank()
+
+                    val minWPx = dp(pillView, 26f)
+                    val hPx = dp(pillView, 18f)
+                    val padX = if (hasNumberBadge) dp(pillView, 5f) else 0
+                    if (pillView is LinearLayout && pillView.gravity != Gravity.CENTER) {
+                        pillView.gravity = Gravity.CENTER
+                    }
+                    if (pillView.minimumWidth != minWPx) pillView.minimumWidth = minWPx
                     if (pillView.minimumHeight != hPx) pillView.minimumHeight = hPx
-                    if (pillView.paddingStart != padX || pillView.paddingTop != padY) {
-                        pillView.setPaddingRelative(padX, padY, padX, padY)
+                    if (pillView.paddingStart != padX || pillView.paddingTop != 0 || pillView.paddingEnd != padX || pillView.paddingBottom != 0) {
+                        pillView.setPaddingRelative(padX, 0, padX, 0)
                     }
                     (pillView.layoutParams as? ViewGroup.MarginLayoutParams)?.let { lp ->
-                        val marginStart = dp(pillView, 4f)
-                        if (lp.width != wPx || lp.height != hPx || lp.marginStart != marginStart) {
-                            lp.width = wPx
+                        val targetW = if (hasNumberBadge) ViewGroup.LayoutParams.WRAP_CONTENT else minWPx
+                        val marginStart = dp(pillView, 2f)
+                        if (lp.width != targetW || lp.height != hPx || lp.marginStart != marginStart) {
+                            lp.width = targetW
                             lp.height = hPx
                             lp.marginStart = marginStart
                             pillView.layoutParams = lp
@@ -1606,15 +1894,10 @@ internal object ColorOs17NotificationFixes {
                     }
 
                     if (styledExpandPills[pillView] != pillColor || pillView.background !is RippleDrawable) {
-                        val radius = dp(pillView, 20f).toFloat()
-                        val bg = GradientDrawable().apply {
-                            shape = GradientDrawable.RECTANGLE
-                            cornerRadius = radius
+                        val bg = PillGradientDrawable().apply {
                             setColor(pillColor)
                         }
-                        val mask = GradientDrawable().apply {
-                            shape = GradientDrawable.RECTANGLE
-                            cornerRadius = radius
+                        val mask = PillGradientDrawable().apply {
                             setColor(Color.WHITE)
                         }
                         val rippleColor = ColorStateList.valueOf(if (isDark) 0x33FFFFFF else 0x22000000)
@@ -1626,15 +1909,23 @@ internal object ColorOs17NotificationFixes {
                     val iconIv = (if (iconId != 0) rootOrButton.findViewById<ImageView>(iconId) ?: pillView.findViewById(iconId) else null)
                         ?: (pillView as? ImageView)
                     if (iconIv != null) {
-                        val iconSize = dp(iconIv, 16f)
-                        val iconPad = dp(iconIv, 2f)
-                        iconIv.layoutParams?.let { lp ->
+                        val iconSize = dp(iconIv, 15f)
+                        val iconPad = dp(iconIv, 1.5f)
+                        (iconIv.layoutParams as? LinearLayout.LayoutParams)?.let { ilp ->
+                            if (ilp.width != iconSize || ilp.height != iconSize || ilp.gravity != Gravity.CENTER) {
+                                ilp.width = iconSize
+                                ilp.height = iconSize
+                                ilp.gravity = Gravity.CENTER
+                                iconIv.layoutParams = ilp
+                            }
+                        } ?: iconIv.layoutParams?.let { lp ->
                             if (lp.width != iconSize || lp.height != iconSize) {
                                 lp.width = iconSize
                                 lp.height = iconSize
                                 iconIv.layoutParams = lp
                             }
                         }
+                        iconIv.scaleType = ImageView.ScaleType.FIT_CENTER
                         iconIv.setPadding(iconPad, iconPad, iconPad, iconPad)
                         iconIv.minimumWidth = 0
                         iconIv.minimumHeight = 0
@@ -1645,8 +1936,6 @@ internal object ColorOs17NotificationFixes {
                         iconIv.imageTintList = ColorStateList.valueOf(fgColor)
                         iconIv.setColorFilter(fgColor, PorterDuff.Mode.SRC_IN)
                     }
-                    val numId = res.getIdentifier("expand_button_number", "id", "android")
-                    val numTv = if (numId != 0) (rootOrButton.findViewById<TextView>(numId) ?: pillView.findViewById(numId)) else null
                     numTv?.setTextColor(fgColor)
                 }
             }
@@ -1658,6 +1947,9 @@ internal object ColorOs17NotificationFixes {
                 expandBtnClass.declaredMethods.filter {
                     it.name == "onFinishInflate" ||
                         it.name == "updateExpandedVisibility" ||
+                        it.name == "setExpanded" ||
+                        it.name == "updateColors" ||
+                        it.name == "setHighlighted" ||
                         it.name == "setDefaultTextColor" ||
                         it.name == "updateNumber"
                 }.forEach { method ->
@@ -1665,6 +1957,30 @@ internal object ColorOs17NotificationFixes {
                         val res = chain.proceed()
                         (chain.thisObject as? View)?.let { styleExpandButtonTarget(it) }
                         res
+                    })
+                }
+            }
+
+            Reflect.findClassIfExists(
+                "android.view.NotificationTopLineView",
+                loader
+            )?.let { topLineClass ->
+                topLineClass.declaredMethods.firstOrNull {
+                    it.name == "onMeasure" && it.parameterCount == 2
+                }?.let { method ->
+                    ModuleRuntime.hookFast("panels:cos17-topline-measure", method, XposedInterface.Hooker { chain ->
+                        val topLine = chain.thisObject as? ViewGroup
+                        if (topLine != null && AospPanelsBridge.isNotificationCardsEnabled()) {
+                            syncInlineTimestampInContainer(topLine)
+                            val timeId = topLine.resources.getIdentifier("time", "id", "android")
+                            val timeTv = if (timeId != 0) topLine.findViewById<View>(timeId) as? TextView else null
+                            val div = topLine.findViewWithTag<View>("cosnative_time_divider") as? TextView
+                            if (div != null && timeTv != null) {
+                                val vis = if (timeTv.visibility == View.VISIBLE && !timeTv.text.isNullOrBlank()) View.VISIBLE else View.GONE
+                                if (div.visibility != vis) div.visibility = vis
+                            }
+                        }
+                        chain.proceed()
                     })
                 }
             }

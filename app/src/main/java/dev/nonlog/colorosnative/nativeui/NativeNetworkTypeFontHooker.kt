@@ -73,8 +73,7 @@ internal object NativeNetworkTypeFontHooker {
     private fun isEnabled(): Boolean =
         ModuleRuntime.getBool(PrefKeys.NATIVE_NETWORK_TYPE_FONT, true)
 
-    private fun currentStyle(): Int =
-        ModuleRuntime.getInt(PrefKeys.NETWORK_TYPE_STYLE, STYLE_VECTOR)
+    private fun currentStyle(): Int = STYLE_VECTOR
 
     fun hook(loader: ClassLoader) {
         ensurePrefListener()
@@ -566,7 +565,7 @@ internal object NativeNetworkTypeFontHooker {
                 if (tf != null) {
                     tv.typeface = tf
                 }
-                val pad = (tv.resources.displayMetrics.density * 1.5f).roundToInt().coerceAtLeast(0)
+                val pad = (tv.resources.displayMetrics.density * 1.25f).roundToInt().coerceAtLeast(0)
                 if (tv.paddingStart != pad || tv.paddingEnd != pad) {
                     tv.setPaddingRelative(pad, tv.paddingTop, pad, tv.paddingBottom)
                 }

@@ -48,7 +48,7 @@
     <string name="pref_signal_type_left_summary">将 5G / LTE 网络标识移至信号强度左侧（实时生效）</string>
 
     <string name="pref_network_font_title">原生 5G / 网络标识样式</string>
-    <string name="pref_network_font_summary">免疫全局自定义英文字体干扰，支持 Android 17 原生矢量图标或 Google Sans 独立字体</string>
+    <string name="pref_network_font_summary">渲染 Evolution X 17（或当前自定义图标包）原生紧凑矢量 5G / LTE 标识，免疫全局字体干扰</string>
     <string name="pref_network_style_vector">原生矢量图标</string>
     <string name="pref_network_style_font">Google Sans 字体</string>
     <string name="pref_network_style_vector_hint">单双卡均渲染 Evolution X 17（或当前自定义图标包）的原生 5G / LTE 矢量图形</string>
@@ -85,7 +85,11 @@
     <string name="pref_aosp_qs_details_summary">支持互联网、蓝牙、音频输出、模式、手电筒亮度、隐私与多用户二级弹窗</string>
 
     <string name="pref_aosp_notif_cards_title">原生聚合通知卡片</string>
-    <string name="pref_aosp_notif_cards_summary">统一接管通知栏、锁屏与悬浮横幅：M3 毛玻璃卡片、分组圆角、触摸水波纹与底部操作栏</string>
+    <string name="pref_aosp_notif_cards_summary">统一接管通知栏、锁屏与悬浮横幅：M3 原生卡片、莫奈动态底衬、分组圆角与滑动震动</string>
+    <string name="pref_aosp_notif_trans_shade_title">通知中心卡片透明</string>
+    <string name="pref_aosp_notif_trans_shade_summary">开启后下拉通知中心卡片呈半透明毛玻璃，关闭时为原生不透明 M3 纯色</string>
+    <string name="pref_aosp_notif_trans_ls_title">锁屏通知卡片透明</string>
+    <string name="pref_aosp_notif_trans_ls_summary">开启后锁屏通知卡片呈半透明效果，关闭时为原生不透明 M3 纯色</string>
     <string name="pref_aosp_notif_channels_title">长按原生通知渠道面板</string>
     <string name="pref_aosp_notif_channels_summary">长按通知弹出原生 Android 渠道开关与静音设置</string>
 
