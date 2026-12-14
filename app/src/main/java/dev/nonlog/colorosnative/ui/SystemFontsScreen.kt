@@ -6,7 +6,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -55,17 +57,18 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.nonlog.colorosnative.R
 import dev.nonlog.colorosnative.font.SystemFontHooks
-import dev.nonlog.colorosnative.xposed.AppPrefStore
 import dev.nonlog.colorosnative.font.SystemFontKsuModule
 import dev.nonlog.colorosnative.font.SystemFontMounts
 import dev.nonlog.colorosnative.font.SystemFontStore
 import dev.nonlog.colorosnative.font.setBool
 import dev.nonlog.colorosnative.font.settingsPrefs
+import dev.nonlog.colorosnative.xposed.AppPrefStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -231,12 +234,18 @@ internal fun SystemFontsScreen(
             !zhCustomLabel.isNullOrBlank() &&
             zhCustomLabel == latinCustomLabel
 
+    val webViewLiveSummary = if (webViewMountEnabled) {
+        stringResource(R.string.pref_webview_mount_live, webViewMountPackages.size)
+    } else {
+        stringResource(R.string.pref_webview_mount_summary)
+    }
+
     val layoutDir = LocalLayoutDirection.current
     val listContentPadding = PaddingValues(
         start = padding.calculateLeftPadding(layoutDir) + UiTokens.ScreenHorizontalPadding,
-        top = padding.calculateTopPadding() + 8.dp,
+        top = padding.calculateTopPadding() + 6.dp,
         end = padding.calculateRightPadding(layoutDir) + UiTokens.ScreenHorizontalPadding,
-        bottom = padding.calculateBottomPadding() + 16.dp,
+        bottom = padding.calculateBottomPadding() + 20.dp,
     )
 
     LazyColumn(
@@ -250,9 +259,83 @@ internal fun SystemFontsScreen(
             }
         }
 
+        // Live Typography Specimen Hero Card
+        item(key = "typography_specimen") {
+            Surface(
+                shape = RoundedCornerShape(UiTokens.HeroCardRadius),
+                color = cardSurfaceColor(),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.font_specimen_badge),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                        )
+                    }
+                    Text(
+                        text = stringResource(R.string.font_specimen_headline),
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = stringResource(R.string.font_specimen_body),
+                        style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (isSystemInDarkTheme()) {
+                            MaterialTheme.colorScheme.surfaceContainerHigh
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerLow
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.font_specimen_mono),
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontFamily = FontFamily.Monospace,
+                                fontFeatureSettings = "tnum",
+                            ),
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                        )
+                    }
+                }
+            }
+        }
+
+        // 2x2 Bento Font Slots
         item(key = "font_slots_bento") {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                SectionHeader(title = stringResource(R.string.section_font_slots))
+                val customSlotCount = listOf(
+                    zhChoice != 0,
+                    latinChoice != 0,
+                    monoChoice != -1,
+                    emojiChoice != 0,
+                ).count { it }
+                SectionHeader(
+                    title = stringResource(R.string.section_font_slots),
+                    activeCount = customSlotCount,
+                    totalCount = 4,
+                )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -298,57 +381,78 @@ internal fun SystemFontsScreen(
             }
         }
 
+        // Unified CJK + Latin Import Card
         item(key = "unified_import") {
             Column {
                 SectionHeader(title = stringResource(R.string.section_unified_font))
+                val dark = isSystemInDarkTheme()
                 Surface(
-                    shape = RoundedCornerShape(22.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer,
+                    shape = RoundedCornerShape(UiTokens.OuterCardRadius),
+                    color = if (dark) {
+                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f)
+                    } else {
+                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
+                    },
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    val fg = MaterialTheme.colorScheme.onPrimaryContainer
-                    Column(modifier = Modifier.padding(16.dp)) {
+                    Column(modifier = Modifier.padding(18.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Outlined.AutoAwesome,
-                                contentDescription = null,
-                                tint = fg,
-                                modifier = Modifier.size(22.dp),
-                            )
-                            Spacer(Modifier.width(12.dp))
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(MaterialTheme.colorScheme.primary),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                            Spacer(Modifier.width(14.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = stringResource(R.string.unified_font_title),
                                     style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = fg,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface,
                                 )
                                 Spacer(Modifier.height(2.dp))
                                 Text(
                                     text = stringResource(R.string.unified_font_summary),
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = fg.copy(alpha = 0.84f),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
                         }
                         if (isUnifiedCustomActive) {
                             Spacer(Modifier.height(10.dp))
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Check,
-                                    contentDescription = null,
-                                    tint = fg,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    text = stringResource(R.string.unified_font_active, zhCustomLabel ?: ""),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Medium,
-                                    color = fg,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
+                            Surface(
+                                shape = CircleShape,
+                                color = cardSurfaceColor().copy(alpha = 0.85f),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Check,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(15.dp),
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = stringResource(R.string.unified_font_active, zhCustomLabel ?: ""),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
                             }
                         }
                         Spacer(Modifier.height(14.dp))
@@ -367,6 +471,7 @@ internal fun SystemFontsScreen(
                             Spacer(Modifier.width(8.dp))
                             Text(
                                 text = stringResource(R.string.unified_font_button),
+                                fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -376,9 +481,15 @@ internal fun SystemFontsScreen(
             }
         }
 
+        // Compatibility & Mounts
         item(key = "oem_override") {
-            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                SectionHeader(title = stringResource(R.string.section_font_override))
+            val mountActiveCount = listOf(disableReplacement, webViewMountEnabled, ksuDirMountEnabled).count { it }
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                SectionHeader(
+                    title = stringResource(R.string.section_font_override),
+                    activeCount = mountActiveCount,
+                    totalCount = 3,
+                )
                 SegmentedItem(SegmentPosition.Top) {
                     SettingSwitchRow(
                         icon = Icons.Outlined.Block,
@@ -395,11 +506,12 @@ internal fun SystemFontsScreen(
                     )
                 }
                 SegmentedItem(SegmentPosition.Middle) {
-                    SettingSwitchRow(
+                    SettingTwoTargetRow(
                         icon = Icons.Outlined.Language,
                         title = stringResource(R.string.pref_webview_mount_title),
-                        summary = stringResource(R.string.pref_webview_mount_summary),
+                        summary = webViewLiveSummary,
                         checked = webViewMountEnabled,
+                        onOpenDetails = { showWebViewPackagesDialog = true },
                         onCheckedChange = { enabled ->
                             webViewMountEnabled = enabled
                             scope.launch {
@@ -426,38 +538,6 @@ internal fun SystemFontsScreen(
                             }
                         },
                     )
-                    InlineExpandedPanel(visible = webViewMountEnabled) {
-                        InsetDivider()
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { showWebViewPackagesDialog = true }
-                                .padding(start = 20.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = stringResource(R.string.pref_webview_mount_targets, webViewMountPackages.size),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.Medium,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                )
-                                if (webViewMountPackages.isNotEmpty()) {
-                                    Spacer(Modifier.height(2.dp))
-                                    Text(
-                                        text = webViewMountPackages.joinToString(", "),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                            }
-                            TextButton(onClick = { showWebViewPackagesDialog = true }) {
-                                Text(stringResource(R.string.action_edit))
-                            }
-                        }
-                    }
                 }
                 SegmentedItem(SegmentPosition.Bottom) {
                     SettingSwitchRow(
@@ -494,10 +574,6 @@ internal fun SystemFontsScreen(
                 }
             }
         }
-
-        item(key = "bottom_spacer") {
-            Spacer(Modifier.height(8.dp))
-        }
     }
 
     activeSlotDialog?.let { slot ->
@@ -518,6 +594,7 @@ internal fun SystemFontsScreen(
             onDismissRequest = { activeSlotDialog = null },
             sheetState = sheetState,
             shape = RoundedCornerShape(topStart = UiTokens.SheetRadius, topEnd = UiTokens.SheetRadius),
+            containerColor = cardSurfaceColor(),
         ) {
             Column(
                 modifier = Modifier
@@ -529,7 +606,7 @@ internal fun SystemFontsScreen(
                 Text(
                     text = stringResource(titleRes),
                     style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = FontWeight.Bold,
                     modifier = Modifier.padding(bottom = 6.dp),
                 )
                 options.forEach { (id, label) ->
@@ -547,8 +624,8 @@ internal fun SystemFontsScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .defaultMinSize(minHeight = 52.dp)
-                            .clip(RoundedCornerShape(14.dp))
+                            .defaultMinSize(minHeight = 54.dp)
+                            .clip(RoundedCornerShape(16.dp))
                             .background(rowBg)
                             .clickable(role = Role.RadioButton) {
                                 activeSlotDialog = null
@@ -589,7 +666,7 @@ internal fun SystemFontsScreen(
             title = {
                 Text(
                     text = stringResource(R.string.dialog_webview_packages_title),
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = FontWeight.Bold,
                 )
             },
             text = {
@@ -646,7 +723,7 @@ internal fun SystemFontsScreen(
             title = {
                 Text(
                     text = stringResource(p.stage),
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = FontWeight.Bold,
                 )
             },
             text = {

@@ -6,6 +6,9 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.os.Handler
 import android.os.Looper
+import android.view.View
+import android.view.ViewGroup
+import kotlin.math.roundToInt
 import dalvik.system.InMemoryDexClassLoader
 import dev.nonlog.colorosnative.xposed.HookLog
 import dev.nonlog.colorosnative.xposed.ModuleRuntime
@@ -477,6 +480,10 @@ internal object C16StackedSignalHooker {
         private val consume = composerType.getMethod("consume", type("androidx.compose.runtime.CompositionLocal"))
         private val densityLocal = type("androidx.compose.ui.platform.CompositionLocalsKt")
             .getMethod("getLocalDensity").invoke(null)
+        private val viewLocal = runCatching {
+            type("androidx.compose.ui.platform.AndroidCompositionLocals_androidKt")
+                .getMethod("getLocalView").invoke(null)
+        }.getOrNull()
         private val toDp = type("androidx.compose.ui.unit.FontScaling")
             .getMethod("toDp-GaN1DYA", Long::class.javaPrimitiveType)
         private val modifierType = type("androidx.compose.ui.Modifier")
@@ -489,6 +496,16 @@ internal object C16StackedSignalHooker {
             .invoke(type("androidx.compose.ui.Alignment").getField("Companion").get(null))
         private val size = type("androidx.compose.foundation.layout.SizeKt")
             .getMethod("size-VpY3zN4", modifierType, Float::class.javaPrimitiveType, Float::class.javaPrimitiveType)
+        private val padding4 = runCatching {
+            type("androidx.compose.foundation.layout.PaddingKt").getMethod(
+                "padding-qDBjuR0",
+                modifierType,
+                Float::class.javaPrimitiveType,
+                Float::class.javaPrimitiveType,
+                Float::class.javaPrimitiveType,
+                Float::class.javaPrimitiveType,
+            )
+        }.getOrNull()
         private val horizontalPadding = type("androidx.compose.foundation.layout.PaddingKt")
             .getMethod("padding-VpY3zN4", modifierType, Float::class.javaPrimitiveType, Float::class.javaPrimitiveType)
         private val canvas = type("androidx.compose.foundation.CanvasKt").getMethod(
@@ -509,9 +526,27 @@ internal object C16StackedSignalHooker {
                 levels.invoke(secondary.invoke(dual)) as Int
             ) - 1
             val dims = if (bars == 5) five else four
+            if (viewLocal != null) {
+                runCatching {
+                    val hostView = consume.invoke(composer, viewLocal) as? View
+                    val composeHost = hostView?.parent as? View
+                    val lp = composeHost?.layoutParams
+                    if (composeHost != null && lp != null) {
+                        val minSafePx = (14f * composeHost.resources.displayMetrics.density).roundToInt()
+                        if (lp.height in 1 until minSafePx) {
+                            lp.height = ViewGroup.LayoutParams.WRAP_CONTENT
+                            composeHost.layoutParams = lp
+                        }
+                    }
+                }
+            }
             val density = consume.invoke(composer, densityLocal)
             val aligned = alignInRow.invoke(rowScope, args[4], centerVertically)
-            val spaced = horizontalPadding.invoke(null, aligned, 1.6f, 0f)
+            val spaced = if (padding4 != null) {
+                padding4.invoke(null, aligned, 0.5f, 0f, 2.25f, 0f)
+            } else {
+                horizontalPadding.invoke(null, aligned, 1.8f, 0f)
+            }
             val compactW = (toDp.invoke(density, width.invoke(dims)) as Number).toFloat()
             val compactH = (toDp.invoke(density, height) as Number).toFloat()
             val modifier = size.invoke(null, spaced, compactW, compactH)

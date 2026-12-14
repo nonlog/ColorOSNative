@@ -443,7 +443,104 @@ internal object ColorOs17NotificationFixes {
                 })
             }
 
-            HookLog.i(TAG, "Installed ColorOS 17 Shade stacking suppression + Lockscreen unstacked list observer hooks")
+            // Never shrink Lockscreen / Shade notification cards to 0.9x / 0.8x width
+            Reflect.findClassIfExists(
+                "com.oplus.systemui.notification.stackednotification.NotificationStackedRuler\$Companion",
+                loader
+            )?.declaredMethods?.firstOrNull {
+                it.name == "requestStackedScale" && it.parameterCount == 2
+            }?.let { method ->
+                deoptimizeSafe(method)
+                ModuleRuntime.hookFast("panels:cos17-flat-card-scale", method, XposedInterface.Hooker { chain ->
+                    if (!AospPanelsBridge.isNotificationCardsEnabled()) return@Hooker chain.proceed()
+                    val modified = chain.args.toTypedArray()
+                    modified[1] = 1.0f
+                    chain.proceed(modified)
+                })
+            }
+
+            // Report unstacked to StackScrollAlgorithm.updateViewWithShelf & OplusStackedNotificationExImpl
+            // so overflowing Lockscreen cards fold cleanly into AOSP NotificationShelf above UDFPS instead
+            // of pushing NotificationShelf off-screen to getScreenHeight()
+            Reflect.findClassIfExists(
+                "com.oplus.systemui.notification.stackednotification.OplusStackedNotificationExImpl",
+                loader
+            )?.let { stackedExClass ->
+                stackedExClass.declaredMethods.filter {
+                    it.name.startsWith("isStackedNotification") &&
+                        it.parameterCount == 0 &&
+                        it.returnType == Boolean::class.javaPrimitiveType
+                }.forEach { method ->
+                    deoptimizeSafe(method)
+                    ModuleRuntime.hookFast("panels:cos17-stacked-ex-bool:${method.name}", method, XposedInterface.Hooker { chain ->
+                        if (AospPanelsBridge.isNotificationCardsEnabled()) false else chain.proceed()
+                    })
+                }
+
+                stackedExClass.declaredMethods.firstOrNull {
+                    it.name == "updateShelfStateForStackedNotification" && it.parameterCount == 3
+                }?.let { method ->
+                    deoptimizeSafe(method)
+                    ModuleRuntime.hookFast("panels:cos17-stacked-ex-keep-aosp-shelf", method, XposedInterface.Hooker { chain ->
+                        if (AospPanelsBridge.isNotificationCardsEnabled()) null else chain.proceed()
+                    })
+                }
+            }
+
+            Reflect.findClassIfExists(
+                "com.android.systemui.statusbar.notification.stack.StackScrollAlgorithm",
+                loader
+            )?.declaredMethods?.filter {
+                it.name == "updateViewWithShelf" || it.name == "updateShelfState"
+            }?.forEach { deoptimizeSafe(it) }
+
+            // Bypass TopStackUpdater / SinkingStackUpdater 3D card tucking while keeping
+            // KeyguardNotificationStackedRuler -> LockScreenNotificationRectManager height reporting intact
+            val stackTypeClass = Reflect.findClassIfExists(
+                "com.oplus.systemui.notification.lockscreen.stack.StackCardControl\$StackType",
+                loader
+            )
+            val notStackEnum = enumConst(stackTypeClass, "NOT_STACK")
+            listOf(
+                "com.oplus.systemui.notification.lockscreen.stack.updater.TopStackUpdater",
+                "com.oplus.systemui.notification.lockscreen.stack.updater.SinkingStackUpdater",
+            ).forEach { updaterFqcn ->
+                val updaterClass = Reflect.findClassIfExists(updaterFqcn, loader) ?: return@forEach
+                val isStackedField = runCatching {
+                    updaterClass.getDeclaredField("isStacked").apply { isAccessible = true }
+                }.getOrNull()
+                val setStackTypeMethod = updaterClass.declaredMethods.firstOrNull {
+                    it.name == "setStackType" && it.parameterCount == 1
+                }
+                val overlayField = runCatching {
+                    updaterClass.getDeclaredField("overlayInteractor").apply { isAccessible = true }
+                }.getOrNull()
+
+                updaterClass.declaredMethods.firstOrNull {
+                    it.name == "updateToExt" && it.parameterCount == 1
+                }?.let { method ->
+                    deoptimizeSafe(method)
+                    ModuleRuntime.hookFast("panels:cos17-ls-flat-updater:${updaterClass.simpleName}", method, XposedInterface.Hooker { chain ->
+                        if (!AospPanelsBridge.isNotificationCardsEnabled()) return@Hooker chain.proceed()
+                        val self = chain.thisObject
+                        if (self != null) {
+                            runCatching { isStackedField?.setBoolean(self, false) }
+                            if (notStackEnum != null) {
+                                runCatching { setStackTypeMethod?.invoke(self, notStackEnum) }
+                            }
+                            runCatching {
+                                val overlay = overlayField?.get(self)
+                                overlay?.javaClass?.methods?.firstOrNull {
+                                    it.name == "setOverlayInfo" && it.parameterCount == 2
+                                }?.invoke(overlay, null, null)
+                            }
+                        }
+                        null
+                    })
+                }
+            }
+
+            HookLog.i(TAG, "Installed ColorOS 17 flat full-width Lockscreen & Shade stack + AOSP NotificationShelf folding")
         }.onFailure {
             HookLog.w(TAG, "ColorOS 17 stacking suppression hook skipped", it)
         }
@@ -535,13 +632,8 @@ internal object ColorOs17NotificationFixes {
 
                 fun styleShelfSurface(shelf: View) {
                     if (!AospPanelsBridge.isNotificationCardsEnabled()) return
-                    val onKg = AospPanelsBridge.isRowOnKeyguard(shelf)
-                    val color = AospPanelsBridge.resolveCardColorForSurface(shelf.context, onKeyguard = onKg)
                     val bgNormal = getObjectFieldInHierarchy(shelf, "mBackgroundNormal") as? View ?: return
-                    val rawDrawable = runCatching { customBgField?.get(bgNormal) as? Drawable }.getOrNull()
-                    val grad = (if (rawDrawable is LayerDrawable && rawDrawable.numberOfLayers > 0) rawDrawable.getDrawable(0) else rawDrawable)
-                        as? GradientDrawable
-                    grad?.setColor(color)
+                    AospPanelsBridge.syncShelfSurface(shelf, bgNormal, customBgField)
                 }
 
                 shelfClass.declaredMethods.filter {

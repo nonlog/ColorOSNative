@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.VolumeUp
@@ -28,6 +29,7 @@ import androidx.compose.material.icons.outlined.AutoAwesomeMosaic
 import androidx.compose.material.icons.outlined.BatteryChargingFull
 import androidx.compose.material.icons.outlined.BatteryStd
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.outlined.ColorLens
 import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.DashboardCustomize
 import androidx.compose.material.icons.outlined.GraphicEq
@@ -41,16 +43,20 @@ import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material.icons.outlined.TextFormat
 import androidx.compose.material.icons.outlined.UploadFile
 import androidx.compose.material.icons.outlined.ViewAgenda
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -76,6 +82,14 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
+private enum class NativeUiSubSheet {
+    StatusBarIcons,
+    LiveUpdate,
+    QuickSettings,
+    NotificationCards,
+    VolumeDialog,
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun NativeUiScreen(
@@ -89,7 +103,7 @@ internal fun NativeUiScreen(
     val scope = rememberCoroutineScope()
     val layoutDir = LocalLayoutDirection.current
 
-    // Status Bar & Notifications
+    // Section 1: Status Bar
     var stackedSignal by remember { mutableStateOf(AppPrefStore.getBool(context, PrefKeys.C16_STACKED_SIGNAL)) }
     var signalTypeLeft by remember { mutableStateOf(AppPrefStore.getBool(context, PrefKeys.SIGNAL_TYPE_LEFT)) }
     var networkTypeFont by remember { mutableStateOf(AppPrefStore.getBool(context, PrefKeys.NATIVE_NETWORK_TYPE_FONT, true)) }
@@ -101,27 +115,31 @@ internal fun NativeUiScreen(
     var liveUpdateCosFallback by remember { mutableStateOf(AppPrefStore.getBool(context, PrefKeys.NATIVE_LIVE_UPDATE_COS_FALLBACK, true)) }
     var notifyIcon by remember { mutableStateOf(AppPrefStore.getBool(context, PrefKeys.NATIVE_NOTIFY_ICON)) }
 
-    // System Panels
+    // Section 2: Quick Settings & Notifications
     var aospQs by remember { mutableStateOf(AppPrefStore.getBool(context, PrefKeys.AOSP_QS_PANEL)) }
     var aospQsDetails by remember { mutableStateOf(AppPrefStore.getBool(context, PrefKeys.AOSP_QS_DETAIL_PANELS, true)) }
     var aospNotifCards by remember { mutableStateOf(AppPrefStore.getBool(context, PrefKeys.AOSP_NOTIFICATION_CARDS)) }
     var aospNotifTransShade by remember { mutableStateOf(AppPrefStore.getBool(context, PrefKeys.AOSP_NOTIF_TRANSPARENCY_SHADE, false)) }
     var aospNotifTransLs by remember { mutableStateOf(AppPrefStore.getBool(context, PrefKeys.AOSP_NOTIF_TRANSPARENCY_LOCKSCREEN, false)) }
     var aospNotifChannels by remember { mutableStateOf(AppPrefStore.getBool(context, PrefKeys.AOSP_NOTIFICATION_CHANNELS)) }
+    var bubbles by remember { mutableStateOf(AppPrefStore.getBool(context, PrefKeys.NATIVE_NOTIFICATION_BUBBLES)) }
+
+    // Section 3: System Interaction
     var backGesture by remember { mutableStateOf(AppPrefStore.getBool(context, PrefKeys.AOSP_BACK_GESTURE, true)) }
     var volume by remember { mutableStateOf(AppPrefStore.getBool(context, PrefKeys.AOSP_VOLUME)) }
     var volumeScale by remember { mutableIntStateOf(AppPrefStore.getInt(context, PrefKeys.AOSP_VOLUME_SCALE, 100).coerceIn(60, 100)) }
     var volumeHideQs by remember { mutableStateOf(AppPrefStore.getBool(context, PrefKeys.AOSP_VOLUME_HIDE_IN_QS)) }
     var powerMenu by remember { mutableStateOf(AppPrefStore.getBool(context, PrefKeys.NATIVE_POWER_MENU)) }
     var clipboard by remember { mutableStateOf(AppPrefStore.getBool(context, PrefKeys.FORCE_NATIVE_CLIPBOARD)) }
-    var bubbles by remember { mutableStateOf(AppPrefStore.getBool(context, PrefKeys.NATIVE_NOTIFICATION_BUBBLES)) }
     var floatingToolbar by remember { mutableStateOf(AppPrefStore.getBool(context, PrefKeys.NATIVE_FLOATING_TOOLBAR, true)) }
     var imeSwitcher by remember { mutableStateOf(AppPrefStore.getBool(context, PrefKeys.NATIVE_IME_SWITCHER, false)) }
     var settingsTheme by remember { mutableStateOf(AppPrefStore.getBool(context, PrefKeys.NATIVE_SETTINGS_THEME, true)) }
 
-    // Charging Feedback
+    // Section 4: Charging Feedback
     var chargingEffect by remember { mutableStateOf(AppPrefStore.getBool(context, PrefKeys.AOSP_CHARGING_EFFECT)) }
     var chargingSound by remember { mutableStateOf(AppPrefStore.getBool(context, PrefKeys.AOSP_CHARGING_SOUND)) }
+
+    var activeSheet by remember { mutableStateOf<NativeUiSubSheet?>(null) }
 
     val sbPackPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri == null) return@rememberLauncherForActivityResult
@@ -195,44 +213,86 @@ internal fun NativeUiScreen(
         }
     }
 
-    val statusBarCount = listOf(stackedSignal, signalTypeLeft, networkTypeFont, aospSbIcons, aospBattery, liveUpdate, notifyIcon).count { it }
-    val panelsCount = listOf(aospQs, aospNotifCards, backGesture, volume, powerMenu, clipboard, bubbles, floatingToolbar, imeSwitcher, settingsTheme).count { it }
-    val chargingCount = listOf(chargingEffect, chargingSound).count { it }
+    val statusBarItems = listOf(stackedSignal, signalTypeLeft, networkTypeFont, aospSbIcons, aospBattery, liveUpdate, notifyIcon)
+    val qsNotifItems = listOf(aospQs, aospNotifCards, bubbles)
+    val interactionItems = listOf(backGesture, volume, powerMenu, clipboard, floatingToolbar, imeSwitcher, settingsTheme)
+    val chargingItems = listOf(chargingEffect, chargingSound)
+
+    val totalEnabled = statusBarItems.count { it } + qsNotifItems.count { it } + interactionItems.count { it } + chargingItems.count { it }
+    val totalFeatures = statusBarItems.size + qsNotifItems.size + interactionItems.size + chargingItems.size
+
+    val sbIconsLiveSummary = if (!aospSbIcons) {
+        stringResource(R.string.pref_aosp_sb_icons_summary)
+    } else if (sbPackMode == StatusBarIconPackStore.MODE_CUSTOM_IMPORT && !sbPackLabel.isNullOrBlank()) {
+        stringResource(R.string.pref_aosp_sb_icons_live_custom, sbPackLabel!!)
+    } else {
+        stringResource(R.string.pref_aosp_sb_icons_live_builtin)
+    }
+
+    val liveUpdateSummary = if (!liveUpdate) {
+        stringResource(R.string.pref_live_update_summary)
+    } else if (liveUpdateCosFallback) {
+        stringResource(R.string.pref_live_update_live_hybrid)
+    } else {
+        stringResource(R.string.pref_live_update_live_pure)
+    }
+
+    val qsLiveSummary = if (!aospQs) {
+        stringResource(R.string.pref_aosp_qs_summary)
+    } else if (aospQsDetails) {
+        stringResource(R.string.pref_aosp_qs_live_details_on)
+    } else {
+        stringResource(R.string.pref_aosp_qs_live_details_off)
+    }
+
+    val notifLiveSummary = if (!aospNotifCards) {
+        stringResource(R.string.pref_aosp_notif_cards_summary)
+    } else if (aospNotifTransShade && aospNotifTransLs) {
+        stringResource(R.string.pref_aosp_notif_live_both_blur)
+    } else if (aospNotifTransShade) {
+        stringResource(R.string.pref_aosp_notif_live_shade_blur)
+    } else if (aospNotifTransLs) {
+        stringResource(R.string.pref_aosp_notif_live_ls_blur)
+    } else {
+        stringResource(R.string.pref_aosp_notif_live_opaque)
+    }
+
+    val volumeLiveSummary = if (!volume) {
+        stringResource(R.string.pref_volume_panel_summary)
+    } else {
+        stringResource(R.string.pref_volume_live_summary, volumeScale)
+    }
 
     val listContentPadding = PaddingValues(
         start = padding.calculateLeftPadding(layoutDir) + UiTokens.ScreenHorizontalPadding,
-        top = padding.calculateTopPadding() + 8.dp,
+        top = padding.calculateTopPadding() + 6.dp,
         end = padding.calculateRightPadding(layoutDir) + UiTokens.ScreenHorizontalPadding,
-        bottom = padding.calculateBottomPadding() + 16.dp,
+        bottom = padding.calculateBottomPadding() + 20.dp,
     )
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = listContentPadding,
-        verticalArrangement = Arrangement.spacedBy(3.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        if (serviceState == AppPrefStore.ServiceState.INACTIVE) {
-            item(key = "disconnected_warning", contentType = "banner") {
-                Box(modifier = Modifier.padding(bottom = 14.dp)) {
-                    DisconnectedWarningBanner()
-                }
-            }
-        } else {
-            item(key = "quick_restart", contentType = "banner") {
-                Box(modifier = Modifier.padding(bottom = 14.dp)) {
-                    QuickRestartBar(
-                        onRestartSystemUi = onRestartSystemUi,
-                        onSoftReboot = onSoftReboot,
-                    )
-                }
+        item(key = "runtime_hero", contentType = "hero") {
+            Box(modifier = Modifier.padding(bottom = 18.dp)) {
+                RuntimeStatusHeroCard(
+                    serviceState = serviceState,
+                    enabledCount = totalEnabled,
+                    totalCount = totalFeatures,
+                    onRestartSystemUi = onRestartSystemUi,
+                    onSoftReboot = onSoftReboot,
+                )
             }
         }
 
-        // Section 1: Status Bar & Notifications
+        // Section 1: Status Bar
         item(key = "hdr_status_bar", contentType = "header") {
             SectionHeader(
                 title = stringResource(R.string.section_status_bar),
-                activeCount = statusBarCount,
+                activeCount = statusBarItems.count { it },
+                totalCount = statusBarItems.size,
             )
         }
         item(key = "sb_stacked_signal", contentType = "switch_row") {
@@ -278,96 +338,19 @@ internal fun NativeUiScreen(
                 )
             }
         }
-        item(key = "sb_aosp_icons", contentType = "expandable_row") {
+        item(key = "sb_aosp_icons", contentType = "two_target_row") {
             SegmentedItem(SegmentPosition.Middle) {
-                SettingSwitchRow(
+                SettingTwoTargetRow(
                     icon = Icons.Outlined.AutoAwesomeMosaic,
                     title = stringResource(R.string.pref_aosp_sb_icons_title),
-                    summary = stringResource(R.string.pref_aosp_sb_icons_summary),
+                    summary = sbIconsLiveSummary,
                     checked = aospSbIcons,
+                    onOpenDetails = { activeSheet = NativeUiSubSheet.StatusBarIcons },
                     onCheckedChange = {
                         aospSbIcons = it
                         AppPrefStore.setBool(context, PrefKeys.AOSP_STATUS_BAR_ICONS, it)
                     },
                 )
-                InlineExpandedPanel(visible = aospSbIcons) {
-                    InsetDivider()
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        val isBuiltin = sbPackMode == StatusBarIconPackStore.MODE_BUILTIN_EVOX
-                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                            SegmentedButton(
-                                selected = isBuiltin,
-                                onClick = {
-                                    sbPackMode = StatusBarIconPackStore.MODE_BUILTIN_EVOX
-                                    StatusBarIconPackStore.useBuiltinEvox(context)
-                                },
-                                shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.pref_sb_pack_builtin),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            SegmentedButton(
-                                selected = !isBuiltin,
-                                onClick = {
-                                    if (sbPackLabel.isNullOrBlank()) {
-                                        sbPackPicker.launch(arrayOf("application/vnd.android.package-archive", "application/zip", "*/*"))
-                                    } else {
-                                        sbPackMode = StatusBarIconPackStore.MODE_CUSTOM_IMPORT
-                                        AppPrefStore.setInt(context, PrefKeys.STATUS_BAR_ICON_PACK_MODE, StatusBarIconPackStore.MODE_CUSTOM_IMPORT)
-                                    }
-                                },
-                                shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.pref_sb_pack_custom),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
-                        Text(
-                            text = if (isBuiltin) {
-                                stringResource(R.string.pref_sb_pack_builtin_hint)
-                            } else if (!sbPackLabel.isNullOrBlank()) {
-                                stringResource(R.string.pref_sb_pack_custom_active, sbPackLabel!!)
-                            } else {
-                                stringResource(R.string.pref_sb_pack_custom_none)
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 2.dp),
-                        )
-                        FilledTonalButton(
-                            onClick = {
-                                sbPackPicker.launch(arrayOf("application/vnd.android.package-archive", "application/zip", "*/*"))
-                            },
-                            shape = CircleShape,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .defaultMinSize(minHeight = 42.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.UploadFile,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = stringResource(R.string.pref_sb_pack_import_btn),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                }
             }
         }
         item(key = "sb_aosp_battery", contentType = "switch_row") {
@@ -384,67 +367,19 @@ internal fun NativeUiScreen(
                 )
             }
         }
-        item(key = "sb_live_update", contentType = "expandable_row") {
+        item(key = "sb_live_update", contentType = "two_target_row") {
             SegmentedItem(SegmentPosition.Middle) {
-                SettingSwitchRow(
+                SettingTwoTargetRow(
                     icon = Icons.Outlined.NotificationsActive,
                     title = stringResource(R.string.pref_live_update_title),
-                    summary = stringResource(R.string.pref_live_update_summary),
+                    summary = liveUpdateSummary,
                     checked = liveUpdate,
+                    onOpenDetails = { activeSheet = NativeUiSubSheet.LiveUpdate },
                     onCheckedChange = {
                         liveUpdate = it
                         AppPrefStore.setBool(context, PrefKeys.NATIVE_LIVE_UPDATE, it)
                     },
                 )
-                InlineExpandedPanel(visible = liveUpdate) {
-                    InsetDivider()
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                            SegmentedButton(
-                                selected = liveUpdateCosFallback,
-                                onClick = {
-                                    liveUpdateCosFallback = true
-                                    AppPrefStore.setBool(context, PrefKeys.NATIVE_LIVE_UPDATE_COS_FALLBACK, true)
-                                },
-                                shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.pref_live_update_mode_hybrid),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            SegmentedButton(
-                                selected = !liveUpdateCosFallback,
-                                onClick = {
-                                    liveUpdateCosFallback = false
-                                    AppPrefStore.setBool(context, PrefKeys.NATIVE_LIVE_UPDATE_COS_FALLBACK, false)
-                                },
-                                shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.pref_live_update_mode_pure),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
-                        Text(
-                            text = stringResource(
-                                if (liveUpdateCosFallback) R.string.pref_live_update_mode_hybrid_hint
-                                else R.string.pref_live_update_mode_pure_hint
-                            ),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 2.dp),
-                        )
-                    }
-                }
             }
         }
         item(key = "sb_notify_icon", contentType = "switch_row") {
@@ -462,93 +397,79 @@ internal fun NativeUiScreen(
             }
         }
 
-        // Section 2: System Panels
-        item(key = "hdr_panels", contentType = "header") {
-            Box(modifier = Modifier.padding(top = 15.dp)) {
+        // Section 2: Quick Settings & Notifications
+        item(key = "hdr_qs_notif", contentType = "header") {
+            Box(modifier = Modifier.padding(top = 18.dp)) {
                 SectionHeader(
-                    title = stringResource(R.string.section_system_panels),
-                    activeCount = panelsCount,
+                    title = stringResource(R.string.section_qs_notifications),
+                    activeCount = qsNotifItems.count { it },
+                    totalCount = qsNotifItems.size,
                 )
             }
         }
-        item(key = "pnl_aosp_qs", contentType = "expandable_row") {
+        item(key = "pnl_aosp_qs", contentType = "two_target_row") {
             SegmentedItem(SegmentPosition.Top) {
-                SettingSwitchRow(
+                SettingTwoTargetRow(
                     icon = Icons.Outlined.DashboardCustomize,
                     title = stringResource(R.string.pref_aosp_qs_title),
-                    summary = stringResource(R.string.pref_aosp_qs_summary),
+                    summary = qsLiveSummary,
                     checked = aospQs,
+                    onOpenDetails = { activeSheet = NativeUiSubSheet.QuickSettings },
                     onCheckedChange = {
                         aospQs = it
                         AppPrefStore.setBool(context, PrefKeys.AOSP_QS_PANEL, it)
                         if (it && !AppPrefStore.getBool(context, PrefKeys.AOSP_QS_DETAIL_PANELS, true)) {
-                            // Preserve explicit user choice if already configured
+                            // Preserve explicit user choice
                         } else if (it) {
                             aospQsDetails = true
                             AppPrefStore.setBool(context, PrefKeys.AOSP_QS_DETAIL_PANELS, true)
                         }
                     },
                 )
-                InlineExpandedPanel(visible = aospQs) {
-                    InsetDivider()
-                    SettingSubSwitchRow(
-                        title = stringResource(R.string.pref_aosp_qs_details_title),
-                        summary = stringResource(R.string.pref_aosp_qs_details_summary),
-                        checked = aospQsDetails,
-                        onCheckedChange = {
-                            aospQsDetails = it
-                            AppPrefStore.setBool(context, PrefKeys.AOSP_QS_DETAIL_PANELS, it)
-                        },
-                    )
-                }
             }
         }
-        item(key = "pnl_aosp_notif_cards", contentType = "expandable_row") {
+        item(key = "pnl_aosp_notif_cards", contentType = "two_target_row") {
             SegmentedItem(SegmentPosition.Middle) {
-                SettingSwitchRow(
+                SettingTwoTargetRow(
                     icon = Icons.Outlined.ViewAgenda,
                     title = stringResource(R.string.pref_aosp_notif_cards_title),
-                    summary = stringResource(R.string.pref_aosp_notif_cards_summary),
+                    summary = notifLiveSummary,
                     checked = aospNotifCards,
+                    onOpenDetails = { activeSheet = NativeUiSubSheet.NotificationCards },
                     onCheckedChange = {
                         aospNotifCards = it
                         AppPrefStore.setBool(context, PrefKeys.AOSP_NOTIFICATION_CARDS, it)
                     },
                 )
-                InlineExpandedPanel(visible = aospNotifCards) {
-                    InsetDivider()
-                    SettingSubSwitchRow(
-                        title = stringResource(R.string.pref_aosp_notif_trans_shade_title),
-                        summary = stringResource(R.string.pref_aosp_notif_trans_shade_summary),
-                        checked = aospNotifTransShade,
-                        onCheckedChange = {
-                            aospNotifTransShade = it
-                            AppPrefStore.setBool(context, PrefKeys.AOSP_NOTIF_TRANSPARENCY_SHADE, it)
-                        },
-                    )
-                    SettingSubSwitchRow(
-                        title = stringResource(R.string.pref_aosp_notif_trans_ls_title),
-                        summary = stringResource(R.string.pref_aosp_notif_trans_ls_summary),
-                        checked = aospNotifTransLs,
-                        onCheckedChange = {
-                            aospNotifTransLs = it
-                            AppPrefStore.setBool(context, PrefKeys.AOSP_NOTIF_TRANSPARENCY_LOCKSCREEN, it)
-                        },
-                    )
-                    SettingSubSwitchRow(
-                        title = stringResource(R.string.pref_aosp_notif_channels_title),
-                        summary = stringResource(R.string.pref_aosp_notif_channels_summary),
-                        checked = aospNotifChannels,
-                        onCheckedChange = {
-                            aospNotifChannels = it
-                            AppPrefStore.setBool(context, PrefKeys.AOSP_NOTIFICATION_CHANNELS, it)
-                        },
-                    )
-                }
+            }
+        }
+        item(key = "pnl_bubbles", contentType = "switch_row") {
+            SegmentedItem(SegmentPosition.Bottom) {
+                SettingSwitchRow(
+                    icon = Icons.Outlined.ChatBubbleOutline,
+                    title = stringResource(R.string.pref_bubbles_title),
+                    summary = stringResource(R.string.pref_bubbles_summary),
+                    checked = bubbles,
+                    onCheckedChange = {
+                        bubbles = it
+                        AppPrefStore.setBool(context, PrefKeys.NATIVE_NOTIFICATION_BUBBLES, it)
+                    },
+                )
+            }
+        }
+
+        // Section 3: System Interaction
+        item(key = "hdr_interaction", contentType = "header") {
+            Box(modifier = Modifier.padding(top = 18.dp)) {
+                SectionHeader(
+                    title = stringResource(R.string.section_system_panels),
+                    activeCount = interactionItems.count { it },
+                    totalCount = interactionItems.size,
+                )
             }
         }
         item(key = "pnl_back_gesture", contentType = "switch_row") {
-            SegmentedItem(SegmentPosition.Middle) {
+            SegmentedItem(SegmentPosition.Top) {
                 SettingSwitchRow(
                     icon = Icons.AutoMirrored.Outlined.ArrowBack,
                     title = stringResource(R.string.pref_back_gesture_title),
@@ -561,63 +482,19 @@ internal fun NativeUiScreen(
                 )
             }
         }
-        item(key = "pnl_volume", contentType = "expandable_row") {
+        item(key = "pnl_volume", contentType = "two_target_row") {
             SegmentedItem(SegmentPosition.Middle) {
-                SettingSwitchRow(
+                SettingTwoTargetRow(
                     icon = Icons.AutoMirrored.Outlined.VolumeUp,
                     title = stringResource(R.string.pref_volume_panel_title),
-                    summary = stringResource(R.string.pref_volume_panel_summary),
+                    summary = volumeLiveSummary,
                     checked = volume,
+                    onOpenDetails = { activeSheet = NativeUiSubSheet.VolumeDialog },
                     onCheckedChange = {
                         volume = it
                         AppPrefStore.setBool(context, PrefKeys.AOSP_VOLUME, it)
                     },
                 )
-                InlineExpandedPanel(visible = volume) {
-                    InsetDivider()
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 20.dp, end = 16.dp, top = 12.dp, bottom = 2.dp),
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = stringResource(R.string.pref_volume_scale_title),
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.Medium,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                            Text(
-                                text = "$volumeScale%",
-                                style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
-                                color = MaterialTheme.colorScheme.primary,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                        }
-                        Slider(
-                            value = volumeScale.toFloat(),
-                            onValueChange = { volumeScale = it.roundToInt() },
-                            onValueChangeFinished = {
-                                AppPrefStore.setInt(context, PrefKeys.AOSP_VOLUME_SCALE, volumeScale)
-                            },
-                            valueRange = 60f..100f,
-                            steps = 7,
-                        )
-                    }
-                    SettingSubSwitchRow(
-                        title = stringResource(R.string.pref_volume_hide_qs_title),
-                        summary = stringResource(R.string.pref_volume_hide_qs_summary),
-                        checked = volumeHideQs,
-                        onCheckedChange = {
-                            volumeHideQs = it
-                            AppPrefStore.setBool(context, PrefKeys.AOSP_VOLUME_HIDE_IN_QS, it)
-                        },
-                    )
-                }
             }
         }
         item(key = "pnl_power_menu", contentType = "switch_row") {
@@ -644,20 +521,6 @@ internal fun NativeUiScreen(
                     onCheckedChange = {
                         clipboard = it
                         AppPrefStore.setBool(context, PrefKeys.FORCE_NATIVE_CLIPBOARD, it)
-                    },
-                )
-            }
-        }
-        item(key = "pnl_bubbles", contentType = "switch_row") {
-            SegmentedItem(SegmentPosition.Middle) {
-                SettingSwitchRow(
-                    icon = Icons.Outlined.ChatBubbleOutline,
-                    title = stringResource(R.string.pref_bubbles_title),
-                    summary = stringResource(R.string.pref_bubbles_summary),
-                    checked = bubbles,
-                    onCheckedChange = {
-                        bubbles = it
-                        AppPrefStore.setBool(context, PrefKeys.NATIVE_NOTIFICATION_BUBBLES, it)
                     },
                 )
             }
@@ -694,7 +557,7 @@ internal fun NativeUiScreen(
         item(key = "pnl_settings_theme", contentType = "switch_row") {
             SegmentedItem(SegmentPosition.Bottom) {
                 SettingSwitchRow(
-                    icon = Icons.Outlined.DashboardCustomize,
+                    icon = Icons.Outlined.ColorLens,
                     title = stringResource(R.string.pref_settings_theme_title),
                     summary = stringResource(R.string.pref_settings_theme_summary),
                     checked = settingsTheme,
@@ -706,12 +569,13 @@ internal fun NativeUiScreen(
             }
         }
 
-        // Section 3: Charging Feedback
+        // Section 4: Charging Feedback
         item(key = "hdr_charging", contentType = "header") {
-            Box(modifier = Modifier.padding(top = 15.dp)) {
+            Box(modifier = Modifier.padding(top = 18.dp)) {
                 SectionHeader(
                     title = stringResource(R.string.section_charging_feedback),
-                    activeCount = chargingCount,
+                    activeCount = chargingItems.count { it },
+                    totalCount = chargingItems.size,
                 )
             }
         }
@@ -737,15 +601,15 @@ internal fun NativeUiScreen(
                     summary = stringResource(R.string.pref_charging_sound_summary),
                     checked = chargingSound,
                     trailingAction = {
-                        IconButton(
+                        FilledTonalIconButton(
                             onClick = { playChargingPreview(context) },
-                            modifier = Modifier.size(UiTokens.TouchTargetMin),
+                            modifier = Modifier.size(36.dp),
                         ) {
                             Icon(
                                 imageVector = Icons.Outlined.PlayCircleOutline,
                                 contentDescription = stringResource(R.string.action_preview_charging_sound),
                                 tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(22.dp),
+                                modifier = Modifier.size(20.dp),
                             )
                         }
                     },
@@ -754,6 +618,307 @@ internal fun NativeUiScreen(
                         AppPrefStore.setBool(context, PrefKeys.AOSP_CHARGING_SOUND, it)
                     },
                 )
+            }
+        }
+    }
+
+    // Dedicated Android 17 M3 ModalBottomSheets for sub-settings
+    activeSheet?.let { sheet ->
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { activeSheet = null },
+            sheetState = sheetState,
+            shape = RoundedCornerShape(topStart = UiTokens.SheetRadius, topEnd = UiTokens.SheetRadius),
+            containerColor = cardSurfaceColor(),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                when (sheet) {
+                    NativeUiSubSheet.StatusBarIcons -> {
+                        SheetHeaderBlock(
+                            icon = Icons.Outlined.AutoAwesomeMosaic,
+                            title = stringResource(R.string.pref_aosp_sb_icons_title),
+                            subtitle = stringResource(R.string.pref_aosp_sb_icons_summary),
+                        )
+                        val isBuiltin = sbPackMode == StatusBarIconPackStore.MODE_BUILTIN_EVOX
+                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                            SegmentedButton(
+                                selected = isBuiltin,
+                                onClick = {
+                                    aospSbIcons = true
+                                    AppPrefStore.setBool(context, PrefKeys.AOSP_STATUS_BAR_ICONS, true)
+                                    sbPackMode = StatusBarIconPackStore.MODE_BUILTIN_EVOX
+                                    StatusBarIconPackStore.useBuiltinEvox(context)
+                                },
+                                shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.pref_sb_pack_builtin),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            SegmentedButton(
+                                selected = !isBuiltin,
+                                onClick = {
+                                    if (sbPackLabel.isNullOrBlank()) {
+                                        sbPackPicker.launch(arrayOf("application/vnd.android.package-archive", "application/zip", "*/*"))
+                                    } else {
+                                        aospSbIcons = true
+                                        AppPrefStore.setBool(context, PrefKeys.AOSP_STATUS_BAR_ICONS, true)
+                                        sbPackMode = StatusBarIconPackStore.MODE_CUSTOM_IMPORT
+                                        AppPrefStore.setInt(context, PrefKeys.STATUS_BAR_ICON_PACK_MODE, StatusBarIconPackStore.MODE_CUSTOM_IMPORT)
+                                    }
+                                },
+                                shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.pref_sb_pack_custom),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                text = if (isBuiltin) {
+                                    stringResource(R.string.pref_sb_pack_builtin_hint)
+                                } else if (!sbPackLabel.isNullOrBlank()) {
+                                    stringResource(R.string.pref_sb_pack_custom_active, sbPackLabel!!)
+                                } else {
+                                    stringResource(R.string.pref_sb_pack_custom_none)
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(14.dp),
+                            )
+                        }
+                        FilledTonalButton(
+                            onClick = {
+                                sbPackPicker.launch(arrayOf("application/vnd.android.package-archive", "application/zip", "*/*"))
+                            },
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 46.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.UploadFile,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = stringResource(R.string.pref_sb_pack_import_btn),
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+
+                    NativeUiSubSheet.LiveUpdate -> {
+                        SheetHeaderBlock(
+                            icon = Icons.Outlined.NotificationsActive,
+                            title = stringResource(R.string.pref_live_update_title),
+                            subtitle = stringResource(R.string.pref_live_update_summary),
+                        )
+                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                            SegmentedButton(
+                                selected = liveUpdateCosFallback,
+                                onClick = {
+                                    liveUpdate = true
+                                    liveUpdateCosFallback = true
+                                    AppPrefStore.setBool(context, PrefKeys.NATIVE_LIVE_UPDATE, true)
+                                    AppPrefStore.setBool(context, PrefKeys.NATIVE_LIVE_UPDATE_COS_FALLBACK, true)
+                                },
+                                shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.pref_live_update_mode_hybrid),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            SegmentedButton(
+                                selected = !liveUpdateCosFallback,
+                                onClick = {
+                                    liveUpdate = true
+                                    liveUpdateCosFallback = false
+                                    AppPrefStore.setBool(context, PrefKeys.NATIVE_LIVE_UPDATE, true)
+                                    AppPrefStore.setBool(context, PrefKeys.NATIVE_LIVE_UPDATE_COS_FALLBACK, false)
+                                },
+                                shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.pref_live_update_mode_pure),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                text = stringResource(
+                                    if (liveUpdateCosFallback) R.string.pref_live_update_mode_hybrid_hint
+                                    else R.string.pref_live_update_mode_pure_hint
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(14.dp),
+                            )
+                        }
+                    }
+
+                    NativeUiSubSheet.QuickSettings -> {
+                        SheetHeaderBlock(
+                            icon = Icons.Outlined.DashboardCustomize,
+                            title = stringResource(R.string.pref_aosp_qs_title),
+                            subtitle = stringResource(R.string.pref_aosp_qs_summary),
+                        )
+                        SheetSwitchCard(
+                            title = stringResource(R.string.pref_aosp_qs_details_title),
+                            summary = stringResource(R.string.pref_aosp_qs_details_summary),
+                            checked = aospQsDetails,
+                            onCheckedChange = {
+                                aospQsDetails = it
+                                AppPrefStore.setBool(context, PrefKeys.AOSP_QS_DETAIL_PANELS, it)
+                            },
+                        )
+                    }
+
+                    NativeUiSubSheet.NotificationCards -> {
+                        SheetHeaderBlock(
+                            icon = Icons.Outlined.ViewAgenda,
+                            title = stringResource(R.string.pref_aosp_notif_cards_title),
+                            subtitle = stringResource(R.string.pref_aosp_notif_cards_summary),
+                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            SheetSwitchCard(
+                                title = stringResource(R.string.pref_aosp_notif_trans_shade_title),
+                                summary = stringResource(R.string.pref_aosp_notif_trans_shade_summary),
+                                checked = aospNotifTransShade,
+                                position = SegmentPosition.Top,
+                                onCheckedChange = {
+                                    aospNotifTransShade = it
+                                    AppPrefStore.setBool(context, PrefKeys.AOSP_NOTIF_TRANSPARENCY_SHADE, it)
+                                },
+                            )
+                            SheetSwitchCard(
+                                title = stringResource(R.string.pref_aosp_notif_trans_ls_title),
+                                summary = stringResource(R.string.pref_aosp_notif_trans_ls_summary),
+                                checked = aospNotifTransLs,
+                                position = SegmentPosition.Middle,
+                                onCheckedChange = {
+                                    aospNotifTransLs = it
+                                    AppPrefStore.setBool(context, PrefKeys.AOSP_NOTIF_TRANSPARENCY_LOCKSCREEN, it)
+                                },
+                            )
+                            SheetSwitchCard(
+                                title = stringResource(R.string.pref_aosp_notif_channels_title),
+                                summary = stringResource(R.string.pref_aosp_notif_channels_summary),
+                                checked = aospNotifChannels,
+                                position = SegmentPosition.Bottom,
+                                onCheckedChange = {
+                                    aospNotifChannels = it
+                                    AppPrefStore.setBool(context, PrefKeys.AOSP_NOTIFICATION_CHANNELS, it)
+                                },
+                            )
+                        }
+                    }
+
+                    NativeUiSubSheet.VolumeDialog -> {
+                        SheetHeaderBlock(
+                            icon = Icons.AutoMirrored.Outlined.VolumeUp,
+                            title = stringResource(R.string.pref_volume_panel_title),
+                            subtitle = stringResource(R.string.pref_volume_panel_summary),
+                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Surface(
+                                shape = segmentShape(SegmentPosition.Top),
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            text = stringResource(R.string.pref_volume_scale_title),
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                        )
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = MaterialTheme.colorScheme.primaryContainer,
+                                        ) {
+                                            Text(
+                                                text = "$volumeScale%",
+                                                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                                            )
+                                        }
+                                    }
+                                    Spacer(Modifier.height(6.dp))
+                                    Slider(
+                                        value = volumeScale.toFloat(),
+                                        onValueChange = { volumeScale = it.roundToInt() },
+                                        onValueChangeFinished = {
+                                            AppPrefStore.setInt(context, PrefKeys.AOSP_VOLUME_SCALE, volumeScale)
+                                        },
+                                        valueRange = 60f..100f,
+                                        steps = 7,
+                                    )
+                                }
+                            }
+                            SheetSwitchCard(
+                                title = stringResource(R.string.pref_volume_hide_qs_title),
+                                summary = stringResource(R.string.pref_volume_hide_qs_summary),
+                                checked = volumeHideQs,
+                                position = SegmentPosition.Bottom,
+                                onCheckedChange = {
+                                    volumeHideQs = it
+                                    AppPrefStore.setBool(context, PrefKeys.AOSP_VOLUME_HIDE_IN_QS, it)
+                                },
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(4.dp))
+                Button(
+                    onClick = { activeSheet = null },
+                    shape = CircleShape,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 46.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.action_done),
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
             }
         }
     }

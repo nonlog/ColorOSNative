@@ -451,7 +451,7 @@
 .end method
 
 .method private applyPostedGap()V
-    .locals 2
+    .locals 1
 
     const/4 v0, 0x0
 
@@ -459,17 +459,8 @@
     iput-boolean v0, p0, Ldev/oos/nativepanels/HomeStatusBattery;->pendingGap:Z
 
     .line 29
-    iget-boolean v1, p0, Ldev/oos/nativepanels/HomeStatusBattery;->ready:Z
+    iget-boolean v0, p0, Ldev/oos/nativepanels/HomeStatusBattery;->ready:Z
 
-    if-eqz v1, :cond_0
-
-    iget-boolean v1, p0, Ldev/oos/nativepanels/HomeStatusBattery;->mobileAdjacent:Z
-
-    if-eqz v1, :cond_0
-
-    const/4 v0, 0x1
-
-    :cond_0
     invoke-direct {p0, v0}, Ldev/oos/nativepanels/HomeStatusBattery;->applyIconGap(Z)V
 
     return-void
@@ -499,32 +490,6 @@
 .method static artworkLeft(FZZF)F
     .locals 0
 
-    if-nez p1, :cond_0
-
-    return p0
-
-    :cond_0
-    const/high16 p1, 0x40000000    # 2.0f
-
-    mul-float/2addr p3, p1
-
-    .line 366
-    invoke-static {p3}, Ljava/lang/Math;->round(F)I
-
-    move-result p1
-
-    if-eqz p2, :cond_1
-
-    goto :goto_0
-
-    :cond_1
-    neg-int p1, p1
-
-    :goto_0
-    int-to-float p1, p1
-
-    add-float/2addr p0, p1
-
     return p0
 .end method
 
@@ -535,7 +500,7 @@
 
     if-eqz p1, :cond_0
 
-    const/high16 p0, 0x40000000    # 2.0f
+    const/high16 p0, 0x3f800000    # 1.0f
 
     mul-float/2addr p2, p0
 
@@ -547,7 +512,7 @@
     return p0
 
     :cond_0
-    const/4 p0, 0x0
+    const/4 p0, -0x1
 
     return p0
 .end method

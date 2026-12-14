@@ -2260,6 +2260,12 @@
         }
     .end annotation
 
+    invoke-interface {p12}, Lio/github/libxposed/api/XposedInterface$Chain;->proceed()Ljava/lang/Object;
+
+    move-result-object v0
+
+    return-object v0
+
     .line 168
     invoke-interface {p12}, Lio/github/libxposed/api/XposedInterface$Chain;->getThisObject()Ljava/lang/Object;
 

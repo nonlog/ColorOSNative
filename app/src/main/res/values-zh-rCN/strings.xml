@@ -1,187 +1,210 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">ColorOS Native</string>
-    <string name="xposed_description">ColorOS 17 系统字体替换 + 系统界面原生化模块（支持双卡堆叠信号与智能实时胶囊）</string>
+    <string name="xposed_description">ColorOS 17 系统界面 Android 17 原生化与全局字体引擎</string>
 
     <!-- Navigation & Top Bar -->
     <string name="nav_native_ui">原生界面</string>
     <string name="nav_system_fonts">系统字体</string>
-    <string name="action_restart_menu">重启作用域</string>
+    <string name="action_restart_menu">快捷重启</string>
     <string name="action_restart_systemui">重启系统界面 (SystemUI)</string>
-    <string name="action_restart_systemui_short">SystemUI</string>
+    <string name="action_restart_systemui_short">重启界面</string>
     <string name="action_soft_reboot">软重启 Zygote</string>
     <string name="action_soft_reboot_short">软重启</string>
-    <string name="action_restart_systemui_desc">应用状态栏、面板与实时胶囊更改</string>
-    <string name="action_soft_reboot_desc">应用系统字体与框架层更改</string>
+    <string name="action_restart_systemui_desc">立即应用状态栏、控制中心与通知卡片更改</string>
+    <string name="action_soft_reboot_desc">立即应用全局字体与系统框架层更改</string>
+    <string name="action_done">完成</string>
 
-    <!-- Module Status -->
+    <!-- Module Status Hero -->
     <string name="status_pill_active">已激活</string>
-    <string name="status_pill_inactive">未连接</string>
+    <string name="status_pill_inactive">未激活</string>
+    <string name="status_active_title">LSPosed 服务已就绪</string>
+    <string name="status_active_subtitle">已开启 %1$d / %2$d 项原生特性 · ColorOS 17</string>
     <string name="status_inactive_title">尚未连接 LSPosed 服务</string>
-    <string name="status_inactive_subtitle">请在 LSPosed 管理器中启用模块，并勾选系统框架、系统界面与设置</string>
+    <string name="status_inactive_subtitle">请在 LSPosed 管理器中启用本模块，并勾选系统框架、系统界面与设置</string>
     <string name="status_quick_apply">快速重启生效</string>
-    <string name="status_enabled_count">已开启 %1$d 项</string>
+    <string name="status_enabled_count">%1$d / %2$d</string>
 
     <!-- Toast & Snackbar -->
     <string name="toast_systemui_restarted">已重启 SystemUI</string>
     <string name="toast_soft_rebooting">正在软重启 Zygote…</string>
-    <string name="toast_root_failed">Root 权限执行失败，请检查 KernelSU / Magisk 授权</string>
+    <string name="toast_root_failed">Root 执行失败，请检查 KernelSU / Magisk 授权</string>
     <string name="toast_font_prepare_failed">字体准备失败：%1$s</string>
     <string name="toast_font_import_failed">导入失败：%1$s</string>
     <string name="toast_font_apply_failed">设置失败：%1$s</string>
     <string name="snackbar_font_unified_applied">中英文字体已同时替换，软重启 Zygote 后生效</string>
     <string name="snackbar_font_imported">字体导入成功，软重启 Zygote 后生效</string>
-    <string name="snackbar_font_updated">已更新字体设置，软重启 Zygote 后生效</string>
+    <string name="snackbar_font_updated">已更新字体配置，软重启 Zygote 后生效</string>
     <string name="snackbar_action_soft_reboot">软重启</string>
     <string name="snackbar_action_restart_ui">重启界面</string>
 
     <!-- Native UI Sections -->
-    <string name="section_status_bar">状态栏与通知</string>
-    <string name="section_system_panels">系统交互面板</string>
+    <string name="section_status_bar">状态栏</string>
+    <string name="section_qs_notifications">控制中心与通知</string>
+    <string name="section_system_panels">系统交互与界面</string>
     <string name="section_charging_feedback">充电反馈</string>
 
-    <!-- Status Bar & Notifications -->
+    <!-- Status Bar -->
     <string name="pref_stacked_signal_title">原生双卡堆叠信号</string>
-    <string name="pref_stacked_signal_summary">强制启用堆叠模式，替换为原生 AOSP 双排信号</string>
+    <string name="pref_stacked_signal_summary">Android 17 紧凑双排信号强度条（无裁切等距对齐）</string>
 
-    <string name="pref_signal_type_left_title">移动网络标识居左 (5G)</string>
-    <string name="pref_signal_type_left_summary">将 5G / LTE 网络标识移至信号强度左侧（实时生效）</string>
+    <string name="pref_signal_type_left_title">5G 网络标识居左</string>
+    <string name="pref_signal_type_left_summary">将 5G / LTE 类型标识置于信号条左侧（实时生效）</string>
 
-    <string name="pref_network_font_title">原生 5G / 网络标识样式</string>
-    <string name="pref_network_font_summary">渲染 Evolution X 17（或当前自定义图标包）原生紧凑矢量 5G / LTE 标识，免疫全局字体干扰</string>
+    <string name="pref_network_font_title">原生 5G 矢量网络标识</string>
+    <string name="pref_network_font_summary">渲染 Evolution X 17 原生紧凑矢量字形，不受全局自定义字体干扰</string>
     <string name="pref_network_style_vector">原生矢量图标</string>
     <string name="pref_network_style_font">Google Sans 字体</string>
     <string name="pref_network_style_vector_hint">单双卡均渲染 Evolution X 17（或当前自定义图标包）的原生 5G / LTE 矢量图形</string>
-    <string name="pref_network_style_font_hint">直接从 APK 内存加载独立 Google Sans Rounded Bold，彻底隔离苹方等全局字体</string>
+    <string name="pref_network_style_font_hint">直接从 APK 内存加载独立 Google Sans Rounded Bold，彻底隔离全局字体</string>
 
-    <string name="pref_aosp_sb_icons_title">原生状态栏图标与图标包</string>
-    <string name="pref_aosp_sb_icons_summary">替换 Wi-Fi、蓝牙、闹钟、勿扰与热点等状态图标（实时生效）</string>
+    <string name="pref_aosp_sb_icons_title">原生状态栏图标</string>
+    <string name="pref_aosp_sb_icons_summary">替换 Wi-Fi、蓝牙、耳机电量、闹钟与勿扰等矢量图标</string>
+    <string name="pref_aosp_sb_icons_live_builtin">内置 Evolution X 17 矢量 · 点击管理图标包</string>
+    <string name="pref_aosp_sb_icons_live_custom">图标包：%1$s · 点击管理</string>
     <string name="pref_sb_pack_builtin">内置 Evolution X</string>
-    <string name="pref_sb_pack_custom">自定义导入</string>
-    <string name="pref_sb_pack_builtin_hint">内置从 Redmi Note 12 Turbo (marble · Evolution X 12.4 Android 17) 提取的原生矢量图标</string>
-    <string name="pref_sb_pack_custom_active">当前图标包：%1$s</string>
+    <string name="pref_sb_pack_custom">自定义图标包</string>
+    <string name="pref_sb_pack_builtin_hint">内置 Redmi Note 12 Turbo (Evolution X 12.4 · Android 17) 1:1 光学等距矢量图标</string>
+    <string name="pref_sb_pack_custom_active">当前生效图标包：%1$s</string>
     <string name="pref_sb_pack_custom_none">尚未导入自定义包（当前回退使用内置 Evolution X 图标）</string>
     <string name="pref_sb_pack_import_btn">导入状态栏图标包 (.apk / .zip)</string>
-    <string name="snackbar_sb_pack_imported">已导入 %1$s（%2$d 个资源），状态栏已实时生效</string>
+    <string name="snackbar_sb_pack_imported">已导入 %1$s（%2$d 项资源），状态栏已实时更新</string>
     <string name="toast_sb_pack_import_failed">图标包导入失败：%1$s</string>
 
-    <string name="pref_aosp_battery_title">原生状态栏电池图标</string>
-    <string name="pref_aosp_battery_summary">Android 16/17 原生横向胶囊电池与充电标识</string>
+    <string name="pref_aosp_battery_title">原生胶囊电池图标</string>
+    <string name="pref_aosp_battery_summary">Android 17 原生横向圆角胶囊电池与嵌入式电量数字</string>
 
     <string name="pref_live_update_title">原生实时通知胶囊</string>
-    <string name="pref_live_update_summary">Android 16/17 原生状态栏实时胶囊（通话、录屏与实时通知）</string>
+    <string name="pref_live_update_summary">Android 17 状态栏通话、录屏与实时提升通知胶囊</string>
+    <string name="pref_live_update_live_hybrid">智能回退流体云 · 点击切换模式</string>
+    <string name="pref_live_update_live_pure">纯原生胶囊模式 · 点击切换模式</string>
     <string name="pref_live_update_mode_hybrid">智能回退流体云</string>
     <string name="pref_live_update_mode_pure">纯原生模式</string>
-    <string name="pref_live_update_mode_hybrid_hint">原生胶囊未激活时，自动显示 ColorOS 音乐、热点与国内应用流体云</string>
-    <string name="pref_live_update_mode_pure_hint">彻底隐藏 ColorOS 流体云，仅保留 AOSP 原生胶囊</string>
+    <string name="pref_live_update_mode_hybrid_hint">无原生胶囊激活时，自动回退显示 ColorOS 媒体、热点与国内应用流体云</string>
+    <string name="pref_live_update_mode_pure_hint">彻底隐藏 ColorOS 流体云，仅保留 AOSP 状态栏实时胶囊</string>
 
-    <string name="pref_notify_icon_title">原生通知图标</string>
-    <string name="pref_notify_icon_summary">状态栏单色原生小图标样式（需重启系统）</string>
+    <string name="pref_notify_icon_title">状态栏单色通知图标</string>
+    <string name="pref_notify_icon_summary">状态栏左侧采用原生单色通知小图标（重启后生效）</string>
 
-    <!-- System Panels -->
+    <!-- Quick Settings & Notifications -->
     <string name="pref_aosp_qs_title">原生 AOSP 控制中心</string>
-    <string name="pref_aosp_qs_summary">替换为 Android 17 原生快捷设置、毛玻璃模糊、亮度条、媒体卡片与阻尼动效</string>
+    <string name="pref_aosp_qs_summary">Android 17 快捷设置面板、背景毛玻璃与 1:1 原生手势收放物理曲线</string>
+    <string name="pref_aosp_qs_live_details_on">磁贴二级展开面板已启用 · 点击配置</string>
+    <string name="pref_aosp_qs_live_details_off">磁贴二级展开面板已关闭 · 点击配置</string>
     <string name="pref_aosp_qs_details_title">原生磁贴二级展开面板</string>
-    <string name="pref_aosp_qs_details_summary">支持互联网、蓝牙、音频输出、模式、手电筒亮度、隐私与多用户二级弹窗</string>
+    <string name="pref_aosp_qs_details_summary">支持互联网、蓝牙、音频输出、勿扰模式、手电筒亮度与隐私详情弹窗</string>
 
     <string name="pref_aosp_notif_cards_title">原生聚合通知卡片</string>
-    <string name="pref_aosp_notif_cards_summary">统一接管通知栏、锁屏与悬浮横幅：M3 原生卡片、莫奈动态底衬、分组圆角与滑动震动</string>
-    <string name="pref_aosp_notif_trans_shade_title">通知中心卡片透明</string>
-    <string name="pref_aosp_notif_trans_shade_summary">开启后下拉通知中心卡片呈半透明毛玻璃，关闭时为原生不透明 M3 纯色</string>
-    <string name="pref_aosp_notif_trans_ls_title">锁屏通知卡片透明</string>
-    <string name="pref_aosp_notif_trans_ls_summary">开启后锁屏通知卡片呈半透明效果，关闭时为原生不透明 M3 纯色</string>
-    <string name="pref_aosp_notif_channels_title">长按原生通知渠道面板</string>
-    <string name="pref_aosp_notif_channels_summary">长按通知弹出原生 Android 渠道开关与静音设置</string>
+    <string name="pref_aosp_notif_cards_summary">Android 17 M3 分组圆角卡片、平铺等宽锁屏列表与原生折叠底栏</string>
+    <string name="pref_aosp_notif_live_both_blur">通知栏与锁屏毛玻璃透明 · 点击配置卡片细节</string>
+    <string name="pref_aosp_notif_live_shade_blur">通知栏毛玻璃透明 · 点击配置卡片细节</string>
+    <string name="pref_aosp_notif_live_ls_blur">锁屏毛玻璃透明 · 点击配置卡片细节</string>
+    <string name="pref_aosp_notif_live_opaque">原生不透明 M3 动态取色 · 点击配置卡片细节</string>
+    <string name="pref_aosp_notif_trans_shade_title">通知中心卡片毛玻璃透明</string>
+    <string name="pref_aosp_notif_trans_shade_summary">启用 Android 17 SurfaceEffect1 半透明毛玻璃底衬（关闭为不透明 M3 纯色）</string>
+    <string name="pref_aosp_notif_trans_ls_title">锁屏通知卡片毛玻璃透明</string>
+    <string name="pref_aosp_notif_trans_ls_summary">锁屏卡片与折叠通知栏启用半透明毛玻璃底衬（关闭为不透明 M3 纯色）</string>
+    <string name="pref_aosp_notif_channels_title">长按弹出原生通知渠道面板</string>
+    <string name="pref_aosp_notif_channels_summary">长按通知卡片直接呼出原生 Android 渠道开关与静音设置</string>
 
-    <string name="pref_back_gesture_title">原生返回手势箭头</string>
-    <string name="pref_back_gesture_summary">替换为 Android 17 Material 3 悬浮胶囊返回箭头与原生边缘震感</string>
+    <string name="pref_bubbles_title">原生通知对话气泡</string>
+    <string name="pref_bubbles_summary">系统框架层放行 Android 悬浮对话气泡（重启后生效）</string>
 
-    <string name="pref_volume_panel_title">原生音量面板</string>
-    <string name="pref_volume_panel_summary">替换为原生 Android 样式音量调节面板</string>
-    <string name="pref_volume_scale_title">面板缩放</string>
-    <string name="pref_volume_hide_qs_title">控制中心内隐藏</string>
-    <string name="pref_volume_hide_qs_summary">展开快捷设置时自动隐藏悬浮音量条</string>
+    <!-- System Interaction -->
+    <string name="pref_back_gesture_title">原生返回手势胶囊</string>
+    <string name="pref_back_gesture_summary">Android 17 Material 3 悬浮边缘返回胶囊与清脆触觉反馈</string>
 
-    <string name="pref_power_menu_title">原生关机菜单</string>
-    <string name="pref_power_menu_summary">原生样式电源菜单 (GlobalActionsDialogLite)</string>
+    <string name="pref_volume_panel_title">原生音量调节面板</string>
+    <string name="pref_volume_panel_summary">替换为原生 Android 侧边悬浮音量滑块</string>
+    <string name="pref_volume_live_summary">面板缩放 %1$d%% · 点击调整比例与隐藏策略</string>
+    <string name="pref_volume_scale_title">音量面板缩放比例</string>
+    <string name="pref_volume_hide_qs_title">展开控制中心时自动隐藏</string>
+    <string name="pref_volume_hide_qs_summary">快捷设置展开期间不弹出侧边悬浮音量条</string>
 
-    <string name="pref_clipboard_title">原生剪贴板浮窗</string>
-    <string name="pref_clipboard_summary">强制启用左下角原生 Android 剪贴板预览</string>
+    <string name="pref_power_menu_title">原生电源关机菜单</string>
+    <string name="pref_power_menu_summary">原生 GlobalActions 电源操作面板</string>
 
-    <string name="pref_bubbles_title">原生通知气泡</string>
-    <string name="pref_bubbles_summary">框架层强制放行安卓对话气泡（需重启系统）</string>
+    <string name="pref_clipboard_title">原生剪贴板预览浮窗</string>
+    <string name="pref_clipboard_summary">复制内容后在左下角弹出原生剪贴板预览与快捷编辑胶囊</string>
 
-    <string name="pref_floating_toolbar_title">原生文字长按悬浮菜单</string>
-    <string name="pref_floating_toolbar_summary">拦截 ColorOS 选词工具栏，恢复 Android 原生 FloatingToolbar（应用勾选作用域后生效）</string>
+    <string name="pref_floating_toolbar_title">原生文本长按工具栏</string>
+    <string name="pref_floating_toolbar_summary">拦截 ColorOS 选词浮窗，恢复原生 FloatingToolbar</string>
 
     <string name="pref_ime_switcher_title">原生输入法切换弹窗</string>
-    <string name="pref_ime_switcher_summary">启用 Android 原生输入法选择对话框（通过 Root 写入全局设置立即生效）</string>
+    <string name="pref_ime_switcher_summary">启用原生 Android 输入法选择对话框（通过 Root 实时写入）</string>
 
-    <string name="pref_settings_theme_title">设置动态取色与原生蓝牙/权限页</string>
-    <string name="pref_settings_theme_summary">阻止设置应用强制覆盖莫奈取色，并启用原生蓝牙详情与权限弹窗配色</string>
+    <string name="pref_settings_theme_title">设置莫奈取色与原生弹窗</string>
+    <string name="pref_settings_theme_summary">保留系统设置动态莫奈配色，并统一原生蓝牙与权限对话框主题</string>
 
     <!-- Charging Feedback -->
-    <string name="pref_charging_effect_title">原生充电特效</string>
-    <string name="pref_charging_effect_summary">原生 AOSP 水波纹充电特效</string>
+    <string name="pref_charging_effect_title">原生水波纹充电特效</string>
+    <string name="pref_charging_effect_summary">插入充电线时播放 AOSP 原生水波纹扩散动效</string>
     <string name="pref_charging_sound_title">Pixel 原版充电提示音</string>
-    <string name="pref_charging_sound_summary">Google Pixel 原版 USB 充电提示音</string>
+    <string name="pref_charging_sound_summary">Google Pixel 原厂清脆充电提示音效</string>
     <string name="action_preview_charging_sound">试听 Pixel 充电提示音</string>
 
-    <!-- System Fonts Tab -->
-    <string name="section_unified_font">中英文统一替换</string>
-    <string name="unified_font_title">单文件同时替换中英文</string>
-    <string name="unified_font_summary">适用于 PingFangOne VF 等全字库字体（最大 256 MB）</string>
-    <string name="unified_font_active">当前统一字体：%1$s</string>
-    <string name="unified_font_button">导入字体文件</string>
+    <!-- Typography Tab -->
+    <string name="font_specimen_badge">实时排版预览</string>
+    <string name="font_specimen_headline">永和九年，岁在癸丑 · Android 17</string>
+    <string name="font_specimen_body">The quick brown fox jumps over 09:41 · Expressive UI</string>
+    <string name="font_specimen_mono">val flingVelocity = 4800f // 120Hz tnum</string>
 
-    <string name="section_font_slots">字体槽位</string>
+    <string name="section_unified_font">中英文统一替换</string>
+    <string name="unified_font_title">单字体文件全字库替换</string>
+    <string name="unified_font_summary">一键同时替换中文与西文槽位，支持最大 256 MB 可变字体（如 PingFangOne VF）</string>
+    <string name="unified_font_active">当前生效：%1$s</string>
+    <string name="unified_font_button">导入统一字体文件</string>
+
+    <string name="section_font_slots">独立字体槽位</string>
     <string name="font_slot_zh">中文字体</string>
-    <string name="font_slot_latin">英文字体</string>
-    <string name="font_slot_mono">等宽字体</string>
-    <string name="font_slot_emoji">Emoji</string>
+    <string name="font_slot_latin">西文字体</string>
+    <string name="font_slot_mono">等宽代码</string>
+    <string name="font_slot_emoji">Emoji 表情</string>
+    <string name="font_slot_customized">已替换</string>
 
     <string name="font_picker_zh">选择中文字体</string>
-    <string name="font_picker_latin">选择英文字体</string>
+    <string name="font_picker_latin">选择西文字体</string>
     <string name="font_picker_mono">选择等宽字体</string>
     <string name="font_picker_emoji">选择 Emoji 字体</string>
 
-    <string name="font_opt_oppo_default">OPPO Sans（默认）</string>
-    <string name="font_opt_noto_cjk">思源黑体 (Noto CJK)</string>
+    <string name="font_opt_oppo_default">OPPO Sans（系统默认）</string>
+    <string name="font_opt_noto_cjk">思源黑体 (Noto Sans CJK)</string>
     <string name="font_opt_system_default">系统默认</string>
-    <string name="font_opt_custom_import">自定义导入 (.ttf / .otf / .ttc)</string>
-    <string name="font_opt_custom_import_ttf">自定义导入 (.ttf)</string>
+    <string name="font_opt_custom_import">导入本地字体 (.ttf / .otf / .ttc)</string>
+    <string name="font_opt_custom_import_ttf">导入本地字体 (.ttf)</string>
     <string name="font_label_custom_named">%1$s</string>
-    <string name="font_label_custom">自定义</string>
+    <string name="font_label_custom">自定义字体</string>
 
-    <string name="section_font_override">兼容性与挂载</string>
-    <string name="pref_disable_oem_font_title">停用 ColorOS OEM 字体替换</string>
-    <string name="pref_disable_oem_font_summary">阻止系统强制接管字体与假粗体映射，保留原生回退链</string>
+    <string name="section_font_override">兼容性与底层挂载</string>
+    <string name="pref_disable_oem_font_title">拦截 ColorOS 字体劫持</string>
+    <string name="pref_disable_oem_font_summary">阻止系统强制接管字体映射与假粗体渲染，保留原生字重回退链</string>
 
-    <string name="pref_webview_mount_title">WebView 与 Chrome 字体挂载</string>
-    <string name="pref_webview_mount_summary">将自定义 fonts.xml 绑定挂载到浏览器与 WebView 命名空间（需 Root）</string>
+    <string name="pref_webview_mount_title">WebView 与浏览器字体挂载</string>
+    <string name="pref_webview_mount_summary">将自定义 fonts.xml 绑定挂载至浏览器隔离命名空间（需 Root）</string>
+    <string name="pref_webview_mount_live">已配置 %1$d 个目标应用 · 点击编辑包名列表</string>
     <string name="pref_webview_mount_targets">目标应用（%1$d 个）</string>
     <string name="action_edit">编辑</string>
     <string name="action_save">保存</string>
     <string name="action_cancel">取消</string>
     <string name="action_reset_defaults">恢复默认</string>
-    <string name="dialog_webview_packages_title">编辑 WebView 挂载目标</string>
-    <string name="dialog_webview_packages_hint">每行输入一个包名（如 com.android.chrome）</string>
-    <string name="snackbar_webview_mount_enabled">已开启 WebView 字体挂载并同步</string>
+    <string name="dialog_webview_packages_title">WebView 挂载目标包名</string>
+    <string name="dialog_webview_packages_hint">每行输入一个应用包名（如 com.android.chrome）</string>
+    <string name="snackbar_webview_mount_enabled">已启用 WebView 字体挂载并同步</string>
     <string name="snackbar_webview_mount_disabled">已停用并还原 WebView 字体挂载</string>
-    <string name="snackbar_webview_targets_saved">已更新 %1$d 个挂载目标</string>
+    <string name="snackbar_webview_targets_saved">已保存 %1$d 个挂载目标</string>
 
-    <string name="pref_ksu_dir_mount_title">挂载到 /system/fonts（KSU/Magisk）</string>
-    <string name="pref_ksu_dir_mount_summary">通过 KernelSU/Magisk 模块向系统字体目录暴露自定义字体，适配 Tern 等原生扫描应用（需完整重启）</string>
-    <string name="snackbar_ksu_mount_synced">已挂载 %1$d 个自定义字体到 /system/fonts，完整重启手机后生效</string>
-    <string name="snackbar_ksu_mount_empty">当前没有已导入的自定义字体可挂载</string>
-    <string name="snackbar_ksu_mount_removed">已移除 /system/fonts 挂载模块，重启后清理生效</string>
+    <string name="pref_ksu_dir_mount_title">挂载至 /system/fonts (KSU / Magisk)</string>
+    <string name="pref_ksu_dir_mount_summary">向系统字体目录暴露已导入字体，适配原生扫描字体的终端应用（需完整重启）</string>
+    <string name="snackbar_ksu_mount_synced">已同步 %1$d 个自定义字体至 /system/fonts，完整重启手机后生效</string>
+    <string name="snackbar_ksu_mount_empty">当前没有已导入的本地字体可挂载</string>
+    <string name="snackbar_ksu_mount_removed">已移除 /system/fonts 挂载模块，重启设备后清理完成</string>
 
     <!-- Font Store Progress -->
     <string name="ui_font_preparing">正在准备字体…</string>
     <string name="ui_font_importing">正在导入字体…</string>
     <string name="ui_font_mounting">正在应用字体配置…</string>
     <string name="ui_font_emoji_downloading">正在下载 Emoji 字体…</string>
-    <string name="ui_font_emoji_ready">字体已就绪，重启 Zygote 或重启设备生效</string>
+    <string name="ui_font_emoji_ready">字体已就绪，软重启 Zygote 或重启设备生效</string>
     <string name="ui_font_step_cache">检查本地缓存</string>
     <string name="ui_font_step_request">请求远程字体</string>
     <string name="ui_font_step_zip_directory">解析压缩包目录</string>
