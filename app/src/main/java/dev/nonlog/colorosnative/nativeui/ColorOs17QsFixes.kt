@@ -37,6 +37,7 @@ internal object ColorOs17QsFixes {
     private const val TAG = "ColorOSNative-QSIcons"
 
     @Volatile private var modResCache: Resources? = null
+    @Volatile private var cachedSbGetStateMethod: Method? = null
 
     fun install(loader: ClassLoader) {
         installTileViewModelSpecStamp(loader)
@@ -318,13 +319,11 @@ internal object ColorOs17QsFixes {
                 pullDownEndMethod = runCatching {
                     panelAnimClass.getDeclaredMethod("pullDownNotificationPanelAnimatorEnd").apply { isAccessible = true }
                 }.getOrNull()
-                @Volatile var cachedGetStateMethod: Method? = null
-
                 fun currentBarState(panelAnim: Any): Int {
                     val ctrl = runCatching { sbStateCtrlField?.get(panelAnim) }.getOrNull() ?: return 0
-                    val getter = cachedGetStateMethod ?: ctrl.javaClass.methods.firstOrNull {
+                    val getter = cachedSbGetStateMethod ?: ctrl.javaClass.methods.firstOrNull {
                         it.name == "getState" && it.parameterCount == 0
-                    }?.also { cachedGetStateMethod = it }
+                    }?.also { cachedSbGetStateMethod = it }
                     return runCatching { (getter?.invoke(ctrl) as? Number)?.toInt() ?: 0 }.getOrDefault(0)
                 }
 
