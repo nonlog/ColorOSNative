@@ -582,7 +582,15 @@ internal object ColorOs17NotificationFixes {
 
             fun isNotificationBlurTarget(view: View?): Boolean {
                 if (view == null || !AospPanelsBridge.isNotificationCardsEnabled()) return false
-                return findOwningRow(view) != null
+                if (findOwningRow(view) != null) return true
+                if (headsUpLayoutClass != null) {
+                    var cur: View? = view
+                    while (cur != null) {
+                        if (headsUpLayoutClass.isInstance(cur)) return true
+                        cur = cur.parent as? View
+                    }
+                }
+                return view.javaClass.simpleName == "GroupOverlayContainer"
             }
 
             fun isHeadsUpRow(row: View): Boolean {
