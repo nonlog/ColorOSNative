@@ -774,6 +774,34 @@ object AospPanelsBridge {
     }
 
     @JvmStatic
+    fun sortedVisibleStackChildren(parent: ViewGroup): List<View> {
+        val count = parent.childCount
+        if (count == 0) return emptyList()
+        val visible = ArrayList<View>(count)
+        for (i in 0 until count) {
+            val child = parent.getChildAt(i) ?: continue
+            if (child.visibility != View.VISIBLE || child.alpha <= 0f || child.height == 0) continue
+            val simple = child.javaClass.simpleName
+            if (simple.endsWith("NotificationShelf") ||
+                simple.contains("EmptyShade") ||
+                simple.contains("Ambient")
+            ) {
+                continue
+            }
+            visible.add(child)
+        }
+        if (visible.size > 1) {
+            visible.sortWith { a, b ->
+                val ya = a.top + a.translationY
+                val yb = b.top + b.translationY
+                val cmp = ya.compareTo(yb)
+                if (cmp != 0) cmp else parent.indexOfChild(a).compareTo(parent.indexOfChild(b))
+            }
+        }
+        return visible
+    }
+
+    @JvmStatic
     fun isNativeSettingsThemeEnabled(): Boolean =
         ModuleRuntime.getBool(PrefKeys.NATIVE_SETTINGS_THEME, true)
 
@@ -885,15 +913,15 @@ object AospPanelsBridge {
         cachedPalette?.let { if (it.key == key) return it }
 
         val backdropRgb = if (isDark) {
+            val n1_900 = context.getColor(android.R.color.system_neutral1_900)
             val n2_800 = context.getColor(android.R.color.system_neutral2_800)
-            val n2_700 = context.getColor(android.R.color.system_neutral2_700)
-            blendRgb(n2_800, n2_700, 0.58f)
+            blendRgb(n1_900, n2_800, 0.52f)
         } else {
-            val n1 = context.getColor(android.R.color.system_neutral1_100)
-            val n2 = context.getColor(android.R.color.system_neutral2_100)
-            blendRgb(n1, n2, 0.65f)
+            val n2_200 = context.getColor(android.R.color.system_neutral2_200)
+            val a2_200 = context.getColor(android.R.color.system_accent2_200)
+            blendRgb(n2_200, a2_200, 0.56f)
         }
-        val backdropBlurAlpha = if (isDark) 0xB9 else 0xC6
+        val backdropBlurAlpha = if (isDark) 0xBE else 0xB8
         val shadeBackdropBlur = Color.argb(
             backdropBlurAlpha,
             Color.red(backdropRgb),
@@ -903,15 +931,14 @@ object AospPanelsBridge {
         val shadeBackdropOpaque = backdropRgb or -0x1000000
 
         val scrimBase = if (isDark) {
-            val n2 = context.getColor(android.R.color.system_neutral2_700)
-            val a2 = context.getColor(android.R.color.system_accent2_700)
-            blendRgb(n2, a2, 0.55f)
+            val n1 = context.getColor(android.R.color.system_neutral1_900)
+            val n2 = context.getColor(android.R.color.system_neutral2_900)
+            blendRgb(n1, n2, 0.50f)
         } else {
-            // marble Evolution X res/values/colors.xml notification_scrim_base (@android:color/system_accent1_200)
-            // blended softly with system_neutral1_100 so white frosted cards stand out cleanly on Light Shade
-            val n1 = context.getColor(android.R.color.system_neutral1_100)
-            val a1 = context.getColor(android.R.color.system_accent1_200)
-            blendRgb(n1, a1, 0.66f)
+            // Drawn by NotificationStackScrim at ~50% surfaceAlpha over Monet-tinted ShadeBackdrop -> crisp #CFE1E1..#D2E3E3 drawer sheet
+            val n1 = context.getColor(android.R.color.system_neutral1_50)
+            val a2 = context.getColor(android.R.color.system_accent2_100)
+            blendRgb(n1, a2, 0.68f)
         }
         val notifScrim = scrimBase or -0x1000000
 
@@ -985,11 +1012,11 @@ object AospPanelsBridge {
 
         // Frosted glass card tints over hardware BlurDrawable (com.oplus.posteffect.BlurDrawable / BackgroundBlurDrawable):
         val frostedShade = if (isDark) {
-            val rgb = blendRgb(MARBLE_SURFACE_EFFECT_1_DARK, seedN1, 0.85f)
-            Color.argb(0x9A, Color.red(rgb), Color.green(rgb), Color.blue(rgb))
+            val rgb = blendRgb(MARBLE_SURFACE_EFFECT_1_DARK, seedN1, 0.72f)
+            Color.argb(0xBC, Color.red(rgb), Color.green(rgb), Color.blue(rgb))
         } else {
-            val rgb = blendRgb(MARBLE_SURFACE_EFFECT_1_LIGHT, seedN1, 0.82f)
-            Color.argb(0xBE, Color.red(rgb), Color.green(rgb), Color.blue(rgb))
+            val rgb = blendRgb(Color.WHITE, seedN1, 0.48f)
+            Color.argb(0xDC, Color.red(rgb), Color.green(rgb), Color.blue(rgb))
         }
 
         val frostedKeyguard = if (isDark) {
@@ -1120,8 +1147,11 @@ object AospPanelsBridge {
     fun resolveNotificationCardColor(context: Context, colorResId: Int): Int =
         resolveCardColorForSurface(context, onKeyguard = false, colorResId = colorResId)
 
-    private fun canonicalBlurRadiusPx(context: Context): Int =
-        (28f * context.resources.displayMetrics.density).roundToInt().coerceAtLeast(1)
+    private fun shadeBackdropBlurRadiusPx(context: Context): Int =
+        (62.5f * context.resources.displayMetrics.density).roundToInt().coerceIn(80, 260)
+
+    private fun cardBlurRadiusPx(context: Context): Int =
+        (38f * context.resources.displayMetrics.density).roundToInt().coerceIn(48, 180)
 
     @android.annotation.SuppressLint("BlockedPrivateApi", "PrivateApi", "DiscouragedPrivateApi")
     private fun ensureBlurDrawableHandles() {
@@ -1265,12 +1295,17 @@ object AospPanelsBridge {
         return oplusPostEffectAvailable
     }
 
-    private fun attachAsyncBlurRedrawCallback(blurDrawable: Drawable, hostView: View) {
+    private fun attachAsyncBlurRedrawCallback(
+        blurDrawable: Drawable,
+        hostView: View,
+        propagateToAncestors: Boolean = true,
+    ) {
         val hostRef = WeakReference(hostView)
         blurDrawable.callback = object : Drawable.Callback {
             override fun invalidateDrawable(who: Drawable) {
                 val v = hostRef.get() ?: return
                 v.postInvalidateOnAnimation()
+                if (!propagateToAncestors) return
                 var p = v.parent
                 var hops = 0
                 while (p is View && hops < 4) {
@@ -1292,7 +1327,11 @@ object AospPanelsBridge {
         }
     }
 
-    private fun createManagedBlurDrawable(hostView: View, vri: Any): Pair<Drawable, Boolean>? {
+    private fun createManagedBlurDrawable(
+        hostView: View,
+        vri: Any,
+        propagateToAncestors: Boolean = true,
+    ): Pair<Drawable, Boolean>? {
         ensureBlurDrawableHandles()
         val ctx = hostView.context
         if (ensureOplusPostEffectHandles(ctx.classLoader)) {
@@ -1306,14 +1345,14 @@ object AospPanelsBridge {
                 if (oplusBd != null) {
                     runCatching { oplusBlurSetThresholdMethod?.invoke(oplusBd, 2) }
                     runCatching { oplusBlurSetPlaceholderMethod?.invoke(oplusBd, Color.TRANSPARENT) }
-                    attachAsyncBlurRedrawCallback(oplusBd, hostView)
+                    attachAsyncBlurRedrawCallback(oplusBd, hostView, propagateToAncestors)
                     return oplusBd to true
                 }
             }
         }
         val aospBd = runCatching { createBlurDrawableMethod?.invoke(vri) as? Drawable }.getOrNull() ?: return null
         applySrcOverAndOplusKawaseMode(aospBd)
-        attachAsyncBlurRedrawCallback(aospBd, hostView)
+        attachAsyncBlurRedrawCallback(aospBd, hostView, propagateToAncestors)
         return aospBd to false
     }
 
@@ -1441,7 +1480,7 @@ object AospPanelsBridge {
                     entry = null
                 }
                 if (entry == null) {
-                    val created = createManagedBlurDrawable(behind, vri)
+                    val created = createManagedBlurDrawable(behind, vri, propagateToAncestors = false)
                     if (created != null) {
                         val l = object : View.OnAttachStateChangeListener {
                             override fun onViewAttachedToWindow(v: View) {}
@@ -1457,7 +1496,7 @@ object AospPanelsBridge {
                 if (entry != null) {
                     val maxTintAlpha = Color.alpha(resolveShadeBackdropColor(ctx, true)).coerceAtLeast(1)
                     val blurAlpha = ((paintAlpha.toFloat() / maxTintAlpha.toFloat()) * 255f).roundToInt().coerceIn(0, 255)
-                    val radiusPx = canonicalBlurRadiusPx(ctx)
+                    val radiusPx = shadeBackdropBlurRadiusPx(ctx)
                     if (blurAlpha > 2) {
                         if (!entry.blurActive ||
                             entry.lastW != w ||
@@ -1541,11 +1580,9 @@ object AospPanelsBridge {
             blurCardEntries[row] = entry
         }
 
-        // Canonical 28dp (112px on 4.0x OnePlus 12) hardware blur shared across all BlurDrawables on VRI-NotificationShade;
-        // Lockscreen uses full 1.0f blur replacement over raw wallpaper, Shade blends 0.38f blur over NotificationStackScrim.
-        val radiusPx = canonicalBlurRadiusPx(ctx)
+        val radiusPx = cardBlurRadiusPx(ctx)
         val tintColor = resolveFrostedCardTintColor(ctx, onKeyguard)
-        val blurLayerOpacity = if (onKeyguard) 1.0f else 0.38f
+        val blurLayerOpacity = 1.0f
         runCatching {
             entry.configure(base, radiusPx, tintColor, radii, blurLayerOpacity)
         }.onFailure {
@@ -1630,7 +1667,9 @@ object AospPanelsBridge {
         val ctx = shelf.context
         val onKg = isRowOnKeyguard(shelf)
         val wantTranslucent = if (onKg) isLockscreenCardTransparencyEnabled() else isShadeCardTransparencyEnabled()
-        val crossBlur = wantTranslucent && isCrossWindowBlurActive(ctx)
+        // Only use card/shelf-level hardware BlurDrawable on raw Lockscreen (onKg == true);
+        // Unlocked Shade already sits over 250px ShadeBackdrop + NotificationStackScrim (AGENTS.md §7.2).
+        val crossBlur = onKg && wantTranslucent && isCrossWindowBlurActive(ctx)
         val h = (if (bgNormal.height > 0) bgNormal.height else shelf.height).coerceAtLeast(2)
         val w = (if (bgNormal.width > 0) bgNormal.width else shelf.width).coerceAtLeast(2)
         val pillR = (minOf(w, h) / 2f).coerceAtMost(28f * ctx.resources.displayMetrics.density)
@@ -1679,14 +1718,13 @@ object AospPanelsBridge {
 
         val activeEntry = entry
         if (activeEntry != null) {
-            val radiusPx = canonicalBlurRadiusPx(ctx)
+            val radiusPx = cardBlurRadiusPx(ctx)
             val fillColor = resolveFrostedCardTintColor(ctx, onKeyguard = onKg)
-            val blurLayerOpacity = if (onKg) 1.0f else 0.38f
             activeEntry.applyManagedStyle(
                 blurRadiusPx = radiusPx,
                 fillColor = fillColor,
                 radiusPx = pillR,
-                blurLayerOpacity = blurLayerOpacity,
+                blurLayerOpacity = 1.0f,
             )
             installGradientLayerZero(bgNormal, customBgField, rawDrawable, activeEntry, w, h)
         } else {
@@ -1774,7 +1812,7 @@ object AospPanelsBridge {
 
         val activeEntry = entry
         if (activeEntry != null) {
-            val blurRadiusPx = canonicalBlurRadiusPx(ctx)
+            val blurRadiusPx = cardBlurRadiusPx(ctx)
             activeEntry.applyManagedStyle(
                 blurRadiusPx = blurRadiusPx,
                 fillColor = palette.frostedHun,
@@ -1846,8 +1884,11 @@ object AospPanelsBridge {
             }
         }
 
-        val blurComposite = if (wantTranslucent && art != null && base != null) {
-            obtainConfiguredBlurComposite(row, base, radii, onKeyguard)
+        // Per AGENTS.md §7.2: ONLY create per-card BlurDrawable on raw Lockscreen (onKeyguard == true).
+        // Unlocked Shade already has 250px ShadeBackdrop + NotificationStackScrim; per-card BlurDrawable
+        // in Shade caused 6-8 concurrent BlurService HardwareBuffer uploads (19.4% jank) & raw desktop blotches.
+        val blurComposite = if (onKeyguard && wantTranslucent && art != null && base != null) {
+            obtainConfiguredBlurComposite(row, base, radii, onKeyguard = true)
         } else {
             releaseBlurCardEntry(row)
             null
