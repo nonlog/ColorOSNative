@@ -3122,7 +3122,7 @@
 
     if-ne p1, v0, :cond_0
 
-    move p1, v1
+    move p1, v2
 
     goto :goto_0
 

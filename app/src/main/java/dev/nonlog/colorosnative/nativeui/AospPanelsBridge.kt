@@ -579,7 +579,18 @@ object AospPanelsBridge {
         val frostedHun: Int,
     )
 
+    private data class OwnedCardShape(
+        var left: Int = 0,
+        var top: Int = 0,
+        var right: Int = 0,
+        var bottom: Int = 0,
+        var topRadius: Float = -1f,
+        var bottomRadius: Float = -1f,
+        var updatedAtMs: Long = 0L,
+    )
+
     private val cardTouchStates = Collections.synchronizedMap(WeakHashMap<View, CardTouchState>())
+    private val ownedCardShapes = Collections.synchronizedMap(WeakHashMap<View, OwnedCardShape>())
     private val configuredRipples = Collections.synchronizedMap(WeakHashMap<RippleDrawable, Int>())
     private val blurCardEntries = Collections.synchronizedMap(WeakHashMap<View, CardBlurCompositeDrawable>())
     private val shelfBlurEntries = Collections.synchronizedMap(WeakHashMap<View, FrostedBlurGradientDrawable>())
@@ -1049,13 +1060,20 @@ object AospPanelsBridge {
         val qsEffect1 = if (isDark) eff1Dark else eff1Light
         val qsEffect2 = if (isDark) eff2Dark else eff2Light
 
-        // 5. Unlocked Shade notification cards: 1:1 marble dynamic system_surface_effect_1 over ShadeBackdrop + NotificationStackScrim
-        //    (`#8a0f1414` Dark -> `#1F2C2B` card; `#96f6fafa` Light -> `#D4E5E5` card)
-        val frostedShade = if (isDark) {
+        // 5. Unlocked Shade notification cards: pre-composite marble dynamic system_surface_effect_1 over
+        //    (notifScrim @ 50% over shadeBackdropOpaque) into an opaque 0xFF Monet RGB (`#1F2C2B` Dark / `#D4E5E5` Light).
+        //    Eliminates double-alpha darkening on overlapping group views and +-3 RGB shifts during expand/collapse.
+        val shadeTrayBase = blendRgb(notifScrim, shadeBackdropOpaque, 0.50f)
+        val eff1ShadeSrc = if (isDark) {
             eff1Dark
         } else {
             Color.argb(0x96, Color.red(eff1Light), Color.green(eff1Light), Color.blue(eff1Light))
         }
+        val frostedShade = blendRgb(
+            eff1ShadeSrc,
+            shadeTrayBase,
+            (Color.alpha(eff1ShadeSrc) / 255f).coerceIn(0f, 1f),
+        ) or -0x1000000
 
         // 6. Lockscreen notification cards over 260px hardware BlurDrawable:
         //    Exact algebraic equivalence to marble's 24% Dark Lockscreen wallpaper dim + 0x8A system_surface_effect_1_dark:
@@ -1069,14 +1087,14 @@ object AospPanelsBridge {
 
         val frostedHun = if (isDark) {
             Color.argb(
-                0xCA,
+                0xDC,
                 Color.red(hunOpaqueSurface),
                 Color.green(hunOpaqueSurface),
                 Color.blue(hunOpaqueSurface),
             )
         } else {
             Color.argb(
-                0xC6,
+                0xDA,
                 Color.red(hunOpaqueSurface),
                 Color.green(hunOpaqueSurface),
                 Color.blue(hunOpaqueSurface),
@@ -1635,7 +1653,20 @@ object AospPanelsBridge {
     @JvmStatic
     fun applyCardClipBounds(row: View?, left: Int, top: Int, right: Int, bottom: Int) {
         if (row == null) return
+        val shape = ownedCardShapes.getOrPut(row) { OwnedCardShape() }
+        shape.left = left
+        shape.top = top
+        shape.right = right
+        shape.bottom = bottom
+        shape.updatedAtMs = SystemClock.uptimeMillis()
         blurCardEntries[row]?.updateClipBounds(left, top, right, bottom)
+    }
+
+    internal fun getOwnedCardRadii(row: View): Pair<Float, Float>? {
+        if (!isNotificationCardsEnabled()) return null
+        val shape = ownedCardShapes[row] ?: return null
+        if (shape.topRadius < 0f || shape.bottomRadius < 0f) return null
+        return shape.topRadius to shape.bottomRadius
     }
 
     private fun extractUnderlyingBaseGradient(rawDrawable: Drawable?): GradientDrawable? {
@@ -1670,7 +1701,13 @@ object AospPanelsBridge {
                 replacement.callback = rawDrawable
             }
             for (i in 1 until rawDrawable.numberOfLayers) {
-                if (rawDrawable.getDrawable(i) !is GradientDrawable) {
+                val upper = rawDrawable.getDrawable(i)
+                if (upper is GradientDrawable && upper !== replacement) {
+                    upper.mutate()
+                    upper.clearColorFilter()
+                    upper.setTintList(null)
+                    upper.setColor(Color.TRANSPARENT)
+                } else if (upper !is GradientDrawable) {
                     val safeFeedback = GradientDrawable().apply {
                         shape = GradientDrawable.RECTANGLE
                         setColor(Color.TRANSPARENT)
@@ -1914,6 +1951,13 @@ object AospPanelsBridge {
             isLockscreenCardTransparencyEnabled()
         } else {
             isShadeCardTransparencyEnabled()
+        }
+
+        if (radii != null && radii.size >= 8) {
+            val shape = ownedCardShapes.getOrPut(row) { OwnedCardShape() }
+            shape.topRadius = radii[0].coerceAtLeast(0f)
+            shape.bottomRadius = radii[4].coerceAtLeast(0f)
+            shape.updatedAtMs = SystemClock.uptimeMillis()
         }
 
         // Sync RippleDrawable rounded mask so ripple clips identically on opaque & frosted-blur cards
