@@ -13,7 +13,7 @@ import java.util.WeakHashMap
  * `stiffness = 380f`, `dampingRatio = 0.8f`) and clean right-edge entry/exit geometry to the
  * native AOSP Volume Dialog without clipping or opacity flash-back.
  *
- * Adapted from Amalor `AospVolumeMotionHook` (GPL-3.0).
+ * Android 17 AOSP Volume dialog fling & slide motion physics hook.
  */
 internal object AospVolumeMotionHooker {
     private const val TAG = "ColorOSNative-AospVolume"

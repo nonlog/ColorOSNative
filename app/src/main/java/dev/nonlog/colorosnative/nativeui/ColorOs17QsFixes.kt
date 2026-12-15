@@ -308,6 +308,7 @@ internal object ColorOs17QsFixes {
             "cell", "cellular",
             "dnd", "modes",
         )
+        val flashlightSpecs = setOf("flashlight", "torch")
 
         runCatching {
             val stateClass = Reflect.findClassIfExists(
@@ -338,6 +339,19 @@ internal object ColorOs17QsFixes {
                 val rawState = chain.args.getOrNull(0) ?: return@Hooker chain.proceed()
                 val spec = (runCatching { specField.get(rawState) as? String }.getOrNull())
                     ?.lowercase()?.trim().orEmpty()
+                if (spec in flashlightSpecs && AospPanelsBridge.isPanelFeatureEnabled("flashlight")) {
+                    val hasSec = runCatching { handlesSecondaryField.getBoolean(rawState) }.getOrDefault(false)
+                    val hasDual = runCatching { dualTargetField?.getBoolean(rawState) == true }.getOrDefault(false)
+                    if (!hasSec || (dualTargetField != null && !hasDual)) {
+                        val copied = runCatching { copyMethod.invoke(rawState) }.getOrNull()
+                        if (copied != null) {
+                            runCatching { handlesSecondaryField.setBoolean(copied, true) }
+                            runCatching { dualTargetField?.setBoolean(copied, true) }
+                            return@Hooker chain.proceed(arrayOf(copied, chain.args.getOrNull(1)))
+                        }
+                    }
+                    return@Hooker chain.proceed()
+                }
                 if (spec.isNotEmpty() && spec !in allowedDualTargetSpecs) {
                     val hasSec = runCatching { handlesSecondaryField.getBoolean(rawState) }.getOrDefault(false)
                     val hasDual = runCatching { dualTargetField?.getBoolean(rawState) == true }.getOrDefault(false)

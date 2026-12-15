@@ -23,7 +23,6 @@ import java.util.WeakHashMap
  * and native AOSP edge threshold haptics on ColorOS 17 while preserving ColorOS's gesture commit
  * ownership so back navigation never double-triggers.
  *
- * Adapted from Amalor / ONextBox `AospBackPanelHook` & `BackGestureHapticsHook` (GPL-3.0).
  */
 internal object NativeBackGestureHooker {
     private const val TAG = "ColorOSNative-BackGesture"

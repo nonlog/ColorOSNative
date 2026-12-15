@@ -1,0 +1,367 @@
+package dev.nonlog.colorosnative.panels;
+
+import android.content.Context;
+import android.content.res.Configuration;
+import android.graphics.Canvas;
+import android.view.View;
+import dev.nonlog.colorosnative.nativeui.AospPanelsBridge;
+import io.github.libxposed.api.XposedInterface;
+import java.lang.ref.WeakReference;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.util.WeakHashMap;
+
+final class ShadeBackdrop implements View.OnAttachStateChangeListener {
+    private Field affectsAlpha;
+    private View behind;
+    private Field behindAlpha;
+    private Field behindTint;
+    private Field blank;
+    private Method blurRequest;
+    private Method blurSupported;
+    private Field bouncerTransition;
+    private Method clearBlur;
+    private Method color;
+    private final WeakHashMap<View, WeakReference<Object>> controllers = new WeakHashMap<>();
+    private Object depth;
+    private Field expansion;
+    private float lastVendorAmount;
+    private Field layer;
+    private Field occluding;
+    private Method onBlurApplied;
+    private int paintedColor;
+    private Configuration paletteConfig;
+    private boolean paletteHasBlur;
+    private int panelColor;
+    private boolean ready;
+    private boolean releasing;
+    private Field repository;
+    private Field root;
+    private final PanelRuntime runtime;
+    private Method scaleRequest;
+    private Method schedule;
+    private Object scrim;
+    private Method setAmount;
+    private Method setValue;
+    private Field state;
+    private Field transparent;
+    private Field unlocking;
+    private Method updateSpring;
+    private Field vendor;
+    private Field vendorAmount;
+    private Field viewExt;
+    private Object viewExtension;
+    private Field windowBlur;
+    private Field windowSupported;
+    private Field depthExt;
+    private Field qsExpansion;
+    private float activeExpansion;
+    private final java.util.WeakHashMap<Object, WeakReference<Object>> extControllers = new java.util.WeakHashMap<>();
+
+    @Override // android.view.View.OnAttachStateChangeListener
+    public void onViewAttachedToWindow(View view) {
+    }
+
+    ShadeBackdrop(PanelRuntime panelRuntime) {
+        this.runtime = panelRuntime;
+    }
+
+    void install() throws ReflectiveOperationException {
+        Class<?> clsType = this.runtime.type("com.android.systemui.statusbar.NotificationShadeDepthController");
+        Class<?> clsType2 = this.runtime.type("com.oplus.systemui.statusbar.NotificationShadeDepthControllerExImp");
+        Class<?> clsType3 = this.runtime.type("com.android.systemui.statusbar.phone.ScrimController");
+        Class<?> clsType4 = this.runtime.type("com.oplus.systemui.statusbar.phone.ScrimControllerExImp");
+        Class<?> clsType5 = this.runtime.type("com.android.systemui.scrim.ScrimView");
+        Class<?> clsType6 = this.runtime.type("com.oplus.systemui.scrim.ScrimViewExImp");
+        this.root = Reflect.field(clsType, "root");
+        Field field = Reflect.field(clsType, "windowRootViewBlurInteractor");
+        this.windowBlur = field;
+        Class<?> type = field.getType();
+        this.windowSupported = Reflect.field(type, "isBlurredWallpaperOnShadeSupported");
+        this.repository = Reflect.field(type, "repository");
+        this.clearBlur = Reflect.method(type, "requestBlurForShade", Float.TYPE, Integer.TYPE);
+        this.blurRequest = Reflect.method(this.repository.getType(), "getBlurRequestedByShade", new Class[0]);
+        this.scaleRequest = Reflect.method(this.repository.getType(), "getScaleRequestedByShade", new Class[0]);
+        this.setValue = Reflect.method(this.blurRequest.getReturnType(), "setValue", Object.class);
+        final Field field2 = Reflect.optionalField(clsType2, "controller");
+        this.depthExt = Reflect.optionalField(clsType, "ext");
+        this.qsExpansion = Reflect.optionalField(clsType3, "mQsExpansion");
+        this.state = Reflect.field(clsType3, "mState");
+        this.layer = Reflect.field(clsType3, "mScrimBehind");
+        this.vendor = Reflect.field(clsType3, "mExt");
+        this.viewExt = Reflect.field(clsType5, "mExt");
+        this.expansion = Reflect.field(clsType3, "mPanelExpansionFraction");
+        this.transparent = Reflect.field(clsType3, "mTransparentScrimBackground");
+        this.blank = Reflect.field(clsType3, "mBlankScreen");
+        this.affectsAlpha = Reflect.field(clsType3, "mExpansionAffectsAlpha");
+        this.occluding = Reflect.field(clsType3, "mOccludeAnimationPlaying");
+        this.unlocking = Reflect.field(clsType3, "mAnimatingPanelExpansionOnUnlock");
+        this.bouncerTransition = Reflect.field(clsType3, "mIsBouncerToGoneTransitionRunning");
+        this.behindTint = Reflect.field(clsType3, "mBehindTint");
+        this.behindAlpha = Reflect.field(clsType3, "mBehindAlpha");
+        this.vendorAmount = Reflect.field(clsType6, "blurAmount");
+        this.color = Reflect.method(this.runtime.type("com.android.systemui.shade.ui.ShadeColors"), "shadePanel", Context.class, Boolean.TYPE, Boolean.TYPE);
+        this.blurSupported = Reflect.method(clsType3, "isBlurCurrentlySupported", new Class[0]);
+        this.setAmount = Reflect.method(clsType6, "setBlurAmount", Float.TYPE, String.class);
+        this.schedule = Reflect.method(clsType, "scheduleUpdate", new Class[0]);
+        this.updateSpring = Reflect.method(clsType, "updateShadeAnimationBlur", Integer.TYPE, Float.TYPE, Float.TYPE, Boolean.TYPE);
+        this.onBlurApplied = Reflect.method(clsType, "access$onBlurApplied", clsType, Integer.TYPE, Float.TYPE);
+        Method method = Reflect.method(clsType3, "applyState$1", new Class[0]);
+        Method method2 = Reflect.method(clsType4, "setExtraScrimState", new Class[0]);
+        Method method3 = Reflect.method(clsType2, "isOplusLogic", new Class[0]);
+        Method method4 = Reflect.method(clsType5, "onDraw", Canvas.class);
+        Method method5 = Reflect.method(clsType, "setRoot", View.class);
+        Method method6 = Reflect.method(clsType3, "applyAndDispatchState", new Class[0]);
+        this.runtime.module.hook(method5).setId("native-panels:shade-depth-window").intercept(new XposedInterface.Hooker() {
+            public final Object intercept(XposedInterface.Chain chain) throws Throwable {
+                return lambda$install$0(chain);
+            }
+        });
+        this.runtime.module.hook(method3).setId("native-panels:shade-native-depth").intercept(new XposedInterface.Hooker() {
+            public final Object intercept(XposedInterface.Chain chain) throws Throwable {
+                return lambda$install$1(field2, chain);
+            }
+        });
+        this.runtime.module.hook(method).setId("native-panels:shade-backdrop-state").intercept(new XposedInterface.Hooker() {
+            public final Object intercept(XposedInterface.Chain chain) throws Throwable {
+                return lambda$install$2(chain);
+            }
+        });
+        this.runtime.module.hook(method2).setId("native-panels:shade-backdrop-alpha").intercept(new XposedInterface.Hooker() {
+            public final Object intercept(XposedInterface.Chain chain) throws Throwable {
+                return lambda$install$3(chain);
+            }
+        });
+        this.runtime.module.hook(this.setAmount).setId("native-panels:shade-single-blur").intercept(new XposedInterface.Hooker() {
+            public final Object intercept(XposedInterface.Chain chain) throws Throwable {
+                return lambda$install$4(chain);
+            }
+        });
+        this.runtime.module.hook(method4).setId("native-panels:shade-material-tint").intercept(new XposedInterface.Hooker() {
+            public final Object intercept(XposedInterface.Chain chain) throws Throwable {
+                return lambda$install$5(chain);
+            }
+        });
+        Method[] methodArr = {this.schedule, this.updateSpring, this.onBlurApplied, method6, Reflect.method(clsType6, "setBlurAndScaleAmount", Float.TYPE, String.class)};
+        for (int i = 0; i < 5; i++) {
+            this.runtime.module.deoptimize(methodArr[i]);
+        }
+        this.ready = true;
+    }
+
+    public /* synthetic */ Object lambda$install$0(XposedInterface.Chain chain) throws Throwable {
+        Object objProceed = chain.proceed();
+        remember(chain.getThisObject(), (View) chain.getArg(0));
+        return objProceed;
+    }
+
+    public /* synthetic */ Object lambda$install$1(Field field, XposedInterface.Chain chain) throws Throwable {
+        Object extThis = chain.getThisObject();
+        Object obj = field != null ? field.get(extThis) : null;
+        if (obj == null && extThis != null) {
+            WeakReference<Object> ref = this.extControllers.get(extThis);
+            obj = ref != null ? ref.get() : this.depth;
+        }
+        if (obj != null && obj != this.depth) {
+            remember(obj, (View) this.root.get(obj));
+        }
+        if (obj == null || obj != this.depth) {
+            return chain.proceed();
+        }
+        return false;
+    }
+
+    public /* synthetic */ Object lambda$install$2(XposedInterface.Chain chain) throws Throwable {
+        Object thisObject = chain.getThisObject();
+        Object objProceed = chain.proceed();
+        if (this.ready && !this.releasing) {
+            update(thisObject);
+        }
+        return objProceed;
+    }
+
+    public /* synthetic */ Object lambda$install$3(XposedInterface.Chain chain) throws Throwable {
+        Object objProceed = chain.proceed();
+        Object obj = this.scrim;
+        if (obj != null && this.vendor.get(obj) == chain.getThisObject()) {
+            applyTint();
+        }
+        return objProceed;
+    }
+
+    public /* synthetic */ Object lambda$install$4(XposedInterface.Chain chain) throws Throwable {
+        if (this.viewExtension != chain.getThisObject()) {
+            return chain.proceed();
+        }
+        this.lastVendorAmount = ((Float) chain.getArg(0)).floatValue();
+        return null;
+    }
+
+    public /* synthetic */ Object lambda$install$5(XposedInterface.Chain chain) throws Throwable {
+        View view = this.behind;
+        if (view != chain.getThisObject()) {
+            return chain.proceed();
+        }
+        AospPanelsBridge.drawShadeBackdrop(view, (Canvas) chain.getArg(0), this.paintedColor, this.paletteHasBlur);
+        return null;
+    }
+
+    private void remember(Object obj, View view) {
+        if (obj != null && this.depthExt != null) {
+            try {
+                Object extVal = this.depthExt.get(obj);
+                if (extVal != null && "dagger.Lazy".equals(extVal.getClass().getName())) {
+                    extVal = Reflect.call(extVal, "get");
+                } else if (extVal != null) {
+                    try {
+                        Method mGet = extVal.getClass().getMethod("get");
+                        if (mGet.getParameterCount() == 0 && extVal.getClass().getName().contains("Lazy")) {
+                            extVal = mGet.invoke(extVal);
+                        }
+                    } catch (NoSuchMethodException ignored) {}
+                }
+                if (extVal != null) {
+                    this.extControllers.put(extVal, new WeakReference<>(obj));
+                }
+            } catch (Throwable ignored) {}
+        }
+        if (view == null) {
+            return;
+        }
+        View rootView = view.getRootView();
+        WeakReference<Object> weakReference = this.controllers.get(rootView);
+        if (weakReference == null || weakReference.get() != obj) {
+            this.controllers.put(rootView, new WeakReference<>(obj));
+        }
+    }
+
+    private void update(Object obj) throws ReflectiveOperationException {
+        View view = (View) this.layer.get(obj);
+        WeakReference<Object> weakReference = view == null ? null : this.controllers.get(view.getRootView());
+        Object obj2 = weakReference == null ? null : weakReference.get();
+        View view2 = obj2 == null ? null : (View) this.root.get(obj2);
+        ShadeDecor shadeDecorHapticOwner = this.runtime.combinedQs.layout.hapticOwner();
+        String stateName = ((Enum<?>) this.state.get(obj)).name();
+        float panelExp = this.expansion.getFloat(obj);
+        float qsExp = this.qsExpansion != null ? this.qsExpansion.getFloat(obj) : 0.0f;
+        boolean stateAllowed = ("UNLOCKED".equals(stateName) && this.affectsAlpha.getBoolean(obj))
+                || ("SHADE_LOCKED".equals(stateName))
+                || ("KEYGUARD".equals(stateName) && qsExp > 0.02f);
+        this.activeExpansion = "KEYGUARD".equals(stateName) ? qsExp : ("SHADE_LOCKED".equals(stateName) ? Math.max(panelExp, qsExp) : panelExp);
+        if (view2 == null || shadeDecorHapticOwner == null || shadeDecorHapticOwner.preview.visible() || !view.isAttachedToWindow() || shadeDecorHapticOwner.frame.getRootView() != view.getRootView() || view2.getRootView() != view.getRootView() || !stateAllowed || this.transparent.getBoolean(obj) || this.blank.getBoolean(obj) || this.occluding.getBoolean(obj) || this.unlocking.getBoolean(obj) || this.bouncerTransition.getBoolean(obj) || !AospPanelsBridge.ensureWindowBlurSupported(this.windowSupported, this.windowBlur.get(obj2))) {
+            if (obj == this.scrim) {
+                release();
+                return;
+            }
+            return;
+        }
+        if (view != this.behind || obj2 != this.depth) {
+            release();
+            Object obj3 = this.viewExt.get(view);
+            if (!this.setAmount.getDeclaringClass().isInstance(obj3)) {
+                return;
+            }
+            float f = this.vendorAmount.getFloat(obj3);
+            this.setAmount.invoke(obj3, Float.valueOf(0.0f), "Android shade background");
+            this.behind = view;
+            this.viewExtension = obj3;
+            this.lastVendorAmount = f;
+            this.scrim = obj;
+            this.depth = obj2;
+            view.addOnAttachStateChangeListener(this);
+            this.updateSpring.invoke(this.depth, 0, Float.valueOf(this.activeExpansion), Float.valueOf(0.0f), false);
+            this.schedule.invoke(this.depth, new Object[0]);
+        }
+        boolean zBooleanValue = ((Boolean) this.blurSupported.invoke(this.scrim, new Object[0])).booleanValue();
+        Configuration configuration = this.behind.getResources().getConfiguration();
+        if (this.paletteHasBlur != zBooleanValue || !configuration.equals(this.paletteConfig)) {
+            this.panelColor = AospPanelsBridge.resolveShadeBackdropColor(this.behind.getContext(), zBooleanValue);
+            this.paletteConfig = new Configuration(configuration);
+            this.paletteHasBlur = zBooleanValue;
+        }
+        applyTint();
+    }
+
+    private void applyTint() throws ReflectiveOperationException {
+        int iTintAtExpansion = tintAtExpansion(this.panelColor, this.activeExpansion);
+        this.behindTint.setInt(this.scrim, this.panelColor);
+        this.behindAlpha.setFloat(this.scrim, (iTintAtExpansion >>> 24) / 255.0f);
+        if (iTintAtExpansion != this.paintedColor) {
+            this.paintedColor = iTintAtExpansion;
+            this.behind.invalidate();
+        }
+    }
+
+    static int tintAtExpansion(int i, float f) {
+        return (i & 16777215) | (Math.round((i >>> 24) * (Float.isFinite(f) ? Math.max(0.0f, Math.min(1.0f, f)) : 0.0f)) << 24);
+    }
+
+    void release() {
+        View view = this.behind;
+        if (view == null || this.releasing) {
+            return;
+        }
+        this.releasing = true;
+        Object obj = this.viewExtension;
+        try {
+            this.updateSpring.invoke(this.depth, 0, Float.valueOf(0.0f), Float.valueOf(0.0f), false);
+            Object obj2 = this.windowBlur.get(this.depth);
+            if (!((Boolean) this.clearBlur.invoke(obj2, Float.valueOf(1.0f), 0)).booleanValue()) {
+                Object obj3 = this.repository.get(obj2);
+                this.setValue.invoke(this.blurRequest.invoke(obj3, new Object[0]), Float.valueOf(0.0f));
+                this.setValue.invoke(this.scaleRequest.invoke(obj3, new Object[0]), Float.valueOf(1.0f));
+            }
+            this.onBlurApplied.invoke(null, this.depth, 0, Float.valueOf(0.0f));
+            this.behind = null;
+            this.depth = null;
+            this.scrim = null;
+            this.viewExtension = null;
+            this.paletteConfig = null;
+            this.paintedColor = 0;
+            view.removeOnAttachStateChangeListener(this);
+            try {
+                this.setAmount.invoke(obj, Float.valueOf(this.lastVendorAmount), "Restore shade background");
+            } catch (Exception e) {
+                e = e;
+                this.runtime.combinedQs.layout.warn(e);
+            }
+        } catch (Exception e2) {
+            this.runtime.combinedQs.layout.warn(e2);
+            this.behind = null;
+            this.depth = null;
+            this.scrim = null;
+            this.viewExtension = null;
+            this.paletteConfig = null;
+            this.paintedColor = 0;
+            view.removeOnAttachStateChangeListener(this);
+            try {
+                this.setAmount.invoke(obj, Float.valueOf(this.lastVendorAmount), "Restore shade background");
+            } catch (Exception e3) {
+                this.runtime.combinedQs.layout.warn(e3);
+            }
+        } finally {
+            this.behind = null;
+            this.depth = null;
+            this.scrim = null;
+            this.viewExtension = null;
+            this.paletteConfig = null;
+            this.paintedColor = 0;
+            view.removeOnAttachStateChangeListener(this);
+            try {
+                this.setAmount.invoke(obj, Float.valueOf(this.lastVendorAmount), "Restore shade background");
+            } catch (Exception e4) {
+                this.runtime.combinedQs.layout.warn(e4);
+            }
+            AospPanelsBridge.releaseShadeBackdropBlur(view);
+            view.invalidate();
+            this.releasing = false;
+        }
+    }
+
+    @Override // android.view.View.OnAttachStateChangeListener
+    public void onViewDetachedFromWindow(View view) {
+        if (view == this.behind) {
+            release();
+        }
+    }
+}

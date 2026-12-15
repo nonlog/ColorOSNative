@@ -160,7 +160,7 @@ internal object NativeNetworkTypeFontHooker {
         drawable.setBounds(0, 0, w, h)
         drawable.draw(Canvas(bmp))
 
-        // Optically center non-transparent glyph rows vertically inside its bounds (like Amalor fl1.a)
+        // Optically center non-transparent glyph rows vertically inside its bounds
         val rowPixels = IntArray(w)
         var minY = h
         var maxY = -1
