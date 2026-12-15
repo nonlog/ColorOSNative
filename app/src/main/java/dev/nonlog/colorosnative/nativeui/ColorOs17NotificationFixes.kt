@@ -836,12 +836,93 @@ internal object ColorOs17NotificationFixes {
                     return shelf != null && AospPanelsBridge.isRowOnKeyguard(shelf)
                 }
 
+                // Restore shelfIcon creation stripped by ColorOS 17 in IconManager.createIcons(NotificationEntry)
+                Reflect.findClassIfExists(
+                    "com.android.systemui.statusbar.notification.icon.IconManager",
+                    loader
+                )?.let { notifIconMgrClass ->
+                    val iconBuilderField = runCatching {
+                        notifIconMgrClass.getDeclaredField("iconBuilder").apply { isAccessible = true }
+                    }.getOrNull()
+                    val getDescriptorsMethod = notifIconMgrClass.declaredMethods.firstOrNull {
+                        it.name == "getIconDescriptors" && it.parameterCount == 1 && !Modifier.isStatic(it.modifiers)
+                    }?.apply { isAccessible = true }
+                    val setIcon3Method = notifIconMgrClass.declaredMethods.firstOrNull {
+                        it.name == "setIcon" && it.parameterCount == 3
+                    }?.apply { isAccessible = true }
+
+                    notifIconMgrClass.declaredMethods.firstOrNull {
+                        it.name == "createIcons" && it.parameterCount == 1
+                    }?.let { method ->
+                        ModuleRuntime.hookFast("panels:cos17-restore-shelf-icon", method, XposedInterface.Hooker { chain ->
+                            val res = chain.proceed()
+                            if (!AospPanelsBridge.isNotificationCardsEnabled()) return@Hooker res
+                            val mgr = chain.thisObject ?: return@Hooker res
+                            val entry = chain.args.getOrNull(0) ?: return@Hooker res
+                            runCatching {
+                                val icons = cachedPublicMethod(entry.javaClass, "getIcons", 0)?.invoke(entry) ?: return@runCatching
+                                val avail = (cachedPublicMethod(icons.javaClass, "getAreIconsAvailable", 0)?.invoke(icons) as? Boolean) ?: false
+                                val existingShelf = cachedPublicMethod(icons.javaClass, "getShelfIcon", 0)?.invoke(icons)
+                                val sbIcon = cachedPublicMethod(icons.javaClass, "getStatusBarIcon", 0)?.invoke(icons)
+                                if (!avail || existingShelf != null || sbIcon == null) return@runCatching
+                                val builder = iconBuilderField?.get(mgr) ?: return@runCatching
+                                val createView = cachedPublicMethod(builder.javaClass, "createIconView", 1) ?: return@runCatching
+                                val shelfIconView = createView.invoke(builder, entry) as? ImageView ?: return@runCatching
+                                shelfIconView.scaleType = ImageView.ScaleType.CENTER_INSIDE
+                                shelfIconView.visibility = View.INVISIBLE
+                                val pair = getDescriptorsMethod?.invoke(mgr, entry) ?: return@runCatching
+                                val desc2 = cachedPublicMethod(pair.javaClass, "component2", 0)?.invoke(pair) ?: return@runCatching
+                                setIcon3Method?.invoke(mgr, entry, desc2, shelfIconView)
+                                findFieldInHierarchy(icons.javaClass, "mShelfIcon")?.set(icons, shelfIconView)
+                            }
+                            res
+                        })
+                    }
+                }
+
                 fun ensureUnlockedShelfFlags(shelf: View) {
                     if (!AospPanelsBridge.isNotificationCardsEnabled()) return
                     if (isShelfOnKeyguard(shelf)) return
                     runCatching {
                         findFieldInHierarchy(shelf.javaClass, "mShowNotificationShelf")?.setBoolean(shelf, true)
                         findFieldInHierarchy(shelf.javaClass, "mEnableNotificationClipping")?.setBoolean(shelf, true)
+                        // ColorOS 17 zeroed R.dimen.notification_shelf_height to 1px and mIconSize to 0; restore marble's 48dp shelf!
+                        val targetH = dp(shelf, 48f)
+                        shelf.layoutParams?.let { lp ->
+                            if (lp.height != targetH) {
+                                lp.height = targetH
+                                shelf.layoutParams = lp
+                            }
+                        }
+                        val curActual = (cachedPublicMethod(shelf.javaClass, "getActualHeight", 0)?.invoke(shelf) as? Number)?.toInt() ?: 0
+                        if (curActual < targetH) {
+                            shelf.javaClass.methods.firstOrNull {
+                                it.name == "setActualHeight" && it.parameterCount == 1
+                            }?.invoke(shelf, targetH)
+                        }
+                        (getObjectFieldInHierarchy(shelf, "mBackgroundNormal") as? View)?.let { bg ->
+                            bg.layoutParams?.let { blp ->
+                                if (blp.height != ViewGroup.LayoutParams.MATCH_PARENT && blp.height != targetH) {
+                                    blp.height = ViewGroup.LayoutParams.MATCH_PARENT
+                                    bg.layoutParams = blp
+                                }
+                            }
+                        }
+                        (getObjectFieldInHierarchy(shelf, "mShelfIcons") as? View)?.let { icons ->
+                            icons.layoutParams?.let { ilp ->
+                                if (ilp.height != ViewGroup.LayoutParams.MATCH_PARENT && ilp.height != targetH) {
+                                    ilp.height = ViewGroup.LayoutParams.MATCH_PARENT
+                                    icons.layoutParams = ilp
+                                }
+                            }
+                            val padH = dp(shelf, 16f)
+                            if (icons.paddingLeft != padH || icons.paddingRight != padH) {
+                                icons.setPadding(padH, 0, padH, 0)
+                            }
+                            setNumericFieldInHierarchy(icons, "mIconSize", dp(shelf, 22f))
+                            setNumericFieldInHierarchy(icons, "mStaticDotDiameter", dp(shelf, 4f))
+                            setNumericFieldInHierarchy(icons, "mDotPadding", dp(shelf, 3f))
+                        }
                     }
                 }
 
@@ -852,9 +933,11 @@ internal object ColorOs17NotificationFixes {
                 }
 
                 shelfClass.declaredMethods.filter {
-                    it.name == "updateAppearance" || it.name == "onFinishInflate" || it.name == "bind"
+                    it.name == "updateAppearance" ||
+                        it.name == "onFinishInflate" ||
+                        it.name == "bind" ||
+                        it.name.startsWith("updateResources")
                 }.forEach { method ->
-                    deoptimizeSafe(method)
                     ModuleRuntime.hookFast("panels:cos17-shelf-style:${method.name}", method, XposedInterface.Hooker { chain ->
                         (chain.thisObject as? View)?.let { ensureUnlockedShelfFlags(it) }
                         val res = chain.proceed()
@@ -878,7 +961,6 @@ internal object ColorOs17NotificationFixes {
                     shelfExClass.declaredMethods.firstOrNull {
                         it.name == "tryForceDisableFeature" && it.parameterCount == 2
                     }?.let { method ->
-                        deoptimizeSafe(method)
                         ModuleRuntime.hookFast("panels:cos17-shelf-keep-enabled", method, XposedInterface.Hooker { chain ->
                             val shelf = chain.args.getOrNull(0) as? View
                             if (AospPanelsBridge.isNotificationCardsEnabled() && shelf != null && !isShelfOnKeyguard(shelf)) {
@@ -894,7 +976,6 @@ internal object ColorOs17NotificationFixes {
                     shelfExClass.declaredMethods.firstOrNull {
                         it.name == "updateAppearanceJustClipChildren" && it.parameterCount == 6
                     }?.let { method ->
-                        deoptimizeSafe(method)
                         ModuleRuntime.hookFast("panels:cos17-shelf-aosp-appearance", method, XposedInterface.Hooker { chain ->
                             val shelf = chain.args.getOrNull(0) as? View
                             val nssl = chain.args.getOrNull(1) as? ViewGroup
@@ -936,37 +1017,68 @@ internal object ColorOs17NotificationFixes {
                     }
                 }
 
-                // Restore AOSP getShelfStart = (stackEndHeight - marginBottom) - shelfIntrinsicHeight on Unlocked Shade
+                // Restore AOSP getShelfStart = (stackEndHeight - marginBottom) - 48dp AND unhide SectionHeaderView on Unlocked Shade
                 Reflect.findClassIfExists(
                     "com.oplus.systemui.statusbar.notification.stack.OplusStackScrollAlgorithmExImpl",
                     loader
                 )?.let { algoExClass ->
                     val algoOnKeyguard = ThreadLocal<Boolean>()
+                    @Volatile var cachedDensity = 4.0f
                     algoExClass.declaredMethods.firstOrNull {
                         it.name == "afterResetViewStates" && it.parameterCount == 3
                     }?.let { method ->
-                        deoptimizeSafe(method)
                         ModuleRuntime.hookFast("panels:cos17-algo-shelf-kg-track", method, XposedInterface.Hooker { chain ->
                             val nssl = chain.args.getOrNull(0)
                             val ambient = chain.args.getOrNull(2)
                             val onKg = isAmbientOnKeyguard(ambient)
                             algoOnKeyguard.set(onKg)
+                            if (nssl is View) {
+                                cachedDensity = nssl.resources.displayMetrics.density
+                            }
+                            val res = chain.proceed()
                             if (AospPanelsBridge.isNotificationCardsEnabled() && !onKg && nssl != null) {
                                 runCatching {
                                     val algo = getObjectFieldInHierarchy(nssl, "mStackScrollAlgorithm")
                                     if (algo != null) {
                                         findFieldInHierarchy(algo.javaClass, "mEnableNotificationClipping")?.setBoolean(algo, true)
                                     }
+                                    if (nssl is ViewGroup) {
+                                        for (i in 0 until nssl.childCount) {
+                                            val child = nssl.getChildAt(i) ?: continue
+                                            val simple = child.javaClass.simpleName
+                                            if (simple.endsWith("NotificationShelf")) {
+                                                ensureUnlockedShelfFlags(child)
+                                                val vs = cachedPublicMethod(child.javaClass, "getViewState", 0)?.invoke(child)
+                                                if (vs != null) {
+                                                    setNumericFieldInHierarchy(vs, "height", dp(child, 48f))
+                                                }
+                                            } else if (simple.contains("SectionHeader")) {
+                                                keyguardHiddenHeaders[child] = false
+                                                val contents = getObjectFieldInHierarchy(child, "mContents") as? View
+                                                if (contents?.visibility == View.INVISIBLE) {
+                                                    contents.visibility = View.VISIBLE
+                                                }
+                                                if ((contents?.alpha ?: 1f) < 1f) {
+                                                    contents?.alpha = 1f
+                                                }
+                                                val vs = cachedPublicMethod(child.javaClass, "getViewState", 0)?.invoke(child)
+                                                val vsHidden = vs?.let { findFieldInHierarchy(it.javaClass, "hidden")?.getBoolean(it) } ?: false
+                                                if (!vsHidden) {
+                                                    if (vs != null) setViewStateAlpha(vs, 1f)
+                                                    if (child.alpha < 1f) child.alpha = 1f
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
-                            chain.proceed()
+                            res
                         })
                     }
 
                     algoExClass.declaredMethods.firstOrNull {
                         it.name == "getShelfStart" && it.parameterCount == 3
                     }?.let { method ->
-                        deoptimizeSafe(method)
                         ModuleRuntime.hookFast("panels:cos17-algo-shelf-start", method, XposedInterface.Hooker { chain ->
                             if (!AospPanelsBridge.isNotificationCardsEnabled() || algoOnKeyguard.get() == true) {
                                 return@Hooker chain.proceed()
@@ -974,7 +1086,9 @@ internal object ColorOs17NotificationFixes {
                             val f = (chain.args.getOrNull(0) as? Number)?.toFloat() ?: return@Hooker chain.proceed()
                             val f2 = (chain.args.getOrNull(1) as? Number)?.toFloat() ?: return@Hooker chain.proceed()
                             val margin = (chain.args.getOrNull(2) as? Number)?.toInt() ?: 0
-                            (f - margin) - f2
+                            val minShelfH = 48f * cachedDensity
+                            val effShelfH = if (f2 < minShelfH * 0.5f) minShelfH else f2
+                            (f - margin) - effShelfH
                         })
                     }
                 }
@@ -1601,7 +1715,6 @@ internal object ColorOs17NotificationFixes {
                 bgViewClass.declaredMethods.firstOrNull {
                     it.name == "onDraw" && it.parameterCount == 1 && it.parameterTypes[0] == Canvas::class.java
                 }?.let { method ->
-                    deoptimizeSafe(method)
                     ModuleRuntime.hookFast("panels:cos17-hun-bg-draw", method, XposedInterface.Hooker { chain ->
                         val bgView = chain.thisObject as? View ?: return@Hooker chain.proceed()
                         val owner = findOwningRow(bgView)
@@ -1963,8 +2076,8 @@ internal object ColorOs17NotificationFixes {
                 nsslClass.declaredMethods.filter {
                     it.name == "initView" || it.name == "onConfigurationChanged" || it.name == "onMeasure"
                 }.forEach { method ->
-                    deoptimizeSafe(method)
                     val isMeasure = method.name == "onMeasure"
+                    if (!isMeasure) deoptimizeSafe(method)
                     ModuleRuntime.hookFast("panels:cos17-stack-spacing:${method.name}:${method.parameterCount}", method, XposedInterface.Hooker { chain ->
                         if (isMeasure) {
                             (chain.thisObject as? View)?.let { applyStackSpacing(it, force = false) }
@@ -1985,9 +2098,6 @@ internal object ColorOs17NotificationFixes {
                 "com.android.systemui.statusbar.notification.stack.StackScrollAlgorithm",
                 loader
             )?.let { algoClass ->
-                algoClass.declaredMethods.filter {
-                    it.name == "updatePositionsForState" || it.name == "resetViewStates"
-                }.forEach { deoptimizeSafe(it) }
 
                 algoClass.declaredMethods.filter {
                     it.name == "initView" && it.parameterCount >= 1 && Context::class.java.isAssignableFrom(it.parameterTypes[0])
@@ -2054,18 +2164,64 @@ internal object ColorOs17NotificationFixes {
                     val gap = dp(container, 2f)
                     setNumericFieldInHierarchy(container, "mChildPadding", gap)
                     setNumericFieldInHierarchy(container, "mDividerHeight", gap)
+                    runCatching {
+                        findFieldInHierarchy(container.javaClass, "mShowGroupCountInExpander")?.setBoolean(container, true)
+                    }
+                }
+
+                fun syncContainerExpanderCount(container: View) {
+                    if (!AospPanelsBridge.isNotificationCardsEnabled()) return
+                    runCatching {
+                        findFieldInHierarchy(container.javaClass, "mShowGroupCountInExpander")?.setBoolean(container, true)
+                        (getObjectFieldInHierarchy(container, "mOverflowNumber") as? View)?.let { ov ->
+                            if (ov.visibility != View.GONE) ov.visibility = View.GONE
+                        }
+                        val untruncated = findFieldInHierarchy(container.javaClass, "mUntruncatedChildCount")?.getInt(container) ?: 0
+                        val attachedSize = (getObjectFieldInHierarchy(container, "mAttachedChildren") as? Collection<*>)?.size ?: 0
+                        val count = maxOf(untruncated, attachedSize)
+                        val ids = resIds(container.resources)
+                        listOfNotNull(
+                            getObjectFieldInHierarchy(container, "mGroupHeader") as? View,
+                            getObjectFieldInHierarchy(container, "mMinimizedGroupHeader") as? View,
+                        ).forEach { hdr ->
+                            if (ids.topLine != 0) {
+                                hdr.findViewById<View>(ids.topLine)?.let { tl ->
+                                    if (tl.visibility != View.VISIBLE) tl.visibility = View.VISIBLE
+                                }
+                            }
+                            if (ids.expandBtn != 0) {
+                                hdr.findViewById<View>(ids.expandBtn)?.let { expBtn ->
+                                    cachedPublicMethod(expBtn.javaClass, "setNumber", 1)?.invoke(expBtn, count)
+                                }
+                            }
+                            expandButtonStylist?.invoke(hdr)
+                        }
+                    }
                 }
 
                 childrenClass.declaredMethods.filter {
                     it.name.startsWith("initDimens") || it.name == "onConfigurationChanged"
                 }.forEach { method ->
-                    deoptimizeSafe(method)
                     ModuleRuntime.hookFast("panels:cos17-group-spacing:${method.name}:${method.parameterCount}", method, XposedInterface.Hooker { chain ->
                         val res = chain.proceed()
                         (chain.thisObject as? View)?.let {
                             applyGroupSpacing(it)
+                            syncContainerExpanderCount(it)
                             it.requestLayout()
                         }
+                        res
+                    })
+                }
+
+                childrenClass.declaredMethods.filter {
+                    it.name == "setUntruncatedChildCount" ||
+                        it.name == "updateGroupOverflow" ||
+                        it.name == "onNotificationUpdated"
+                }.forEach { method ->
+                    ModuleRuntime.hookFast("panels:cos17-group-expander-count:${method.name}:${method.parameterCount}", method, XposedInterface.Hooker { chain ->
+                        (chain.thisObject as? View)?.let { applyGroupSpacing(it) }
+                        val res = chain.proceed()
+                        (chain.thisObject as? View)?.let { syncContainerExpanderCount(it) }
                         res
                     })
                 }
@@ -2076,7 +2232,6 @@ internal object ColorOs17NotificationFixes {
                         it.parameterCount == 1 &&
                         it.parameterTypes[0] == Boolean::class.javaPrimitiveType
                 }?.let { method ->
-                    deoptimizeSafe(method)
                     ModuleRuntime.hookFast("panels:cos17-group-collapsed-max-2", method, XposedInterface.Hooker { chain ->
                         val count = (chain.proceed() as? Number)?.toInt() ?: return@Hooker 2
                         if (AospPanelsBridge.isNotificationCardsEnabled() && count == 3) 2 else count

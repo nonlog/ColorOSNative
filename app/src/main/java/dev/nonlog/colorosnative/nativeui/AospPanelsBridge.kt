@@ -1015,8 +1015,10 @@ object AospPanelsBridge {
             val rgb = blendRgb(MARBLE_SURFACE_EFFECT_1_DARK, seedN1, 0.72f)
             Color.argb(0xBC, Color.red(rgb), Color.green(rgb), Color.blue(rgb))
         } else {
-            val rgb = blendRgb(Color.WHITE, seedN1, 0.48f)
-            Color.argb(0xDC, Color.red(rgb), Color.green(rgb), Color.blue(rgb))
+            val n1Soft = context.getColor(android.R.color.system_neutral1_50)
+            val a2Soft = context.getColor(android.R.color.system_accent2_100)
+            val rgb = blendRgb(n1Soft, a2Soft, 0.62f)
+            Color.argb(0xD0, Color.red(rgb), Color.green(rgb), Color.blue(rgb))
         }
 
         val frostedKeyguard = if (isDark) {
