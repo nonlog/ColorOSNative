@@ -1020,20 +1020,21 @@ internal object ColorOs17NotificationFixes {
                     stackEnd: Float,
                     tol: Float,
                 ): Boolean {
-                    if (nssl == null) return stackEnd >= cachedNsslHeight - 140f * cachedDensity
+                    if (nssl == null) return false
+                    val density = nssl.resources.displayMetrics.density
                     val scrollY = runCatching {
                         (if (ambient != null) cachedPublicMethod(ambient.javaClass, "getScrollY", 0)?.invoke(ambient) as? Number else null)?.toInt()
                             ?: (cachedPublicMethod(nssl.javaClass, "getOwnScrollY", 0)?.invoke(nssl) as? Number)?.toInt()
                             ?: nssl.scrollY
                     }.getOrDefault(0)
-                    if (scrollY > (2f * cachedDensity).roundToInt()) return true
+                    if (scrollY > (2f * density).roundToInt()) return true
 
                     val topPad = runCatching {
                         (if (ambient != null) cachedPublicMethod(ambient.javaClass, "getTopPadding", 0)?.invoke(ambient) as? Number else null)?.toFloat()
                     }.getOrNull() ?: 0f
 
-                    val rowGap = 2f * cachedDensity
-                    val sectionGap = 16f * cachedDensity
+                    val rowGap = 2f * density
+                    val sectionGap = 16f * density
                     var minChildY = Float.MAX_VALUE
                     var cumHeight = 0f
                     var rowCount = 0
@@ -1829,7 +1830,8 @@ internal object ColorOs17NotificationFixes {
                     }
                 } else {
                     if (setHdrBg != null) {
-                        runCatching { setHdrBg.invoke(groupHeader, null) }
+                        val nullDrawableArg = arrayOf<Any?>(null)
+                        runCatching { setHdrBg.invoke(groupHeader, *nullDrawableArg) }
                     } else if (groupHeader.background is GradientDrawable) {
                         groupHeader.background = null
                     }
