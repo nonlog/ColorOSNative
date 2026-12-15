@@ -2514,7 +2514,7 @@
     goto :goto_5
 
     :cond_d
-    if-eqz v7, :cond_e
+    if-eqz v7, :cond_first_group_child
 
     .line 758
     iget v12, v7, Ldev/oos/nativepanels/NotificationCards$Card;->stackBottom:F
@@ -2577,6 +2577,23 @@
     :try_end_0
     .catch Ljava/lang/ReflectiveOperationException; {:try_start_0 .. :try_end_0} :catch_0
     .catch Ljava/lang/RuntimeException; {:try_start_0 .. :try_end_0} :catch_0
+
+    add-int/lit8 v6, v6, 0x1
+
+    goto :cond_e
+
+    :cond_first_group_child
+    iget v11, v9, Ldev/oos/nativepanels/NotificationCards$Card;->joinGap:I
+
+    iget v8, v9, Ldev/oos/nativepanels/NotificationCards$Card;->topClip:I
+
+    if-gt v8, v11, :cond_e
+
+    iget v7, v9, Ldev/oos/nativepanels/NotificationCards$Card;->nextJoined:I
+
+    or-int/2addr v7, v10
+
+    iput v7, v9, Ldev/oos/nativepanels/NotificationCards$Card;->nextJoined:I
 
     add-int/lit8 v6, v6, 0x1
 

@@ -164,7 +164,7 @@ internal object NativeLiveUpdateHooker {
                     val m = boundsType.getDeclaredMethod(getter)
                     ModuleRuntime.hookMethod(m, object : MethodHook() {
                         override fun after(param: Param) {
-                            if (!suppressCosContainer() || param.throwable != null) return
+                            if (!active() || param.throwable != null) return
                             val owner = param.thisObject ?: return
                             val view = Reflect.getObjectField(owner, field) as? View ?: return
                             if (!view.isAttachedToWindow || view.width <= 0 || view.height <= 0) return
