@@ -1023,7 +1023,7 @@ internal object ColorOs17NotificationFixes {
                     loader
                 )?.let { algoExClass ->
                     val algoOnKeyguard = ThreadLocal<Boolean>()
-                    @Volatile var cachedDensity = 4.0f
+                    var cachedDensity = 4.0f
                     algoExClass.declaredMethods.firstOrNull {
                         it.name == "afterResetViewStates" && it.parameterCount == 3
                     }?.let { method ->
