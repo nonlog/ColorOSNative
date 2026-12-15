@@ -4494,8 +4494,11 @@
     .line 743
     iget-boolean v5, p0, Ldev/oos/nativepanels/ShadeDecor;->lockedShade:Z
 
-    if-eqz v5, :cond_allow_ls_cards
+    if-nez v5, :cond_check_ls_flag
 
+    if-eqz v3, :cond_allow_ls_cards
+
+    :cond_check_ls_flag
     invoke-static {}, Ldev/nonlog/colorosnative/nativeui/AospPanelsBridge;->isLockscreenNotificationCardsEnabled()Z
 
     move-result v5
@@ -4503,8 +4506,6 @@
     if-eqz v5, :cond_d
 
     :cond_allow_ls_cards
-    if-nez v3, :cond_d
-
     iget-object v5, p0, Ldev/oos/nativepanels/ShadeDecor;->preview:Ldev/oos/nativepanels/BrightnessPreview;
 
     invoke-virtual {v5}, Ldev/oos/nativepanels/BrightnessPreview;->visible()Z

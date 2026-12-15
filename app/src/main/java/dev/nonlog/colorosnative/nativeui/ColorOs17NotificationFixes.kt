@@ -12,8 +12,13 @@ import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.InsetDrawable
 import android.graphics.drawable.LayerDrawable
 import android.graphics.drawable.RippleDrawable
+import android.os.Build
+import android.os.SystemClock
+import android.os.VibrationEffect
+import android.os.Vibrator
 import android.provider.Settings
 import android.text.Editable
 import android.text.TextWatcher
@@ -21,6 +26,7 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
+import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
@@ -37,8 +43,10 @@ import java.lang.reflect.Executable
 import java.lang.reflect.Field
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
+import java.lang.reflect.Proxy
 import java.util.Collections
 import java.util.WeakHashMap
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -89,9 +97,53 @@ internal object ColorOs17NotificationFixes {
         }
     }
 
+    private data class TopLineBinding(
+        val timeTv: TextView?,
+        val dividerTv: TextView?,
+    )
+
+    private class ResIds(res: Resources) {
+        val topLine: Int = res.getIdentifier("notification_top_line", "id", "android")
+        val time: Int = res.getIdentifier("time", "id", "android")
+        val timeDivider: Int = res.getIdentifier("time_divider", "id", "android")
+        val headerTextDivider: Int = res.getIdentifier("header_text_divider", "id", "android")
+        val headerlessRow: Int = res.getIdentifier("notification_headerless_view_row", "id", "android")
+        val expandPill: Int = res.getIdentifier("expand_button_pill", "id", "android")
+        val expandBtn: Int = res.getIdentifier("expand_button", "id", "android")
+        val expandNum: Int = res.getIdentifier("expand_button_number", "id", "android")
+        val expandIcon: Int = res.getIdentifier("expand_button_icon", "id", "android")
+        val actions: Int = res.getIdentifier("actions", "id", "android")
+        val actionIds: IntArray = intArrayOf(
+            res.getIdentifier("action0", "id", "android"),
+            res.getIdentifier("action1", "id", "android"),
+            res.getIdentifier("action2", "id", "android"),
+            res.getIdentifier("action3", "id", "android"),
+            res.getIdentifier("action4", "id", "android"),
+        )
+        val footerIds: IntArray = intArrayOf(
+            res.getIdentifier("manage_text", "id", "com.android.systemui"),
+            res.getIdentifier("history_button", "id", "com.android.systemui"),
+            res.getIdentifier("settings_button", "id", "com.android.systemui"),
+            res.getIdentifier("dismiss_text", "id", "com.android.systemui"),
+        )
+    }
+
+    @Volatile private var cachedResIds: ResIds? = null
+    private fun resIds(res: Resources): ResIds =
+        cachedResIds ?: ResIds(res).also { cachedResIds = it }
+
+    private val NO_FIELD_SENTINEL: Field = ClipSnapshot::class.java.declaredFields.first()
+    private val NO_METHOD_SENTINEL: Method = Any::class.java.declaredMethods.first()
+    private val hierarchyFieldCache = ConcurrentHashMap<String, Field>()
+    private val classMethodCache = ConcurrentHashMap<String, Method>()
+    private val appliedStackSpacingDensity = Collections.synchronizedMap(WeakHashMap<View, Int>())
+    private val topLineBindings = Collections.synchronizedMap(WeakHashMap<ViewGroup, TopLineBinding>())
     private val updatingCompactTime = ThreadLocal<Boolean>()
     @Volatile private var dateTimeMillisField: Field? = null
     @Volatile private var dateTimeFieldResolved = false
+    @Volatile private var activeMagneticRowManager: Any? = null
+    @Volatile private var magneticIsDismissibleMethod: Method? = null
+    @Volatile private var expandButtonStylist: ((View) -> Unit)? = null
 
     fun install(loader: ClassLoader) {
         installNotificationContrastFix(loader)
@@ -100,8 +152,10 @@ internal object ColorOs17NotificationFixes {
         installLockscreenVisibilityAndShelfFix(loader)
         installFlashlightNotificationSuppression(loader)
         installLocalBlurSuppressionAndHunFix(loader)
+        installSmartReplyChipContrastFix(loader)
         installNotificationSpacingFix(loader)
         installPressBounceSuppressionAndRippleBridge(loader)
+        installAndroid17MagneticSwipe(loader)
         installHorizontalSwipeAndCornerFix(loader)
         installExpandPillAndSectionHeaderFix(loader)
         installNativeFooterAndHideOplusClearAll(loader)
@@ -123,50 +177,42 @@ internal object ColorOs17NotificationFixes {
     private fun dp(view: View, dpVal: Float): Int =
         (dpVal * view.resources.displayMetrics.density).roundToInt()
 
-    private fun setNumericFieldInHierarchy(target: Any, fieldName: String, value: Int) {
-        var cls: Class<*>? = target.javaClass
-        while (cls != null && cls != Any::class.java) {
-            val f = runCatching { cls.getDeclaredField(fieldName) }.getOrNull()
-            if (f != null) {
-                runCatching {
-                    f.isAccessible = true
-                    when (f.type) {
-                        Int::class.javaPrimitiveType, Int::class.javaObjectType -> {
-                            if (f.getInt(target) != value) f.setInt(target, value)
-                        }
-                        Float::class.javaPrimitiveType, Float::class.javaObjectType -> {
-                            val fv = value.toFloat()
-                            if (f.getFloat(target) != fv) f.setFloat(target, fv)
-                        }
-                    }
-                }
-                return
+    private fun cachedPublicMethod(cls: Class<*>, name: String, paramCount: Int): Method? {
+        val key = "${cls.name}#$name/$paramCount"
+        val existing = classMethodCache[key]
+        if (existing != null) return if (existing === NO_METHOD_SENTINEL) null else existing
+        val found = runCatching {
+            cls.methods.firstOrNull { it.name == name && it.parameterCount == paramCount }?.apply {
+                isAccessible = true
             }
-            cls = cls.superclass
+        }.getOrNull()
+        classMethodCache[key] = found ?: NO_METHOD_SENTINEL
+        return found
+    }
+
+    private fun setNumericFieldInHierarchy(target: Any, fieldName: String, value: Int) {
+        val f = findFieldInHierarchy(target.javaClass, fieldName) ?: return
+        runCatching {
+            when (f.type) {
+                Int::class.javaPrimitiveType, Int::class.javaObjectType -> {
+                    if (f.getInt(target) != value) f.setInt(target, value)
+                }
+                Float::class.javaPrimitiveType, Float::class.javaObjectType -> {
+                    val fv = value.toFloat()
+                    if (f.getFloat(target) != fv) f.setFloat(target, fv)
+                }
+            }
         }
     }
 
     private fun getObjectFieldInHierarchy(target: Any, fieldName: String): Any? {
-        var cls: Class<*>? = target.javaClass
-        while (cls != null && cls != Any::class.java) {
-            val f = runCatching { cls.getDeclaredField(fieldName) }.getOrNull()
-            if (f != null) {
-                return runCatching {
-                    f.isAccessible = true
-                    f.get(target)
-                }.getOrNull()
-            }
-            cls = cls.superclass
-        }
-        return null
+        val f = findFieldInHierarchy(target.javaClass, fieldName) ?: return null
+        return runCatching { f.get(target) }.getOrNull()
     }
 
     private fun resolvePrimaryAccentColor(ctx: Context): Int {
         val isDark = (ctx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
             Configuration.UI_MODE_NIGHT_YES
-        val token = if (isDark) "system_primary_dark" else "system_primary_light"
-        val id = ctx.resources.getIdentifier(token, "color", "android")
-        if (id != 0) return ctx.getColor(id)
         return ctx.getColor(
             if (isDark) android.R.color.system_accent1_200 else android.R.color.system_accent1_600
         )
@@ -506,9 +552,7 @@ internal object ColorOs17NotificationFixes {
                         val self = chain.thisObject
                         val dragAmount = runCatching {
                             val ctrl = if (self != null) shadeTransField?.get(self) else null
-                            val m = ctrl?.javaClass?.methods?.firstOrNull {
-                                it.name == "getNotificationDragAmount" && it.parameterCount == 0
-                            }
+                            val m = if (ctrl != null) cachedPublicMethod(ctrl.javaClass, "getNotificationDragAmount", 0) else null
                             (m?.invoke(ctrl) as? Number)?.toFloat() ?: 0f
                         }.getOrDefault(0f)
                         val list = chain.args.getOrNull(1) as? Iterable<*>
@@ -518,7 +562,7 @@ internal object ColorOs17NotificationFixes {
                             if (v.javaClass.simpleName.contains("SectionHeader")) {
                                 syncSectionHeaderKeyguardVisibility(v, hideHdr)
                                 runCatching {
-                                    val vs = v.javaClass.getMethod("getViewState").invoke(v)
+                                    val vs = cachedPublicMethod(v.javaClass, "getViewState", 0)?.invoke(v)
                                     if (hideHdr && vs != null) {
                                         setViewStateAlpha(vs, 0f)
                                     }
@@ -565,23 +609,21 @@ internal object ColorOs17NotificationFixes {
                             }
                             runCatching {
                                 val overlay = overlayField?.get(self)
-                                overlay?.javaClass?.methods?.firstOrNull {
-                                    it.name == "setOverlayInfo" && it.parameterCount == 2
-                                }?.invoke(overlay, null, null)
+                                if (overlay != null) {
+                                    cachedPublicMethod(overlay.javaClass, "setOverlayInfo", 2)?.invoke(overlay, null, null)
+                                }
                             }
                             runCatching {
                                 val lazyObj = nsslExtLazyField?.get(self)
-                                val nsslExt = lazyObj?.javaClass?.methods?.firstOrNull {
-                                    it.name == "get" && it.parameterCount == 0
-                                }?.invoke(lazyObj)
-                                val bottomBorder = (nsslExt?.javaClass?.methods?.firstOrNull {
-                                    it.name == "getStackedBottomBorder" && it.parameterCount == 0
-                                }?.invoke(nsslExt) as? Number)?.toFloat() ?: 0f
+                                val nsslExt = if (lazyObj != null) cachedPublicMethod(lazyObj.javaClass, "get", 0)?.invoke(lazyObj) else null
+                                val bottomBorder = (if (nsslExt != null) {
+                                    cachedPublicMethod(nsslExt.javaClass, "getStackedBottomBorder", 0)?.invoke(nsslExt) as? Number
+                                } else null)?.toFloat() ?: 0f
 
                                 val shadeCtrl = shadeTransField?.get(self)
-                                val dragAmount = (shadeCtrl?.javaClass?.methods?.firstOrNull {
-                                    it.name == "getNotificationDragAmount" && it.parameterCount == 0
-                                }?.invoke(shadeCtrl) as? Number)?.toFloat() ?: 0f
+                                val dragAmount = (if (shadeCtrl != null) {
+                                    cachedPublicMethod(shadeCtrl.javaClass, "getNotificationDragAmount", 0)?.invoke(shadeCtrl) as? Number
+                                } else null)?.toFloat() ?: 0f
 
                                 val list = chain.args.getOrNull(0) as? Iterable<*>
                                 if (list != null && bottomBorder > 100f && dragAmount < 0.95f) {
@@ -590,7 +632,7 @@ internal object ColorOs17NotificationFixes {
                                         val view = item as? View ?: continue
                                         val simple = view.javaClass.simpleName
                                         if (simple == "EmptyShadeView") continue
-                                        val vs = runCatching { view.javaClass.getMethod("getViewState").invoke(view) }.getOrNull()
+                                        val vs = cachedPublicMethod(view.javaClass, "getViewState", 0)?.invoke(view)
                                             ?: continue
                                         if (simple.contains("SectionHeader")) {
                                             val hideHdr = dragAmount < 0.35f
@@ -602,9 +644,8 @@ internal object ColorOs17NotificationFixes {
                                         }
                                         val hiddenField = findFieldInHierarchy(vs.javaClass, "hidden")
                                         if (hiddenField?.getBoolean(vs) == true) continue
-                                        val yTrans = (vs.javaClass.methods.firstOrNull {
-                                            it.name == "getYTranslation" && it.parameterCount == 0
-                                        }?.invoke(vs) as? Number)?.toFloat() ?: 0f
+                                        val yTrans = (cachedPublicMethod(vs.javaClass, "getYTranslation", 0)
+                                            ?.invoke(vs) as? Number)?.toFloat() ?: 0f
                                         val h = (findFieldInHierarchy(vs.javaClass, "height")?.getInt(vs) ?: view.height).toFloat()
                                         if (visibleCardCount > 0 && (yTrans + h) > bottomBorder) {
                                             if (dragAmount < 0.08f) {
@@ -669,27 +710,32 @@ internal object ColorOs17NotificationFixes {
     }
 
     private fun findFieldInHierarchy(startClass: Class<*>?, fieldName: String): Field? {
-        var cur = startClass
+        if (startClass == null) return null
+        val key = "${startClass.name}#$fieldName"
+        val existing = hierarchyFieldCache[key]
+        if (existing != null) return if (existing === NO_FIELD_SENTINEL) null else existing
+        var cur: Class<*>? = startClass
         while (cur != null && cur != Any::class.java) {
-            runCatching { cur.getDeclaredField(fieldName).apply { isAccessible = true } }.getOrNull()?.let { return it }
+            val f = runCatching { cur.getDeclaredField(fieldName).apply { isAccessible = true } }.getOrNull()
+            if (f != null) {
+                hierarchyFieldCache[key] = f
+                return f
+            }
             cur = cur.superclass
         }
+        hierarchyFieldCache[key] = NO_FIELD_SENTINEL
         return null
     }
 
     private fun setViewStateAlpha(viewState: Any, alpha: Float) {
         runCatching {
-            val m2 = viewState.javaClass.methods.firstOrNull {
-                it.name == "setAlpha" && it.parameterCount == 2 && it.parameterTypes[0] == Float::class.javaPrimitiveType
-            }
-            if (m2 != null) {
+            val m2 = cachedPublicMethod(viewState.javaClass, "setAlpha", 2)
+            if (m2 != null && m2.parameterTypes[0] == Float::class.javaPrimitiveType) {
                 m2.invoke(viewState, alpha, "ColorOSNative")
                 return
             }
-            val m1 = viewState.javaClass.methods.firstOrNull {
-                it.name == "setAlpha" && it.parameterCount == 1 && it.parameterTypes[0] == Float::class.javaPrimitiveType
-            }
-            if (m1 != null) {
+            val m1 = cachedPublicMethod(viewState.javaClass, "setAlpha", 1)
+            if (m1 != null && m1.parameterTypes[0] == Float::class.javaPrimitiveType) {
                 m1.invoke(viewState, alpha)
                 return
             }
@@ -1363,15 +1409,13 @@ internal object ColorOs17NotificationFixes {
 
             fun styleActionsInTree(root: View?) {
                 if (root == null || !AospPanelsBridge.isNotificationCardsEnabled()) return
-                val res = root.resources
-                for (idName in arrayOf("action0", "action1", "action2", "action3", "action4")) {
-                    val id = res.getIdentifier(idName, "id", "android")
+                val ids = resIds(root.resources)
+                for (id in ids.actionIds) {
                     if (id != 0) {
                         (root.findViewById<View>(id) as? TextView)?.let { styleActionButton(it) }
                     }
                 }
-                val actionsId = res.getIdentifier("actions", "id", "android")
-                val actionsGroup = (if (actionsId != 0) root.findViewById<View>(actionsId) else null) as? ViewGroup
+                val actionsGroup = (if (ids.actions != 0) root.findViewById<View>(ids.actions) else null) as? ViewGroup
                 if (actionsGroup != null) {
                     for (i in 0 until actionsGroup.childCount) {
                         (actionsGroup.getChildAt(i) as? Button)?.let { styleActionButton(it) }
@@ -1406,7 +1450,11 @@ internal object ColorOs17NotificationFixes {
                     deoptimizeSafe(method)
                     ModuleRuntime.hookFast("panels:cos17-content-actions:${method.name}", method, XposedInterface.Hooker { chain ->
                         val res = chain.proceed()
-                        styleActionsInTree(chain.args.getOrNull(0) as? View)
+                        val child = chain.args.getOrNull(0) as? View
+                        styleActionsInTree(child)
+                        if (child != null) {
+                            expandButtonStylist?.invoke(child)
+                        }
                         (chain.thisObject as? View)?.let { cv ->
                             findOwningRow(cv)?.let { styleHunRowAndBackground(it) }
                         }
@@ -1418,6 +1466,86 @@ internal object ColorOs17NotificationFixes {
             HookLog.i(TAG, "Installed ColorOS 17 local blur suppression + Android 17 M3 Heads-Up Banner hooks")
         }.onFailure {
             HookLog.w(TAG, "Local blur suppression / HUN hook skipped", it)
+        }
+    }
+
+    /**
+     * Fixes ColorOS `SmartReplyView.setButtonColors(Button)` early-return (`if (z) return;`) so
+     * smart action & reply pills (`[M] Email contact`, etc.) always render high-contrast M3 text,
+     * stroke, and subtle tonal fill in both Light Mode and Dark Mode while keeping colorful app
+     * compound drawables (like Gmail's `M`) completely untouched.
+     */
+    private fun installSmartReplyChipContrastFix(loader: ClassLoader) {
+        runCatching {
+            val smartReplyClass = Reflect.findClassIfExists(
+                "com.android.systemui.statusbar.policy.SmartReplyView",
+                loader
+            ) ?: return
+
+            fun styleSmartChip(btn: Button) {
+                if (!AospPanelsBridge.isNotificationCardsEnabled()) return
+                val ctx = btn.context
+                val isDark = (ctx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+                    Configuration.UI_MODE_NIGHT_YES
+                btn.isForceDarkAllowed = false
+                val textColor = ctx.getColor(
+                    if (isDark) android.R.color.system_neutral1_50 else android.R.color.system_neutral1_900
+                )
+                btn.setTextColor(textColor)
+                btn.setShadowLayer(0f, 0f, 0f, Color.TRANSPARENT)
+
+                val strokePx = dp(btn, 1f).coerceAtLeast(1)
+                val strokeColor = if (isDark) 0x42FFFFFF else 0x33000000
+                val fillColor = if (isDark) 0x14FFFFFF else 0x0C000000
+                val rippleColor = if (isDark) 0x2EFFFFFF else 0x1F000000
+
+                val bg = btn.background
+                if (bg is RippleDrawable) {
+                    val mutated = bg.mutate() as RippleDrawable
+                    mutated.setColor(ColorStateList.valueOf(rippleColor))
+                    val layer0 = if (mutated.numberOfLayers > 0) mutated.getDrawable(0) else null
+                    val grad = when (layer0) {
+                        is InsetDrawable -> layer0.drawable as? GradientDrawable
+                        is GradientDrawable -> layer0
+                        else -> null
+                    }
+                    if (grad != null) {
+                        grad.setColor(fillColor)
+                        grad.setStroke(strokePx, strokeColor)
+                    }
+                    btn.background = mutated
+                }
+            }
+
+            smartReplyClass.declaredMethods.firstOrNull {
+                it.name == "setButtonColors" && it.parameterCount == 1
+            }?.let { method ->
+                deoptimizeSafe(method)
+                ModuleRuntime.hookFast("panels:cos17-smart-reply-btn-colors", method, XposedInterface.Hooker { chain ->
+                    val res = chain.proceed()
+                    (chain.args.getOrNull(0) as? Button)?.let { styleSmartChip(it) }
+                    res
+                })
+            }
+
+            smartReplyClass.declaredMethods.filter {
+                it.name == "addPreInflatedButtons" || it.name == "setBackgroundTintColor"
+            }.forEach { method ->
+                deoptimizeSafe(method)
+                ModuleRuntime.hookFast("panels:cos17-smart-reply-sync:${method.name}:${method.parameterCount}", method, XposedInterface.Hooker { chain ->
+                    val res = chain.proceed()
+                    val group = chain.thisObject as? ViewGroup
+                    if (group != null && AospPanelsBridge.isNotificationCardsEnabled()) {
+                        for (i in 0 until group.childCount) {
+                            (group.getChildAt(i) as? Button)?.let { styleSmartChip(it) }
+                        }
+                    }
+                    res
+                })
+            }
+            HookLog.i(TAG, "Installed SmartReplyView Light/Dark high-contrast chip styling (untouched app icons)")
+        }.onFailure {
+            HookLog.w(TAG, "SmartReplyView contrast hook skipped", it)
         }
     }
 
@@ -1445,9 +1573,11 @@ internal object ColorOs17NotificationFixes {
                 "com.android.systemui.statusbar.notification.stack.NotificationStackScrollLayout",
                 loader
             )?.let { nsslClass ->
-                fun applyStackSpacing(nssl: View) {
+                fun applyStackSpacing(nssl: View, force: Boolean = false) {
                     if (!AospPanelsBridge.isNotificationCardsEnabled()) return
                     val density = nssl.resources.displayMetrics.density
+                    val densityKey = (density * 1000f).roundToInt()
+                    if (!force && appliedStackSpacingDensity[nssl] == densityKey) return
                     val cardGap = (2f * density).roundToInt()
                     val sectionGap = (16f * density).roundToInt()
                     setNumericFieldInHierarchy(nssl, "mPaddingBetweenElements", cardGap)
@@ -1455,6 +1585,7 @@ internal object ColorOs17NotificationFixes {
                     getObjectFieldInHierarchy(nssl, "mStackScrollAlgorithm")?.let { algo ->
                         applyAlgorithmDimens(algo, density)
                     }
+                    appliedStackSpacingDensity[nssl] = densityKey
                 }
 
                 nsslClass.declaredMethods.filter {
@@ -1464,12 +1595,12 @@ internal object ColorOs17NotificationFixes {
                     val isMeasure = method.name == "onMeasure"
                     ModuleRuntime.hookFast("panels:cos17-stack-spacing:${method.name}:${method.parameterCount}", method, XposedInterface.Hooker { chain ->
                         if (isMeasure) {
-                            (chain.thisObject as? View)?.let { applyStackSpacing(it) }
+                            (chain.thisObject as? View)?.let { applyStackSpacing(it, force = false) }
                             chain.proceed()
                         } else {
                             val res = chain.proceed()
                             (chain.thisObject as? View)?.let {
-                                applyStackSpacing(it)
+                                applyStackSpacing(it, force = true)
                                 it.requestLayout()
                             }
                             res
@@ -1526,14 +1657,11 @@ internal object ColorOs17NotificationFixes {
                             val density = curr.resources.displayMetrics.density
                             val fractionToShade = ((chain.args.getOrNull(4) as? Number)?.toFloat() ?: 0f).coerceIn(0f, 1f)
                             val onKeyguard = (chain.args.getOrNull(5) as? Boolean) ?: false
-                            // On Lockscreen (fractionToShade == 0), 0f extra gap ensures KeyguardNotificationStackedRuler
-                            // shifts Silent cards to exact 2.0dp below Alerting cards (unified marble M3 card stack!)
                             return@Hooker if (onKeyguard) (16f * density * fractionToShade) else (16f * density)
                         }
                         val begins = runCatching {
-                            sectionProvider.javaClass.methods.firstOrNull {
-                                it.name == "beginsSection" && it.parameterCount == 2
-                            }?.invoke(sectionProvider, curr, prev) as? Boolean
+                            cachedPublicMethod(sectionProvider.javaClass, "beginsSection", 2)
+                                ?.invoke(sectionProvider, curr, prev) as? Boolean
                         }.getOrDefault(false) ?: false
                         if (!begins) return@Hooker rawGap
                         val fractionToShade = ((chain.args.getOrNull(4) as? Number)?.toFloat() ?: 0f).coerceIn(0f, 1f)
@@ -1588,7 +1716,8 @@ internal object ColorOs17NotificationFixes {
                 loader
             ) ?: return
 
-            // 1. Block RowAnimationStateExImpl.requestRowScale("scale_for_touch", ...) -> ScaleState(1f, 1f)
+            // 1. Block RowAnimationStateExImpl.requestRowScale("scale_for_touch") AND requestRowAlpha("tag_for_show_animation")
+            //    (Fixes 1st notification row disappearing into 722px blank alpha=0.0 space after Heads-Up pop!)
             val scaleStateClass = Reflect.findClassIfExists(
                 "com.android.systemui.statusbar.notification.animation.ScaleState",
                 loader
@@ -1598,18 +1727,109 @@ internal object ColorOs17NotificationFixes {
                     ?.newInstance(1.0f, 1.0f)
             }.getOrNull()
 
+            val alphaStateClass = Reflect.findClassIfExists(
+                "com.android.systemui.statusbar.notification.animation.AlphaState",
+                loader
+            )
+            val identityAlphaState = runCatching {
+                val comp = alphaStateClass?.getDeclaredField("Companion")?.apply { isAccessible = true }?.get(null)
+                comp?.javaClass?.getMethod("getINVALID")?.invoke(comp)
+                    ?: alphaStateClass?.getConstructor(Float::class.javaPrimitiveType)?.newInstance(1.0f)
+            }.getOrNull()
+
+            val rowAnimExImplClass = Reflect.findClassIfExists(
+                "com.oplus.systemui.statusbar.notification.animation.RowAnimationStateExImpl",
+                loader
+            )
+
             if (identityScaleState != null) {
-                Reflect.findClassIfExists(
-                    "com.oplus.systemui.statusbar.notification.animation.RowAnimationStateExImpl",
-                    loader
-                )?.declaredMethods?.filter {
+                rowAnimExImplClass?.declaredMethods?.filter {
                     it.name == "requestRowScale" && it.parameterCount >= 2
                 }?.forEach { method ->
                     deoptimizeSafe(method)
                     ModuleRuntime.hookFast("panels:cos17-no-row-touch-scale:${method.parameterCount}", method, XposedInterface.Hooker { chain ->
-                        if (AospPanelsBridge.isNotificationCardsEnabled() && chain.args.getOrNull(0) == "scale_for_touch") {
+                        val tag = chain.args.getOrNull(0)
+                        if ((AospPanelsBridge.isNotificationCardsEnabled() || AospPanelsBridge.isCombinedQsEnabled()) &&
+                            (tag == "scale_for_touch" || tag == "tag_for_show_animation" || tag == "headsup_zoom")
+                        ) {
                             val args = chain.args.toTypedArray()
                             args[1] = identityScaleState
+                            chain.proceed(args)
+                        } else {
+                            chain.proceed()
+                        }
+                    })
+                }
+            }
+
+            if (identityAlphaState != null) {
+                rowAnimExImplClass?.declaredMethods?.filter {
+                    it.name == "requestRowAlpha" && it.parameterCount >= 2
+                }?.forEach { method ->
+                    deoptimizeSafe(method)
+                    ModuleRuntime.hookFast("panels:cos17-no-stuck-show-alpha:${method.parameterCount}", method, XposedInterface.Hooker { chain ->
+                        val tag = chain.args.getOrNull(0)
+                        if ((AospPanelsBridge.isNotificationCardsEnabled() || AospPanelsBridge.isCombinedQsEnabled()) &&
+                            (tag == "tag_for_show_animation" || tag == "headsup_zoom")
+                        ) {
+                            val args = chain.args.toTypedArray()
+                            args[1] = identityAlphaState
+                            chain.proceed(args)
+                        } else {
+                            chain.proceed()
+                        }
+                    })
+                }
+            }
+
+            Reflect.findClassIfExists(
+                "com.oplus.systemui.panelanimation.notification.OplusNotificationRowShowAnimationExImpl",
+                loader
+            )?.let { showAnimClass ->
+                val clearStateMethod = showAnimClass.declaredMethods.firstOrNull {
+                    it.name == "clearShowAnimationState" && it.parameterCount == 1
+                }?.apply { isAccessible = true }
+
+                showAnimClass.declaredMethods.firstOrNull {
+                    it.name == "resetViewState" && it.parameterCount == 2
+                }?.let { method ->
+                    deoptimizeSafe(method)
+                    ModuleRuntime.hookFast("panels:cos17-show-anim-reset-visible", method, XposedInterface.Hooker { chain ->
+                        if (AospPanelsBridge.isNotificationCardsEnabled() || AospPanelsBridge.isCombinedQsEnabled()) {
+                            val args = chain.args.toTypedArray()
+                            args[1] = false
+                            chain.proceed(args)
+                        } else {
+                            chain.proceed()
+                        }
+                    })
+                }
+
+                showAnimClass.declaredMethods.firstOrNull {
+                    it.name == "updateViewAlphaAndScale" && it.parameterCount == 5
+                }?.let { method ->
+                    deoptimizeSafe(method)
+                    ModuleRuntime.hookFast("panels:cos17-show-anim-bypass-layered", method, XposedInterface.Hooker { chain ->
+                        if (AospPanelsBridge.isNotificationCardsEnabled() || AospPanelsBridge.isCombinedQsEnabled()) {
+                            val rowView = chain.args.getOrNull(0)
+                            if (rowView != null && chain.thisObject != null) {
+                                runCatching { clearStateMethod?.invoke(chain.thisObject, rowView) }
+                            }
+                            null
+                        } else {
+                            chain.proceed()
+                        }
+                    })
+                }
+
+                showAnimClass.declaredMethods.firstOrNull {
+                    it.name == "updateViewStateAlpha" && it.parameterCount == 3
+                }?.let { method ->
+                    deoptimizeSafe(method)
+                    ModuleRuntime.hookFast("panels:cos17-show-anim-clamp-alpha", method, XposedInterface.Hooker { chain ->
+                        if (AospPanelsBridge.isNotificationCardsEnabled() || AospPanelsBridge.isCombinedQsEnabled()) {
+                            val args = chain.args.toTypedArray()
+                            args[1] = 1.0f
                             chain.proceed(args)
                         } else {
                             chain.proceed()
@@ -1859,6 +2079,51 @@ internal object ColorOs17NotificationFixes {
                 }
             }
 
+            // Activate real Android 17 MagneticNotificationRowManagerImpl (0.5x damped pull, 0.12x/0.04x neighbor
+            // pull, 72dp magnetic detach spring 800f/0.95f, 56dp magnetic re-attach spring 850f/0.95f)
+            if (activeMagneticRowManager == null) {
+                // Fallback haptics only if native MagneticNotificationRowManagerImpl is unavailable
+            }
+
+            fun triggerFallbackSwipeHaptics(row: View, absTx: Float) {
+                if (activeMagneticRowManager != null) return
+                val density = row.resources.displayMetrics.density
+                val detachThresholdPx = if (row.width > 0) {
+                    minOf(96f * density, row.width * 0.28f).coerceAtLeast(64f * density)
+                } else {
+                    84f * density
+                }
+                val reattachThresholdPx = detachThresholdPx * 0.70f
+                val wasArmed = swipeThresholdArmed[row] == true
+                if (!wasArmed && absTx >= detachThresholdPx) {
+                    swipeThresholdArmed[row] = true
+                    if (!row.performHapticFeedback(
+                            HapticFeedbackConstants.GESTURE_THRESHOLD_ACTIVATE,
+                            HapticFeedbackConstants.FLAG_IGNORE_VIEW_SETTING,
+                        )
+                    ) {
+                        row.performHapticFeedback(
+                            HapticFeedbackConstants.CLOCK_TICK,
+                            HapticFeedbackConstants.FLAG_IGNORE_VIEW_SETTING,
+                        )
+                    }
+                } else if (wasArmed && absTx <= 2f * density) {
+                    swipeThresholdArmed[row] = false
+                } else if (wasArmed && absTx < reattachThresholdPx && row.isPressed) {
+                    swipeThresholdArmed[row] = false
+                    if (!row.performHapticFeedback(
+                            HapticFeedbackConstants.GESTURE_THRESHOLD_DEACTIVATE,
+                            HapticFeedbackConstants.FLAG_IGNORE_VIEW_SETTING,
+                        )
+                    ) {
+                        row.performHapticFeedback(
+                            HapticFeedbackConstants.CLOCK_TICK,
+                            HapticFeedbackConstants.FLAG_IGNORE_VIEW_SETTING,
+                        )
+                    }
+                }
+            }
+
             fun syncRowSwipeState(row: View) {
                 if (!AospPanelsBridge.isNotificationCardsEnabled()) return
                 val usesRowTx = runCatching { dismissRowTxField?.getBoolean(row) == true }.getOrDefault(false)
@@ -1885,42 +2150,7 @@ internal object ColorOs17NotificationFixes {
                 val absTx = maxOf(abs(rawTx), abs(row.translationX))
                 val swiping = absTx > 0.5f
 
-                // Android 17 magnetic detach / re-attach horizontal swipe haptics
-                val density = row.resources.displayMetrics.density
-                val detachThresholdPx = if (row.width > 0) {
-                    minOf(96f * density, row.width * 0.28f).coerceAtLeast(64f * density)
-                } else {
-                    84f * density
-                }
-                val reattachThresholdPx = detachThresholdPx * 0.70f
-                val wasArmed = swipeThresholdArmed[row] == true
-                if (!wasArmed && absTx >= detachThresholdPx) {
-                    swipeThresholdArmed[row] = true
-                    val ok = row.performHapticFeedback(
-                        HapticFeedbackConstants.GESTURE_THRESHOLD_ACTIVATE,
-                        HapticFeedbackConstants.FLAG_IGNORE_VIEW_SETTING,
-                    )
-                    if (!ok) {
-                        row.performHapticFeedback(
-                            HapticFeedbackConstants.CLOCK_TICK,
-                            HapticFeedbackConstants.FLAG_IGNORE_VIEW_SETTING,
-                        )
-                    }
-                } else if (wasArmed && absTx <= 2f * density) {
-                    swipeThresholdArmed[row] = false
-                } else if (wasArmed && absTx < reattachThresholdPx && row.isPressed) {
-                    swipeThresholdArmed[row] = false
-                    val ok = row.performHapticFeedback(
-                        HapticFeedbackConstants.GESTURE_THRESHOLD_DEACTIVATE,
-                        HapticFeedbackConstants.FLAG_IGNORE_VIEW_SETTING,
-                    )
-                    if (!ok) {
-                        row.performHapticFeedback(
-                            HapticFeedbackConstants.CLOCK_TICK,
-                            HapticFeedbackConstants.FLAG_IGNORE_VIEW_SETTING,
-                        )
-                    }
-                }
+                triggerFallbackSwipeHaptics(row, absTx)
                 if (swiping) {
                     releaseClipForSwipe(row)
                     if (showingLayout != null) {
@@ -1937,7 +2167,7 @@ internal object ColorOs17NotificationFixes {
                     if (stack != null && !hasAnyActiveSwipe(stack)) {
                         restoreClipAfterSwipe(stack)
                         runCatching {
-                            stack.javaClass.getMethod("updateClipping").invoke(stack)
+                            cachedPublicMethod(stack.javaClass, "updateClipping", 0)?.invoke(stack)
                         }
                     }
                 }
@@ -1974,6 +2204,450 @@ internal object ColorOs17NotificationFixes {
             HookLog.i(TAG, "Installed ColorOS 17 horizontal notification swipe & outline clip sync")
         }.onFailure {
             HookLog.w(TAG, "Horizontal swipe sync hook skipped", it)
+        }
+    }
+
+    /**
+     * Activates Android 17's native `MagneticNotificationRowManagerImpl` (already compiled inside OP12
+     * `SystemUI.apk` `classes7.dex`, where Dagger injected `MagneticNotificationRowManager.Empty`):
+     * - `0.5x` damped magnetic drag resistance on the swiped card (`0.325x` rubber-band on non-dismissible rows)
+     * - `0.12x` / `0.04x` sympathetic magnetic pull on adjacent `±1` / `±2` neighbor cards + smooth corner ungrouping
+     * - `72dp` magnetic detach snap (`SpringForce(800f, 0.95f)`) with neighbor snap-back (`SpringForce(550f, 0.6f)`)
+     * - `56dp` magnetic re-attach snap (`SpringForce(850f, 0.95f)`) + tactile `MSDLPlayer` haptics
+     * - Bypasses ColorOS's side-swipe gear drawer on horizontal swipes while keeping long-press channels intact.
+     */
+    private fun installAndroid17MagneticSwipe(loader: ClassLoader) {
+        runCatching {
+            val ctrlClass = Reflect.findClassIfExists(
+                "com.android.systemui.statusbar.notification.stack.NotificationStackScrollLayoutController",
+                loader
+            ) ?: return
+            val magInterface = Reflect.findClassIfExists(
+                "com.android.systemui.statusbar.notification.stack.MagneticNotificationRowManager",
+                loader
+            ) ?: return
+            val magImplClass = Reflect.findClassIfExists(
+                "com.android.systemui.statusbar.notification.stack.MagneticNotificationRowManagerImpl",
+                loader
+            ) ?: return
+            val msdlInterface = Reflect.findClassIfExists(
+                "com.google.android.msdl.domain.MSDLPlayer",
+                loader
+            ) ?: return
+            val targetsInterface = Reflect.findClassIfExists(
+                "com.android.systemui.statusbar.notification.stack.NotificationTargetsHelper",
+                loader
+            ) ?: return
+            val targetsImplClass = Reflect.findClassIfExists(
+                "com.android.systemui.statusbar.notification.stack.NotificationTargetsHelperImpl",
+                loader
+            )
+            val roundnessMgrClass = Reflect.findClassIfExists(
+                "com.android.systemui.statusbar.notification.stack.NotificationRoundnessManager",
+                loader
+            ) ?: return
+            val rowLoggerClass = Reflect.findClassIfExists(
+                "com.android.systemui.statusbar.notification.row.NotificationRowLogger",
+                loader
+            ) ?: return
+            val logBufferClass = Reflect.findClassIfExists(
+                "com.android.systemui.log.LogBuffer",
+                loader
+            ) ?: return
+            val sysClockInterface = Reflect.findClassIfExists(
+                "com.android.systemui.util.time.SystemClock",
+                loader
+            ) ?: return
+            val sysClockImplClass = Reflect.findClassIfExists(
+                "com.android.systemui.util.time.SystemClockImpl",
+                loader
+            )
+            val rowClass = Reflect.findClassIfExists(
+                "com.android.systemui.statusbar.notification.row.ExpandableNotificationRow",
+                loader
+            ) ?: return
+
+            val magCtor = magImplClass.getConstructor(
+                msdlInterface,
+                targetsInterface,
+                roundnessMgrClass,
+                rowLoggerClass,
+                sysClockInterface,
+            ).apply { isAccessible = true }
+
+            val setInfoProviderMethod = magImplClass.methods.firstOrNull {
+                it.name == "setInfoProvider" && it.parameterCount == 1
+            }?.apply { isAccessible = true }
+            val onDensityChangeMethod = magImplClass.methods.firstOrNull {
+                it.name == "onDensityChange" && it.parameterCount == 1
+            }?.apply { isAccessible = true }
+            val isDismissibleMethod = magImplClass.methods.firstOrNull {
+                it.name == "isMagneticRowSwipedDismissible" && it.parameterCount == 2
+            }?.apply { isAccessible = true }
+            magneticIsDismissibleMethod = isDismissibleMethod
+
+            val viewField = ctrlClass.getDeclaredField("mView").apply { isAccessible = true }
+            val magField = ctrlClass.getDeclaredField("mMagneticNotificationRowManager").apply { isAccessible = true }
+            val infoProviderField = ctrlClass.getDeclaredField("mMagneticSwipeInfoProvider").apply { isAccessible = true }
+            val targetsField = runCatching {
+                ctrlClass.getDeclaredField("mNotificationTargetsHelper").apply { isAccessible = true }
+            }.getOrNull()
+            val roundnessField = ctrlClass.getDeclaredField("mNotificationRoundnessManager").apply { isAccessible = true }
+            val loggerField = ctrlClass.getDeclaredField("mLogger").apply { isAccessible = true }
+
+            fun createMsdlProxy(ctx: Context): Any {
+                val vibrator = runCatching { ctx.getSystemService(Vibrator::class.java) }.getOrNull()
+                val supportsClick = Build.VERSION.SDK_INT >= 30 && runCatching {
+                    vibrator?.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_CLICK) == true
+                }.getOrDefault(false)
+                val supportsLowTick = Build.VERSION.SDK_INT >= 31 && runCatching {
+                    vibrator?.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_LOW_TICK) == true
+                }.getOrDefault(false)
+                val supportsTick = Build.VERSION.SDK_INT >= 30 && runCatching {
+                    vibrator?.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_TICK) == true
+                }.getOrDefault(false)
+
+                return Proxy.newProxyInstance(loader, arrayOf(msdlInterface)) { _, method, args ->
+                    when (method.name) {
+                        "playToken" -> {
+                            val tokenName = args?.getOrNull(0)?.toString().orEmpty()
+                            if (vibrator != null && AospPanelsBridge.isNotificationCardsEnabled()) {
+                                runCatching {
+                                    when (tokenName) {
+                                        "SWIPE_THRESHOLD_INDICATOR" -> {
+                                            val eff = if (supportsClick) {
+                                                VibrationEffect.startComposition()
+                                                    .addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, 0.78f)
+                                                    .compose()
+                                            } else {
+                                                VibrationEffect.createPredefined(VibrationEffect.EFFECT_CLICK)
+                                            }
+                                            vibrator.vibrate(eff)
+                                        }
+                                        "DRAG_INDICATOR_CONTINUOUS" -> {
+                                            val props = args?.getOrNull(1)
+                                            val rawScale = (props?.let { p ->
+                                                findFieldInHierarchy(p.javaClass, "scale")?.getFloat(p)
+                                            }) ?: 0f
+                                            if (rawScale >= 0.08f) {
+                                                val amp = (rawScale * 0.45f).coerceIn(0.08f, 0.45f)
+                                                if (supportsLowTick) {
+                                                    vibrator.vibrate(
+                                                        VibrationEffect.startComposition()
+                                                            .addPrimitive(VibrationEffect.Composition.PRIMITIVE_LOW_TICK, amp)
+                                                            .compose()
+                                                    )
+                                                } else if (supportsTick) {
+                                                    vibrator.vibrate(
+                                                        VibrationEffect.startComposition()
+                                                            .addPrimitive(VibrationEffect.Composition.PRIMITIVE_TICK, amp * 0.75f)
+                                                            .compose()
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            null
+                        }
+                        "getHistory" -> emptyList<Any>()
+                        "hashCode" -> System.identityHashCode(this)
+                        "equals" -> false
+                        "toString" -> "ColorOSNativeMSDLPlayer"
+                        else -> null
+                    }
+                }
+            }
+
+            fun createSystemClockInstance(): Any {
+                sysClockImplClass?.let { impl ->
+                    runCatching { return impl.getDeclaredConstructor().apply { isAccessible = true }.newInstance() }
+                }
+                return Proxy.newProxyInstance(loader, arrayOf(sysClockInterface)) { _, method, _ ->
+                    when (method.name) {
+                        "elapsedRealtime" -> SystemClock.elapsedRealtime()
+                        "uptimeMillis" -> SystemClock.uptimeMillis()
+                        "currentTimeMillis" -> System.currentTimeMillis()
+                        "elapsedRealtimeNanos" -> SystemClock.elapsedRealtimeNanos()
+                        else -> 0L
+                    }
+                }
+            }
+
+            ctrlClass.declaredConstructors.forEachIndexed { idx, ctor ->
+                deoptimizeSafe(ctor)
+                ModuleRuntime.hookFast("panels:cos17-magnetic-nssl-ctor:$idx", ctor, XposedInterface.Hooker { chain ->
+                    val res = chain.proceed()
+                    val ctrl = chain.thisObject ?: return@Hooker res
+                    runCatching {
+                        val nsslView = viewField.get(ctrl) as? View ?: return@runCatching
+                        val origMag = magField.get(ctrl)
+                        if (origMag != null && magImplClass.isInstance(origMag)) {
+                            activeMagneticRowManager = origMag
+                            return@runCatching
+                        }
+                        val targetsHelper = (targetsField?.get(ctrl))
+                            ?: targetsImplClass?.getDeclaredConstructor()?.apply { isAccessible = true }?.newInstance()
+                            ?: return@runCatching
+                        val roundnessMgr = roundnessField.get(ctrl) ?: return@runCatching
+                        val stackLogger = loggerField.get(ctrl) ?: return@runCatching
+                        val bufField = stackLogger.javaClass.declaredFields.firstOrNull {
+                            logBufferClass.isAssignableFrom(it.type)
+                        }?.apply { isAccessible = true } ?: return@runCatching
+                        val logBuf = bufField.get(stackLogger) ?: return@runCatching
+                        val rowLogger = rowLoggerClass.getConstructor(logBufferClass, logBufferClass)
+                            .apply { isAccessible = true }
+                            .newInstance(logBuf, logBuf)
+
+                        val msdlProxy = createMsdlProxy(nsslView.context)
+                        val sysClock = createSystemClockInstance()
+                        val realMag = magCtor.newInstance(msdlProxy, targetsHelper, roundnessMgr, rowLogger, sysClock)
+                        val infoProvider = infoProviderField.get(ctrl)
+                        if (infoProvider != null) {
+                            setInfoProviderMethod?.invoke(realMag, infoProvider)
+                        }
+                        onDensityChangeMethod?.invoke(realMag, nsslView.resources.displayMetrics.density)
+                        activeMagneticRowManager = realMag
+
+                        val dynamicMag = Proxy.newProxyInstance(loader, arrayOf(magInterface)) { _, method, args ->
+                            val safeArgs = args ?: emptyArray()
+                            when (method.name) {
+                                "setInfoProvider", "onDensityChange" -> {
+                                    if (origMag != null) runCatching { method.invoke(origMag, *safeArgs) }
+                                    method.invoke(realMag, *safeArgs)
+                                }
+                                "hashCode" -> System.identityHashCode(realMag)
+                                "equals" -> args?.getOrNull(0) === realMag
+                                "toString" -> "DynamicMagneticNotificationRowManager"
+                                else -> {
+                                    val target = if (AospPanelsBridge.isNotificationCardsEnabled() || origMag == null) {
+                                        realMag
+                                    } else {
+                                        origMag
+                                    }
+                                    method.invoke(target, *safeArgs)
+                                }
+                            }
+                        }
+                        magField.set(ctrl, dynamicMag)
+                        HookLog.i(TAG, "Activated Android 17 MagneticNotificationRowManagerImpl (0.5x damping + 72dp/56dp snap)")
+                    }.onFailure {
+                        HookLog.w(TAG, "Failed to bind MagneticNotificationRowManagerImpl", it)
+                    }
+                    res
+                })
+            }
+
+            // Hook SwipeHelper.isDismissGesture(MotionEvent) to honor MagneticNotificationRowManagerImpl detach state
+            val swipeHelperClass = Reflect.findClassIfExists("com.android.systemui.SwipeHelper", loader)
+            if (swipeHelperClass != null) {
+                val touchedViewField = findFieldInHierarchy(swipeHelperClass, "mTouchedView")
+                val velTrackerField = findFieldInHierarchy(swipeHelperClass, "mVelocityTracker")
+                val falsingMgrField = findFieldInHierarchy(swipeHelperClass, "mFalsingManager")
+                val callbackField = findFieldInHierarchy(swipeHelperClass, "mCallback")
+
+                swipeHelperClass.declaredMethods.firstOrNull {
+                    it.name == "isDismissGesture" && it.parameterCount == 1
+                }?.let { isDismissMethod ->
+                    deoptimizeSafe(isDismissMethod)
+                    ModuleRuntime.hookFast("panels:cos17-magnetic-is-dismiss", isDismissMethod, XposedInterface.Hooker { chain ->
+                        if (!AospPanelsBridge.isNotificationCardsEnabled()) return@Hooker chain.proceed()
+                        val realMag = activeMagneticRowManager ?: return@Hooker chain.proceed()
+                        val dismissCheck = magneticIsDismissibleMethod ?: return@Hooker chain.proceed()
+                        val helper = chain.thisObject ?: return@Hooker chain.proceed()
+                        val ev = chain.args.getOrNull(0) as? MotionEvent ?: return@Hooker false
+                        val touched = touchedViewField?.get(helper) as? View ?: return@Hooker false
+                        if (!rowClass.isInstance(touched)) return@Hooker chain.proceed()
+                        if (ev.actionMasked != MotionEvent.ACTION_UP) return@Hooker false
+
+                        val falsingMgr = falsingMgrField?.get(helper)
+                        val unlockDisabled = (falsingMgr?.let {
+                            cachedPublicMethod(it.javaClass, "isUnlockingDisabled", 0)?.invoke(it) as? Boolean
+                        }) == true
+                        if (unlockDisabled) return@Hooker false
+
+                        val vt = velTrackerField?.get(helper) as? VelocityTracker
+                        val xVel = vt?.xVelocity ?: 0f
+                        val magDismissible = (runCatching {
+                            dismissCheck.invoke(realMag, touched, xVel) as? Boolean
+                        }.getOrNull()) ?: return@Hooker chain.proceed()
+                        if (!magDismissible) return@Hooker false
+
+                        val cb = callbackField?.get(helper) ?: return@Hooker true
+                        (cachedPublicMethod(cb.javaClass, "canChildBeDismissed", 1)?.invoke(cb, touched) as? Boolean) ?: false
+                    })
+                }
+            }
+
+            // Suppress ColorOS side-swipe gear drawer via INVISIBLE + shouldShowMenu=false (preserving native menu
+            // measurements & long-press guts) AND unlock bidirectional left/right swipe dismissal (1:1 marble)
+            fun silenceMenuView(view: View) {
+                if (view.visibility != View.INVISIBLE) view.visibility = View.INVISIBLE
+                if (view.alpha != 0f) view.alpha = 0f
+                if (view.importantForAccessibility != View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS) {
+                    view.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                }
+                fun disableNode(node: View) {
+                    if (node.hasOnClickListeners()) node.setOnClickListener(null)
+                    if (node.isClickable) node.isClickable = false
+                    if (node.isEnabled) node.isEnabled = false
+                    if (node is ViewGroup) {
+                        for (i in 0 until node.childCount) {
+                            node.getChildAt(i)?.let { disableNode(it) }
+                        }
+                    }
+                }
+                disableNode(view)
+            }
+
+            listOf(
+                "com.android.systemui.statusbar.notification.row.NotificationMenuRow",
+                "com.oplus.systemui.statusbar.notification.customcard.OplusCustomMenuRow",
+            ).forEach { menuFqcn ->
+                val menuCls = Reflect.findClassIfExists(menuFqcn, loader) ?: return@forEach
+                val shouldShowField = findFieldInHierarchy(menuCls, "mShouldShowMenu")
+                val getMenuViewMethod = runCatching {
+                    menuCls.getDeclaredMethod("getMenuView").apply { isAccessible = true }
+                }.getOrNull()
+
+                menuCls.declaredMethods.filter {
+                    (it.name == "shouldShowMenu" || it.name == "isMenuVisible") && it.parameterCount == 0
+                }.forEach { m ->
+                    deoptimizeSafe(m)
+                    ModuleRuntime.hookFast("panels:cos17-menu-hide-flag:${menuCls.simpleName}:${m.name}", m, XposedInterface.Hooker { chain ->
+                        if (AospPanelsBridge.isNotificationCardsEnabled()) false else chain.proceed()
+                    })
+                }
+
+                menuCls.declaredMethods.firstOrNull {
+                    it.name == "setMenuAlpha" && it.parameterCount == 1
+                }?.let { m ->
+                    deoptimizeSafe(m)
+                    ModuleRuntime.hookFast("panels:cos17-menu-alpha-zero:${menuCls.simpleName}", m, XposedInterface.Hooker { chain ->
+                        if (AospPanelsBridge.isNotificationCardsEnabled()) chain.proceed(arrayOf<Any?>(0f)) else chain.proceed()
+                    })
+                }
+
+                menuCls.declaredMethods.filter {
+                    it.name == "createMenu" || it.name == "populateMenuViews" || it.name == "createMenuViews"
+                }.forEach { m ->
+                    deoptimizeSafe(m)
+                    ModuleRuntime.hookFast("panels:cos17-menu-invisible:${menuCls.simpleName}:${m.name}:${m.parameterCount}", m, XposedInterface.Hooker { chain ->
+                        val self = chain.thisObject
+                        if (self != null && AospPanelsBridge.isNotificationCardsEnabled()) {
+                            runCatching { shouldShowField?.setBoolean(self, false) }
+                        }
+                        val res = chain.proceed()
+                        if (self != null && AospPanelsBridge.isNotificationCardsEnabled()) {
+                            runCatching {
+                                shouldShowField?.setBoolean(self, false)
+                                (getMenuViewMethod?.invoke(self) as? View)?.let { silenceMenuView(it) }
+                            }
+                        }
+                        res
+                    })
+                }
+
+                menuCls.declaredMethods.filter {
+                    it.name == "onClick" || it.name == "onSnapOpen"
+                }.forEach { m ->
+                    deoptimizeSafe(m)
+                    ModuleRuntime.hookFast("panels:cos17-menu-noop:${menuCls.simpleName}:${m.name}", m, XposedInterface.Hooker { chain ->
+                        if (AospPanelsBridge.isNotificationCardsEnabled()) null else chain.proceed()
+                    })
+                }
+
+                menuCls.declaredMethods.filter {
+                    it.name == "onParentTranslationUpdate" || it.name == "onTouchMove"
+                }.forEach { deoptimizeSafe(it) }
+            }
+
+            Reflect.findClassIfExists(
+                "com.oplus.systemui.notification.row.NotificationMenuRowExtImpl",
+                loader
+            )?.declaredMethods?.filter {
+                it.name == "setMenuChildrenTranslation" || it.name == "onDismissRow"
+            }?.forEach { m ->
+                deoptimizeSafe(m)
+                ModuleRuntime.hookFast("panels:cos17-menu-ext-noop:${m.name}:${m.parameterCount}", m, XposedInterface.Hooker { chain ->
+                    if (AospPanelsBridge.isNotificationCardsEnabled()) null else chain.proceed()
+                })
+            }
+
+            Reflect.findClassIfExists(
+                "com.oplus.systemui.notification.row.swipe.OplusSwipeHelperExImpl",
+                loader
+            )?.declaredMethods?.filter {
+                it.name == "startMenuDismissAnimation"
+            }?.forEach { deoptimizeSafe(it) }
+
+            // Unlock bidirectional (left & right) magnetic swipe dismissal on NotificationCallback
+            Reflect.findClassIfExists(
+                "com.android.systemui.statusbar.notification.stack.NotificationStackScrollLayoutController\$10",
+                loader
+            )?.let { cbCls ->
+                val canDismissMethod = runCatching {
+                    cbCls.getDeclaredMethod("canChildBeDismissed", View::class.java).apply { isAccessible = true }
+                }.getOrNull()
+                cbCls.declaredMethods.firstOrNull {
+                    it.name == "canChildBeDismissedInDirection" && it.parameterCount == 2
+                }?.let { dirMethod ->
+                    deoptimizeSafe(dirMethod)
+                    ModuleRuntime.hookFast("panels:cos17-swipe-both-directions", dirMethod, XposedInterface.Hooker { chain ->
+                        if (AospPanelsBridge.isNotificationCardsEnabled() && canDismissMethod != null && chain.thisObject != null) {
+                            canDismissMethod.invoke(chain.thisObject, chain.args.getOrNull(0))
+                        } else {
+                            chain.proceed()
+                        }
+                    })
+                }
+            }
+
+            Reflect.findClassIfExists(
+                "com.android.systemui.statusbar.notification.stack.NotificationSwipeHelper",
+                loader
+            )?.let { notifSwipeClass ->
+                val dismissMethod = notifSwipeClass.declaredMethods.firstOrNull {
+                    it.name == "dismiss" && it.parameterCount == 2
+                }?.apply { isAccessible = true }
+                val snapClosedMethod = notifSwipeClass.declaredMethods.firstOrNull {
+                    it.name == "snapClosed" && it.parameterCount == 2
+                }?.apply { isAccessible = true }
+                val isDismissMethod = swipeHelperClass?.declaredMethods?.firstOrNull {
+                    it.name == "isDismissGesture" && it.parameterCount == 1
+                }?.apply { isAccessible = true }
+
+                notifSwipeClass.declaredMethods.firstOrNull {
+                    it.name == "handleMenuRowSwipe" && it.parameterCount == 4
+                }?.let { menuSwipeMethod ->
+                    deoptimizeSafe(menuSwipeMethod)
+                    ModuleRuntime.hookFast("panels:cos17-magnetic-menu-swipe-fallback", menuSwipeMethod, XposedInterface.Hooker { chain ->
+                        val helper = chain.thisObject
+                        val ev = chain.args.getOrNull(0) as? MotionEvent
+                        val view = chain.args.getOrNull(1) as? View
+                        val vel = (chain.args.getOrNull(2) as? Number)?.toFloat() ?: 0f
+                        val menuPlugin = chain.args.getOrNull(3)
+                        if (helper != null && ev != null && view != null &&
+                            AospPanelsBridge.isNotificationCardsEnabled() &&
+                            rowClass.isInstance(view)
+                        ) {
+                            val shouldDismiss = (runCatching { isDismissMethod?.invoke(helper, ev) as? Boolean }.getOrNull()) == true
+                            if (shouldDismiss) {
+                                dismissMethod?.invoke(helper, view, vel)
+                                menuPlugin?.let { cachedPublicMethod(it.javaClass, "onDismiss", 0)?.invoke(it) }
+                            } else {
+                                snapClosedMethod?.invoke(helper, view, vel)
+                                menuPlugin?.let { cachedPublicMethod(it.javaClass, "onSnapClosed", 0)?.invoke(it) }
+                            }
+                            return@Hooker null
+                        }
+                        chain.proceed()
+                    })
+                }
+            }
+        }.onFailure {
+            HookLog.w(TAG, "Android 17 magnetic swipe hook skipped", it)
         }
     }
 
@@ -2266,11 +2940,11 @@ internal object ColorOs17NotificationFixes {
             fun syncInlineTimestampInContainer(anchorView: View) {
                 if (!AospPanelsBridge.isNotificationCardsEnabled()) return
                 runCatching {
-                    val res = anchorView.resources
-                    val topLineId = res.getIdentifier("notification_top_line", "id", "android")
-                    val timeId = res.getIdentifier("time", "id", "android")
-                    val dividerId = res.getIdentifier("time_divider", "id", "android")
-                    val headerDividerId = res.getIdentifier("header_text_divider", "id", "android")
+                    val ids = resIds(anchorView.resources)
+                    val topLineId = ids.topLine
+                    val timeId = ids.time
+                    val dividerId = ids.timeDivider
+                    val headerDividerId = ids.headerTextDivider
                     if (timeId == 0) return@runCatching
 
                     var topLineHost: ViewGroup? = null
@@ -2296,7 +2970,7 @@ internal object ColorOs17NotificationFixes {
                         val topLine = host.findViewById<View>(topLineId) as? ViewGroup ?: return@runCatching
                         val timeTv = host.findViewById<View>(timeId) as? TextView ?: return@runCatching
 
-                        val headerlessRowId = res.getIdentifier("notification_headerless_view_row", "id", "android")
+                        val headerlessRowId = ids.headerlessRow
                         if (headerlessRowId != 0 && (host.id == headerlessRowId || host.findViewById<View>(headerlessRowId) != null)) {
                             (topLine.layoutParams as? ViewGroup.MarginLayoutParams)?.let { tlp ->
                                 val minEnd = dp(topLine, 44f)
@@ -2344,6 +3018,7 @@ internal object ColorOs17NotificationFixes {
                         }
 
                         dividerTv?.let { bindDividerStyleAndWatcher(it, timeTv, topLine) }
+                        topLineBindings[topLine] = TopLineBinding(timeTv, dividerTv)
                         return@runCatching
                     }
 
@@ -2403,9 +3078,9 @@ internal object ColorOs17NotificationFixes {
                 if (!AospPanelsBridge.isNotificationCardsEnabled()) return
                 syncInlineTimestampInContainer(rootOrButton)
                 runCatching {
-                    val res = rootOrButton.resources
-                    val pillId = res.getIdentifier("expand_button_pill", "id", "android")
-                    val btnId = res.getIdentifier("expand_button", "id", "android")
+                    val ids = resIds(rootOrButton.resources)
+                    val pillId = ids.expandPill
+                    val btnId = ids.expandBtn
                     val pillView = when {
                         pillId != 0 && rootOrButton.id == pillId -> rootOrButton
                         pillId != 0 -> rootOrButton.findViewById<View>(pillId)
@@ -2452,7 +3127,7 @@ internal object ColorOs17NotificationFixes {
                         if (isDark) android.R.color.system_neutral1_100 else android.R.color.system_neutral1_800
                     )
 
-                    val numId = res.getIdentifier("expand_button_number", "id", "android")
+                    val numId = ids.expandNum
                     val numTv = if (numId != 0) (rootOrButton.findViewById<TextView>(numId) ?: pillView.findViewById(numId)) else null
                     val hasNumberBadge = numTv != null && numTv.visibility == View.VISIBLE && !numTv.text.isNullOrBlank()
 
@@ -2490,7 +3165,7 @@ internal object ColorOs17NotificationFixes {
                         styledExpandPills[pillView] = pillColor
                     }
 
-                    val iconId = res.getIdentifier("expand_button_icon", "id", "android")
+                    val iconId = ids.expandIcon
                     val iconIv = (if (iconId != 0) rootOrButton.findViewById<ImageView>(iconId) ?: pillView.findViewById(iconId) else null)
                         ?: (pillView as? ImageView)
                     if (iconIv != null) {
@@ -2524,6 +3199,7 @@ internal object ColorOs17NotificationFixes {
                     numTv?.setTextColor(fgColor)
                 }
             }
+            expandButtonStylist = ::styleExpandButtonTarget
 
             Reflect.findClassIfExists(
                 "com.android.internal.widget.NotificationExpandButton",
@@ -2556,10 +3232,13 @@ internal object ColorOs17NotificationFixes {
                     ModuleRuntime.hookFast("panels:cos17-topline-measure", method, XposedInterface.Hooker { chain ->
                         val topLine = chain.thisObject as? ViewGroup
                         if (topLine != null && AospPanelsBridge.isNotificationCardsEnabled()) {
-                            syncInlineTimestampInContainer(topLine)
-                            val timeId = topLine.resources.getIdentifier("time", "id", "android")
-                            val timeTv = if (timeId != 0) topLine.findViewById<View>(timeId) as? TextView else null
-                            val div = topLine.findViewWithTag<View>("cosnative_time_divider") as? TextView
+                            var binding = topLineBindings[topLine]
+                            if (binding == null || binding.timeTv?.parent !== topLine) {
+                                syncInlineTimestampInContainer(topLine)
+                                binding = topLineBindings[topLine]
+                            }
+                            val timeTv = binding?.timeTv
+                            val div = binding?.dividerTv
                             if (div != null && timeTv != null) {
                                 val vis = if (timeTv.visibility == View.VISIBLE && !timeTv.text.isNullOrBlank()) View.VISIBLE else View.GONE
                                 if (div.visibility != vis) div.visibility = vis
@@ -2607,7 +3286,7 @@ internal object ColorOs17NotificationFixes {
             ).forEach { fqcn ->
                 Reflect.findClassIfExists(fqcn, loader)?.let { convClass ->
                     convClass.declaredMethods.filter {
-                        it.name == "onFinishInflate" || it.name == "onLayout"
+                        it.name == "onFinishInflate"
                     }.forEach { method ->
                         ModuleRuntime.hookFast("panels:cos17-conv-header:${convClass.simpleName}:${method.name}", method, XposedInterface.Hooker { chain ->
                             val res = chain.proceed()
@@ -2674,9 +3353,8 @@ internal object ColorOs17NotificationFixes {
                     val fgColor = ctx.getColor(
                         if (isDark) android.R.color.system_neutral1_100 else android.R.color.system_neutral1_900
                     )
-                    val res = footer.resources
-                    for (btnName in arrayOf("manage_text", "history_button", "settings_button", "dismiss_text")) {
-                        val id = res.getIdentifier(btnName, "id", "com.android.systemui")
+                    val ids = resIds(footer.resources)
+                    for (id in ids.footerIds) {
                         val btn = (if (id != 0) footer.findViewById<View>(id) else null) ?: continue
                         val fill = PillGradientDrawable().apply { setColor(pillBg) }
                         val mask = PillGradientDrawable().apply { setColor(Color.WHITE) }
