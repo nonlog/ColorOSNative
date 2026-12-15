@@ -447,7 +447,7 @@
 .end method
 
 .method private synthetic lambda$install$5(Lio/github/libxposed/api/XposedInterface$Chain;)Ljava/lang/Object;
-    .locals 2
+    .locals 4
     .annotation system Ldalvik/annotation/Throws;
         value = {
             Ljava/lang/Throwable;
@@ -471,25 +471,20 @@
 
     .line 103
     :cond_0
-    iget v0, p0, Ldev/oos/nativepanels/ShadeBackdrop;->paintedColor:I
+    iget v1, p0, Ldev/oos/nativepanels/ShadeBackdrop;->paintedColor:I
 
-    ushr-int/lit8 v0, v0, 0x18
+    const/4 v2, 0x0
 
-    if-eqz v0, :cond_1
+    invoke-interface {p1, v2}, Lio/github/libxposed/api/XposedInterface$Chain;->getArg(I)Ljava/lang/Object;
 
-    const/4 v0, 0x0
+    move-result-object v2
 
-    invoke-interface {p1, v0}, Lio/github/libxposed/api/XposedInterface$Chain;->getArg(I)Ljava/lang/Object;
+    check-cast v2, Landroid/graphics/Canvas;
 
-    move-result-object p1
+    iget-boolean v3, p0, Ldev/oos/nativepanels/ShadeBackdrop;->paletteHasBlur:Z
 
-    check-cast p1, Landroid/graphics/Canvas;
+    invoke-static {v0, v2, v1, v3}, Ldev/nonlog/colorosnative/nativeui/AospPanelsBridge;->drawShadeBackdrop(Landroid/view/View;Landroid/graphics/Canvas;IZ)V
 
-    iget p0, p0, Ldev/oos/nativepanels/ShadeBackdrop;->paintedColor:I
-
-    invoke-virtual {p1, p0}, Landroid/graphics/Canvas;->drawColor(I)V
-
-    :cond_1
     const/4 p0, 0x0
 
     return-object p0
@@ -2011,6 +2006,8 @@
 
     .line 199
     :goto_1
+    invoke-static {v1}, Ldev/nonlog/colorosnative/nativeui/AospPanelsBridge;->releaseShadeBackdropBlur(Landroid/view/View;)V
+
     invoke-virtual {v1}, Landroid/view/View;->invalidate()V
 
     .line 200
@@ -2072,6 +2069,8 @@
 
     .line 199
     :goto_3
+    invoke-static {v1}, Ldev/nonlog/colorosnative/nativeui/AospPanelsBridge;->releaseShadeBackdropBlur(Landroid/view/View;)V
+
     invoke-virtual {v1}, Landroid/view/View;->invalidate()V
 
     .line 200

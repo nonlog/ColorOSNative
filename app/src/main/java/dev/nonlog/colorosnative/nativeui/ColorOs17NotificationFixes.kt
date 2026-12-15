@@ -10,6 +10,7 @@ import android.graphics.Outline
 import android.graphics.PorterDuff
 import android.graphics.Rect
 import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.InsetDrawable
@@ -977,11 +978,27 @@ internal object ColorOs17NotificationFixes {
                 return simple == "GroupOverlayContainerView" || simple == "GroupOverlayContainer"
             }
 
+            val rowExField = runCatching {
+                rowClass.getDeclaredField("mRowEx").apply { isAccessible = true }
+            }.getOrNull()
+            var rowExIsHeadsUpMethod: Method? = null
+            var rowExMethodResolved = false
+
             fun isHeadsUpRow(row: View): Boolean {
                 if (runCatching { isHeadsUpStateMethod?.invoke(row) as? Boolean == true }.getOrDefault(false)) return true
                 if (runCatching { isHeadsUpField?.getBoolean(row) == true }.getOrDefault(false)) return true
                 if (runCatching { isPinnedField?.getBoolean(row) == true }.getOrDefault(false)) return true
                 if (runCatching { headsUpAnimAwayField?.getBoolean(row) == true }.getOrDefault(false)) return true
+                val rowEx = runCatching { rowExField?.get(row) }.getOrNull()
+                if (rowEx != null) {
+                    if (!rowExMethodResolved) {
+                        rowExIsHeadsUpMethod = cachedPublicMethod(rowEx.javaClass, "isHeadsUpView", 0)
+                        rowExMethodResolved = true
+                    }
+                    if (runCatching { rowExIsHeadsUpMethod?.invoke(rowEx) as? Boolean == true }.getOrDefault(false)) {
+                        return true
+                    }
+                }
                 var p = row.parent
                 while (p is View) {
                     if (headsUpLayoutClass?.isInstance(p) == true || p.javaClass.name.endsWith("HeadsUpLayout")) {
@@ -1206,6 +1223,13 @@ internal object ColorOs17NotificationFixes {
                 })
             }
 
+            fun ensureTransparentNonNullBackground(view: View) {
+                val bg = view.background
+                if (bg !is ColorDrawable || bg.color != Color.TRANSPARENT) {
+                    view.background = ColorDrawable(Color.TRANSPARENT)
+                }
+            }
+
             Reflect.findClassIfExists(
                 "com.oplus.systemui.notification.row.oplusgroup.OplusNotificationGroupExtImpl",
                 loader
@@ -1224,9 +1248,7 @@ internal object ColorOs17NotificationFixes {
                             runCatching {
                                 (headerField?.get(chain.thisObject) as? View)?.let { hdr ->
                                     hdr.setRenderEffect(null)
-                                    if (hdr.background != null) {
-                                        hdr.background = null
-                                    }
+                                    ensureTransparentNonNullBackground(hdr)
                                 }
                             }
                         }
@@ -1258,9 +1280,9 @@ internal object ColorOs17NotificationFixes {
                         if (fromField != null && fromField !== explicitView) add(fromField)
                     }
                     for (ov in targets) {
-                        if (ov.background != null) {
-                            ov.background = null
-                        }
+                        // OplusNotificationChildrenContainerOverlayExImpl.updateOverlayClipping() line 1401 calls
+                        // overlayContainer.getBackground().setBounds(...) without a null check — keep non-null transparent!
+                        ensureTransparentNonNullBackground(ov)
                         if (groupOverlayViewClass?.isInstance(ov) == true) {
                             val nullArg = arrayOf<Any?>(null)
                             runCatching { setOverlayMaskMethod?.invoke(ov, *nullArg) }
@@ -1383,6 +1405,27 @@ internal object ColorOs17NotificationFixes {
                 )?.let { extClass ->
                     val getBgViewMethod = cachedPublicMethod(extClass, "getBgView", 0)
                     val bgViewField = findFieldInHierarchy(extClass, "bgView")
+
+                    extClass.declaredMethods.firstOrNull {
+                        it.name == "onHeadsUpStateChanged" && it.parameterCount == 1
+                    }?.let { method ->
+                        deoptimizeSafe(method)
+                        ModuleRuntime.hookFast("panels:cos17-hun-no-oplus-shadow-edge", method, XposedInterface.Hooker { chain ->
+                            if (!AospPanelsBridge.isNotificationCardsEnabled()) return@Hooker chain.proceed()
+                            val res = chain.proceed(arrayOf<Any?>(false))
+                            val self = chain.thisObject
+                            val bgv = runCatching {
+                                (if (self != null) getBgViewMethod?.invoke(self) else null) as? View
+                                    ?: (if (self != null) bgViewField?.get(self) else null) as? View
+                            }.getOrNull()
+                            val owner = findOwningRow(bgv)
+                            if (owner != null && bgv != null) {
+                                styleHunRowAndBackground(owner, bgv)
+                            }
+                            res
+                        })
+                    }
+
                     extClass.declaredMethods.firstOrNull {
                         it.name == "setDrawableMaterialColor" && it.parameterCount == 0
                     }?.let { method ->
