@@ -891,6 +891,36 @@ internal object ColorOs17NotificationFixes {
                 val bgNormalField = findFieldInHierarchy(shelfClass, "mBackgroundNormal")
                 val shelfIconsField = findFieldInHierarchy(shelfClass, "mShelfIcons")
 
+                val shelfIconsClass = Reflect.findClassIfExists(
+                    "com.android.systemui.statusbar.notification.shelf.NotificationShelfIconContainer",
+                    loader
+                )
+                val shelfIconSizeField = shelfIconsClass?.let { findFieldInHierarchy(it, "mIconSize") }
+                val shelfDotDiamField = shelfIconsClass?.let { findFieldInHierarchy(it, "mStaticDotDiameter") }
+                val shelfDotPadField = shelfIconsClass?.let { findFieldInHierarchy(it, "mDotPadding") }
+
+                // Prevent StatusIconContainer.initDimens() on uiMode/config reloads from resetting shelf iconSize back to 0
+                if (shelfIconsClass != null) {
+                    generateSequence<Class<*>>(shelfIconsClass) { it.superclass }
+                        .mapNotNull { cls ->
+                            cls.declaredMethods.firstOrNull { it.name == "initDimens" && it.parameterCount == 0 }
+                        }
+                        .firstOrNull()?.let { initDimensMethod ->
+                            ModuleRuntime.hookFast("panels:cos17-shelf-icons-dimens", initDimensMethod, XposedInterface.Hooker { chain ->
+                                val res = chain.proceed()
+                                val self = chain.thisObject as? View
+                                if (self != null && shelfIconsClass.isInstance(self) && AospPanelsBridge.isNotificationCardsEnabled()) {
+                                    runCatching {
+                                        shelfIconSizeField?.setInt(self, dp(self, 22f))
+                                        shelfDotDiamField?.setInt(self, dp(self, 4f))
+                                        shelfDotPadField?.setInt(self, dp(self, 3f))
+                                    }
+                                }
+                                res
+                            })
+                        }
+                }
+
                 val expandableViewClass = Reflect.findClassIfExists(
                     "com.android.systemui.statusbar.notification.row.ExpandableView",
                     loader
@@ -924,11 +954,19 @@ internal object ColorOs17NotificationFixes {
                     }
                     if (isShelfOnKeyguard(shelf)) return
                     val targetH = dp(shelf, 48f)
+                    val targetIconSize = dp(shelf, 22f)
                     val curActual = (runCatching { getActualHeightMethod?.invoke(shelf) as? Number }.getOrNull())?.toInt() ?: 0
+                    val iconsObj = runCatching { shelfIconsField?.get(shelf) as? View }.getOrNull()
+                    val curIconSize = if (iconsObj != null && shelfIconSizeField != null) {
+                        runCatching { shelfIconSizeField.getInt(iconsObj) }.getOrDefault(0)
+                    } else {
+                        targetIconSize
+                    }
                     if (!force &&
                         configuredShelfHeights[shelf] == targetH &&
                         shelf.layoutParams?.height == targetH &&
-                        curActual >= targetH
+                        curActual >= targetH &&
+                        curIconSize >= targetIconSize
                     ) {
                         return
                     }
@@ -953,7 +991,7 @@ internal object ColorOs17NotificationFixes {
                                 }
                             }
                         }
-                        (shelfIconsField?.get(shelf) as? View)?.let { icons ->
+                        iconsObj?.let { icons ->
                             icons.layoutParams?.let { ilp ->
                                 if (ilp.height != ViewGroup.LayoutParams.MATCH_PARENT && ilp.height != targetH) {
                                     ilp.height = ViewGroup.LayoutParams.MATCH_PARENT
@@ -964,9 +1002,12 @@ internal object ColorOs17NotificationFixes {
                             if (icons.paddingLeft != padH || icons.paddingRight != padH) {
                                 icons.setPadding(padH, 0, padH, 0)
                             }
-                            setNumericFieldInHierarchy(icons, "mIconSize", dp(shelf, 22f))
-                            setNumericFieldInHierarchy(icons, "mStaticDotDiameter", dp(shelf, 4f))
-                            setNumericFieldInHierarchy(icons, "mDotPadding", dp(shelf, 3f))
+                            if (shelfIconSizeField != null) shelfIconSizeField.setInt(icons, targetIconSize)
+                            else setNumericFieldInHierarchy(icons, "mIconSize", targetIconSize)
+                            if (shelfDotDiamField != null) shelfDotDiamField.setInt(icons, dp(shelf, 4f))
+                            else setNumericFieldInHierarchy(icons, "mStaticDotDiameter", dp(shelf, 4f))
+                            if (shelfDotPadField != null) shelfDotPadField.setInt(icons, dp(shelf, 3f))
+                            else setNumericFieldInHierarchy(icons, "mDotPadding", dp(shelf, 3f))
                         }
                         configuredShelfHeights[shelf] = targetH
                     }
