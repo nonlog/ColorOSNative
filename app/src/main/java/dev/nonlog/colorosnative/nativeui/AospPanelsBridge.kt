@@ -66,14 +66,10 @@ object AospPanelsBridge {
     private const val TAG = "ColorOSNative-Panels"
     private val loggedWarnings = ConcurrentHashMap.newKeySet<String>()
 
-    // Authentic marble (Evolution X 12.4 Android 17) SurfaceEffectColors constants:
-    // system_surface_effect_1_dark  = #8a111417 (alpha = 0x8A = 138, RGB = #111417)
-    // system_surface_effect_1_light = #8af8f9fe (alpha = 0x8A = 138, RGB = #F8F9FE)
-    private const val MARBLE_SURFACE_EFFECT_1_DARK = -0x75EEEC00 or 0x17 // 0x8A111417
-    private const val MARBLE_SURFACE_EFFECT_1_LIGHT = -0x75070602        // 0x8AF8F9FE
-    private const val MARBLE_KEYGUARD_FROST_RGB_DARK = 0x12171B
-    private const val MARBLE_QS_EFFECT2_RGB_DARK = 0x93A2B0
-    private const val MARBLE_QS_EFFECT2_RGB_LIGHT = 0x1B2026
+    // Fallback surface effect constants used ONLY if dynamic android:color/system_surface_effect_* resources are absent:
+    private const val FALLBACK_SURFACE_EFFECT_1_DARK = -0x75F0ECEC  // 0x8A0F1414
+    private const val FALLBACK_SURFACE_EFFECT_1_LIGHT = -0x75090506 // 0x8AF6FAFA
+    private const val FALLBACK_SURFACE_EFFECT_2_LIGHT = 0x52FFFFFF
 
     private val PRESSED_ENABLED_STATE = intArrayOf(
         android.R.attr.state_enabled,
@@ -632,8 +628,13 @@ object AospPanelsBridge {
     @Volatile private var cachedNsslId: Int = 0
     @Volatile private var cachedNsslRef: WeakReference<View>? = null
     @Volatile private var cachedSurfaceLowestLightId: Int = -1
+    @Volatile private var cachedSurfaceContainerLightId: Int = -1
     @Volatile private var cachedSurfaceHighLightId: Int = -1
     @Volatile private var cachedSurfaceHighDarkId: Int = -1
+    @Volatile private var cachedEffect1DarkId: Int = -1
+    @Volatile private var cachedEffect1LightId: Int = -1
+    @Volatile private var cachedEffect2DarkId: Int = -1
+    @Volatile private var cachedEffect2LightId: Int = -1
     @Volatile private var cachedPalette: CachedPalette? = null
     @Volatile private var cachedCrossBlurCheckMs: Long = 0L
     @Volatile private var cachedCrossBlurValue: Boolean = true
@@ -900,6 +901,15 @@ object AospPanelsBridge {
         return active
     }
 
+    private fun resolveSystemColorOrZero(context: Context, name: String, cacheGetter: () -> Int, cacheSetter: (Int) -> Unit): Int {
+        var id = cacheGetter()
+        if (id == -1) {
+            id = context.resources.getIdentifier(name, "color", "android")
+            cacheSetter(id)
+        }
+        return if (id != 0) runCatching { context.getColor(id) }.getOrDefault(0) else 0
+    }
+
     private fun resolvePalette(context: Context): CachedPalette {
         val nightBits = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
         val isDark = nightBits == Configuration.UI_MODE_NIGHT_YES
@@ -907,127 +917,154 @@ object AospPanelsBridge {
             if (isDark) android.R.color.system_neutral1_900 else android.R.color.system_neutral1_50
         )
         val seedA1 = context.getColor(android.R.color.system_accent1_500)
-        val key = (nightBits.toLong() shl 48) or
-            ((seedN1.toLong() and 0xFFFFFFL) shl 24) or
-            (seedA1.toLong() and 0xFFFFFFL)
+        val seedA2 = context.getColor(android.R.color.system_accent2_700)
+        // Hash all 3 dynamic Monet seeds so wallpaper/palette switches invalidate immediately
+        val seedHash = ((seedN1 and 0xFFFFFF) * 31 + (seedA1 and 0xFFFFFF)) * 31 + (seedA2 and 0xFFFFFF)
+        val key = (nightBits.toLong() shl 48) or (seedHash.toLong() and 0xFFFFFFFFFFFFL)
         cachedPalette?.let { if (it.key == key) return it }
 
-        val backdropRgb = if (isDark) {
-            val n1_900 = context.getColor(android.R.color.system_neutral1_900)
-            val n2_800 = context.getColor(android.R.color.system_neutral2_800)
-            blendRgb(n1_900, n2_800, 0.52f)
-        } else {
-            val n2_200 = context.getColor(android.R.color.system_neutral2_200)
-            val a2_200 = context.getColor(android.R.color.system_accent2_200)
-            blendRgb(n2_200, a2_200, 0.56f)
+        // Read Android 17's live dynamic surface_effect tokens (present identically on both marble & ColorOS 17 Android 17!)
+        val eff1Dark = resolveSystemColorOrZero(
+            context,
+            "system_surface_effect_1_dark",
+            { cachedEffect1DarkId },
+            { cachedEffect1DarkId = it },
+        ).takeIf { it != 0 } ?: run {
+            val n1 = context.getColor(android.R.color.system_neutral1_900)
+            val rgb = blendRgb(n1, Color.BLACK, 0.70f)
+            Color.argb(0x8A, Color.red(rgb), Color.green(rgb), Color.blue(rgb))
+        }.takeIf { it != 0 } ?: FALLBACK_SURFACE_EFFECT_1_DARK
+
+        val eff1Light = resolveSystemColorOrZero(
+            context,
+            "system_surface_effect_1_light",
+            { cachedEffect1LightId },
+            { cachedEffect1LightId = it },
+        ).takeIf { it != 0 } ?: run {
+            val n1 = context.getColor(android.R.color.system_neutral1_50)
+            val rgb = blendRgb(Color.WHITE, n1, 0.55f)
+            Color.argb(0x8A, Color.red(rgb), Color.green(rgb), Color.blue(rgb))
+        }.takeIf { it != 0 } ?: FALLBACK_SURFACE_EFFECT_1_LIGHT
+
+        val eff2Dark = resolveSystemColorOrZero(
+            context,
+            "system_surface_effect_2_dark",
+            { cachedEffect2DarkId },
+            { cachedEffect2DarkId = it },
+        ).takeIf { it != 0 } ?: run {
+            val a1 = context.getColor(android.R.color.system_accent1_100)
+            Color.argb(0x26, Color.red(a1), Color.green(a1), Color.blue(a1))
         }
-        val backdropBlurAlpha = if (isDark) 0xBE else 0xB8
+
+        val eff2Light = resolveSystemColorOrZero(
+            context,
+            "system_surface_effect_2_light",
+            { cachedEffect2LightId },
+            { cachedEffect2LightId = it },
+        ).takeIf { it != 0 } ?: FALLBACK_SURFACE_EFFECT_2_LIGHT
+
+        // 1. ShadeBackdrop (`behindScrim`): matches live marble ScrimController (`0xb9284241` Dark / `0xb997b8b6` Light, alpha = 0xB9 = 0.7255)
+        val backdropRgb = if (isDark) {
+            val a2_700 = context.getColor(android.R.color.system_accent2_700)
+            val a2_800 = context.getColor(android.R.color.system_accent2_800)
+            blendRgb(a2_700, a2_800, 0.56f)
+        } else {
+            val a2_300 = context.getColor(android.R.color.system_accent2_300)
+            val a1_300 = context.getColor(android.R.color.system_accent1_300)
+            blendRgb(a2_300, a1_300, 0.85f)
+        }
         val shadeBackdropBlur = Color.argb(
-            backdropBlurAlpha,
+            0xB9,
             Color.red(backdropRgb),
             Color.green(backdropRgb),
             Color.blue(backdropRgb),
         )
         val shadeBackdropOpaque = backdropRgb or -0x1000000
 
+        // 2. NotificationStackScrim (`notificationsScrim`, drawn at surfaceAlpha = 128 = 50%):
+        //    matches live marble ScrimController (`0x7f326765` premultiplied Dark -> `#1A3434`, `0x7f8cd3d0` Light -> `#9CCFD0`)
         val scrimBase = if (isDark) {
-            val n1 = context.getColor(android.R.color.system_neutral1_900)
-            val n2 = context.getColor(android.R.color.system_neutral2_900)
-            blendRgb(n1, n2, 0.50f)
+            val a1_600 = context.getColor(android.R.color.system_accent1_600)
+            val a2_800 = context.getColor(android.R.color.system_accent2_800)
+            blendRgb(blendRgb(a1_600, Color.BLACK, 0.50f), a2_800, 0.55f)
         } else {
-            // Drawn by NotificationStackScrim at ~50% surfaceAlpha over Monet-tinted ShadeBackdrop -> crisp #CFE1E1..#D2E3E3 drawer sheet
-            val n1 = context.getColor(android.R.color.system_neutral1_50)
-            val a2 = context.getColor(android.R.color.system_accent2_100)
-            blendRgb(n1, a2, 0.68f)
+            val a1_200 = context.getColor(android.R.color.system_accent1_200)
+            val a2_200 = context.getColor(android.R.color.system_accent2_200)
+            blendRgb(a1_200, a2_200, 0.55f)
         }
         val notifScrim = scrimBase or -0x1000000
 
+        // 3. Opaque fallback surface (never read system_neutral2_900 which ColorOS tints blue #171b27)
         val opaqueSurface = if (isDark) {
-            val n2 = context.getColor(android.R.color.system_neutral2_900)
-            blendRgb(seedN1, n2, 0.72f) or -0x1000000
+            val raw = resolveSystemColorOrZero(
+                context,
+                "system_surface_container_high_dark",
+                { cachedSurfaceHighDarkId },
+                { cachedSurfaceHighDarkId = it },
+            )
+            (if (raw != 0) raw else blendRgb(seedN1, context.getColor(android.R.color.system_accent2_800), 0.75f)) or -0x1000000
         } else {
-            var prefId = cachedSurfaceLowestLightId
-            if (prefId == -1) {
-                prefId = context.resources.getIdentifier("system_surface_container_lowest_light", "color", "android")
-                cachedSurfaceLowestLightId = prefId
-            }
-            val raw = if (prefId != 0) {
-                context.getColor(prefId)
-            } else {
-                blendRgb(Color.WHITE, seedN1, 0.75f)
-            }
-            raw or -0x1000000
+            val raw = resolveSystemColorOrZero(
+                context,
+                "system_surface_container_light",
+                { cachedSurfaceContainerLightId },
+                { cachedSurfaceContainerLightId = it },
+            )
+            (if (raw != 0) raw else blendRgb(Color.WHITE, seedN1, 0.65f)) or -0x1000000
         }
 
         val hunOpaqueSurface = if (isDark) {
-            var hid = cachedSurfaceHighDarkId
-            if (hid == -1) {
-                hid = context.resources.getIdentifier("system_surface_container_high_dark", "color", "android")
-                cachedSurfaceHighDarkId = hid
-            }
-            val raw = if (hid != 0) {
-                context.getColor(hid)
+            val raw = resolveSystemColorOrZero(
+                context,
+                "system_surface_container_high_dark",
+                { cachedSurfaceHighDarkId },
+                { cachedSurfaceHighDarkId = it },
+            )
+            (if (raw != 0) {
+                raw
             } else {
                 val n1 = context.getColor(android.R.color.system_neutral1_800)
                 val a2 = context.getColor(android.R.color.system_accent2_800)
                 blendRgb(n1, a2, 0.72f)
-            }
-            raw or -0x1000000
+            }) or -0x1000000
         } else {
-            var hid = cachedSurfaceHighLightId
-            if (hid == -1) {
-                hid = context.resources.getIdentifier("system_surface_container_high_light", "color", "android")
-                cachedSurfaceHighLightId = hid
+            val raw = resolveSystemColorOrZero(
+                context,
+                "system_surface_container_high_light",
+                { cachedSurfaceHighLightId },
+                { cachedSurfaceHighLightId = it },
+            ).let { r ->
+                if (r != 0) r else blendRgb(
+                    context.getColor(android.R.color.system_neutral1_100),
+                    context.getColor(android.R.color.system_accent2_100),
+                    0.72f,
+                )
             }
-            val raw = if (hid != 0) {
-                context.getColor(hid)
-            } else {
-                val n1 = context.getColor(android.R.color.system_neutral1_100)
-                val a2 = context.getColor(android.R.color.system_accent2_100)
-                blendRgb(n1, a2, 0.72f)
-            }
-            // Never allow pure #FFFFFF on Heads-Up Banners; blend M3 tonal tint so banners stand out over white apps
             val a1Soft = context.getColor(android.R.color.system_accent2_100)
             val n2Soft = context.getColor(android.R.color.system_neutral2_100)
             blendRgb(blendRgb(raw, a1Soft, 0.72f), n2Soft, 0.84f) or -0x1000000
         }
 
-        val qsEffect1 = if (isDark) {
-            val rgb = blendRgb(MARBLE_SURFACE_EFFECT_1_DARK, seedN1, 0.85f)
-            Color.argb(0x8A, Color.red(rgb), Color.green(rgb), Color.blue(rgb))
-        } else {
-            val rgb = blendRgb(MARBLE_SURFACE_EFFECT_1_LIGHT, seedN1, 0.88f)
-            Color.argb(0x98, Color.red(rgb), Color.green(rgb), Color.blue(rgb))
-        }
+        // 4. QS Tiles (`AndroidColorScheme.surfaceEffect1` & `surfaceEffect2`): 1:1 dynamic system_surface_effect_1/2
+        val qsEffect1 = if (isDark) eff1Dark else eff1Light
+        val qsEffect2 = if (isDark) eff2Dark else eff2Light
 
-        val qsEffect2 = if (isDark) {
-            val monet = context.getColor(android.R.color.system_neutral2_200)
-            val rgb = blendRgb(MARBLE_QS_EFFECT2_RGB_DARK, monet, 0.72f)
-            Color.argb(0x38, Color.red(rgb), Color.green(rgb), Color.blue(rgb))
-        } else {
-            val monet = context.getColor(android.R.color.system_neutral2_700)
-            val rgb = blendRgb(MARBLE_QS_EFFECT2_RGB_LIGHT, monet, 0.72f)
-            Color.argb(0x22, Color.red(rgb), Color.green(rgb), Color.blue(rgb))
-        }
-
-        // Frosted glass card tints over hardware BlurDrawable (com.oplus.posteffect.BlurDrawable / BackgroundBlurDrawable):
+        // 5. Unlocked Shade notification cards: 1:1 marble dynamic system_surface_effect_1 over ShadeBackdrop + NotificationStackScrim
+        //    (`#8a0f1414` Dark -> `#1F2C2B` card; `#96f6fafa` Light -> `#D4E5E5` card)
         val frostedShade = if (isDark) {
-            val rgb = blendRgb(MARBLE_SURFACE_EFFECT_1_DARK, seedN1, 0.72f)
-            Color.argb(0xBC, Color.red(rgb), Color.green(rgb), Color.blue(rgb))
+            eff1Dark
         } else {
-            val n1Soft = context.getColor(android.R.color.system_neutral1_50)
-            val a2Soft = context.getColor(android.R.color.system_accent2_100)
-            val rgb = blendRgb(n1Soft, a2Soft, 0.62f)
-            Color.argb(0xD0, Color.red(rgb), Color.green(rgb), Color.blue(rgb))
+            Color.argb(0x96, Color.red(eff1Light), Color.green(eff1Light), Color.blue(eff1Light))
         }
 
+        // 6. Lockscreen notification cards over 260px hardware BlurDrawable:
+        //    Exact algebraic equivalence to marble's 24% Dark Lockscreen wallpaper dim + 0x8A system_surface_effect_1_dark:
+        //    0.541 * eff1 + 0.459 * (0.76 * W_raw) == 0.651 * (0.831 * eff1) + 0.349 * W_raw (alpha = 0xA6 = 166)
         val frostedKeyguard = if (isDark) {
-            val rgb = blendRgb(MARBLE_KEYGUARD_FROST_RGB_DARK, seedN1, 0.80f)
-            Color.argb(0x8C, Color.red(rgb), Color.green(rgb), Color.blue(rgb))
+            val kgRgb = blendRgb(eff1Dark, Color.BLACK, 0.83f)
+            Color.argb(0xA6, Color.red(kgRgb), Color.green(kgRgb), Color.blue(kgRgb))
         } else {
-            val n1Soft = context.getColor(android.R.color.system_neutral1_100)
-            val rgb = blendRgb(MARBLE_SURFACE_EFFECT_1_LIGHT, n1Soft, 0.72f)
-            Color.argb(0x84, Color.red(rgb), Color.green(rgb), Color.blue(rgb))
+            Color.argb(0x98, Color.red(eff1Light), Color.green(eff1Light), Color.blue(eff1Light))
         }
 
         val frostedHun = if (isDark) {
@@ -1150,10 +1187,10 @@ object AospPanelsBridge {
         resolveCardColorForSurface(context, onKeyguard = false, colorResId = colorResId)
 
     private fun shadeBackdropBlurRadiusPx(context: Context): Int =
-        (62.5f * context.resources.displayMetrics.density).roundToInt().coerceIn(80, 260)
+        (65f * context.resources.displayMetrics.density).roundToInt().coerceIn(100, 260)
 
     private fun cardBlurRadiusPx(context: Context): Int =
-        (38f * context.resources.displayMetrics.density).roundToInt().coerceIn(48, 180)
+        (65f * context.resources.displayMetrics.density).roundToInt().coerceIn(96, 260)
 
     @android.annotation.SuppressLint("BlockedPrivateApi", "PrivateApi", "DiscouragedPrivateApi")
     private fun ensureBlurDrawableHandles() {
