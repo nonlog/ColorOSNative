@@ -536,6 +536,10 @@
 .method private fallback(Ljava/lang/Throwable;)V
     .locals 1
 
+    iget v0, p0, Ldev/oos/nativepanels/HomeStatusBattery;->lastForeground:I
+
+    if-nez v0, :cond_keep_ready
+
     const/4 v0, 0x1
 
     .line 184
@@ -555,6 +559,7 @@
     .line 188
     invoke-virtual {p0}, Ldev/oos/nativepanels/HomeStatusBattery;->invalidate()V
 
+    :cond_keep_ready
     .line 189
     const-string v0, "display"
 
@@ -1168,12 +1173,11 @@
 
     move-result v0
 
-    if-eqz v0, :cond_0
+    const/16 v2, 0x8
 
-    goto/16 :goto_3
+    if-eq v0, v2, :cond_b
 
     .line 229
-    :cond_0
     iget-object v0, p0, Ldev/oos/nativepanels/HomeStatusBattery;->icon:Landroid/view/View;
 
     invoke-virtual {v0}, Landroid/view/View;->getVisibility()I
@@ -1191,16 +1195,6 @@
 
     .line 230
     :goto_0
-    invoke-virtual {v0}, Landroid/view/View;->getVisibility()I
-
-    move-result v2
-
-    if-eqz v2, :cond_2
-
-    return v1
-
-    .line 232
-    :cond_2
     :try_start_0
     iget-object v2, p0, Ldev/oos/nativepanels/HomeStatusBattery;->currentIcon:Ljava/lang/reflect/Method;
 
@@ -1214,7 +1208,13 @@
 
     if-nez v2, :cond_3
 
-    return v1
+    iget v2, p0, Ldev/oos/nativepanels/HomeStatusBattery;->lastForeground:I
+
+    if-nez v2, :cond_after_icon_tint
+
+    const/4 v2, -0x1
+
+    goto :goto_after_icon_tint
 
     .line 234
     :cond_3
@@ -1232,6 +1232,8 @@
 
     move-result v2
 
+    :cond_after_icon_tint
+    :goto_after_icon_tint
     .line 235
     iget-object v3, p0, Ldev/oos/nativepanels/HomeStatusBattery;->statusTint:Ldev/oos/nativepanels/StatusBarBatteryTint;
 

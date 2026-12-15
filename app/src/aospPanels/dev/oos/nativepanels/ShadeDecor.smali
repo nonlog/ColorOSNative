@@ -4245,6 +4245,10 @@
 
     if-nez v0, :cond_3
 
+    iget-object v0, p0, Ldev/oos/nativepanels/ShadeDecor;->frame:Landroid/widget/FrameLayout;
+
+    invoke-static {v0}, Ldev/nonlog/colorosnative/nativeui/AospPanelsBridge;->driveLockscreenCardsWhenShadeClosed(Landroid/view/View;)V
+
     return v1
 
     .line 726
@@ -4525,6 +4529,8 @@
     iget-object v5, p0, Ldev/oos/nativepanels/ShadeDecor;->frame:Landroid/widget/FrameLayout;
 
     invoke-virtual {v4, v5}, Ldev/oos/nativepanels/NotificationCards;->update(Landroid/view/View;)V
+
+    invoke-static {}, Ldev/nonlog/colorosnative/nativeui/AospPanelsBridge;->notifyCardsDrivenByShadeDecor()V
 
     goto :goto_7
 

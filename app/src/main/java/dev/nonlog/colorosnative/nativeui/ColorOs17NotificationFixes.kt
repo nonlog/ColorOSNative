@@ -75,6 +75,7 @@ internal object ColorOs17NotificationFixes {
     private val savedClipState = Collections.synchronizedMap(WeakHashMap<View, ClipSnapshot>())
     private val styledExpandPills = Collections.synchronizedMap(WeakHashMap<View, Int>())
     private val styledActionButtons = Collections.synchronizedMap(WeakHashMap<View, Int>())
+    private val styledSmartChips = Collections.synchronizedMap(WeakHashMap<View, Int>())
     private val touchScaleAnimators = Collections.synchronizedMap(WeakHashMap<Any, Boolean>())
     private val surfaceOwners = Collections.synchronizedMap(WeakHashMap<View, WeakReference<View>>())
     private val hunStyledRows = Collections.synchronizedMap(WeakHashMap<View, Boolean>())
@@ -91,9 +92,16 @@ internal object ColorOs17NotificationFixes {
     )
 
     private class PillGradientDrawable : GradientDrawable() {
+        init {
+            shape = RECTANGLE
+            cornerRadius = 999f
+        }
+
         override fun onBoundsChange(bounds: Rect) {
             super.onBoundsChange(bounds)
-            cornerRadius = (minOf(bounds.width(), bounds.height()).coerceAtLeast(0)) / 2f
+            val w = bounds.width()
+            val h = bounds.height()
+            cornerRadius = if (w > 0 && h > 0) minOf(w, h) / 2f else 999f
         }
     }
 
@@ -144,6 +152,7 @@ internal object ColorOs17NotificationFixes {
     @Volatile private var activeMagneticRowManager: Any? = null
     @Volatile private var magneticIsDismissibleMethod: Method? = null
     @Volatile private var expandButtonStylist: ((View) -> Unit)? = null
+    @Volatile private var smartReplyStylist: ((View) -> Unit)? = null
 
     fun install(loader: ClassLoader) {
         installNotificationContrastFix(loader)
@@ -159,6 +168,7 @@ internal object ColorOs17NotificationFixes {
         installHorizontalSwipeAndCornerFix(loader)
         installExpandPillAndSectionHeaderFix(loader)
         installNativeFooterAndHideOplusClearAll(loader)
+        installFluidCloudStatusBarAvoidanceFix(loader)
     }
 
     private fun deoptimizeSafe(executable: Executable) {
@@ -1026,6 +1036,7 @@ internal object ColorOs17NotificationFixes {
                 if (!AospPanelsBridge.isNotificationCardsEnabled()) return false
                 if (!isHeadsUpRow(row)) {
                     if (hunStyledRows.remove(row) == true) {
+                        AospPanelsBridge.releaseHunBlur(row)
                         row.elevation = 0f
                         if (row.foreground is RippleDrawable) {
                             row.foreground = null
@@ -1035,21 +1046,10 @@ internal object ColorOs17NotificationFixes {
                 }
                 val ctx = row.context
                 val radiusPx = dp(row, 28f).toFloat()
-                val surfaceColor = AospPanelsBridge.resolveOpaqueNotificationSurfaceColor(ctx)
                 val targetBg = bgView ?: (getObjectFieldInHierarchy(row, "mBackgroundNormal") as? View)
                 if (targetBg != null) {
-                    targetBg.isForceDarkAllowed = false
-                    val fill = extractDealiasedGradient(targetBg)
-                    if (fill != null) {
-                        fill.clearColorFilter()
-                        fill.setTintList(null)
-                        fill.cornerRadii = null
-                        fill.cornerRadius = radiusPx
-                        if (fill.color?.defaultColor != surfaceColor) {
-                            fill.setColor(surfaceColor)
-                        }
-                    }
-                    runCatching { tintColorField?.setInt(targetBg, surfaceColor) }
+                    extractDealiasedGradient(targetBg)
+                    AospPanelsBridge.syncHunSurface(row, targetBg, customBgField, tintColorField, radiusPx)
                 }
 
                 // Apply crisp 28dp outline clipping, subtle HUN elevation, and M3 touch ripple foreground
@@ -1073,6 +1073,7 @@ internal object ColorOs17NotificationFixes {
                     row.foreground = RippleDrawable(rippleColor, null, mask)
                     hunStyledRows[row] = true
                 }
+                smartReplyStylist?.invoke(row)
                 return true
             }
 
@@ -1122,7 +1123,7 @@ internal object ColorOs17NotificationFixes {
                         val owner = findOwningRow(view)
                         if (owner != null) {
                             val color = if (isHeadsUpRow(owner)) {
-                                AospPanelsBridge.resolveOpaqueNotificationSurfaceColor(owner.context)
+                                AospPanelsBridge.resolveHunFallbackSurfaceColor(owner.context)
                             } else {
                                 AospPanelsBridge.resolveCardColorForRow(owner)
                             }
@@ -1249,7 +1250,7 @@ internal object ColorOs17NotificationFixes {
                             if (unwrapped is GradientDrawable) {
                                 unwrapped.setTintList(null)
                                 unwrapped.clearColorFilter()
-                                unwrapped.setColor(AospPanelsBridge.resolveOpaqueNotificationSurfaceColor(owner.context))
+                                unwrapped.setColor(AospPanelsBridge.resolveCardColorForRow(owner))
                                 if (view.background !== unwrapped) {
                                     view.background = unwrapped
                                 }
@@ -1333,7 +1334,7 @@ internal object ColorOs17NotificationFixes {
                         val bgView = chain.thisObject as? View
                         val owner = findOwningRow(bgView)
                         if (method.name == "setTint" && owner != null && bgView != null && AospPanelsBridge.isNotificationCardsEnabled() && isHeadsUpRow(owner)) {
-                            val color = AospPanelsBridge.resolveOpaqueNotificationSurfaceColor(owner.context)
+                            val color = AospPanelsBridge.resolveHunFallbackSurfaceColor(owner.context)
                             val res = chain.proceed(arrayOf<Any?>(color))
                             styleHunRowAndBackground(owner, bgView)
                             return@Hooker res
@@ -1379,6 +1380,10 @@ internal object ColorOs17NotificationFixes {
             // 6. Style notification action buttons (strip ColorOS frosted gray box -> M3 transparent pill ripple + Monet accent text)
             fun styleActionButton(btn: TextView) {
                 if (!AospPanelsBridge.isNotificationCardsEnabled()) return
+                if (btn is Button && btn.parent?.javaClass?.name?.endsWith("SmartReplyView") == true) {
+                    smartReplyStylist?.invoke(btn)
+                    return
+                }
                 if (btn.text.isNullOrBlank()) return
                 val ctx = btn.context
                 val isDark = (ctx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
@@ -1453,6 +1458,7 @@ internal object ColorOs17NotificationFixes {
                         val child = chain.args.getOrNull(0) as? View
                         styleActionsInTree(child)
                         if (child != null) {
+                            smartReplyStylist?.invoke(child)
                             expandButtonStylist?.invoke(child)
                         }
                         (chain.thisObject as? View)?.let { cv ->
@@ -1493,29 +1499,59 @@ internal object ColorOs17NotificationFixes {
                 )
                 btn.setTextColor(textColor)
                 btn.setShadowLayer(0f, 0f, 0f, Color.TRANSPARENT)
+                btn.backgroundTintList = null
+                btn.stateListAnimator = null
+                btn.elevation = 0f
 
                 val strokePx = dp(btn, 1f).coerceAtLeast(1)
-                val strokeColor = if (isDark) 0x42FFFFFF else 0x33000000
-                val fillColor = if (isDark) 0x14FFFFFF else 0x0C000000
+                val strokeColor = if (isDark) 0x42FFFFFF else 0x2E000000
+                val fillColor = if (isDark) 0x16FFFFFF else 0x0C000000
                 val rippleColor = if (isDark) 0x2EFFFFFF else 0x1F000000
+                val styleKey = (textColor * 31) xor strokeColor xor fillColor
 
-                val bg = btn.background
-                if (bg is RippleDrawable) {
-                    val mutated = bg.mutate() as RippleDrawable
-                    mutated.setColor(ColorStateList.valueOf(rippleColor))
-                    val layer0 = if (mutated.numberOfLayers > 0) mutated.getDrawable(0) else null
-                    val grad = when (layer0) {
-                        is InsetDrawable -> layer0.drawable as? GradientDrawable
-                        is GradientDrawable -> layer0
-                        else -> null
+                val curRipple = btn.background as? RippleDrawable
+                val curLayer0 = if (curRipple != null && curRipple.numberOfLayers > 0) curRipple.getDrawable(0) else null
+                if (styledSmartChips[btn] != styleKey || curLayer0 !is PillGradientDrawable) {
+                    val content = PillGradientDrawable().apply {
+                        setColor(fillColor)
+                        setStroke(strokePx, strokeColor)
                     }
-                    if (grad != null) {
-                        grad.setColor(fillColor)
-                        grad.setStroke(strokePx, strokeColor)
+                    val mask = PillGradientDrawable().apply {
+                        setColor(Color.WHITE)
                     }
-                    btn.background = mutated
+                    btn.background = RippleDrawable(ColorStateList.valueOf(rippleColor), content, mask)
+                    val padH = dp(btn, 12f)
+                    val minH = dp(btn, 32f)
+                    if (btn.minimumHeight < minH) {
+                        btn.minimumHeight = minH
+                    }
+                    if (btn.paddingStart < padH || btn.paddingEnd < padH) {
+                        btn.setPaddingRelative(padH, btn.paddingTop, padH, btn.paddingBottom)
+                    }
+                    styledSmartChips[btn] = styleKey
                 }
             }
+
+            fun styleSmartRepliesInTree(root: View?) {
+                if (root == null || !AospPanelsBridge.isNotificationCardsEnabled()) return
+                if (root is Button && root.parent?.let { smartReplyClass.isInstance(it) } == true) {
+                    styleSmartChip(root)
+                    return
+                }
+                if (smartReplyClass.isInstance(root) && root is ViewGroup) {
+                    for (i in 0 until root.childCount) {
+                        (root.getChildAt(i) as? Button)?.let { styleSmartChip(it) }
+                    }
+                    return
+                }
+                if (root is ViewGroup) {
+                    for (i in 0 until root.childCount) {
+                        styleSmartRepliesInTree(root.getChildAt(i))
+                    }
+                }
+            }
+
+            smartReplyStylist = ::styleSmartRepliesInTree
 
             smartReplyClass.declaredMethods.firstOrNull {
                 it.name == "setButtonColors" && it.parameterCount == 1
@@ -1529,7 +1565,9 @@ internal object ColorOs17NotificationFixes {
             }
 
             smartReplyClass.declaredMethods.filter {
-                it.name == "addPreInflatedButtons" || it.name == "setBackgroundTintColor"
+                it.name == "addPreInflatedButtons" ||
+                    it.name == "setBackgroundTintColor" ||
+                    it.name == "onMeasure"
             }.forEach { method ->
                 deoptimizeSafe(method)
                 ModuleRuntime.hookFast("panels:cos17-smart-reply-sync:${method.name}:${method.parameterCount}", method, XposedInterface.Hooker { chain ->
@@ -1543,7 +1581,7 @@ internal object ColorOs17NotificationFixes {
                     res
                 })
             }
-            HookLog.i(TAG, "Installed SmartReplyView Light/Dark high-contrast chip styling (untouched app icons)")
+            HookLog.i(TAG, "Installed SmartReplyView M3 full-pill capsule styling (untouched app icons)")
         }.onFailure {
             HookLog.w(TAG, "SmartReplyView contrast hook skipped", it)
         }
@@ -1560,7 +1598,8 @@ internal object ColorOs17NotificationFixes {
             fun applyAlgorithmDimens(algo: Any, density: Float) {
                 val cardGap = (2f * density).roundToInt()
                 val sectionGap = (16f * density).roundToInt()
-                val lsSectionGap = (12f * density).roundToInt()
+                // SectionHeaderView is hidden on Lockscreen, so Alerting & Silent cards join with 2dp (4dp inner corners)
+                val lsSectionGap = cardGap
                 setNumericFieldInHierarchy(algo, "mPaddingBetweenElements", cardGap)
                 setNumericFieldInHierarchy(algo, "mGapHeight", sectionGap)
                 setNumericFieldInHierarchy(algo, "mGapHeightOnLockscreen", lsSectionGap)
@@ -3464,6 +3503,447 @@ internal object ColorOs17NotificationFixes {
             HookLog.i(TAG, "Installed native AOSP FooterView restore + ColorOS ClearAll round X button suppression")
         }.onFailure {
             HookLog.w(TAG, "Native FooterView / ClearAll suppression hook skipped", it)
+        }
+    }
+
+    /**
+     * Fixes ColorOS 17 EX01 Fluid Cloud (`Seedling`) status bar collisions & icon overlap:
+     * 1. Restores `shouldScale = true` in `HiddenIconDispatcherImpl.handHiddenChange` (where ColorOS 17 EX01
+     *    hardcoded `Boolean.FALSE` at line 230), smoothly shrinking `StartSideExceptHeadsUpLayout` (`0.95x`)
+     *    and `EndSideContentLayout` (`0.85x`) toward screen edges when Fluid Cloud is active.
+     * 2. Clamps status-bar `NotificationIconContainer.getRightBound()` before Fluid Cloud's left edge so excess
+     *    left notification icons fold cleanly into AOSP's native overflow dot (`•`) instead of colliding.
+     * 3. Replaces `OplusSeedlingCardController.calculateIconTranslations` asymmetric Wi-Fi hit-box bias with
+     *    true `0.85x`-projected screen bounds and contiguous hiding, re-packs `StatusIconContainer` whenever
+     *    Compose signal icons (`5G SA !!!!`) resize, and locks `LocationBasedBatteryViewModel.setForceShowStyle(0)`
+     *    so AOSP `HomeStatusBattery` never drops back to ColorOS's green stock battery.
+     */
+    private fun installFluidCloudStatusBarAvoidanceFix(loader: ClassLoader) {
+        runCatching {
+            val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+            val activeFluidCloudRects = ConcurrentHashMap<String, List<Rect>>()
+            val notifContainerKindCache = Collections.synchronizedMap(WeakHashMap<View, Int>())
+            val trackedNotifContainers = Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap<View, Boolean>()))
+            val trackedStatusContainers = Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap<ViewGroup, Boolean>()))
+            val lastChildWidthsHash = Collections.synchronizedMap(WeakHashMap<ViewGroup, Int>())
+
+            val notifContainerClass = Reflect.findClassIfExists(
+                "com.android.systemui.statusbar.phone.NotificationIconContainer",
+                loader
+            )
+            val statusContainerClass = Reflect.findClassIfExists(
+                "com.android.systemui.statusbar.phone.StatusIconContainer",
+                loader
+            )
+
+            val nicUpdateStateMethod = runCatching {
+                notifContainerClass?.getMethod("updateState")?.apply { isAccessible = true }
+            }.getOrNull()
+            val nicCalcMethod = runCatching {
+                notifContainerClass?.getMethod("calculateIconXTranslations")?.apply { isAccessible = true }
+            }.getOrNull()
+            val nicApplyMethod = runCatching {
+                notifContainerClass?.getMethod("applyIconStates")?.apply { isAccessible = true }
+            }.getOrNull()
+            val sicUpdateStatesMethod = runCatching {
+                statusContainerClass?.getMethod("updateStates")?.apply { isAccessible = true }
+            }.getOrNull()
+
+            fun classifyNotifContainer(view: View): Int {
+                notifContainerKindCache[view]?.let { return it }
+                var kind = 0
+                var hasStartSideOrPhoneBar = false
+                var p = view.parent
+                while (p is View) {
+                    val name = p.javaClass.name
+                    if (name.endsWith("NotificationShelf") ||
+                        name.endsWith("NotificationStackScrollLayout") ||
+                        name.contains("AmbientIndication") ||
+                        name.endsWith("KeyguardStatusView")
+                    ) {
+                        kind = 0
+                        hasStartSideOrPhoneBar = false
+                        break
+                    }
+                    if (name.contains("KeyguardStatusBarView")) {
+                        kind = 2
+                        break
+                    }
+                    if (name.contains("PhoneStatusBarView") ||
+                        name.endsWith("StartSideExceptHeadsUpLayout") ||
+                        name.contains("CollapsedStatusBar")
+                    ) {
+                        hasStartSideOrPhoneBar = true
+                    }
+                    p = p.parent
+                }
+                if (kind == 0 && hasStartSideOrPhoneBar) {
+                    kind = 1
+                }
+                if (view.isAttachedToWindow) {
+                    notifContainerKindCache[view] = kind
+                }
+                return kind
+            }
+
+            fun refreshTrackedStatusBarContainers() {
+                val nics = synchronized(trackedNotifContainers) { trackedNotifContainers.toList() }
+                for (nic in nics) {
+                    if (!nic.isAttachedToWindow) continue
+                    runCatching {
+                        if (nicUpdateStateMethod != null) {
+                            nicUpdateStateMethod.invoke(nic)
+                        } else {
+                            nicCalcMethod?.invoke(nic)
+                            nicApplyMethod?.invoke(nic)
+                        }
+                        nic.invalidate()
+                    }
+                }
+                val sics = synchronized(trackedStatusContainers) { trackedStatusContainers.toList() }
+                for (sic in sics) {
+                    if (!sic.isAttachedToWindow) continue
+                    runCatching {
+                        sicUpdateStatesMethod?.invoke(sic)
+                        sic.invalidate()
+                    }
+                }
+            }
+
+            val syncRunnable70 = Runnable { refreshTrackedStatusBarContainers() }
+            val syncRunnable230 = Runnable { refreshTrackedStatusBarContainers() }
+
+            // 1. Fix HiddenIconDispatcherImpl.handHiddenChange hardcoded Boolean.FALSE -> restore dynamic shouldScale
+            Reflect.findClassIfExists(
+                "com.oplus.systemui.statusbar.seeding.HiddenIconDispatcherImpl",
+                loader
+            )?.let { dispClass ->
+                val ctxField = findFieldInHierarchy(dispClass, "context")
+                val scaleDisallowedField = findFieldInHierarchy(dispClass, "isStatusBarIconScaleDisallowed")
+                val hiddenAreasMapField = findFieldInHierarchy(dispClass, "hiddenAreasMap")
+                val shouldScaleMapField = findFieldInHierarchy(dispClass, "shouldScaleMap")
+                val receiversMapField = findFieldInHierarchy(dispClass, "receiversMap")
+
+                val receiverInterface = Reflect.findClassIfExists(
+                    "com.oplus.systemui.statusbar.seeding.HiddenIconDispatcher\$HiddenReceiver",
+                    loader
+                )
+                val onHiddenChangedMethod = runCatching {
+                    receiverInterface?.getMethod(
+                        "onHiddenChanged",
+                        java.util.ArrayList::class.java,
+                        Boolean::class.javaPrimitiveType,
+                    )?.apply { isAccessible = true }
+                }.getOrNull()
+
+                dispClass.declaredMethods.firstOrNull {
+                    it.name == "handHiddenChange" && it.parameterCount == 1
+                }?.let { method ->
+                    deoptimizeSafe(method)
+                    ModuleRuntime.hookFast("panels:cos17-fluid-cloud-scale-dispatch", method, XposedInterface.Hooker { chain ->
+                        val self = chain.thisObject ?: return@Hooker chain.proceed()
+                        val location = chain.args.getOrNull(0) ?: return@Hooker chain.proceed()
+                        if (hiddenAreasMapField == null || shouldScaleMapField == null || receiversMapField == null || onHiddenChangedMethod == null) {
+                            return@Hooker chain.proceed()
+                        }
+                        val locKey = (location as? Enum<*>)?.name ?: location.toString()
+                        val rawCollection = (hiddenAreasMapField.get(self) as? Map<*, *>)?.get(location) as? Collection<*>
+                        val areasCopy = java.util.ArrayList<Rect>()
+                        val validRects = java.util.ArrayList<Rect>()
+                        rawCollection?.forEach { item ->
+                            val r = item as? Rect ?: return@forEach
+                            areasCopy.add(Rect(r))
+                            if (r.width() > 0 && r.right > r.left) {
+                                validRects.add(Rect(r))
+                            }
+                        }
+                        activeFluidCloudRects[locKey] = validRects
+
+                        val ctx = ctxField?.get(self) as? Context
+                        val isPortrait = ctx?.resources?.configuration?.orientation != Configuration.ORIENTATION_LANDSCAPE
+                        val scaleDisallowed = runCatching { scaleDisallowedField?.getBoolean(self) == true }.getOrDefault(false)
+                        val shouldScale = validRects.isNotEmpty() && isPortrait && !scaleDisallowed
+
+                        @Suppress("UNCHECKED_CAST")
+                        (shouldScaleMapField.get(self) as? MutableMap<Any, Any>)?.put(location, shouldScale)
+
+                        val recMap = (receiversMapField.get(self) as? Map<*, *>)?.get(location) as? Map<*, *>
+                        recMap?.values?.toList()?.forEach { receiver ->
+                            if (receiver != null) {
+                                runCatching { onHiddenChangedMethod.invoke(receiver, areasCopy, shouldScale) }
+                            }
+                        }
+
+                        refreshTrackedStatusBarContainers()
+                        mainHandler.removeCallbacks(syncRunnable70)
+                        mainHandler.removeCallbacks(syncRunnable230)
+                        mainHandler.postDelayed(syncRunnable70, 70L)
+                        mainHandler.postDelayed(syncRunnable230, 230L)
+                        null
+                    })
+                }
+            }
+
+            // 2. Left side: dynamically clamp NotificationIconContainer.getRightBound() before Fluid Cloud -> overflow dot (•)
+            if (notifContainerClass != null) {
+                notifContainerClass.declaredMethods.firstOrNull {
+                    it.name == "calculateIconXTranslations" && it.parameterCount == 0
+                }?.let { method ->
+                    deoptimizeSafe(method)
+                    ModuleRuntime.hookFast("panels:cos17-nic-track", method, XposedInterface.Hooker { chain ->
+                        val view = chain.thisObject as? View
+                        if (view != null && classifyNotifContainer(view) != 0) {
+                            trackedNotifContainers.add(view)
+                        }
+                        chain.proceed()
+                    })
+                }
+
+                notifContainerClass.declaredMethods.firstOrNull {
+                    it.name == "getRightBound" && it.parameterCount == 0
+                }?.let { method ->
+                    deoptimizeSafe(method)
+                    ModuleRuntime.hookFast("panels:cos17-nic-fluid-cloud-bound", method, XposedInterface.Hooker { chain ->
+                        val origRight = (chain.proceed() as? Number)?.toFloat() ?: return@Hooker 0f
+                        val view = chain.thisObject as? View ?: return@Hooker origRight
+                        if (!view.isAttachedToWindow || view.width <= 0) return@Hooker origRight
+                        val kind = classifyNotifContainer(view)
+                        if (kind == 0) return@Hooker origRight
+                        trackedNotifContainers.add(view)
+
+                        val locKey = if (kind == 2) "KEYGUARD" else "HOME"
+                        val rects = activeFluidCloudRects[locKey]
+                        if (rects.isNullOrEmpty()) return@Hooker origRight
+
+                        val isRtl = view.layoutDirection == View.LAYOUT_DIRECTION_RTL
+                        if (isRtl) return@Hooker origRight
+
+                        val minCapsuleLeft = rects.minOf { it.left }
+                        if (minCapsuleLeft <= 0) return@Hooker origRight
+
+                        val viewLoc = IntArray(2)
+                        view.getLocationOnScreen(viewLoc)
+
+                        var startAncestor: View? = null
+                        var p = view.parent
+                        while (p is View) {
+                            if (p.javaClass.name.endsWith("StartSideExceptHeadsUpLayout")) {
+                                startAncestor = p
+                                break
+                            }
+                            p = p.parent
+                        }
+
+                        val (targetScreenLeft, effScale) = if (startAncestor != null) {
+                            val ancLoc = IntArray(2)
+                            startAncestor.getLocationOnScreen(ancLoc)
+                            val curScale = startAncestor.scaleX.coerceIn(0.5f, 1.5f)
+                            val wantScaled = runCatching {
+                                findFieldInHierarchy(startAncestor.javaClass, "scaled")?.getBoolean(startAncestor) == true
+                            }.getOrDefault(true)
+                            val targetScale = if (wantScaled) 0.95f else 1.0f
+                            val ancLeft = ancLoc[0].toFloat()
+                            val unscaledOffset = (viewLoc[0].toFloat() - ancLeft) / curScale
+                            (ancLeft + unscaledOffset * targetScale) to targetScale
+                        } else {
+                            viewLoc[0].toFloat() to view.scaleX.coerceIn(0.5f, 1.5f)
+                        }
+
+                        val guardPx = dp(view, 8f).toFloat()
+                        val maxLocalRight = (((minCapsuleLeft.toFloat() - guardPx) - targetScreenLeft) / effScale)
+                            .coerceAtLeast(0f)
+                        minOf(origRight, maxLocalRight)
+                    })
+                }
+            }
+
+            // 3. Right side: clean 0.85x-projected Fluid Cloud avoidance without orphaning Wi-Fi + Compose resize re-pack
+            if (statusContainerClass != null) {
+                generateSequence<Class<*>>(statusContainerClass) { it.superclass }
+                    .mapNotNull { c ->
+                        runCatching {
+                            c.getDeclaredMethod(
+                                "onLayout",
+                                Boolean::class.javaPrimitiveType,
+                                Int::class.javaPrimitiveType,
+                                Int::class.javaPrimitiveType,
+                                Int::class.javaPrimitiveType,
+                                Int::class.javaPrimitiveType,
+                            )
+                        }.getOrNull()
+                    }.firstOrNull()?.let { layoutMethod ->
+                        deoptimizeSafe(layoutMethod)
+                        ModuleRuntime.hookFast("panels:cos17-sic-repack-on-resize", layoutMethod, XposedInterface.Hooker { chain ->
+                            val res = chain.proceed()
+                            val sic = chain.thisObject as? ViewGroup ?: return@Hooker res
+                            trackedStatusContainers.add(sic)
+                            var hash = 1
+                            for (i in 0 until sic.childCount) {
+                                val c = sic.getChildAt(i) ?: continue
+                                hash = hash * 31 + ((c.visibility shl 16) xor c.width)
+                            }
+                            val prev = lastChildWidthsHash.put(sic, hash)
+                            if (prev != null && prev != hash) {
+                                runCatching { sicUpdateStatesMethod?.invoke(sic) }
+                            }
+                            res
+                        })
+                    }
+            }
+
+            Reflect.findClassIfExists(
+                "com.oplus.systemui.statusbar.seeding.OplusSeedlingCardController",
+                loader
+            )?.let { seedCtrlClass ->
+                val dispField = findFieldInHierarchy(seedCtrlClass, "hiddenIconDispatcher")
+                var resolvedStateTagId = 0
+                var stateVisibleField: Field? = null
+                var stateAllowAlphaField: Field? = null
+                var stateGetXMethod: Method? = null
+                var stateSetAlphaMethod: Method? = null
+
+                seedCtrlClass.declaredMethods.firstOrNull {
+                    it.name == "calculateIconTranslations" && it.parameterCount == 3
+                }?.let { method ->
+                    deoptimizeSafe(method)
+                    ModuleRuntime.hookFast("panels:cos17-seedling-right-icons", method, XposedInterface.Hooker { chain ->
+                        val self = chain.thisObject ?: return@Hooker chain.proceed()
+                        val location = chain.args.getOrNull(0) ?: return@Hooker chain.proceed()
+                        val container = chain.args.getOrNull(1) as? ViewGroup ?: return@Hooker chain.proceed()
+                        val animate = chain.args.getOrNull(2) as? Boolean ?: false
+                        trackedStatusContainers.add(container)
+
+                        if (resolvedStateTagId == 0) {
+                            resolvedStateTagId = container.resources
+                                .getIdentifier("status_bar_view_state_tag", "id", "com.android.systemui")
+                                .takeIf { it != 0 } ?: 2131365378
+                        }
+
+                        val locKey = (location as? Enum<*>)?.name ?: location.toString()
+                        val rects = activeFluidCloudRects[locKey] ?: run {
+                            val disp = dispField?.get(self)
+                            val raw = if (disp != null) {
+                                cachedPublicMethod(disp.javaClass, "getHiddenAreas", 1)?.invoke(disp, location) as? Collection<*>
+                            } else null
+                            raw?.mapNotNull { it as? Rect }?.filter { it.width() > 0 && it.right > it.left } ?: emptyList()
+                        }
+
+                        val childCount = container.childCount
+                        val states = arrayOfNulls<Any>(childCount)
+                        for (i in 0 until childCount) {
+                            val child = container.getChildAt(i) ?: continue
+                            val st = child.getTag(resolvedStateTagId) ?: continue
+                            states[i] = st
+                            if (stateVisibleField == null) {
+                                stateVisibleField = findFieldInHierarchy(st.javaClass, "visibleState")
+                                stateAllowAlphaField = findFieldInHierarchy(st.javaClass, "allowIndependentAlphaAnimation")
+                                stateGetXMethod = cachedPublicMethod(st.javaClass, "getXTranslation", 0)
+                                stateSetAlphaMethod = cachedPublicMethod(st.javaClass, "setAlpha", 2)
+                            }
+                            runCatching { stateAllowAlphaField?.setBoolean(st, false) }
+                        }
+
+                        if (rects.isEmpty() || childCount == 0) return@Hooker null
+                        val visField = stateVisibleField ?: return@Hooker chain.proceed()
+                        val getX = stateGetXMethod ?: return@Hooker chain.proceed()
+
+                        val minCapsuleLeft = rects.minOf { it.left }.toFloat()
+                        val maxCapsuleRight = rects.maxOf { it.right }.toFloat()
+                        val guardPx = dp(container, 4f).toFloat()
+
+                        val cLoc = IntArray(2)
+                        container.getLocationOnScreen(cLoc)
+                        var endAncestor: View? = null
+                        var p = container.parent
+                        while (p is View) {
+                            if (p.javaClass.name.endsWith("EndSideContentLayout")) {
+                                endAncestor = p
+                                break
+                            }
+                            p = p.parent
+                        }
+
+                        val isRtl = container.layoutDirection == View.LAYOUT_DIRECTION_RTL
+                        val (targetContainerLeft, effScale) = if (endAncestor != null && !isRtl) {
+                            val ancLoc = IntArray(2)
+                            endAncestor.getLocationOnScreen(ancLoc)
+                            val curScale = endAncestor.scaleX.coerceIn(0.5f, 1.5f)
+                            val wantScaled = runCatching {
+                                findFieldInHierarchy(endAncestor.javaClass, "scaled")?.getBoolean(endAncestor) == true
+                            }.getOrDefault(true)
+                            val targetScale = if (wantScaled) 0.85f else 1.0f
+                            // EndSideContentLayout pivots at its right edge (width), so screenRight is invariant
+                            val screenRight = ancLoc[0].toFloat() + endAncestor.width * curScale
+                            val unscaledFromRight = (screenRight - cLoc[0].toFloat()) / curScale
+                            (screenRight - unscaledFromRight * targetScale) to targetScale
+                        } else {
+                            cLoc[0].toFloat() to (endAncestor?.scaleX ?: container.scaleX).coerceIn(0.5f, 1.5f)
+                        }
+
+                        var lastCollidingLtrIdx = -1
+                        for (i in 0 until childCount) {
+                            val child = container.getChildAt(i) ?: continue
+                            val st = states[i] ?: continue
+                            if (visField.getInt(st) != 0) continue
+                            val xTrans = (getX.invoke(st) as? Number)?.toFloat() ?: continue
+                            val childLeft = targetContainerLeft + xTrans * effScale
+                            val childRight = childLeft + child.width * effScale
+                            val overlaps = childLeft < (maxCapsuleRight + guardPx) && childRight > (minCapsuleLeft - guardPx)
+                            if (overlaps) {
+                                if (isRtl) {
+                                    visField.setInt(st, 2)
+                                    if (animate) {
+                                        runCatching {
+                                            stateAllowAlphaField?.setBoolean(st, true)
+                                            stateSetAlphaMethod?.invoke(st, 0f, "seedling")
+                                        }
+                                    }
+                                } else {
+                                    lastCollidingLtrIdx = i
+                                }
+                            }
+                        }
+
+                        if (!isRtl && lastCollidingLtrIdx >= 0) {
+                            // Contiguous left-to-right hiding: never strand an icon to the left of a hidden icon
+                            for (i in 0..lastCollidingLtrIdx) {
+                                val st = states[i] ?: continue
+                                if (visField.getInt(st) == 0) {
+                                    visField.setInt(st, 2)
+                                    if (animate) {
+                                        runCatching {
+                                            stateAllowAlphaField?.setBoolean(st, true)
+                                            stateSetAlphaMethod?.invoke(st, 0f, "seedling")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        null
+                    })
+                }
+            }
+
+            // 4. Keep StatBatteryMeterView at forceShowStyle = 0 when AOSP Status Battery is active
+            Reflect.findClassIfExists(
+                "com.oplus.systemui.statusbar.pipeline.battery.ui.viewmodel.LocationBasedBatteryViewModel",
+                loader
+            )?.declaredMethods?.firstOrNull {
+                it.name == "setForceShowStyle" && it.parameterCount == 1
+            }?.let { method ->
+                deoptimizeSafe(method)
+                ModuleRuntime.hookFast("panels:cos17-battery-keep-icon-style", method, XposedInterface.Hooker { chain ->
+                    if (AospPanelsBridge.isStatusBarBatteryEnabled()) {
+                        chain.proceed(arrayOf<Any?>(0))
+                    } else {
+                        chain.proceed()
+                    }
+                })
+            }
+
+            HookLog.i(TAG, "Installed Fluid Cloud status bar scale + left overflow-dot + right avoidance & battery lock")
+        }.onFailure {
+            HookLog.w(TAG, "Fluid Cloud status bar avoidance hook skipped", it)
         }
     }
 }

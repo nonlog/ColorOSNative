@@ -374,7 +374,7 @@
     iput v3, p0, Ldev/oos/nativepanels/NotificationCards$Card;->innerRadius:I
 
     .line 890
-    const/4 v0, 0x6
+    const/16 v0, 0xc
 
     invoke-virtual {p0, v0}, Ldev/oos/nativepanels/NotificationCards$Card;->dp(I)I
 
@@ -1759,30 +1759,6 @@
     :cond_4
     iget-object v1, p0, Ldev/oos/nativepanels/NotificationCards$Card;->this$0:Ldev/oos/nativepanels/NotificationCards;
 
-    invoke-static {v1}, Ldev/oos/nativepanels/NotificationCards;->-$$Nest$fgetappearing(Ldev/oos/nativepanels/NotificationCards;)Ljava/lang/reflect/Field;
-
-    move-result-object v1
-
-    if-eqz v1, :cond_5
-
-    iget-object v1, p0, Ldev/oos/nativepanels/NotificationCards$Card;->this$0:Ldev/oos/nativepanels/NotificationCards;
-
-    invoke-static {v1}, Ldev/oos/nativepanels/NotificationCards;->-$$Nest$fgetappearing(Ldev/oos/nativepanels/NotificationCards;)Ljava/lang/reflect/Field;
-
-    move-result-object v1
-
-    iget-object v2, p0, Ldev/oos/nativepanels/NotificationCards$Card;->row:Landroid/view/View;
-
-    .line 961
-    invoke-virtual {v1, v2}, Ljava/lang/reflect/Field;->getBoolean(Ljava/lang/Object;)Z
-
-    move-result v1
-
-    if-nez v1, :cond_d
-
-    :cond_5
-    iget-object v1, p0, Ldev/oos/nativepanels/NotificationCards$Card;->this$0:Ldev/oos/nativepanels/NotificationCards;
-
     invoke-static {v1}, Ldev/oos/nativepanels/NotificationCards;->-$$Nest$fgetgutsExposed(Ldev/oos/nativepanels/NotificationCards;)Ljava/lang/reflect/Method;
 
     move-result-object v1
@@ -1826,113 +1802,7 @@
 
     if-nez v1, :cond_d
 
-    if-nez p1, :cond_6
-
-    iget-object p1, p0, Ldev/oos/nativepanels/NotificationCards$Card;->this$0:Ldev/oos/nativepanels/NotificationCards;
-
-    invoke-static {p1}, Ldev/oos/nativepanels/NotificationCards;->-$$Nest$fgetuserExpanding(Ldev/oos/nativepanels/NotificationCards;)Ljava/lang/reflect/Field;
-
-    move-result-object p1
-
-    iget-object v1, p0, Ldev/oos/nativepanels/NotificationCards$Card;->row:Landroid/view/View;
-
-    .line 963
-    invoke-virtual {p1, v1}, Ljava/lang/reflect/Field;->getBoolean(Ljava/lang/Object;)Z
-
-    move-result p1
-
-    if-nez p1, :cond_d
-
-    iget-object p1, p0, Ldev/oos/nativepanels/NotificationCards$Card;->this$0:Ldev/oos/nativepanels/NotificationCards;
-
-    invoke-static {p1}, Ldev/oos/nativepanels/NotificationCards;->-$$Nest$fgetuserLocked(Ldev/oos/nativepanels/NotificationCards;)Ljava/lang/reflect/Method;
-
-    move-result-object p1
-
-    if-eqz p1, :cond_6
-
-    iget-object p1, p0, Ldev/oos/nativepanels/NotificationCards$Card;->this$0:Ldev/oos/nativepanels/NotificationCards;
-
-    invoke-static {p1}, Ldev/oos/nativepanels/NotificationCards;->-$$Nest$fgetuserLocked(Ldev/oos/nativepanels/NotificationCards;)Ljava/lang/reflect/Method;
-
-    move-result-object p1
-
-    iget-object v1, p0, Ldev/oos/nativepanels/NotificationCards$Card;->row:Landroid/view/View;
-
-    new-array v2, v0, [Ljava/lang/Object;
-
-    .line 964
-    invoke-virtual {p1, v1, v2}, Ljava/lang/reflect/Method;->invoke(Ljava/lang/Object;[Ljava/lang/Object;)Ljava/lang/Object;
-
-    move-result-object p1
-
-    check-cast p1, Ljava/lang/Boolean;
-
-    invoke-virtual {p1}, Ljava/lang/Boolean;->booleanValue()Z
-
-    move-result p1
-
-    if-eqz p1, :cond_6
-
-    goto/16 :goto_3
-
-    .line 965
-    :cond_6
-    iget-object p1, p0, Ldev/oos/nativepanels/NotificationCards$Card;->this$0:Ldev/oos/nativepanels/NotificationCards;
-
-    invoke-static {p1}, Ldev/oos/nativepanels/NotificationCards;->-$$Nest$fgetrowTranslation(Ldev/oos/nativepanels/NotificationCards;)Ljava/lang/reflect/Method;
-
-    move-result-object p1
-
-    if-nez p1, :cond_7
-
-    iget-object p1, p0, Ldev/oos/nativepanels/NotificationCards$Card;->row:Landroid/view/View;
-
-    invoke-virtual {p1}, Landroid/view/View;->getTranslationX()F
-
-    move-result p1
-
-    goto :goto_1
-
-    :cond_7
-    iget-object p1, p0, Ldev/oos/nativepanels/NotificationCards$Card;->this$0:Ldev/oos/nativepanels/NotificationCards;
-
-    invoke-static {p1}, Ldev/oos/nativepanels/NotificationCards;->-$$Nest$fgetrowTranslation(Ldev/oos/nativepanels/NotificationCards;)Ljava/lang/reflect/Method;
-
-    move-result-object p1
-
-    iget-object v1, p0, Ldev/oos/nativepanels/NotificationCards$Card;->row:Landroid/view/View;
-
-    new-array v2, v0, [Ljava/lang/Object;
-
-    invoke-virtual {p1, v1, v2}, Ljava/lang/reflect/Method;->invoke(Ljava/lang/Object;[Ljava/lang/Object;)Ljava/lang/Object;
-
-    move-result-object p1
-
-    check-cast p1, Ljava/lang/Float;
-
-    invoke-virtual {p1}, Ljava/lang/Float;->floatValue()F
-
-    move-result p1
-
-    .line 966
-    :goto_1
-    invoke-static {p1}, Ljava/lang/Math;->abs(F)F
-
-    move-result p1
-
-    iget v1, p0, Ldev/oos/nativepanels/NotificationCards$Card;->alignmentTolerance:I
-
-    int-to-float v1, v1
-
-    cmpl-float p1, p1, v1
-
-    if-lez p1, :cond_8
-
-    return v0
-
     .line 967
-    :cond_8
     iget-object p1, p0, Ldev/oos/nativepanels/NotificationCards$Card;->row:Landroid/view/View;
 
     invoke-static {p1}, Ldev/nonlog/colorosnative/nativeui/AospPanelsBridge;->shouldForceSwipedOuterCorners(Landroid/view/View;)Z
@@ -2208,9 +2078,11 @@
     .line 994
     iget-object v1, p0, Ldev/oos/nativepanels/NotificationCards$Card;->row:Landroid/view/View;
 
-    invoke-virtual {v1}, Landroid/view/View;->getX()F
+    invoke-virtual {v1}, Landroid/view/View;->getLeft()I
 
     move-result v1
+
+    int-to-float v1, v1
 
     iput v1, p0, Ldev/oos/nativepanels/NotificationCards$Card;->stackX:F
 
@@ -3033,7 +2905,7 @@
     move-result v3
 
     :goto_3
-    const/16 v4, 0x18
+    const/16 v4, 0x1c
 
     .line 1049
     invoke-virtual {p0, v4}, Ldev/oos/nativepanels/NotificationCards$Card;->dp(I)I
@@ -3599,6 +3471,18 @@
 
     .line 1085
     invoke-virtual {p0}, Ldev/oos/nativepanels/NotificationCards$Card;->applyOverlayCorners()V
+
+    iget-object v0, p0, Ldev/oos/nativepanels/NotificationCards$Card;->ripple:Landroid/graphics/drawable/RippleDrawable;
+
+    iget-object v1, p0, Ldev/oos/nativepanels/NotificationCards$Card;->row:Landroid/view/View;
+
+    iget-object v2, p0, Ldev/oos/nativepanels/NotificationCards$Card;->art:Landroid/graphics/drawable/LayerDrawable;
+
+    iget-object v3, p0, Ldev/oos/nativepanels/NotificationCards$Card;->base:Landroid/graphics/drawable/GradientDrawable;
+
+    iget-object v4, p0, Ldev/oos/nativepanels/NotificationCards$Card;->radii:[F
+
+    invoke-static {v0, v1, v2, v3, v4}, Ldev/nonlog/colorosnative/nativeui/AospPanelsBridge;->syncCardSurfaceAndRipple(Landroid/graphics/drawable/RippleDrawable;Landroid/view/View;Landroid/graphics/drawable/LayerDrawable;Landroid/graphics/drawable/GradientDrawable;[F)V
 
     .line 1086
     iget-object v0, p0, Ldev/oos/nativepanels/NotificationCards$Card;->cornerTransition:Ldev/oos/nativepanels/NotificationCornerTransition;
