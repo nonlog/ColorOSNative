@@ -426,15 +426,19 @@ internal object ColorOs17QsFixes {
                         val cbInfo = sigCb?.let { cb ->
                             runCatching { cb.javaClass.getDeclaredField("mInfo").apply { isAccessible = true }.get(cb) }.getOrNull()
                         }
+                        fun isSlotPlaceholder(s: String): Boolean =
+                            s.isEmpty() ||
+                                s.equals("null", ignoreCase = true) ||
+                                Regex("^(SIM|Card|卡)\\s*\\d+$", RegexOption.IGNORE_CASE).matches(s)
+
                         var carrierName = ""
                         if (cbInfo != null) {
                             carrierName = (runCatching {
                                 cbInfo.javaClass.getField("dataSubscriptionName").get(cbInfo) as? CharSequence
                             }.getOrNull())?.toString()?.trim().orEmpty()
                         }
-                        if (carrierName.isEmpty() ||
-                            carrierName.length <= 3 ||
-                            (carrierName.equals(simDisplayLabel, ignoreCase = true) && simDisplayLabel.startsWith("SIM", ignoreCase = true))
+                        if (isSlotPlaceholder(carrierName) ||
+                            (carrierName.equals(simDisplayLabel, ignoreCase = true) && isSlotPlaceholder(simDisplayLabel))
                         ) {
                             val subId = runCatching {
                                 val slot = (activeDataSlotField?.getInt(tile) ?: -1)
@@ -457,16 +461,38 @@ internal object ColorOs17QsFixes {
                                 val subTm = if (subId != -1) tm?.createForSubscriptionId(subId) else tm
                                 subTm?.networkOperatorName?.trim().orEmpty()
                             } else ""
-                            val bestCandidate = listOf(opName, fromSub, carrierName)
-                                .firstOrNull { it.length > 3 && !it.startsWith("SIM", ignoreCase = true) }
-                                ?: fromSub.ifEmpty { opName.ifEmpty { carrierName } }
+                            val bestCandidate = listOf(fromSub, opName, carrierName)
+                                .firstOrNull { !isSlotPlaceholder(it) }
+                                .orEmpty()
                             if (bestCandidate.isNotEmpty()) {
-                                carrierName = when {
-                                    bestCandidate.equals("CHN-UNICOM", ignoreCase = true) ||
-                                        bestCandidate.equals("CU", ignoreCase = true) -> "China Unicom"
-                                    bestCandidate.equals("CHN-CT", ignoreCase = true) -> "China Telecom"
-                                    bestCandidate.equals("CMCC", ignoreCase = true) -> "China Mobile"
-                                    else -> bestCandidate
+                                carrierName = bestCandidate
+                            }
+                        }
+
+                        val locale = ctx?.resources?.configuration?.locales?.takeIf { !it.isEmpty }?.get(0)
+                            ?: java.util.Locale.getDefault()
+                        val isZh = locale.language.startsWith("zh", ignoreCase = true)
+                        if (carrierName.isNotEmpty()) {
+                            carrierName = if (!isZh) {
+                                when {
+                                    carrierName == "中国联通" || carrierName.equals("CHN-UNICOM", ignoreCase = true) -> "CU"
+                                    carrierName == "中国移动" || carrierName.equals("CHN-CMCC", ignoreCase = true) -> "CMCC"
+                                    carrierName == "中国电信" ||
+                                        carrierName.equals("CHN-CT", ignoreCase = true) ||
+                                        carrierName.equals("CHN-TELECOM", ignoreCase = true) -> "CT"
+                                    carrierName == "中国广电" || carrierName.equals("CHN-CBN", ignoreCase = true) -> "CBN"
+                                    else -> carrierName
+                                }
+                            } else {
+                                when {
+                                    carrierName.equals("CHN-UNICOM", ignoreCase = true) ||
+                                        carrierName.equals("CU", ignoreCase = true) -> "中国联通"
+                                    carrierName.equals("CMCC", ignoreCase = true) -> "中国移动"
+                                    carrierName.equals("CHN-CT", ignoreCase = true) ||
+                                        carrierName.equals("CT", ignoreCase = true) -> "中国电信"
+                                    carrierName.equals("CHN-CBN", ignoreCase = true) ||
+                                        carrierName.equals("CBN", ignoreCase = true) -> "中国广电"
+                                    else -> carrierName
                                 }
                             }
                         }
