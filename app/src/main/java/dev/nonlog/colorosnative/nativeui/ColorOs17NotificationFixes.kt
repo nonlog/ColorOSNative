@@ -973,7 +973,8 @@ internal object ColorOs17NotificationFixes {
                         cur = cur.parent as? View
                     }
                 }
-                return view.javaClass.simpleName == "GroupOverlayContainer"
+                val simple = view.javaClass.simpleName
+                return simple == "GroupOverlayContainerView" || simple == "GroupOverlayContainer"
             }
 
             fun isHeadsUpRow(row: View): Boolean {
@@ -1210,14 +1211,24 @@ internal object ColorOs17NotificationFixes {
                 loader
             )?.let { grpClass ->
                 val headerField = runCatching { grpClass.getDeclaredField("oplusExpandHeader").apply { isAccessible = true } }.getOrNull()
-                grpClass.declaredMethods.firstOrNull {
-                    it.name == "updateSummaryHeaderBlurRadius" && it.parameterCount == 1
-                }?.let { method ->
+                grpClass.declaredMethods.filter {
+                    it.name == "updateSummaryHeaderBlurRadius" ||
+                        it.name == "reInflate" ||
+                        it.name == "recreateOplusNotificationHeader" ||
+                        it.name == "updateGroupHeaderColor"
+                }.forEach { method ->
                     deoptimizeSafe(method)
-                    ModuleRuntime.hookFast("panels:cos17-group-hdr-no-rendereffect", method, XposedInterface.Hooker { chain ->
+                    ModuleRuntime.hookFast("panels:cos17-group-hdr-no-rendereffect:${method.name}:${method.parameterCount}", method, XposedInterface.Hooker { chain ->
                         val res = chain.proceed()
                         if (AospPanelsBridge.isNotificationCardsEnabled()) {
-                            runCatching { (headerField?.get(chain.thisObject) as? View)?.setRenderEffect(null) }
+                            runCatching {
+                                (headerField?.get(chain.thisObject) as? View)?.let { hdr ->
+                                    hdr.setRenderEffect(null)
+                                    if (hdr.background != null) {
+                                        hdr.background = null
+                                    }
+                                }
+                            }
                         }
                         res
                     })
@@ -1228,37 +1239,54 @@ internal object ColorOs17NotificationFixes {
                 "com.oplus.systemui.statusbar.notification.stack.OplusNotificationChildrenContainerOverlayExImpl",
                 loader
             )?.let { overlayClass ->
-                val autoBlurClass = Reflect.findClassIfExists(
-                    "com.oplusos.systemui.common.blurability.drawable.AutoBlurDrawable",
+                val overlayContainerField = findFieldInHierarchy(overlayClass, "overlayContainer")
+                val groupOverlayViewClass = Reflect.findClassIfExists(
+                    "com.oplus.systemui.statusbar.notification.view.GroupOverlayContainerView",
                     loader
                 )
-                val getDefaultDrawable = runCatching { autoBlurClass?.getMethod("getDefaultDrawable") }.getOrNull()
-                overlayClass.declaredMethods.firstOrNull {
-                    it.name == "flushBackground" && it.parameterCount == 3
-                }?.let { method ->
-                    deoptimizeSafe(method)
-                    ModuleRuntime.hookFast("panels:cos17-group-overlay-flush", method, XposedInterface.Hooker { chain ->
-                        val view = chain.args.getOrNull(0) as? View
-                        val owner = chain.args.getOrNull(1) as? View
-                        if (view != null && owner != null && AospPanelsBridge.isNotificationCardsEnabled()) {
-                            surfaceOwners[view] = WeakReference(owner)
-                            val res = chain.proceed()
-                            val bg = view.background
-                            val unwrapped = if (autoBlurClass?.isInstance(bg) == true) {
-                                runCatching { getDefaultDrawable?.invoke(bg) as? Drawable }.getOrNull()
-                            } else bg
-                            if (unwrapped is GradientDrawable) {
-                                unwrapped.setTintList(null)
-                                unwrapped.clearColorFilter()
-                                unwrapped.setColor(AospPanelsBridge.resolveCardColorForRow(owner))
-                                if (view.background !== unwrapped) {
-                                    view.background = unwrapped
-                                }
-                            }
-                            res
-                        } else {
-                            chain.proceed()
+                val setOverlayMaskMethod = groupOverlayViewClass?.let { cachedPublicMethod(it, "setOverlayMaskDrawer", 1) }
+                val setStackMaskMethod = groupOverlayViewClass?.let { cachedPublicMethod(it, "setStackMaskDrawer", 1) }
+                val setAodMaskMethod = groupOverlayViewClass?.let { cachedPublicMethod(it, "setAodMaskDrawer", 1) }
+
+                fun stripGroupOverlayWhiteMask(extObj: Any?, explicitView: View? = null) {
+                    if (!AospPanelsBridge.isNotificationCardsEnabled()) return
+                    val targets = buildList {
+                        if (explicitView != null) add(explicitView)
+                        val fromField = runCatching {
+                            if (extObj != null) overlayContainerField?.get(extObj) as? View else null
+                        }.getOrNull()
+                        if (fromField != null && fromField !== explicitView) add(fromField)
+                    }
+                    for (ov in targets) {
+                        if (ov.background != null) {
+                            ov.background = null
                         }
+                        if (groupOverlayViewClass?.isInstance(ov) == true) {
+                            val nullArg = arrayOf<Any?>(null)
+                            runCatching { setOverlayMaskMethod?.invoke(ov, *nullArg) }
+                            runCatching { setStackMaskMethod?.invoke(ov, *nullArg) }
+                            runCatching { setAodMaskMethod?.invoke(ov, *nullArg) }
+                        }
+                    }
+                }
+
+                overlayClass.declaredMethods.filter {
+                    it.name == "onAttachedChildrenCountChanged" ||
+                        it.name == "flushBackground" ||
+                        it.name == "updateOverlayClipping" ||
+                        it.name == "onUiModeChanged"
+                }.forEach { method ->
+                    deoptimizeSafe(method)
+                    val isFlush = method.name == "flushBackground"
+                    ModuleRuntime.hookFast("panels:cos17-group-overlay-strip:${method.name}:${method.parameterCount}", method, XposedInterface.Hooker { chain ->
+                        val view = if (isFlush) chain.args.getOrNull(0) as? View else null
+                        val owner = if (isFlush) chain.args.getOrNull(1) as? View else null
+                        if (view != null && owner != null) {
+                            surfaceOwners[view] = WeakReference(owner)
+                        }
+                        val res = chain.proceed()
+                        stripGroupOverlayWhiteMask(chain.thisObject, view)
+                        res
                     })
                 }
             }
@@ -1352,13 +1380,32 @@ internal object ColorOs17NotificationFixes {
                 Reflect.findClassIfExists(
                     "com.oplus.systemui.statusbar.notification.row.NotificationBackgroundViewExtImp",
                     loader
-                )?.declaredMethods?.firstOrNull {
-                    it.name == "setDrawableMaterialColor" && it.parameterCount == 0
-                }?.let { method ->
-                    deoptimizeSafe(method)
-                    ModuleRuntime.hookFast("panels:cos17-hun-no-oplus-matcolor", method, XposedInterface.Hooker { chain ->
-                        if (drawingHunBg.get() == true) null else chain.proceed()
-                    })
+                )?.let { extClass ->
+                    val getBgViewMethod = cachedPublicMethod(extClass, "getBgView", 0)
+                    val bgViewField = findFieldInHierarchy(extClass, "bgView")
+                    extClass.declaredMethods.firstOrNull {
+                        it.name == "setDrawableMaterialColor" && it.parameterCount == 0
+                    }?.let { method ->
+                        deoptimizeSafe(method)
+                        ModuleRuntime.hookFast("panels:cos17-hun-no-oplus-matcolor", method, XposedInterface.Hooker { chain ->
+                            if (drawingHunBg.get() == true) return@Hooker null
+                            if (AospPanelsBridge.isNotificationCardsEnabled()) {
+                                val self = chain.thisObject
+                                val bgv = runCatching {
+                                    (if (self != null) getBgViewMethod?.invoke(self) else null) as? View
+                                        ?: (if (self != null) bgViewField?.get(self) else null) as? View
+                                }.getOrNull()
+                                val owner = findOwningRow(bgv)
+                                if (owner != null) {
+                                    if (bgv != null && isHeadsUpRow(owner)) {
+                                        styleHunRowAndBackground(owner, bgv)
+                                    }
+                                    return@Hooker null
+                                }
+                            }
+                            chain.proceed()
+                        })
+                    }
                 }
             }
 

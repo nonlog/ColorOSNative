@@ -333,24 +333,46 @@ internal object ColorOs17QsFixes {
 
     private fun installShadeBlurSupportFix(loader: ClassLoader) {
         runCatching {
-            val scrimCtrlClass = Reflect.findClassIfExists(
+            Reflect.findClassIfExists(
                 "com.android.systemui.statusbar.phone.ScrimController",
                 loader
-            ) ?: return
-            val blurSupportedMethod = scrimCtrlClass.declaredMethods.firstOrNull {
+            )?.declaredMethods?.firstOrNull {
                 it.name == "isBlurCurrentlySupported" && it.parameterCount == 0
-            } ?: return
-            deoptimizeSafe(blurSupportedMethod)
-            ModuleRuntime.hookFast("panels:cos17-scrim-blur-supported", blurSupportedMethod, XposedInterface.Hooker { chain ->
-                val res = chain.proceed() as? Boolean ?: false
-                if (res || (!AospPanelsBridge.isCombinedQsEnabled() && !AospPanelsBridge.isNotificationCardsEnabled())) {
-                    return@Hooker res
+            }?.let { blurSupportedMethod ->
+                deoptimizeSafe(blurSupportedMethod)
+                ModuleRuntime.hookFast("panels:cos17-scrim-blur-supported", blurSupportedMethod, XposedInterface.Hooker { chain ->
+                    val res = chain.proceed() as? Boolean ?: false
+                    if (res || (!AospPanelsBridge.isCombinedQsEnabled() && !AospPanelsBridge.isNotificationCardsEnabled())) {
+                        return@Hooker res
+                    }
+                    val ctx = AospPanelsBridge.hostApplicationContext()
+                    if (ctx != null) AospPanelsBridge.isCrossWindowBlurActive(ctx) else AospPanelsBridge.isOplusHardwareBlurSupported()
+                })
+            }
+
+            // ColorOS 17 omits ro.surface_flinger.supports_background_blur, causing BlurUtils.supportsBlursOnWindowsBase()
+            // to return false and skip builder.withBackgroundBlurRadius(i) on NotificationShade / Control Center.
+            Reflect.findClassIfExists(
+                "com.android.systemui.statusbar.BlurUtils",
+                loader
+            )?.let { blurUtilsClass ->
+                blurUtilsClass.declaredMethods.filter {
+                    (it.name == "supportsBlursOnWindowsBase" || it.name == "supportsBlursOnWindows") &&
+                        it.parameterCount == 0 &&
+                        it.returnType == Boolean::class.javaPrimitiveType
+                }.forEach { method ->
+                    deoptimizeSafe(method)
+                    ModuleRuntime.hookFast("panels:cos17-blur-utils-supported:${method.name}", method, XposedInterface.Hooker { chain ->
+                        val res = chain.proceed() as? Boolean ?: false
+                        if (res || (!AospPanelsBridge.isCombinedQsEnabled() && !AospPanelsBridge.isNotificationCardsEnabled())) {
+                            return@Hooker res
+                        }
+                        val ctx = AospPanelsBridge.hostApplicationContext()
+                        if (ctx != null) AospPanelsBridge.isCrossWindowBlurActive(ctx) else AospPanelsBridge.isOplusHardwareBlurSupported()
+                    })
                 }
-                val ctx = AospPanelsBridge.hostApplicationContext() ?: return@Hooker res
-                val wm = ctx.getSystemService(WindowManager::class.java)
-                wm?.isCrossWindowBlurEnabled == true
-            })
-            HookLog.i(TAG, "Installed ColorOS 17 ShadeBackdrop blur support unlock")
+            }
+            HookLog.i(TAG, "Installed ColorOS 17 ShadeBackdrop & BlurUtils hardware blur unlock")
         }.onFailure {
             HookLog.w(TAG, "ShadeBackdrop blur support unlock skipped", it)
         }
