@@ -5269,6 +5269,10 @@
     goto :goto_1
 
     :cond_3
+    invoke-static {v4}, Ldev/nonlog/colorosnative/nativeui/AospPanelsBridge;->sortedVisibleStackChildren(Landroid/view/ViewGroup;)Ljava/util/List;
+
+    move-result-object v4
+
     const/4 v5, 0x0
 
     move v6, v3
@@ -5277,16 +5281,18 @@
 
     .line 692
     :goto_2
-    invoke-virtual {v4}, Landroid/view/ViewGroup;->getChildCount()I
+    invoke-interface {v4}, Ljava/util/List;->size()I
 
     move-result v8
 
     if-ge v6, v8, :cond_2
 
     .line 693
-    invoke-virtual {v4, v6}, Landroid/view/ViewGroup;->getChildAt(I)Landroid/view/View;
+    invoke-interface {v4, v6}, Ljava/util/List;->get(I)Ljava/lang/Object;
 
     move-result-object v8
+
+    check-cast v8, Landroid/view/View;
 
     .line 694
     invoke-virtual {v8}, Landroid/view/View;->getVisibility()I

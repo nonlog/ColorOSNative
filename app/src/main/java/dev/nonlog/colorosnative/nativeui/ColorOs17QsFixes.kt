@@ -51,6 +51,7 @@ internal object ColorOs17QsFixes {
 
     fun install(loader: ClassLoader) {
         installTileViewModelSpecStamp(loader)
+        installQsDualTargetAndCellularLabelFix(loader)
         installQsTileIconReplacement(loader)
         installQsSurfaceEffectPaletteFix(loader)
         installQsBuildNumberSuppression(loader)
@@ -150,14 +151,8 @@ internal object ColorOs17QsFixes {
                 it.name == "toIconProvider" && it.parameterCount == 1 && it.parameterTypes[0] == stateClass
             } ?: return
 
-            // Only TileKt.Tile & Tile$3$icon$2$1$1.emit call toIconProvider; keep LargeStaticTile & SmallStaticTile JIT-compiled for 120fps Compose rendering
-            Reflect.findClassIfExists(
-                "com.android.systemui.qs.panels.ui.compose.infinitegrid.TileKt",
-                loader
-            )?.declaredMethods?.filter {
-                it.name == "Tile"
-            }?.forEach { deoptimizeSafe(it) }
-
+            // TileKt.java:1281,1297 calls TileUiStateKt.toIconProvider without inlining; never deoptimize
+            // the 700-line TileKt.Tile composable so all 16 tiles render in AOT/JIT code at 120 FPS.
             Reflect.findClassIfExists(
                 "com.android.systemui.qs.panels.ui.compose.infinitegrid.TileKt\$Tile\$3\$icon\$2\$1\$1",
                 loader
@@ -225,16 +220,6 @@ internal object ColorOs17QsFixes {
                 schemeClass.getDeclaredField("surfaceEffect2").apply { isAccessible = true }
             }.getOrNull()
 
-            Reflect.findClassIfExists(
-                "com.android.systemui.qs.panels.ui.compose.infinitegrid.TileDefaults",
-                loader
-            )?.declaredMethods?.filter {
-                it.name == "activeDualTargetTileColors" ||
-                    it.name == "inactiveDualTargetTileColors" ||
-                    it.name == "inactiveTileColors" ||
-                    it.name == "getColorForState"
-            }?.forEach { deoptimizeSafe(it) }
-
             fun composeColor1(ctx: Context): Long? {
                 val argb = AospPanelsBridge.resolveMarbleQsSurfaceEffect1(ctx)
                 val cached = cachedComposeEffectVal1
@@ -255,50 +240,262 @@ internal object ColorOs17QsFixes {
                 }
             }
 
+            var companionHooked = false
             companionClass?.declaredMethods?.firstOrNull {
                 it.name == "invoke" && it.parameterCount == 1 && Context::class.java.isAssignableFrom(it.parameterTypes[0])
             }?.let { invokeMethod ->
-                deoptimizeSafe(invokeMethod)
-                ModuleRuntime.hookFast("panels:cos17-qs-scheme-invoke", invokeMethod, XposedInterface.Hooker { chain ->
-                    val scheme = chain.proceed() ?: return@Hooker null
-                    if (!AospPanelsBridge.isCombinedQsEnabled()) return@Hooker scheme
-                    val ctx = (chain.args.getOrNull(0) as? Context)
-                        ?: AospPanelsBridge.hostApplicationContext()
-                        ?: return@Hooker scheme
-                    runCatching {
-                        val c1 = composeColor1(ctx)
-                        val c2 = composeColor2(ctx)
-                        if (c1 != null) effect1Field?.setLong(scheme, c1)
-                        if (c2 != null) effect2Field?.setLong(scheme, c2)
-                    }
-                    scheme
-                })
+                if (effect1Field != null && effect2Field != null) {
+                    deoptimizeSafe(invokeMethod)
+                    companionHooked = ModuleRuntime.hookFast("panels:cos17-qs-scheme-invoke", invokeMethod, XposedInterface.Hooker { chain ->
+                        val scheme = chain.proceed() ?: return@Hooker null
+                        if (!AospPanelsBridge.isCombinedQsEnabled()) return@Hooker scheme
+                        val ctx = (chain.args.getOrNull(0) as? Context)
+                            ?: AospPanelsBridge.hostApplicationContext()
+                            ?: return@Hooker scheme
+                        runCatching {
+                            val c1 = composeColor1(ctx)
+                            val c2 = composeColor2(ctx)
+                            if (c1 != null) effect1Field.setLong(scheme, c1)
+                            if (c2 != null) effect2Field.setLong(scheme, c2)
+                        }
+                        scheme
+                    })
+                }
             }
 
-            schemeClass.declaredMethods.firstOrNull {
-                it.name.startsWith("getSurfaceEffect1") && it.parameterCount == 0 && it.returnType == Long::class.javaPrimitiveType
-            }?.let { getter1 ->
-                deoptimizeSafe(getter1)
-                ModuleRuntime.hookFast("panels:cos17-qs-surface-effect1", getter1, XposedInterface.Hooker { chain ->
-                    if (!AospPanelsBridge.isCombinedQsEnabled()) return@Hooker chain.proceed()
-                    val ctx = AospPanelsBridge.hostApplicationContext() ?: return@Hooker chain.proceed()
-                    composeColor1(ctx) ?: chain.proceed()
-                })
-            }
+            // Only install per-call getter hooks as fallback if AndroidColorScheme$Companion.invoke field mutation wasn't bound
+            if (!companionHooked) {
+                schemeClass.declaredMethods.firstOrNull {
+                    it.name.startsWith("getSurfaceEffect1") && it.parameterCount == 0 && it.returnType == Long::class.javaPrimitiveType
+                }?.let { getter1 ->
+                    deoptimizeSafe(getter1)
+                    ModuleRuntime.hookFast("panels:cos17-qs-surface-effect1", getter1, XposedInterface.Hooker { chain ->
+                        if (!AospPanelsBridge.isCombinedQsEnabled()) return@Hooker chain.proceed()
+                        val ctx = AospPanelsBridge.hostApplicationContext() ?: return@Hooker chain.proceed()
+                        composeColor1(ctx) ?: chain.proceed()
+                    })
+                }
 
-            schemeClass.declaredMethods.firstOrNull {
-                it.name.startsWith("getSurfaceEffect2") && it.parameterCount == 0 && it.returnType == Long::class.javaPrimitiveType
-            }?.let { getter2 ->
-                deoptimizeSafe(getter2)
-                ModuleRuntime.hookFast("panels:cos17-qs-surface-effect2", getter2, XposedInterface.Hooker { chain ->
-                    if (!AospPanelsBridge.isCombinedQsEnabled()) return@Hooker chain.proceed()
-                    val ctx = AospPanelsBridge.hostApplicationContext() ?: return@Hooker chain.proceed()
-                    composeColor2(ctx) ?: chain.proceed()
-                })
+                schemeClass.declaredMethods.firstOrNull {
+                    it.name.startsWith("getSurfaceEffect2") && it.parameterCount == 0 && it.returnType == Long::class.javaPrimitiveType
+                }?.let { getter2 ->
+                    deoptimizeSafe(getter2)
+                    ModuleRuntime.hookFast("panels:cos17-qs-surface-effect2", getter2, XposedInterface.Hooker { chain ->
+                        if (!AospPanelsBridge.isCombinedQsEnabled()) return@Hooker chain.proceed()
+                        val ctx = AospPanelsBridge.hostApplicationContext() ?: return@Hooker chain.proceed()
+                        composeColor2(ctx) ?: chain.proceed()
+                    })
+                }
             }
-            HookLog.i(TAG, "Installed marble AndroidColorScheme surfaceEffect1/surfaceEffect2 QS tile palette hook")
+            HookLog.i(TAG, "Installed marble AndroidColorScheme surfaceEffect1/surfaceEffect2 QS tile palette hook (companionField=$companionHooked)")
         }.onFailure {
             HookLog.w(TAG, "AndroidColorScheme QS tile palette hook skipped", it)
+        }
+    }
+
+    /**
+     * 1. Restricts dual-target split QS tile rendering (`handlesSecondaryClick` / `dualTarget`) strictly to
+     *    `marble`'s 4 split tiles (`wifi`/`internet`, `bt`/`bluetooth`, `cell`/`cellular`, `dnd`/`modes`),
+     *    so single-action toggles (`Torch`, `Hotspot`, `Location`, `Auto-rotate`, `Aeroplane mode`, etc.)
+     *    render as clean unsplit capsules when inactive and full primary rounded-rects when active.
+     * 2. Restores `marble` Android 17 2-line `Mobile data` (`移动数据`) + `<Carrier> , <NetworkType>` / `Off`
+     *    labels on `OplusCellularTile` instead of ColorOS's single-line `"SIM2"`.
+     */
+    private fun installQsDualTargetAndCellularLabelFix(loader: ClassLoader) {
+        val allowedDualTargetSpecs = setOf(
+            "wifi", "internet",
+            "bt", "bluetooth",
+            "cell", "cellular",
+            "dnd", "modes",
+        )
+
+        runCatching {
+            val stateClass = Reflect.findClassIfExists(
+                "com.android.systemui.plugins.qs.QSTile\$State",
+                loader
+            ) ?: return@runCatching
+            val tileUiStateKt = Reflect.findClassIfExists(
+                "com.android.systemui.qs.panels.ui.viewmodel.TileUiStateKt",
+                loader
+            ) ?: return@runCatching
+
+            val specField = stateClass.getField("spec").apply { isAccessible = true }
+            val handlesSecondaryField = runCatching {
+                stateClass.getField("handlesSecondaryClick").apply { isAccessible = true }
+            }.getOrNull() ?: return@runCatching
+            val dualTargetField = runCatching {
+                stateClass.getField("dualTarget").apply { isAccessible = true }
+            }.getOrNull()
+            val copyMethod = stateClass.getMethod("copy")
+
+            val toUiState = tileUiStateKt.declaredMethods.firstOrNull {
+                it.name == "toUiState" && it.parameterCount == 2 && it.parameterTypes[0] == stateClass
+            } ?: return@runCatching
+
+            deoptimizeSafe(toUiState)
+            ModuleRuntime.hookFast("panels:cos17-qs-dual-target-whitelist", toUiState, XposedInterface.Hooker { chain ->
+                if (!AospPanelsBridge.isCombinedQsEnabled()) return@Hooker chain.proceed()
+                val rawState = chain.args.getOrNull(0) ?: return@Hooker chain.proceed()
+                val spec = (runCatching { specField.get(rawState) as? String }.getOrNull())
+                    ?.lowercase()?.trim().orEmpty()
+                if (spec.isNotEmpty() && spec !in allowedDualTargetSpecs) {
+                    val hasSec = runCatching { handlesSecondaryField.getBoolean(rawState) }.getOrDefault(false)
+                    val hasDual = runCatching { dualTargetField?.getBoolean(rawState) == true }.getOrDefault(false)
+                    if (hasSec || hasDual) {
+                        val copied = runCatching { copyMethod.invoke(rawState) }.getOrNull()
+                        if (copied != null) {
+                            runCatching { handlesSecondaryField.setBoolean(copied, false) }
+                            runCatching { dualTargetField?.setBoolean(copied, false) }
+                            return@Hooker chain.proceed(arrayOf(copied, chain.args.getOrNull(1)))
+                        }
+                    }
+                }
+                chain.proceed()
+            })
+        }.onFailure {
+            HookLog.w(TAG, "QS dual-target whitelist hook skipped", it)
+        }
+
+        runCatching {
+            val cellClass = Reflect.findClassIfExists(
+                "com.oplus.systemui.qs.tiles.OplusCellularTile",
+                loader
+            ) ?: return@runCatching
+            val stateClass = Reflect.findClassIfExists(
+                "com.android.systemui.plugins.qs.QSTile\$State",
+                loader
+            ) ?: return@runCatching
+
+            val labelField = stateClass.getField("label").apply { isAccessible = true }
+            val secondaryLabelField = stateClass.getField("secondaryLabel").apply { isAccessible = true }
+            val tileStateField = stateClass.getField("state").apply { isAccessible = true }
+
+            val getTileLabelMethod = findHierarchyMethod(cellClass, "getTileLabel", 0)?.apply { isAccessible = true }
+            val getMobileDataContentNameMethod = cellClass.declaredMethods.firstOrNull {
+                it.name == "getMobileDataContentName" && it.parameterCount == 1
+            }?.apply { isAccessible = true }
+            val appendMobileDataTypeMethod = cellClass.declaredMethods.firstOrNull {
+                it.name == "appendMobileDataType" && it.parameterCount == 2
+            }?.apply { isAccessible = true }
+
+            val signalCallbackField = generateSequence<Class<*>>(cellClass) { it.superclass }
+                .mapNotNull { c -> runCatching { c.getDeclaredField("mSignalCallback") }.getOrNull() }
+                .firstOrNull()?.apply { isAccessible = true }
+            val keyguardMonitorField = runCatching {
+                cellClass.getDeclaredField("mKeyguardUpdateMonitor").apply { isAccessible = true }
+            }.getOrNull()
+            val activeDataSlotField = runCatching {
+                cellClass.getDeclaredField("mActiveDataSlot").apply { isAccessible = true }
+            }.getOrNull()
+            val contextField = generateSequence<Class<*>>(cellClass) { it.superclass }
+                .mapNotNull { c -> runCatching { c.getDeclaredField("mContext") }.getOrNull() }
+                .firstOrNull()?.apply { isAccessible = true }
+
+            val subtitleMappingClass = Reflect.findClassIfExists(
+                "com.android.systemui.qs.tileimpl.SubtitleArrayMapping",
+                loader
+            )
+            val subtitleMappingInstance = runCatching {
+                subtitleMappingClass?.getField("INSTANCE")?.get(null)
+            }.getOrNull()
+            val getSubtitleIdMethod = runCatching {
+                subtitleMappingClass?.getMethod("getSubtitleId", String::class.java)
+            }.getOrNull()
+
+            val handleUpdateState = cellClass.declaredMethods.firstOrNull {
+                it.name == "handleUpdateState" && it.parameterCount == 2
+            } ?: return@runCatching
+
+            deoptimizeSafe(handleUpdateState)
+            ModuleRuntime.hookFast("panels:cos17-qs-cellular-two-line", handleUpdateState, XposedInterface.Hooker { chain ->
+                val res = chain.proceed()
+                if (!AospPanelsBridge.isCombinedQsEnabled()) return@Hooker res
+                val tile = chain.thisObject ?: return@Hooker res
+                val booleanState = chain.args.getOrNull(0) ?: return@Hooker res
+                runCatching {
+                    val simDisplayLabel = (labelField.get(booleanState) as? CharSequence)?.toString()?.trim().orEmpty()
+                    val genericTitle = (getTileLabelMethod?.invoke(tile) as? CharSequence)?.toString()?.trim().orEmpty()
+                    if (genericTitle.isNotEmpty()) {
+                        labelField.set(booleanState, genericTitle)
+                    }
+
+                    val st = tileStateField.getInt(booleanState)
+                    val ctx = (contextField?.get(tile) as? Context) ?: AospPanelsBridge.hostApplicationContext()
+                    if (st == 2) {
+                        val sigCb = signalCallbackField?.get(tile)
+                        val cbInfo = sigCb?.let { cb ->
+                            runCatching { cb.javaClass.getDeclaredField("mInfo").apply { isAccessible = true }.get(cb) }.getOrNull()
+                        }
+                        var carrierName = ""
+                        if (cbInfo != null) {
+                            carrierName = (runCatching {
+                                cbInfo.javaClass.getField("dataSubscriptionName").get(cbInfo) as? CharSequence
+                            }.getOrNull())?.toString()?.trim().orEmpty()
+                        }
+                        if (carrierName.isEmpty() || carrierName.equals(simDisplayLabel, ignoreCase = true) && simDisplayLabel.startsWith("SIM", ignoreCase = true)) {
+                            val subId = runCatching {
+                                val slot = (activeDataSlotField?.getInt(tile) ?: -1)
+                                if (slot >= 0) {
+                                    android.telephony.SubscriptionManager.getSubscriptionId(slot)
+                                } else {
+                                    android.telephony.SubscriptionManager.getDefaultDataSubscriptionId()
+                                }
+                            }.getOrDefault(android.telephony.SubscriptionManager.getDefaultDataSubscriptionId())
+                            val kgm = keyguardMonitorField?.get(tile)
+                            val subInfo = if (kgm != null && subId != -1) {
+                                runCatching {
+                                    kgm.javaClass.getMethod("getSubscriptionInfoForSubId", Int::class.javaPrimitiveType)
+                                        .invoke(kgm, subId) as? android.telephony.SubscriptionInfo
+                                }.getOrNull()
+                            } else null
+                            val fromSub = subInfo?.carrierName?.toString()?.trim().orEmpty()
+                            if (fromSub.isNotEmpty()) {
+                                carrierName = fromSub
+                            } else if (ctx != null) {
+                                val tm = ctx.getSystemService(android.telephony.TelephonyManager::class.java)
+                                val subTm = if (subId != -1) tm?.createForSubscriptionId(subId) else tm
+                                val opName = subTm?.networkOperatorName?.trim().orEmpty()
+                                if (opName.isNotEmpty()) carrierName = opName
+                            }
+                        }
+                        if (carrierName.isEmpty()) carrierName = simDisplayLabel
+
+                        val dataType = if (cbInfo != null && getMobileDataContentNameMethod != null) {
+                            (runCatching { getMobileDataContentNameMethod.invoke(tile, cbInfo) as? CharSequence }.getOrNull())
+                                ?.toString()?.trim().orEmpty()
+                        } else ""
+
+                        val combined = when {
+                            carrierName.isNotEmpty() && dataType.isNotEmpty() -> {
+                                (runCatching {
+                                    appendMobileDataTypeMethod?.invoke(tile, carrierName, dataType) as? CharSequence
+                                }.getOrNull())?.toString()?.takeIf { it.isNotBlank() } ?: "$carrierName , $dataType"
+                            }
+                            carrierName.isNotEmpty() -> carrierName
+                            else -> dataType
+                        }
+                        if (combined.isNotEmpty()) {
+                            secondaryLabelField.set(booleanState, combined)
+                        }
+                    } else if (st == 1 && ctx != null) {
+                        val existingSec = (secondaryLabelField.get(booleanState) as? CharSequence)?.toString()?.trim().orEmpty()
+                        if (existingSec.isEmpty() && subtitleMappingInstance != null && getSubtitleIdMethod != null) {
+                            val arrId = (runCatching { getSubtitleIdMethod.invoke(subtitleMappingInstance, "cell") as? Number }.getOrNull())?.toInt() ?: 0
+                            if (arrId != 0) {
+                                val arr = runCatching { ctx.resources.getStringArray(arrId) }.getOrNull()
+                                val offText = arr?.getOrNull(1).orEmpty()
+                                if (offText.isNotEmpty()) {
+                                    secondaryLabelField.set(booleanState, offText)
+                                }
+                            }
+                        }
+                    }
+                }
+                res
+            })
+            HookLog.i(TAG, "Installed marble QS dual-target whitelist & OplusCellularTile 2-line subtitle hook")
+        }.onFailure {
+            HookLog.w(TAG, "OplusCellularTile 2-line subtitle hook skipped", it)
         }
     }
 

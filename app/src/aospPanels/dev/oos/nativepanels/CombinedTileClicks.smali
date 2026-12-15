@@ -496,46 +496,6 @@
 
     invoke-interface {v8, v0}, Lio/github/libxposed/api/XposedInterface$HookBuilder;->intercept(Lio/github/libxposed/api/XposedInterface$Hooker;)Lio/github/libxposed/api/XposedInterface$HookHandle;
 
-    .line 174
-    invoke-virtual {v1, v14}, Ldev/oos/nativepanels/PanelRuntime;->type(Ljava/lang/String;)Ljava/lang/Class;
-
-    move-result-object v0
-
-    invoke-virtual {v0}, Ljava/lang/Class;->getDeclaredMethods()[Ljava/lang/reflect/Method;
-
-    move-result-object v0
-
-    array-length v2, v0
-
-    const/4 v15, 0x0
-
-    :goto_4
-    if-ge v15, v2, :cond_4
-
-    aget-object v3, v0, v15
-
-    .line 175
-    invoke-virtual {v3}, Ljava/lang/reflect/Method;->getName()Ljava/lang/String;
-
-    move-result-object v4
-
-    const-string v5, "Tile"
-
-    invoke-virtual {v4, v5}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
-
-    move-result v4
-
-    if-eqz v4, :cond_3
-
-    iget-object v4, v1, Ldev/oos/nativepanels/PanelRuntime;->module:Lio/github/libxposed/api/XposedModule;
-
-    invoke-virtual {v4, v3}, Lio/github/libxposed/api/XposedModule;->deoptimize(Ljava/lang/reflect/Executable;)Z
-
-    :cond_3
-    add-int/lit8 v15, v15, 0x1
-
-    goto :goto_4
-
     .line 178
     :cond_4
     :try_start_2
@@ -715,41 +675,6 @@
     invoke-virtual {v4, p0}, Ldev/oos/nativepanels/PanelRuntime;->type(Ljava/lang/String;)Ljava/lang/Class;
 
     move-result-object p0
-
-    .line 93
-    invoke-virtual {p0}, Ljava/lang/Class;->getDeclaredMethods()[Ljava/lang/reflect/Method;
-
-    move-result-object v0
-
-    array-length v2, v0
-
-    move v3, v1
-
-    :goto_0
-    if-ge v3, v2, :cond_1
-
-    aget-object v5, v0, v3
-
-    invoke-virtual {v5}, Ljava/lang/reflect/Method;->getName()Ljava/lang/String;
-
-    move-result-object v6
-
-    const-string v7, "Tile"
-
-    invoke-virtual {v6, v7}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
-
-    move-result v6
-
-    if-eqz v6, :cond_0
-
-    iget-object v6, v4, Ldev/oos/nativepanels/PanelRuntime;->module:Lio/github/libxposed/api/XposedModule;
-
-    invoke-virtual {v6, v5}, Lio/github/libxposed/api/XposedModule;->deoptimize(Ljava/lang/reflect/Executable;)Z
-
-    :cond_0
-    add-int/lit8 v3, v3, 0x1
-
-    goto :goto_0
 
     .line 95
     :cond_1
@@ -1554,7 +1479,7 @@
 
     .line 15
     :pswitch_2
-    const-string p0, "flashlight"
+    const-string p0, ""
 
     return-object p0
 
@@ -1786,7 +1711,9 @@
 
     if-eqz p0, :cond_a
 
-    return-object v5
+    const-string p0, ""
+
+    return-object p0
 
     :cond_a
     return-object v4

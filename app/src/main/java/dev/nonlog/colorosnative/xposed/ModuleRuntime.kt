@@ -36,12 +36,34 @@ object ModuleRuntime {
     private var fontPrefs: SharedPreferences? = null
 
     private val installedKeys = ConcurrentHashMap.newKeySet<String>()
+    private val boolCache = ConcurrentHashMap<String, Boolean>()
+    private val intCache = ConcurrentHashMap<String, Int>()
+    private val stringCache = ConcurrentHashMap<String, String>()
+    private const val NULL_SENTINEL = "\u0000__NULL__"
+
+    private val nativePrefChangeListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == null) {
+            boolCache.clear()
+            intCache.clear()
+            stringCache.clear()
+        } else {
+            boolCache.remove(key)
+            intCache.remove(key)
+            stringCache.remove(key)
+        }
+    }
 
     @JvmStatic
     fun attach(m: XposedModule) {
         module = m
-        runCatching { nativePrefs = m.getRemotePreferences(PrefKeys.GROUP_NATIVE) }
-            .onFailure { HookLog.w(HookLog.TAG, "Failed to attach native remote prefs", it) }
+        boolCache.clear()
+        intCache.clear()
+        stringCache.clear()
+        runCatching {
+            val prefs = m.getRemotePreferences(PrefKeys.GROUP_NATIVE)
+            nativePrefs = prefs
+            prefs.registerOnSharedPreferenceChangeListener(nativePrefChangeListener)
+        }.onFailure { HookLog.w(HookLog.TAG, "Failed to attach native remote prefs", it) }
         runCatching { fontPrefs = m.getRemotePreferences(PrefKeys.GROUP_FONTS) }
             .onFailure { HookLog.w(HookLog.TAG, "Failed to attach font remote prefs", it) }
     }
@@ -65,16 +87,31 @@ object ModuleRuntime {
     fun moduleSourceDir(): String = requireModule().moduleApplicationInfo.sourceDir
 
     @JvmStatic
-    fun getBool(key: String, default: Boolean = false): Boolean =
-        runCatching { nativePrefs?.getBoolean(key, default) ?: default }.getOrDefault(default)
+    fun getBool(key: String, default: Boolean = false): Boolean {
+        boolCache[key]?.let { return it }
+        val prefs = nativePrefs ?: return default
+        val resolved = runCatching { prefs.getBoolean(key, default) }.getOrDefault(default)
+        boolCache[key] = resolved
+        return resolved
+    }
 
     @JvmStatic
-    fun getInt(key: String, default: Int = 0): Int =
-        runCatching { nativePrefs?.getInt(key, default) ?: default }.getOrDefault(default)
+    fun getInt(key: String, default: Int = 0): Int {
+        intCache[key]?.let { return it }
+        val prefs = nativePrefs ?: return default
+        val resolved = runCatching { prefs.getInt(key, default) }.getOrDefault(default)
+        intCache[key] = resolved
+        return resolved
+    }
 
     @JvmStatic
-    fun getString(key: String, default: String? = null): String? =
-        runCatching { nativePrefs?.getString(key, default) ?: default }.getOrDefault(default)
+    fun getString(key: String, default: String? = null): String? {
+        stringCache[key]?.let { return if (it == NULL_SENTINEL) default else it }
+        val prefs = nativePrefs ?: return default
+        val resolved = runCatching { prefs.getString(key, default) }.getOrNull()
+        stringCache[key] = resolved ?: NULL_SENTINEL
+        return resolved ?: default
+    }
 
     @JvmStatic
     fun deoptimize(executable: Executable) {
