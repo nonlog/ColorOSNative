@@ -5652,7 +5652,7 @@ internal object ColorOs17NotificationFixes {
                 if (boolIdx >= 0) {
                     ModuleRuntime.hookFast("panels:cos17-media-compose-wave:${method.name}", method, XposedInterface.Hooker { chain ->
                         if (!AospPanelsBridge.isMediaWaveformEnabled()) {
-                            val args = chain.args.copyOf()
+                            val args = chain.args.toTypedArray()
                             args[boolIdx] = false
                             chain.proceed(args)
                         } else {
