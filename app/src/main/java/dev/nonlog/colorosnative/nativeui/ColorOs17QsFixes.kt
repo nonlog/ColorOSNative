@@ -432,7 +432,10 @@ internal object ColorOs17QsFixes {
                                 cbInfo.javaClass.getField("dataSubscriptionName").get(cbInfo) as? CharSequence
                             }.getOrNull())?.toString()?.trim().orEmpty()
                         }
-                        if (carrierName.isEmpty() || carrierName.equals(simDisplayLabel, ignoreCase = true) && simDisplayLabel.startsWith("SIM", ignoreCase = true)) {
+                        if (carrierName.isEmpty() ||
+                            carrierName.length <= 3 ||
+                            (carrierName.equals(simDisplayLabel, ignoreCase = true) && simDisplayLabel.startsWith("SIM", ignoreCase = true))
+                        ) {
                             val subId = runCatching {
                                 val slot = (activeDataSlotField?.getInt(tile) ?: -1)
                                 if (slot >= 0) {
@@ -449,13 +452,22 @@ internal object ColorOs17QsFixes {
                                 }.getOrNull()
                             } else null
                             val fromSub = subInfo?.carrierName?.toString()?.trim().orEmpty()
-                            if (fromSub.isNotEmpty()) {
-                                carrierName = fromSub
-                            } else if (ctx != null) {
+                            val opName = if (ctx != null) {
                                 val tm = ctx.getSystemService(android.telephony.TelephonyManager::class.java)
                                 val subTm = if (subId != -1) tm?.createForSubscriptionId(subId) else tm
-                                val opName = subTm?.networkOperatorName?.trim().orEmpty()
-                                if (opName.isNotEmpty()) carrierName = opName
+                                subTm?.networkOperatorName?.trim().orEmpty()
+                            } else ""
+                            val bestCandidate = listOf(opName, fromSub, carrierName)
+                                .firstOrNull { it.length > 3 && !it.startsWith("SIM", ignoreCase = true) }
+                                ?: fromSub.ifEmpty { opName.ifEmpty { carrierName } }
+                            if (bestCandidate.isNotEmpty()) {
+                                carrierName = when {
+                                    bestCandidate.equals("CHN-UNICOM", ignoreCase = true) ||
+                                        bestCandidate.equals("CU", ignoreCase = true) -> "China Unicom"
+                                    bestCandidate.equals("CHN-CT", ignoreCase = true) -> "China Telecom"
+                                    bestCandidate.equals("CMCC", ignoreCase = true) -> "China Mobile"
+                                    else -> bestCandidate
+                                }
                             }
                         }
                         if (carrierName.isEmpty()) carrierName = simDisplayLabel
@@ -466,11 +478,7 @@ internal object ColorOs17QsFixes {
                         } else ""
 
                         val combined = when {
-                            carrierName.isNotEmpty() && dataType.isNotEmpty() -> {
-                                (runCatching {
-                                    appendMobileDataTypeMethod?.invoke(tile, carrierName, dataType) as? CharSequence
-                                }.getOrNull())?.toString()?.takeIf { it.isNotBlank() } ?: "$carrierName , $dataType"
-                            }
+                            carrierName.isNotEmpty() && dataType.isNotEmpty() -> "$carrierName , $dataType"
                             carrierName.isNotEmpty() -> carrierName
                             else -> dataType
                         }
@@ -1014,7 +1022,6 @@ internal object ColorOs17QsFixes {
                     it.name == "flingToHeight" ||
                         it.name == "createHeightAnimator" ||
                         it.name == "endMotionEvent" ||
-                        it.name == "requestScrollerTopPaddingUpdate" ||
                         it.name == "onFlingEnd"
                 }.forEach { deoptimizeSafe(it) }
 
@@ -1119,7 +1126,7 @@ internal object ColorOs17QsFixes {
                 }.getOrNull()
 
                 qsCtrlClass.declaredMethods.filter {
-                    it.name == "flingQs" || it.name == "handleTouch" || it.name == "onIntercept"
+                    it.name == "flingQs"
                 }.forEach { deoptimizeSafe(it) }
 
                 // Pre-start fix for OnePlus 12 QuickSettingsControllerImpl.flingQs:
