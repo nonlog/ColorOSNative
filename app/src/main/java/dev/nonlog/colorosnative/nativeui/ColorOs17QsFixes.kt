@@ -22,6 +22,7 @@ import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 import java.util.Collections
 import java.util.WeakHashMap
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
 
 /**
@@ -41,6 +42,11 @@ internal object ColorOs17QsFixes {
     @Volatile private var modResCache: Resources? = null
     @Volatile private var cachedSbGetStateMethod: Method? = null
     @Volatile private var latestNpvcRef: WeakReference<Any>? = null
+    private val drawableStateCache = ConcurrentHashMap<Int, Drawable.ConstantState>()
+    @Volatile private var cachedComposeEffectKey1: Int = 0
+    @Volatile private var cachedComposeEffectVal1: Long? = null
+    @Volatile private var cachedComposeEffectKey2: Int = 0
+    @Volatile private var cachedComposeEffectVal2: Long? = null
     private val touchResponseInterpolator = PathInterpolator(0.3f, 0f, 0.1f, 1f)
 
     fun install(loader: ClassLoader) {
@@ -144,11 +150,12 @@ internal object ColorOs17QsFixes {
                 it.name == "toIconProvider" && it.parameterCount == 1 && it.parameterTypes[0] == stateClass
             } ?: return
 
+            // Only TileKt.Tile & Tile$3$icon$2$1$1.emit call toIconProvider; keep LargeStaticTile & SmallStaticTile JIT-compiled for 120fps Compose rendering
             Reflect.findClassIfExists(
                 "com.android.systemui.qs.panels.ui.compose.infinitegrid.TileKt",
                 loader
             )?.declaredMethods?.filter {
-                it.name == "Tile" || it.name == "LargeStaticTile" || it.name == "SmallStaticTile"
+                it.name == "Tile"
             }?.forEach { deoptimizeSafe(it) }
 
             Reflect.findClassIfExists(
@@ -228,6 +235,26 @@ internal object ColorOs17QsFixes {
                     it.name == "getColorForState"
             }?.forEach { deoptimizeSafe(it) }
 
+            fun composeColor1(ctx: Context): Long? {
+                val argb = AospPanelsBridge.resolveMarbleQsSurfaceEffect1(ctx)
+                val cached = cachedComposeEffectVal1
+                if (cached != null && cachedComposeEffectKey1 == argb) return cached
+                return (runCatching { toComposeColor.invoke(null, argb) as? Long }.getOrNull())?.also {
+                    cachedComposeEffectKey1 = argb
+                    cachedComposeEffectVal1 = it
+                }
+            }
+
+            fun composeColor2(ctx: Context): Long? {
+                val argb = AospPanelsBridge.resolveMarbleQsSurfaceEffect2(ctx)
+                val cached = cachedComposeEffectVal2
+                if (cached != null && cachedComposeEffectKey2 == argb) return cached
+                return (runCatching { toComposeColor.invoke(null, argb) as? Long }.getOrNull())?.also {
+                    cachedComposeEffectKey2 = argb
+                    cachedComposeEffectVal2 = it
+                }
+            }
+
             companionClass?.declaredMethods?.firstOrNull {
                 it.name == "invoke" && it.parameterCount == 1 && Context::class.java.isAssignableFrom(it.parameterTypes[0])
             }?.let { invokeMethod ->
@@ -239,8 +266,8 @@ internal object ColorOs17QsFixes {
                         ?: AospPanelsBridge.hostApplicationContext()
                         ?: return@Hooker scheme
                     runCatching {
-                        val c1 = toComposeColor.invoke(null, AospPanelsBridge.resolveMarbleQsSurfaceEffect1(ctx)) as? Long
-                        val c2 = toComposeColor.invoke(null, AospPanelsBridge.resolveMarbleQsSurfaceEffect2(ctx)) as? Long
+                        val c1 = composeColor1(ctx)
+                        val c2 = composeColor2(ctx)
                         if (c1 != null) effect1Field?.setLong(scheme, c1)
                         if (c2 != null) effect2Field?.setLong(scheme, c2)
                     }
@@ -255,9 +282,7 @@ internal object ColorOs17QsFixes {
                 ModuleRuntime.hookFast("panels:cos17-qs-surface-effect1", getter1, XposedInterface.Hooker { chain ->
                     if (!AospPanelsBridge.isCombinedQsEnabled()) return@Hooker chain.proceed()
                     val ctx = AospPanelsBridge.hostApplicationContext() ?: return@Hooker chain.proceed()
-                    (runCatching {
-                        toComposeColor.invoke(null, AospPanelsBridge.resolveMarbleQsSurfaceEffect1(ctx)) as? Long
-                    }.getOrNull()) ?: chain.proceed()
+                    composeColor1(ctx) ?: chain.proceed()
                 })
             }
 
@@ -268,9 +293,7 @@ internal object ColorOs17QsFixes {
                 ModuleRuntime.hookFast("panels:cos17-qs-surface-effect2", getter2, XposedInterface.Hooker { chain ->
                     if (!AospPanelsBridge.isCombinedQsEnabled()) return@Hooker chain.proceed()
                     val ctx = AospPanelsBridge.hostApplicationContext() ?: return@Hooker chain.proceed()
-                    (runCatching {
-                        toComposeColor.invoke(null, AospPanelsBridge.resolveMarbleQsSurfaceEffect2(ctx)) as? Long
-                    }.getOrNull()) ?: chain.proceed()
+                    composeColor2(ctx) ?: chain.proceed()
                 })
             }
             HookLog.i(TAG, "Installed marble AndroidColorScheme surfaceEffect1/surfaceEffect2 QS tile palette hook")
@@ -1036,7 +1059,14 @@ internal object ColorOs17QsFixes {
 
     private fun loadModuleDrawable(hostContext: Context, resId: Int): Drawable? {
         val res = moduleResources(hostContext) ?: return null
-        return runCatching { res.getDrawable(resId, null)?.mutate() }.getOrNull()
+        drawableStateCache[resId]?.let { cs ->
+            return runCatching { cs.newDrawable(res).mutate() }.getOrNull()
+        }
+        return runCatching {
+            val d = res.getDrawable(resId, null) ?: return null
+            d.constantState?.let { drawableStateCache[resId] = it }
+            d.mutate()
+        }.getOrNull()
     }
 
     private fun moduleResources(hostContext: Context): Resources? {

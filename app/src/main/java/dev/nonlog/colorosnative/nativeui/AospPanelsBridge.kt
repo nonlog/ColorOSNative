@@ -8,9 +8,11 @@ import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ColorFilter
+import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.Typeface
+import android.graphics.Xfermode
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
@@ -40,15 +42,17 @@ import java.util.Locale
 import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.roundToInt
 
 /**
  * Bridge, Android 17 M3 Expressive visual policy, and crash-hardening layer for the integrated
  * AOSP Panels engine (`dev.oos.nativepanels.*`):
  * - AOSP Quick Settings (`QSFragmentCompose` + combined header, brightness, media, footer & detail sheets)
- * - AOSP Notification Cards (Shade + Lockscreen + Heads-Up Banner, 1:1 `marble` `SurfaceEffectColors.surfaceEffect1`
- *   frosted blur with uniform-corner SurfaceFlinger `BlurRegion` decomposition, touch ripple & swipe sync)
- * - AOSP Status Bar Battery (`HomeBatteryHook` + `HomeStatusBattery`)
+ * - AOSP Notification Cards (Shade + Lockscreen + Heads-Up Banner, 1:1 `marble` `NotificationBackgroundView`
+ *   `SRC_OVER` `25dp` `BackgroundBlurDrawable` frosted glass with 1px-inset uniform-corner `BlurRegion`
+ *   decomposition, touch ripple & magnetic swipe corner sync)
+ * - AOSP Status Bar Battery (`HomeBatteryHook` + `HomeStatusBattery` neighbor-aware non-overlapping slot geometry)
  * - AOSP Notification Channels long-press sheet & Optional Host Hooks (Bluetooth details, Permissions)
  */
 object AospPanelsBridge {
@@ -60,8 +64,7 @@ object AospPanelsBridge {
     // system_surface_effect_1_light = #8af8f9fe (alpha = 0x8A = 138, RGB = #F8F9FE)
     private const val MARBLE_SURFACE_EFFECT_1_DARK = -0x75EEEC00 or 0x17 // 0x8A111417
     private const val MARBLE_SURFACE_EFFECT_1_LIGHT = -0x75070602        // 0x8AF8F9FE
-    private const val MARBLE_SHADE_CARD_RGB_DARK = 0x101418
-    private const val MARBLE_KEYGUARD_CARD_RGB_DARK = 0x171E23
+    private const val MARBLE_KEYGUARD_FROST_RGB_DARK = 0x12171B
     private const val MARBLE_QS_EFFECT2_RGB_DARK = 0x93A2B0
     private const val MARBLE_QS_EFFECT2_RGB_LIGHT = 0x1B2026
 
@@ -82,10 +85,220 @@ object AospPanelsBridge {
         var suppressed: Boolean = false,
     )
 
+    /**
+     * Composite drawable placed at layer 0 of `NotificationCards$Card.art` when frosted blur is active:
+     * 1. Renders hardware `BackgroundBlurDrawable` (`color = TRANSPARENT`, `radius = 25dp`, `xfermode = null`
+     *    [`SRC_OVER`], matching `marble` `NotificationBackgroundView.java` lines 65-72 so it NEVER punches
+     *    `PorterDuff.Mode.SRC` alpha=0 holes through `ShadeBackdrop` / `NotificationStackScrim`).
+     * 2. Splits asymmetric cards (`28dp` outer vs `4dp` grouped inner) into 1 or 2 **uniform-corner**
+     *    `BlurRegion`s (`TL == TR == BL == BR`) inset by `1px` inside `base` so ColorOS 17 SurfaceFlinger
+     *    never falls back to sharp 90-degree blur rectangles and zero 1px halo leaks outside card corners.
+     * 3. Clamps `RenderNode` blur positions strictly to `Canvas.clipRect` (`updateClipBounds`).
+     * 4. Draws `base` (`GradientDrawable`) once on top with `marble` `surfaceEffect1` frosted glass tint.
+     */
+    private class CardBlurCompositeDrawable(
+        val viewRoot: Any,
+        val primaryBlur: Drawable,
+        val secondaryBlur: Drawable,
+        var base: GradientDrawable,
+        val attachListener: View.OnAttachStateChangeListener,
+    ) : Drawable() {
+        private var targetRadiusPx: Int = 0
+        private var fillTintColor: Int = Color.TRANSPARENT
+        private var topRadius: Float = 0f
+        private var bottomRadius: Float = 0f
+        private var drawableAlpha: Int = 255
+        private var hasExplicitClip: Boolean = false
+        private val clipBoundsRect = Rect()
+        private var primaryActive: Boolean = false
+        private var secondaryActive: Boolean = false
+
+        fun configure(
+            baseDrawable: GradientDrawable,
+            radiusPx: Int,
+            surfaceEffectColor: Int,
+            radii: FloatArray?,
+        ) {
+            base = baseDrawable
+            targetRadiusPx = radiusPx
+            fillTintColor = surfaceEffectColor
+            if (radii != null && radii.size >= 8) {
+                topRadius = maxOf(radii[0], radii[2]).coerceAtLeast(0f)
+                bottomRadius = maxOf(radii[4], radii[6]).coerceAtLeast(0f)
+                base.cornerRadii = radii
+            }
+            applyBaseTint()
+            syncGeometry()
+        }
+
+        fun updateClipBounds(left: Int, top: Int, right: Int, bottom: Int) {
+            hasExplicitClip = true
+            if (clipBoundsRect.left != left ||
+                clipBoundsRect.top != top ||
+                clipBoundsRect.right != right ||
+                clipBoundsRect.bottom != bottom
+            ) {
+                clipBoundsRect.set(left, top, right, bottom)
+                syncGeometry()
+            }
+        }
+
+        private fun applyBaseTint() {
+            val baseAlpha = Color.alpha(fillTintColor)
+            val scaledAlpha = ((baseAlpha * drawableAlpha) / 255).coerceIn(0, 255)
+            val c = Color.argb(
+                scaledAlpha,
+                Color.red(fillTintColor),
+                Color.green(fillTintColor),
+                Color.blue(fillTintColor),
+            )
+            if (base.color?.defaultColor != c) {
+                base.setColor(c)
+            }
+        }
+
+        override fun onBoundsChange(bounds: Rect) {
+            super.onBoundsChange(bounds)
+            base.bounds = bounds
+            if (!hasExplicitClip) {
+                clipBoundsRect.set(bounds)
+            }
+            syncGeometry()
+        }
+
+        private fun syncGeometry() {
+            val b = bounds
+            if (base.bounds != b) {
+                base.bounds = b
+            }
+            val l = if (hasExplicitClip) maxOf(b.left, clipBoundsRect.left) else b.left
+            val t = if (hasExplicitClip) maxOf(b.top, clipBoundsRect.top) else b.top
+            val r = if (hasExplicitClip) minOf(b.right, clipBoundsRect.right) else b.right
+            val bot = if (hasExplicitClip) minOf(b.bottom, clipBoundsRect.bottom) else b.bottom
+            val bl = l + 1
+            val bt = t + 1
+            val br = r - 1
+            val bbot = bot - 1
+            val bw = br - bl
+            val bh = bbot - bt
+            val scaledBlur = ((targetRadiusPx * drawableAlpha) / 255).coerceAtLeast(0)
+
+            if (bw <= 2 || bh <= 2 || scaledBlur <= 0) {
+                disableBlur(primaryBlur)
+                disableBlur(secondaryBlur)
+                primaryActive = false
+                secondaryActive = false
+                return
+            }
+
+            val topCut = (t - b.top).coerceAtLeast(0).toFloat()
+            val botCut = (b.bottom - bot).coerceAtLeast(0).toFloat()
+            val maxAllowedR = minOf(bw, bh) / 2f
+            val effTopR = (topRadius - topCut - 1f).coerceIn(0f, maxAllowedR)
+            val effBotR = (bottomRadius - botCut - 1f).coerceIn(0f, maxAllowedR)
+            val maxR = maxOf(effTopR, effBotR)
+            val minR = minOf(effTopR, effBotR)
+
+            if (abs(effTopR - effBotR) <= 1.5f || bh.toFloat() < (maxR + minR + 2f)) {
+                val uniformR = if (abs(effTopR - effBotR) <= 1.5f) effTopR else minR
+                configureUniformBlur(primaryBlur, scaledBlur, uniformR, bl, bt, br, bbot)
+                disableBlur(secondaryBlur)
+                primaryActive = true
+                secondaryActive = false
+            } else {
+                configureUniformBlur(primaryBlur, scaledBlur, maxR, bl, bt, br, bbot)
+                val maxCapH = (bh - maxR.roundToInt()).coerceAtLeast(1)
+                val desiredCapH = maxOf(maxR.roundToInt(), (minR * 2f).roundToInt()).coerceAtLeast(2)
+                val capH = desiredCapH.coerceAtMost(maxCapH)
+                if (capH >= 2) {
+                    if (effTopR > effBotR) {
+                        configureUniformBlur(secondaryBlur, scaledBlur, minR, bl, bbot - capH, br, bbot)
+                    } else {
+                        configureUniformBlur(secondaryBlur, scaledBlur, minR, bl, bt, br, bt + capH)
+                    }
+                    secondaryActive = true
+                } else {
+                    disableBlur(secondaryBlur)
+                    secondaryActive = false
+                }
+                primaryActive = true
+            }
+        }
+
+        fun release() {
+            primaryActive = false
+            secondaryActive = false
+            disableBlur(primaryBlur)
+            disableBlur(secondaryBlur)
+        }
+
+        override fun draw(canvas: Canvas) {
+            if (primaryActive) {
+                primaryBlur.draw(canvas)
+            }
+            if (secondaryActive) {
+                secondaryBlur.draw(canvas)
+            }
+            base.draw(canvas)
+        }
+
+        override fun setAlpha(alpha: Int) {
+            val clamped = alpha.coerceIn(0, 255)
+            if (drawableAlpha != clamped) {
+                drawableAlpha = clamped
+                applyBaseTint()
+                syncGeometry()
+            }
+        }
+
+        override fun getAlpha(): Int = drawableAlpha
+
+        override fun setColorFilter(colorFilter: ColorFilter?) {
+            base.colorFilter = colorFilter
+        }
+
+        @Deprecated("Deprecated in Java")
+        override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+    }
+
+    private data class ShelfBlurEntry(
+        val viewRoot: Any,
+        val blurDrawable: Drawable,
+        val attachListener: View.OnAttachStateChangeListener,
+    )
+
+    private data class CachedPalette(
+        val key: Long,
+        val shadeBackdropBlur: Int,
+        val shadeBackdropOpaque: Int,
+        val notifScrim: Int,
+        val opaqueSurface: Int,
+        val qsEffect1: Int,
+        val qsEffect2: Int,
+        val frostedShade: Int,
+        val frostedKeyguard: Int,
+    )
+
     private val cardTouchStates = Collections.synchronizedMap(WeakHashMap<View, CardTouchState>())
     private val configuredRipples = Collections.synchronizedMap(WeakHashMap<RippleDrawable, Int>())
+    private val blurCardEntries = Collections.synchronizedMap(WeakHashMap<View, CardBlurCompositeDrawable>())
+    private val shelfBlurEntries = Collections.synchronizedMap(WeakHashMap<View, ShelfBlurEntry>())
     private val trackedCardRows = Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap<View, Boolean>()))
     private val trackedShelves = Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap<View, Boolean>()))
+    private val pendingBatteryRelayout = Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap<View, Boolean>()))
+
+    @Volatile private var blurHandlesResolved = false
+    @Volatile private var getViewRootImplMethod: Method? = null
+    @Volatile private var createBlurDrawableMethod: Method? = null
+    @Volatile private var blurSetRadiusMethod: Method? = null
+    @Volatile private var blurSetColorMethod: Method? = null
+    @Volatile private var blurSetCornerRadiusMethod: Method? = null
+    @Volatile private var blurSetXfermodeMethod: Method? = null
+    @Volatile private var blurPaintField: Field? = null
+    @Volatile private var cachedSurfaceLowestLightId: Int = -1
+    @Volatile private var cachedPalette: CachedPalette? = null
+    @Volatile private var cachedCrossBlurCheckMs: Long = 0L
+    @Volatile private var cachedCrossBlurValue: Boolean = true
     @Volatile private var headerMediumTypeface: Typeface? = null
 
     @Volatile private var hostAppRef: WeakReference<Application>? = null
@@ -93,7 +306,8 @@ object AospPanelsBridge {
     @Volatile private var cardsSetEnabled: Method? = null
     @Volatile private var cardsUpdate: Method? = null
     @Volatile private var cardsClear: Method? = null
-    @Volatile private var lastWindowDriveUptimeMs: Long = 0L
+    @Volatile private var lastStandaloneDriveUptimeMs: Long = 0L
+    @Volatile private var lastSyncedCardsEnabled: Boolean? = null
 
     @Volatile private var rowClassCache: Class<*>? = null
     @Volatile private var getShowingLayoutMethod: Method? = null
@@ -104,6 +318,9 @@ object AospPanelsBridge {
     @Volatile private var onKeyguardField: Field? = null
     @Volatile private var stackStatusBarStateField: Field? = null
     @Volatile private var rowHandlesResolved = false
+    @Volatile private var statusIconGetSlotMethod: Method? = null
+    @Volatile private var statusIconGetVisibleStateMethod: Method? = null
+    @Volatile private var statusIconSlotResolved = false
     @Volatile private var transparencyPrefListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
 
     @JvmStatic
@@ -124,11 +341,11 @@ object AospPanelsBridge {
 
     @JvmStatic
     fun isShadeCardTransparencyEnabled(): Boolean =
-        ModuleRuntime.getBool(PrefKeys.AOSP_NOTIF_TRANSPARENCY_SHADE, false)
+        ModuleRuntime.getBool(PrefKeys.AOSP_NOTIF_TRANSPARENCY_SHADE, true)
 
     @JvmStatic
     fun isLockscreenCardTransparencyEnabled(): Boolean =
-        ModuleRuntime.getBool(PrefKeys.AOSP_NOTIF_TRANSPARENCY_LOCKSCREEN, false)
+        ModuleRuntime.getBool(PrefKeys.AOSP_NOTIF_TRANSPARENCY_LOCKSCREEN, true)
 
     @JvmStatic
     fun portraitQsPullAlpha(progress: Float): Float {
@@ -197,7 +414,8 @@ object AospPanelsBridge {
     @JvmStatic
     fun shouldForceSwipedOuterCorners(row: View?): Boolean {
         if (row == null) return false
-        val thresholdPx = 6f * row.resources.displayMetrics.density
+        // 12dp threshold keeps magnetic neighbor pull (<= 8.6dp) grouped at 4dp while swiped row rounds to 28dp
+        val thresholdPx = 12f * row.resources.displayMetrics.density
         return abs(computeInnerContentSwipeTx(row)) > thresholdPx || abs(row.translationX) > thresholdPx
     }
 
@@ -247,12 +465,32 @@ object AospPanelsBridge {
         return Color.rgb(r, g, b)
     }
 
-    @JvmStatic
-    fun resolveShadeBackdropColor(context: Context, blurSupported: Boolean): Int {
-        val isDark = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
-            Configuration.UI_MODE_NIGHT_YES
-        val baseRgb = if (isDark) {
-            // marble ShadeColors.shadePanel: cool Monet slate (#2F3D48 -> ~#252F38 composited over apps)
+    private fun isCrossWindowBlurActive(context: Context): Boolean {
+        val now = SystemClock.uptimeMillis()
+        if (now - cachedCrossBlurCheckMs < 500L) {
+            return cachedCrossBlurValue
+        }
+        val active = runCatching {
+            context.getSystemService(WindowManager::class.java)?.isCrossWindowBlurEnabled == true
+        }.getOrDefault(false)
+        cachedCrossBlurValue = active
+        cachedCrossBlurCheckMs = now
+        return active
+    }
+
+    private fun resolvePalette(context: Context): CachedPalette {
+        val nightBits = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
+        val isDark = nightBits == Configuration.UI_MODE_NIGHT_YES
+        val seedN1 = context.getColor(
+            if (isDark) android.R.color.system_neutral1_900 else android.R.color.system_neutral1_50
+        )
+        val seedA1 = context.getColor(android.R.color.system_accent1_500)
+        val key = (nightBits.toLong() shl 48) or
+            ((seedN1.toLong() and 0xFFFFFFL) shl 24) or
+            (seedA1.toLong() and 0xFFFFFFL)
+        cachedPalette?.let { if (it.key == key) return it }
+
+        val backdropRgb = if (isDark) {
             val n2_800 = context.getColor(android.R.color.system_neutral2_800)
             val n2_700 = context.getColor(android.R.color.system_neutral2_700)
             blendRgb(n2_800, n2_700, 0.58f)
@@ -261,78 +499,54 @@ object AospPanelsBridge {
             val n2 = context.getColor(android.R.color.system_neutral2_100)
             blendRgb(n1, n2, 0.65f)
         }
-        val alpha = when {
-            !blurSupported -> 0xFF
-            isDark -> 0xB9 // 185 (72.5%), matching marble ScrimController behindAlpha
-            else -> 0xCC
-        }
-        return Color.argb(alpha, Color.red(baseRgb), Color.green(baseRgb), Color.blue(baseRgb))
-    }
+        val backdropBlurAlpha = if (isDark) 0xB9 else 0xC6
+        val shadeBackdropBlur = Color.argb(
+            backdropBlurAlpha,
+            Color.red(backdropRgb),
+            Color.green(backdropRgb),
+            Color.blue(backdropRgb),
+        )
+        val shadeBackdropOpaque = backdropRgb or -0x1000000
 
-    @JvmStatic
-    fun resolveNotificationScrimColor(context: Context): Int {
-        val isDark = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
-            Configuration.UI_MODE_NIGHT_YES
-        val base = if (isDark) {
-            // Drawn by NotificationStackScrim at 50% surfaceAlpha over ShadeBackdrop -> #283542 (1:1 marble)
+        val scrimBase = if (isDark) {
             val n2 = context.getColor(android.R.color.system_neutral2_700)
             val a2 = context.getColor(android.R.color.system_accent2_700)
             blendRgb(n2, a2, 0.55f)
         } else {
+            // marble Evolution X res/values/colors.xml notification_scrim_base (@android:color/system_accent1_200)
+            // blended softly with system_neutral1_100 so white frosted cards stand out cleanly on Light Shade
             val n1 = context.getColor(android.R.color.system_neutral1_100)
-            val n0 = context.getColor(android.R.color.system_neutral1_50)
-            blendRgb(n1, n0, 0.55f)
+            val a1 = context.getColor(android.R.color.system_accent1_200)
+            blendRgb(n1, a1, 0.66f)
         }
-        return base or -0x1000000
-    }
+        val notifScrim = scrimBase or -0x1000000
 
-    @JvmStatic
-    fun resolveOpaqueNotificationSurfaceColor(context: Context, colorResId: Int = 0): Int {
-        val isDark = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
-            Configuration.UI_MODE_NIGHT_YES
-        if (isDark) {
-            val n1 = context.getColor(android.R.color.system_neutral1_900)
+        val opaqueSurface = if (isDark) {
             val n2 = context.getColor(android.R.color.system_neutral2_900)
-            return blendRgb(n1, n2, 0.72f) or -0x1000000
+            blendRgb(seedN1, n2, 0.72f) or -0x1000000
+        } else {
+            var prefId = cachedSurfaceLowestLightId
+            if (prefId == -1) {
+                prefId = context.resources.getIdentifier("system_surface_container_lowest_light", "color", "android")
+                cachedSurfaceLowestLightId = prefId
+            }
+            val raw = if (prefId != 0) {
+                context.getColor(prefId)
+            } else {
+                blendRgb(Color.WHITE, seedN1, 0.75f)
+            }
+            raw or -0x1000000
         }
-        val preferredId = context.resources.getIdentifier("system_surface_container_lowest_light", "color", "android")
-        val raw = when {
-            preferredId != 0 -> context.getColor(preferredId)
-            colorResId != 0 -> context.getColor(colorResId)
-            else -> blendRgb(Color.WHITE, context.getColor(android.R.color.system_neutral1_50), 0.75f)
-        }
-        return raw or -0x1000000
-    }
 
-    /**
-     * Exact 1:1 `marble` (`Evolution X 12.4 Android 17`) `AndroidColorScheme.surfaceEffect1` for QS tile capsules:
-     * - Dark mode: `#8A111417` + 15% Monet `system_neutral1_900` -> `#1C2329` over `ShadeBackdrop` (never `#0A0B0D` pure black).
-     * - Light mode: `#8AF8F9FE` + 15% Monet `system_neutral1_50`.
-     */
-    @JvmStatic
-    fun resolveMarbleQsSurfaceEffect1(context: Context): Int {
-        val isDark = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
-            Configuration.UI_MODE_NIGHT_YES
-        return if (isDark) {
-            val monet = context.getColor(android.R.color.system_neutral1_900)
-            val rgb = blendRgb(MARBLE_SURFACE_EFFECT_1_DARK, monet, 0.85f)
+        val qsEffect1 = if (isDark) {
+            val rgb = blendRgb(MARBLE_SURFACE_EFFECT_1_DARK, seedN1, 0.85f)
             Color.argb(0x8A, Color.red(rgb), Color.green(rgb), Color.blue(rgb))
         } else {
-            val monet = context.getColor(android.R.color.system_neutral1_50)
-            val rgb = blendRgb(MARBLE_SURFACE_EFFECT_1_LIGHT, monet, 0.85f)
-            Color.argb(0x8A, Color.red(rgb), Color.green(rgb), Color.blue(rgb))
+            val rgb = blendRgb(MARBLE_SURFACE_EFFECT_1_LIGHT, seedN1, 0.88f)
+            Color.argb(0x98, Color.red(rgb), Color.green(rgb), Color.blue(rgb))
         }
-    }
 
-    /**
-     * Exact 1:1 `marble` `AndroidColorScheme.surfaceEffect2` for inactive dual-target QS tile icon containers
-     * (`#353E46` over dark tile capsule, crisp tonal slate circle over light tile capsule).
-     */
-    @JvmStatic
-    fun resolveMarbleQsSurfaceEffect2(context: Context): Int {
-        val isDark = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
-            Configuration.UI_MODE_NIGHT_YES
-        return if (isDark) {
+        val qsEffect2 = if (isDark) {
             val monet = context.getColor(android.R.color.system_neutral2_200)
             val rgb = blendRgb(MARBLE_QS_EFFECT2_RGB_DARK, monet, 0.72f)
             Color.argb(0x38, Color.red(rgb), Color.green(rgb), Color.blue(rgb))
@@ -341,51 +555,83 @@ object AospPanelsBridge {
             val rgb = blendRgb(MARBLE_QS_EFFECT2_RGB_LIGHT, monet, 0.72f)
             Color.argb(0x22, Color.red(rgb), Color.green(rgb), Color.blue(rgb))
         }
+
+        // Frosted glass card tints over 25dp SRC_OVER BackgroundBlurDrawable (1:1 marble Evolution X):
+        val frostedShade = if (isDark) {
+            val rgb = blendRgb(MARBLE_SURFACE_EFFECT_1_DARK, seedN1, 0.85f)
+            Color.argb(0x8A, Color.red(rgb), Color.green(rgb), Color.blue(rgb))
+        } else {
+            val rgb = blendRgb(MARBLE_SURFACE_EFFECT_1_LIGHT, seedN1, 0.88f)
+            Color.argb(0x9E, Color.red(rgb), Color.green(rgb), Color.blue(rgb))
+        }
+
+        val frostedKeyguard = if (isDark) {
+            val rgb = blendRgb(MARBLE_KEYGUARD_FROST_RGB_DARK, seedN1, 0.80f)
+            Color.argb(0x9C, Color.red(rgb), Color.green(rgb), Color.blue(rgb))
+        } else {
+            val rgb = blendRgb(MARBLE_SURFACE_EFFECT_1_LIGHT, seedN1, 0.88f)
+            Color.argb(0xA8, Color.red(rgb), Color.green(rgb), Color.blue(rgb))
+        }
+
+        return CachedPalette(
+            key = key,
+            shadeBackdropBlur = shadeBackdropBlur,
+            shadeBackdropOpaque = shadeBackdropOpaque,
+            notifScrim = notifScrim,
+            opaqueSurface = opaqueSurface,
+            qsEffect1 = qsEffect1,
+            qsEffect2 = qsEffect2,
+            frostedShade = frostedShade,
+            frostedKeyguard = frostedKeyguard,
+        ).also { cachedPalette = it }
     }
 
-    /**
-     * Pure `SRC_OVER` notification card surface colors matching `marble` Android 17 (zero per-card
-     * `BackgroundBlurDrawable` `BlendMode.SRC` hole-punching, zero app rainbow bleed, zero corner blur halo):
-     * - Unlocked Shade (`onKeyguard == false`): `alpha = 0xAC` (`67.5%`) over `NotificationStackScrim` +
-     *   `ShadeBackdrop` window blur -> uniform `#161C22` (`marble` `#151A1F`).
-     * - Lockscreen (`onKeyguard == true`): `windowBackgroundBlur == 0.0` on Keyguard, so uses `alpha = 0xE2`
-     *   (`88.6%`) deep M3 frosted slate -> `#192126` (`marble_lockscreen_live.png` `#182024`..`#1C2326`),
-     *   keeping text crystal-clear over high-contrast wallpapers while harmonizing softly with wallpaper tone.
-     */
+    @JvmStatic
+    fun resolveShadeBackdropColor(context: Context, blurSupported: Boolean): Int {
+        val p = resolvePalette(context)
+        return if (blurSupported) p.shadeBackdropBlur else p.shadeBackdropOpaque
+    }
+
+    @JvmStatic
+    fun resolveNotificationScrimColor(context: Context): Int =
+        resolvePalette(context).notifScrim
+
+    @JvmStatic
+    fun resolveOpaqueNotificationSurfaceColor(context: Context, colorResId: Int = 0): Int =
+        resolvePalette(context).opaqueSurface
+
+    @JvmStatic
+    fun resolveMarbleQsSurfaceEffect1(context: Context): Int =
+        resolvePalette(context).qsEffect1
+
+    @JvmStatic
+    fun resolveMarbleQsSurfaceEffect2(context: Context): Int =
+        resolvePalette(context).qsEffect2
+
+    internal fun resolveFrostedCardTintColor(context: Context, onKeyguard: Boolean): Int {
+        val p = resolvePalette(context)
+        return if (onKeyguard) p.frostedKeyguard else p.frostedShade
+    }
+
     @JvmStatic
     fun resolveCardColorForSurface(context: Context, onKeyguard: Boolean, colorResId: Int = 0): Int {
-        val raw = resolveOpaqueNotificationSurfaceColor(context, colorResId)
+        val p = resolvePalette(context)
         val wantTranslucent = if (onKeyguard) {
             isLockscreenCardTransparencyEnabled()
         } else {
             isShadeCardTransparencyEnabled()
         }
         if (!wantTranslucent) {
-            return raw
+            return p.opaqueSurface
+        }
+        if (isCrossWindowBlurActive(context)) {
+            return if (onKeyguard) p.frostedKeyguard else p.frostedShade
         }
         val isDark = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
             Configuration.UI_MODE_NIGHT_YES
-        return if (onKeyguard) {
-            if (isDark) {
-                val monet = context.getColor(android.R.color.system_neutral1_900)
-                val rgb = blendRgb(MARBLE_KEYGUARD_CARD_RGB_DARK, monet, 0.65f)
-                Color.argb(0xE2, Color.red(rgb), Color.green(rgb), Color.blue(rgb))
-            } else {
-                val monet = context.getColor(android.R.color.system_neutral1_50)
-                val rgb = blendRgb(0xF4F6FB, monet, 0.80f)
-                Color.argb(0xEA, Color.red(rgb), Color.green(rgb), Color.blue(rgb))
-            }
-        } else {
-            if (isDark) {
-                val monet = context.getColor(android.R.color.system_neutral1_900)
-                val rgb = blendRgb(MARBLE_SHADE_CARD_RGB_DARK, monet, 0.82f)
-                Color.argb(0xAC, Color.red(rgb), Color.green(rgb), Color.blue(rgb))
-            } else {
-                val monet = context.getColor(android.R.color.system_neutral1_50)
-                val rgb = blendRgb(MARBLE_SURFACE_EFFECT_1_LIGHT, monet, 0.85f)
-                Color.argb(0xBA, Color.red(rgb), Color.green(rgb), Color.blue(rgb))
-            }
-        }
+        val fallbackAlpha = if (isDark) 0xCC else 0xD8
+        val raw = p.opaqueSurface
+        return Color.argb(fallbackAlpha, Color.red(raw), Color.green(raw), Color.blue(raw))
     }
 
     internal fun isRowOnKeyguard(row: View): Boolean {
@@ -418,17 +664,169 @@ object AospPanelsBridge {
     fun resolveNotificationCardColor(context: Context, colorResId: Int): Int =
         resolveCardColorForSurface(context, onKeyguard = false, colorResId = colorResId)
 
-    /**
-     * Kept as a no-op for `NotificationCards$Card.drawInRow` binary compatibility; cards now render
-     * via pure `SRC_OVER` `GradientDrawable` fills without per-card `BackgroundBlurDrawable` hole-punching.
-     */
-    @JvmStatic
-    fun applyCardClipBounds(row: View?, left: Int, top: Int, right: Int, bottom: Int) {
+    @android.annotation.SuppressLint("BlockedPrivateApi", "PrivateApi", "DiscouragedPrivateApi")
+    private fun ensureBlurDrawableHandles() {
+        if (blurHandlesResolved) return
+        synchronized(this) {
+            if (blurHandlesResolved) return
+            runCatching {
+                getViewRootImplMethod = View::class.java.getMethod("getViewRootImpl").apply {
+                    isAccessible = true
+                }
+                val vriClass = Class.forName("android.view.ViewRootImpl")
+                createBlurDrawableMethod = vriClass.getDeclaredMethod("createBackgroundBlurDrawable").apply {
+                    isAccessible = true
+                }
+                val blurClass = Class.forName("com.android.internal.graphics.drawable.BackgroundBlurDrawable")
+                blurSetRadiusMethod = blurClass.getMethod("setBlurRadius", Int::class.javaPrimitiveType).apply {
+                    isAccessible = true
+                }
+                blurSetColorMethod = blurClass.getMethod("setColor", Int::class.javaPrimitiveType).apply {
+                    isAccessible = true
+                }
+                blurSetCornerRadiusMethod = blurClass.getMethod(
+                    "setCornerRadius",
+                    Float::class.javaPrimitiveType,
+                    Float::class.javaPrimitiveType,
+                    Float::class.javaPrimitiveType,
+                    Float::class.javaPrimitiveType,
+                ).apply { isAccessible = true }
+                blurSetXfermodeMethod = runCatching {
+                    blurClass.getMethod("setXfermode", Xfermode::class.java).apply { isAccessible = true }
+                }.getOrNull()
+                blurPaintField = runCatching {
+                    blurClass.getDeclaredField("mPaint").apply { isAccessible = true }
+                }.getOrNull()
+            }.onFailure {
+                onPanelWarning("background-blur-drawable", it)
+            }
+            blurHandlesResolved = true
+        }
     }
 
     /**
-     * Styles `NotificationShelf` (`mBackgroundNormal`) with clean `SRC_OVER` Android 17 M3 surface pill
-     * matching notification card translucency and corner geometry.
+     * Switches `BackgroundBlurDrawable` from stock `PorterDuff.Mode.SRC` to `SRC_OVER` (`setXfermode(null)`),
+     * matching `marble` `NotificationBackgroundView.java` line 71 so per-card `25dp` blur composites cleanly
+     * without punching `alpha = 0` holes through `ShadeBackdrop` or `NotificationStackScrim`.
+     */
+    private fun applySrcOverBlurMode(drawable: Drawable) {
+        runCatching {
+            val m = blurSetXfermodeMethod
+            if (m != null) {
+                m.invoke(drawable, null as Xfermode?)
+            } else {
+                (blurPaintField?.get(drawable) as? Paint)?.xfermode = null
+            }
+        }
+    }
+
+    private fun configureUniformBlur(
+        drawable: Drawable,
+        radiusPx: Int,
+        uniformCornerRadius: Float,
+        left: Int,
+        top: Int,
+        right: Int,
+        bottom: Int,
+    ) {
+        runCatching {
+            applySrcOverBlurMode(drawable)
+            blurSetRadiusMethod?.invoke(drawable, radiusPx)
+            blurSetColorMethod?.invoke(drawable, Color.TRANSPARENT)
+            blurSetCornerRadiusMethod?.invoke(
+                drawable,
+                uniformCornerRadius,
+                uniformCornerRadius,
+                uniformCornerRadius,
+                uniformCornerRadius,
+            )
+            drawable.setBounds(left, top, right, bottom)
+            drawable.setVisible(true, false)
+        }
+    }
+
+    private fun disableBlur(drawable: Drawable) {
+        runCatching {
+            blurSetRadiusMethod?.invoke(drawable, 0)
+            blurSetColorMethod?.invoke(drawable, Color.TRANSPARENT)
+            drawable.setBounds(0, 0, 0, 0)
+            drawable.setVisible(false, false)
+        }
+    }
+
+    private fun releaseBlurCardEntry(row: View) {
+        blurCardEntries.remove(row)?.let { entry ->
+            runCatching { row.removeOnAttachStateChangeListener(entry.attachListener) }
+            runCatching { entry.release() }
+        }
+    }
+
+    private fun obtainConfiguredBlurComposite(
+        row: View,
+        base: GradientDrawable,
+        radii: FloatArray?,
+        onKeyguard: Boolean,
+    ): CardBlurCompositeDrawable? {
+        if (!row.isAttachedToWindow) {
+            releaseBlurCardEntry(row)
+            return null
+        }
+        val ctx = row.context
+        if (!isCrossWindowBlurActive(ctx)) {
+            releaseBlurCardEntry(row)
+            return null
+        }
+        ensureBlurDrawableHandles()
+        val getVri = getViewRootImplMethod ?: return null
+        val createBlur = createBlurDrawableMethod ?: return null
+        val vri = runCatching { getVri.invoke(row) }.getOrNull() ?: return null
+
+        var entry = blurCardEntries[row]
+        if (entry != null && entry.viewRoot !== vri) {
+            releaseBlurCardEntry(row)
+            entry = null
+        }
+        if (entry == null) {
+            val primary = runCatching { createBlur.invoke(vri) as? Drawable }.getOrNull() ?: return null
+            val secondary = runCatching { createBlur.invoke(vri) as? Drawable }.getOrNull() ?: run {
+                disableBlur(primary)
+                return null
+            }
+            applySrcOverBlurMode(primary)
+            applySrcOverBlurMode(secondary)
+            val listener = object : View.OnAttachStateChangeListener {
+                override fun onViewAttachedToWindow(v: View) {}
+                override fun onViewDetachedFromWindow(v: View) {
+                    releaseBlurCardEntry(v)
+                }
+            }
+            row.addOnAttachStateChangeListener(listener)
+            entry = CardBlurCompositeDrawable(vri, primary, secondary, base, listener)
+            blurCardEntries[row] = entry
+        }
+
+        // marble notification_background_blur_radius = 25.0dp (100px on 4.0x OnePlus 12)
+        val radiusPx = (25f * ctx.resources.displayMetrics.density).roundToInt().coerceAtLeast(1)
+        val tintColor = resolveFrostedCardTintColor(ctx, onKeyguard)
+        runCatching {
+            entry.configure(base, radiusPx, tintColor, radii)
+        }.onFailure {
+            onPanelWarning("configure-blur-composite", it)
+            releaseBlurCardEntry(row)
+            return null
+        }
+        return entry
+    }
+
+    @JvmStatic
+    fun applyCardClipBounds(row: View?, left: Int, top: Int, right: Int, bottom: Int) {
+        if (row == null) return
+        blurCardEntries[row]?.updateClipBounds(left, top, right, bottom)
+    }
+
+    /**
+     * Styles `NotificationShelf` (`mBackgroundNormal`) with `25dp` `SRC_OVER` uniform-pill `BackgroundBlurDrawable`
+     * + `marble` frosted glass tint when Lockscreen/Shade card translucency is active, or opaque surface otherwise.
      */
     internal fun syncShelfSurface(shelf: View, bgNormal: View, customBgField: Field?) {
         val rawDrawable = runCatching { customBgField?.get(bgNormal) as? Drawable }.getOrNull()
@@ -444,13 +842,79 @@ object AospPanelsBridge {
         trackedShelves.add(shelf)
         val ctx = shelf.context
         val onKg = isRowOnKeyguard(shelf)
+        val wantTranslucent = if (onKg) isLockscreenCardTransparencyEnabled() else isShadeCardTransparencyEnabled()
+        val crossBlur = wantTranslucent && isCrossWindowBlurActive(ctx)
         val h = (if (bgNormal.height > 0) bgNormal.height else shelf.height).coerceAtLeast(2)
         val w = (if (bgNormal.width > 0) bgNormal.width else shelf.width).coerceAtLeast(2)
         val pillR = (minOf(w, h) / 2f).coerceAtMost(28f * ctx.resources.displayMetrics.density)
-        grad.cornerRadius = pillR
-        grad.setColor(resolveCardColorForSurface(ctx, onKeyguard = onKg))
-        if (rawDrawable is LayerDrawable && rawDrawable.numberOfLayers == 2 && rawDrawable.getDrawable(1) === grad) {
-            runCatching { customBgField?.set(bgNormal, grad) }
+
+        if (!crossBlur || !shelf.isAttachedToWindow) {
+            shelfBlurEntries.remove(shelf)?.let { old ->
+                runCatching { shelf.removeOnAttachStateChangeListener(old.attachListener) }
+                disableBlur(old.blurDrawable)
+            }
+            if (rawDrawable is LayerDrawable && rawDrawable.numberOfLayers == 2 && rawDrawable.getDrawable(1) === grad) {
+                runCatching { customBgField?.set(bgNormal, grad) }
+            }
+            grad.cornerRadius = pillR
+            grad.setColor(resolveCardColorForSurface(ctx, onKeyguard = onKg))
+            return
+        }
+
+        ensureBlurDrawableHandles()
+        val vri = runCatching { getViewRootImplMethod?.invoke(shelf) }.getOrNull()
+        val createBlur = createBlurDrawableMethod
+        if (vri == null || createBlur == null) {
+            grad.cornerRadius = pillR
+            grad.setColor(resolveCardColorForSurface(ctx, onKeyguard = onKg))
+            return
+        }
+
+        var entry = shelfBlurEntries[shelf]
+        if (entry != null && entry.viewRoot !== vri) {
+            runCatching { shelf.removeOnAttachStateChangeListener(entry.attachListener) }
+            disableBlur(entry.blurDrawable)
+            shelfBlurEntries.remove(shelf)
+            entry = null
+        }
+        if (entry == null) {
+            val bd = runCatching { createBlur.invoke(vri) as? Drawable }.getOrNull()
+            if (bd != null) {
+                applySrcOverBlurMode(bd)
+                val l = object : View.OnAttachStateChangeListener {
+                    override fun onViewAttachedToWindow(v: View) {}
+                    override fun onViewDetachedFromWindow(v: View) {
+                        shelfBlurEntries.remove(v)?.let { removed ->
+                            disableBlur(removed.blurDrawable)
+                        }
+                    }
+                }
+                shelf.addOnAttachStateChangeListener(l)
+                entry = ShelfBlurEntry(vri, bd, l)
+                shelfBlurEntries[shelf] = entry
+            }
+        }
+
+        val activeEntry = entry
+        if (activeEntry != null) {
+            val radiusPx = (25f * ctx.resources.displayMetrics.density).roundToInt().coerceAtLeast(1)
+            val insetR = (pillR - 1f).coerceAtLeast(0f)
+            if (w > 3 && h > 3) {
+                configureUniformBlur(activeEntry.blurDrawable, radiusPx, insetR, 1, 1, w - 1, h - 1)
+            } else {
+                disableBlur(activeEntry.blurDrawable)
+            }
+            grad.cornerRadius = pillR
+            grad.setColor(resolveFrostedCardTintColor(ctx, onKeyguard = onKg))
+            if (rawDrawable !is LayerDrawable || rawDrawable.getDrawable(0) !== activeEntry.blurDrawable) {
+                val layered = LayerDrawable(arrayOf(activeEntry.blurDrawable, grad))
+                layered.setBounds(0, 0, w, h)
+                layered.callback = bgNormal
+                runCatching { customBgField?.set(bgNormal, layered) }
+            }
+        } else {
+            grad.cornerRadius = pillR
+            grad.setColor(resolveCardColorForSurface(ctx, onKeyguard = onKg))
         }
     }
 
@@ -460,7 +924,15 @@ object AospPanelsBridge {
         val art = content as? LayerDrawable
         val base = when (content) {
             is GradientDrawable -> content
-            is LayerDrawable -> if (content.numberOfLayers > 0) content.getDrawable(0) as? GradientDrawable else null
+            is LayerDrawable -> {
+                if (content.numberOfLayers > 0) {
+                    when (val d0 = content.getDrawable(0)) {
+                        is GradientDrawable -> d0
+                        is CardBlurCompositeDrawable -> d0.base
+                        else -> null
+                    }
+                } else null
+            }
             else -> null
         }
         syncCardSurfaceAndRipple(ripple, row, art, base, base?.cornerRadii)
@@ -481,34 +953,56 @@ object AospPanelsBridge {
         val isDark = (ctx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
             Configuration.UI_MODE_NIGHT_YES
         val onKeyguard = isRowOnKeyguard(row)
+        val wantTranslucent = if (onKeyguard) {
+            isLockscreenCardTransparencyEnabled()
+        } else {
+            isShadeCardTransparencyEnabled()
+        }
 
-        // Sync RippleDrawable rounded mask so ripple clips identically to card corner radii
+        // Sync RippleDrawable rounded mask so ripple clips identically on opaque & frosted-blur cards
         (ripple.findDrawableByLayerId(android.R.id.mask) as? GradientDrawable)?.let { maskDrawable ->
             if (radii != null && radii.size >= 8) {
                 maskDrawable.cornerRadii = radii
             }
         }
 
-        if (art != null && base != null && art.numberOfLayers > 0 && art.getDrawable(0) !== base) {
-            art.setDrawable(0, base)
-            base.callback = art
-            base.bounds = art.bounds
+        val blurComposite = if (wantTranslucent && art != null && base != null) {
+            obtainConfiguredBlurComposite(row, base, radii, onKeyguard)
+        } else {
+            releaseBlurCardEntry(row)
+            null
         }
-        val targetFillColor = resolveCardColorForSurface(ctx, onKeyguard)
-        val baseFill = base ?: run {
-            val content = if (ripple.numberOfLayers > 0) ripple.getDrawable(0) else null
-            when (content) {
-                is GradientDrawable -> content
-                is LayerDrawable -> if (content.numberOfLayers > 0) content.getDrawable(0) as? GradientDrawable else null
-                else -> null
+
+        if (blurComposite != null && art != null && art.numberOfLayers > 0) {
+            if (art.getDrawable(0) !== blurComposite) {
+                art.setDrawable(0, blurComposite)
+                blurComposite.callback = art
             }
-        }
-        if (baseFill != null) {
-            if (radii != null && radii.size >= 8) {
-                baseFill.cornerRadii = radii
+            if (blurComposite.bounds != art.bounds) {
+                blurComposite.bounds = art.bounds
             }
-            if (baseFill.color?.defaultColor != targetFillColor) {
-                baseFill.setColor(targetFillColor)
+        } else {
+            if (art != null && base != null && art.numberOfLayers > 0 && art.getDrawable(0) !== base) {
+                art.setDrawable(0, base)
+                base.callback = art
+                base.bounds = art.bounds
+            }
+            val targetFillColor = resolveCardColorForSurface(ctx, onKeyguard)
+            val baseFill = base ?: run {
+                val content = if (ripple.numberOfLayers > 0) ripple.getDrawable(0) else null
+                when (content) {
+                    is GradientDrawable -> content
+                    is LayerDrawable -> if (content.numberOfLayers > 0) content.getDrawable(0) as? GradientDrawable else null
+                    else -> null
+                }
+            }
+            if (baseFill != null) {
+                if (radii != null && radii.size >= 8) {
+                    baseFill.cornerRadii = radii
+                }
+                if (baseFill.color?.defaultColor != targetFillColor) {
+                    baseFill.setColor(targetFillColor)
+                }
             }
         }
 
@@ -535,6 +1029,179 @@ object AospPanelsBridge {
                 rowState
             }
         }
+    }
+
+    /**
+     * Inspects `StatusIconContainer` immediately preceding `HomeStatusBattery` (with fallback to
+     * `adjacentSlot` / `mobileAdjacent`) so `OplusSingleBindableStatusBarComposeIconView` (`stacked_mobile`
+     * `5G SA !!!!`), `ModernStatusBarWifiView` (`wifi`), and `StatusBarIconView` (`bluetooth`, `zen`, etc.)
+     * each receive the exact leading gap needed for a uniform `4.5dp` (`18px`) visual glyph-to-battery gap.
+     */
+    private fun resolveBatteryLeadingAndTrailingPx(
+        host: View,
+        adjacentSlot: String?,
+        mobileAdjacent: Boolean,
+        keyguard: Boolean,
+    ): Pair<Int, Int> {
+        val density = host.resources.displayMetrics.density
+        val trailPx = ((if (keyguard) 1.5f else 0.5f) * density).roundToInt()
+
+        var detectedKind: String? = null
+        val parent = host.parent as? ViewGroup
+        if (parent != null) {
+            val hostIdx = parent.indexOfChild(host)
+            var iconGroup: ViewGroup? = null
+            val searchStart = if (hostIdx > 0) hostIdx - 1 else parent.childCount - 1
+            for (i in searchStart downTo 0) {
+                val sib = parent.getChildAt(i) ?: continue
+                if (sib === host || sib.visibility != View.VISIBLE) continue
+                if (sib is ViewGroup && (sib.javaClass.name.endsWith("StatusIconContainer") || sib.childCount > 3)) {
+                    iconGroup = sib
+                    break
+                }
+            }
+            if (iconGroup != null && iconGroup.visibility == View.VISIBLE) {
+                if (!statusIconSlotResolved && iconGroup.childCount > 0) {
+                    synchronized(this) {
+                        if (!statusIconSlotResolved) {
+                            val displayable = Reflect.findClassIfExists(
+                                "com.android.systemui.statusbar.StatusIconDisplayable",
+                                iconGroup.javaClass.classLoader
+                            )
+                            statusIconGetSlotMethod = runCatching {
+                                displayable?.getMethod("getSlot")?.apply { isAccessible = true }
+                            }.getOrNull()
+                            statusIconGetVisibleStateMethod = runCatching {
+                                displayable?.getMethod("getVisibleState")?.apply { isAccessible = true }
+                            }.getOrNull()
+                            statusIconSlotResolved = true
+                        }
+                    }
+                }
+                var rightmost: View? = null
+                for (i in iconGroup.childCount - 1 downTo 0) {
+                    val child = iconGroup.getChildAt(i) ?: continue
+                    if (child.visibility != View.VISIBLE || child.alpha <= 0.05f) continue
+                    val w = if (child.width > 0) child.width else child.measuredWidth
+                    if (w <= 0) continue
+                    val visState = runCatching {
+                        (statusIconGetVisibleStateMethod?.invoke(child) as? Number)?.toInt()
+                    }.getOrNull()
+                    if (visState == 2) continue // STATE_HIDDEN
+                    rightmost = child
+                    break
+                }
+                if (rightmost == null) {
+                    detectedKind = "none"
+                } else {
+                    val clsName = rightmost.javaClass.name
+                    val slot = (runCatching { statusIconGetSlotMethod?.invoke(rightmost) as? String }.getOrNull())
+                        ?.lowercase().orEmpty()
+                    detectedKind = when {
+                        clsName.contains("Wifi", ignoreCase = true) || slot == "wifi" -> "wifi"
+                        clsName.contains("Mobile", ignoreCase = true) ||
+                            clsName.contains("ComposeIconView", ignoreCase = true) ||
+                            slot.contains("mobile") ||
+                            slot == "stacked_mobile" -> "mobile"
+                        else -> "standard"
+                    }
+                }
+            }
+        }
+
+        val kind = detectedKind ?: run {
+            val s = adjacentSlot?.lowercase().orEmpty()
+            when {
+                s.isEmpty() || s == "none" -> "none"
+                mobileAdjacent || s.contains("mobile") -> "mobile"
+                s == "wifi" -> "wifi"
+                else -> "standard"
+            }
+        }
+
+        val leadDp = when (kind) {
+            "none" -> 0f
+            "wifi" -> 0.25f     // ModernStatusBarWifiView already carries ~17px (4.25dp) trailing padding -> 18px gap
+            "mobile" -> 4.25f   // stacked_mobile / mobile draws bars flush to right edge (~1px) -> 18px gap
+            else -> 2.25f       // StatusBarIconView (bluetooth, zen, vpn, etc.) carries ~9px (2.25dp) trailing -> 18px gap
+        }
+        return ((leadDp * density).roundToInt()) to trailPx
+    }
+
+    @JvmStatic
+    fun measureStatusBatterySlotWidth(
+        host: View,
+        original: View,
+        batteryView: View,
+        adjacentSlot: String?,
+        mobileAdjacent: Boolean,
+        keyguard: Boolean,
+        failed: Boolean,
+    ): Int {
+        val density = host.resources.displayMetrics.density
+        val origW = original.measuredWidth
+        if (failed) return origW
+        val bw = batteryView.measuredWidth
+        val bh = batteryView.measuredHeight
+        if (bw <= 0 || bh <= 0) {
+            val fallbackTrim = ((if (keyguard) 12.5f else 11.5f) * density).roundToInt()
+            return (origW - fallbackTrim).coerceAtLeast(0)
+        }
+        val scale = ((12.8f * density) / bh.toFloat()).coerceIn(0.5f, 2.0f)
+        val renderedW = ceil((bw * scale).toDouble()).toInt()
+        val (leadPx, trailPx) = resolveBatteryLeadingAndTrailingPx(host, adjacentSlot, mobileAdjacent, keyguard)
+        return (leadPx + renderedW + trailPx).coerceAtLeast(renderedW)
+    }
+
+    @JvmStatic
+    fun positionStatusBatteryArtwork(
+        host: View,
+        iconView: View,
+        batteryView: View,
+        adjacentSlot: String?,
+        mobileAdjacent: Boolean,
+        keyguard: Boolean,
+    ): Boolean {
+        val bw = batteryView.width
+        val bh = batteryView.height
+        if (bw <= 0 || bh <= 0) return false
+        val density = host.resources.displayMetrics.density
+        val scale = ((12.8f * density) / bh.toFloat()).coerceIn(0.5f, 2.0f)
+        val renderedWf = bw * scale
+        val renderedW = ceil(renderedWf.toDouble()).toInt()
+        val (leadPx, trailPx) = resolveBatteryLeadingAndTrailingPx(host, adjacentSlot, mobileAdjacent, keyguard)
+        val expectedW = (leadPx + renderedW + trailPx).coerceAtLeast(renderedW)
+
+        if (host.width > 0 && abs(host.width - expectedW) > 1) {
+            if (pendingBatteryRelayout.add(host)) {
+                host.post {
+                    pendingBatteryRelayout.remove(host)
+                    host.requestLayout()
+                }
+            }
+        }
+
+        batteryView.pivotX = 0f
+        batteryView.pivotY = 0f
+        batteryView.scaleX = scale
+        batteryView.scaleY = scale
+
+        val hostW = if (host.width > 0) host.width else expectedW
+        val isRtl = host.layoutDirection == View.LAYOUT_DIRECTION_RTL
+        val tx = if (isRtl) {
+            trailPx.toFloat()
+        } else {
+            (hostW - trailPx - renderedWf).coerceAtLeast(0f)
+        }
+        val hostH = when {
+            host.height > 0 -> host.height.toFloat()
+            iconView.height > 0 -> (iconView.top + iconView.bottom).toFloat()
+            else -> bh * scale
+        }
+        val ty = ((hostH - bh * scale) / 2f)
+        batteryView.translationX = tx
+        batteryView.translationY = ty
+        return true
     }
 
     internal fun onCardTouchEvent(row: View, ev: MotionEvent, hitChildControl: Boolean) {
@@ -766,7 +1433,8 @@ object AospPanelsBridge {
                             key == PrefKeys.AOSP_NOTIF_TRANSPARENCY_SHADE ||
                             key == PrefKeys.AOSP_NOTIF_TRANSPARENCY_LOCKSCREEN
                         ) {
-                            lastWindowDriveUptimeMs = 0L
+                            lastStandaloneDriveUptimeMs = 0L
+                            lastSyncedCardsEnabled = null
                             Handler(Looper.getMainLooper()).post {
                                 val activeRows = synchronized(trackedCardRows) { trackedCardRows.toList() }
                                 activeRows.forEach { r ->
@@ -791,22 +1459,26 @@ object AospPanelsBridge {
         }
     }
 
+    /**
+     * Drives `NotificationCards` ONLY when `CombinedQs` (`ShadeDecor.onPreDraw`) is disabled so
+     * `ShadeDecor` + `dispatchDraw` never double-traverse the notification view hierarchy per frame.
+     */
     internal fun driveWindowNotificationCards(shadeWindow: View) {
-        val root = shadeWindow.rootView ?: shadeWindow
-        val combinedQs = isCombinedQsEnabled()
-        if (combinedQs && !isNotificationCardsEnabled()) return
+        if (isCombinedQsEnabled()) return
         val cards = cardsRef?.get() ?: return
         val enabled = isNotificationCardsEnabled()
-        if (combinedQs && enabled) {
-            val now = SystemClock.uptimeMillis()
-            if (now - lastWindowDriveUptimeMs < 4L) return
-            lastWindowDriveUptimeMs = now
-        }
+        val now = SystemClock.uptimeMillis()
+        if (enabled && now - lastStandaloneDriveUptimeMs < 7L) return
+        lastStandaloneDriveUptimeMs = now
+        val root = shadeWindow.rootView ?: shadeWindow
         runCatching {
-            cardsSetEnabled?.invoke(cards, enabled)
+            if (lastSyncedCardsEnabled != enabled) {
+                cardsSetEnabled?.invoke(cards, enabled)
+                lastSyncedCardsEnabled = enabled
+            }
             if (enabled) {
                 cardsUpdate?.invoke(cards, root)
-            } else if (!combinedQs) {
+            } else {
                 cardsClear?.invoke(cards)
             }
         }
@@ -936,22 +1608,20 @@ internal object AospPanelsHooker {
 
     private fun installStandaloneNotificationCardsDriver(loader: ClassLoader) {
         runCatching {
-            listOf(
+            val cls = Reflect.findClassIfExists(
                 "com.android.systemui.shade.NotificationShadeWindowView",
-                "com.android.systemui.statusbar.notification.stack.NotificationStackScrollLayout",
-            ).forEach { fqcn ->
-                val cls = Reflect.findClassIfExists(fqcn, loader) ?: return@forEach
-                cls.declaredMethods.firstOrNull {
-                    it.name == "dispatchDraw" && it.parameterCount == 1
-                }?.let { method ->
-                    ModuleRuntime.hookFast("panels:standalone-notif-cards:${cls.simpleName}", method, XposedInterface.Hooker { chain ->
-                        val view = chain.thisObject as? View
-                        if (view != null && AospPanelsBridge.isNotificationCardsEnabled()) {
-                            AospPanelsBridge.driveWindowNotificationCards(view)
-                        }
-                        chain.proceed()
-                    })
-                }
+                loader,
+            ) ?: return
+            cls.declaredMethods.firstOrNull {
+                it.name == "dispatchDraw" && it.parameterCount == 1
+            }?.let { method ->
+                ModuleRuntime.hookFast("panels:standalone-notif-cards:${cls.simpleName}", method, XposedInterface.Hooker { chain ->
+                    val view = chain.thisObject as? View
+                    if (view != null && !AospPanelsBridge.isCombinedQsEnabled()) {
+                        AospPanelsBridge.driveWindowNotificationCards(view)
+                    }
+                    chain.proceed()
+                })
             }
         }.onFailure {
             HookLog.w(TAG, "Standalone notification cards driver skipped", it)

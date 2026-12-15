@@ -1261,106 +1261,10 @@
 
     .line 241
     :cond_5
-    iget-object v3, p0, Ldev/oos/nativepanels/HomeStatusBattery;->bounds:Landroid/graphics/RectF;
-
-    invoke-virtual {v0}, Landroid/view/View;->getWidth()I
-
-    move-result v4
-
-    int-to-float v4, v4
-
-    invoke-virtual {v0}, Landroid/view/View;->getHeight()I
-
-    move-result v5
-
-    int-to-float v5, v5
-
-    const/4 v6, 0x0
-
-    invoke-virtual {v3, v6, v6, v4, v5}, Landroid/graphics/RectF;->set(FFFF)V
-
-    .line 242
-    invoke-virtual {v0}, Landroid/view/View;->getMatrix()Landroid/graphics/Matrix;
-
-    move-result-object v3
-
-    iget-object v4, p0, Ldev/oos/nativepanels/HomeStatusBattery;->bounds:Landroid/graphics/RectF;
-
-    invoke-virtual {v3, v4}, Landroid/graphics/Matrix;->mapRect(Landroid/graphics/RectF;)Z
-
-    .line 243
-    iget-object v3, p0, Ldev/oos/nativepanels/HomeStatusBattery;->bounds:Landroid/graphics/RectF;
-
-    invoke-virtual {v0}, Landroid/view/View;->getLeft()I
-
-    move-result v4
-
-    int-to-float v4, v4
-
-    iget-object v5, p0, Ldev/oos/nativepanels/HomeStatusBattery;->contentOffset:Ljava/lang/reflect/Method;
-
-    iget-object v7, p0, Ldev/oos/nativepanels/HomeStatusBattery;->original:Landroid/widget/LinearLayout;
-
-    new-array v8, v1, [Ljava/lang/Object;
-
-    invoke-virtual {v5, v7, v8}, Ljava/lang/reflect/Method;->invoke(Ljava/lang/Object;[Ljava/lang/Object;)Ljava/lang/Object;
-
-    move-result-object v5
-
-    check-cast v5, Ljava/lang/Float;
-
-    invoke-virtual {v5}, Ljava/lang/Float;->floatValue()F
-
-    move-result v5
-
-    add-float/2addr v4, v5
-
-    invoke-virtual {v0}, Landroid/view/View;->getTop()I
-
-    move-result v5
-
-    int-to-float v5, v5
-
-    invoke-virtual {v3, v4, v5}, Landroid/graphics/RectF;->offset(FF)V
-
-    .line 244
-    iget-object v3, p0, Ldev/oos/nativepanels/HomeStatusBattery;->original:Landroid/widget/LinearLayout;
-
-    invoke-virtual {v3}, Landroid/widget/LinearLayout;->getMatrix()Landroid/graphics/Matrix;
-
-    move-result-object v3
-
-    iget-object v4, p0, Ldev/oos/nativepanels/HomeStatusBattery;->bounds:Landroid/graphics/RectF;
-
-    invoke-virtual {v3, v4}, Landroid/graphics/Matrix;->mapRect(Landroid/graphics/RectF;)Z
-
-    .line 245
-    iget-object v3, p0, Ldev/oos/nativepanels/HomeStatusBattery;->bounds:Landroid/graphics/RectF;
-
-    iget-object v4, p0, Ldev/oos/nativepanels/HomeStatusBattery;->original:Landroid/widget/LinearLayout;
-
-    invoke-virtual {v4}, Landroid/widget/LinearLayout;->getLeft()I
-
-    move-result v4
-
-    int-to-float v4, v4
-
-    iget-object v5, p0, Ldev/oos/nativepanels/HomeStatusBattery;->original:Landroid/widget/LinearLayout;
-
-    invoke-virtual {v5}, Landroid/widget/LinearLayout;->getTop()I
-
-    move-result v5
-
-    int-to-float v5, v5
-
-    invoke-virtual {v3, v4, v5}, Landroid/graphics/RectF;->offset(FF)V
-
-    .line 246
     iget-object v3, p0, Ldev/oos/nativepanels/HomeStatusBattery;->battery:Ldev/oos/nativepanels/ShadeBattery;
 
     iget-object v3, v3, Ldev/oos/nativepanels/ShadeBattery;->view:Landroid/view/View;
 
-    .line 247
     invoke-virtual {v3}, Landroid/view/View;->getWidth()I
 
     move-result v4
@@ -1373,163 +1277,11 @@
 
     if-gtz v4, :cond_6
 
-    goto/16 :goto_2
+    goto :goto_2
 
-    .line 248
     :cond_6
-    iget-object v4, p0, Ldev/oos/nativepanels/HomeStatusBattery;->frameSize:Ldev/oos/nativepanels/BatteryFrameSize;
+    iput v1, p0, Ldev/oos/nativepanels/HomeStatusBattery;->requiredExtraWidth:I
 
-    invoke-virtual {v3}, Landroid/view/View;->getHeight()I
-
-    move-result v5
-
-    invoke-virtual {v4, v5}, Ldev/oos/nativepanels/BatteryFrameSize;->normalWidth(I)I
-
-    move-result v4
-
-    int-to-float v5, v4
-
-    .line 249
-    invoke-virtual {v3}, Landroid/view/View;->getHeight()I
-
-    move-result v7
-
-    int-to-float v7, v7
-
-    iget-object v8, p0, Ldev/oos/nativepanels/HomeStatusBattery;->bounds:Landroid/graphics/RectF;
-
-    invoke-virtual {v8}, Landroid/graphics/RectF;->width()F
-
-    move-result v8
-
-    iget-object v9, p0, Ldev/oos/nativepanels/HomeStatusBattery;->bounds:Landroid/graphics/RectF;
-
-    invoke-virtual {v9}, Landroid/graphics/RectF;->height()F
-
-    move-result v9
-
-    invoke-static {v5, v7, v8, v9}, Ldev/oos/nativepanels/BatteryFrameSize;->fitScale(FFFF)F
-
-    move-result v7
-
-    cmpg-float v6, v7, v6
-
-    if-gtz v6, :cond_7
-
-    return v1
-
-    .line 251
-    :cond_7
-    invoke-virtual {v3, v7}, Landroid/view/View;->setScaleX(F)V
-
-    .line 252
-    invoke-virtual {v3, v7}, Landroid/view/View;->setScaleY(F)V
-
-    .line 253
-    invoke-virtual {v3}, Landroid/view/View;->getWidth()I
-
-    move-result v6
-
-    invoke-static {v6, v4, v7}, Ldev/oos/nativepanels/HomeStatusBattery;->extraWidth(IIF)I
-
-    move-result v6
-
-    iput v6, p0, Ldev/oos/nativepanels/HomeStatusBattery;->requiredExtraWidth:I
-
-    .line 254
-    iget-object v6, p0, Ldev/oos/nativepanels/HomeStatusBattery;->bounds:Landroid/graphics/RectF;
-
-    invoke-virtual {v6}, Landroid/graphics/RectF;->centerX()F
-
-    move-result v6
-
-    mul-float/2addr v5, v7
-
-    const/high16 v8, 0x40000000    # 2.0f
-
-    div-float/2addr v5, v8
-
-    sub-float/2addr v6, v5
-
-    .line 255
-    invoke-virtual {p0}, Ldev/oos/nativepanels/HomeStatusBattery;->getLayoutDirection()I
-
-    move-result v5
-
-    const/4 v9, 0x1
-
-    if-ne v5, v9, :cond_8
-
-    invoke-virtual {v3}, Landroid/view/View;->getWidth()I
-
-    move-result v5
-
-    sub-int/2addr v5, v4
-
-    int-to-float v4, v5
-
-    mul-float/2addr v4, v7
-
-    sub-float/2addr v6, v4
-
-    .line 256
-    :cond_8
-    iget-boolean v4, p0, Ldev/oos/nativepanels/HomeStatusBattery;->keyguard:Z
-
-    .line 257
-    invoke-virtual {p0}, Ldev/oos/nativepanels/HomeStatusBattery;->getLayoutDirection()I
-
-    move-result v5
-
-    if-ne v5, v9, :cond_9
-
-    move v5, v9
-
-    goto :goto_1
-
-    :cond_9
-    move v5, v1
-
-    :goto_1
-    invoke-virtual {p0}, Ldev/oos/nativepanels/HomeStatusBattery;->getResources()Landroid/content/res/Resources;
-
-    move-result-object v10
-
-    invoke-virtual {v10}, Landroid/content/res/Resources;->getDisplayMetrics()Landroid/util/DisplayMetrics;
-
-    move-result-object v10
-
-    iget v10, v10, Landroid/util/DisplayMetrics;->density:F
-
-    .line 256
-    invoke-static {v6, v4, v5, v10}, Ldev/oos/nativepanels/HomeStatusBattery;->artworkLeft(FZZF)F
-
-    move-result v4
-
-    invoke-virtual {v3, v4}, Landroid/view/View;->setTranslationX(F)V
-
-    .line 258
-    iget-object v4, p0, Ldev/oos/nativepanels/HomeStatusBattery;->bounds:Landroid/graphics/RectF;
-
-    invoke-virtual {v4}, Landroid/graphics/RectF;->centerY()F
-
-    move-result v4
-
-    invoke-virtual {v3}, Landroid/view/View;->getHeight()I
-
-    move-result v5
-
-    int-to-float v5, v5
-
-    mul-float/2addr v5, v7
-
-    div-float/2addr v5, v8
-
-    sub-float/2addr v4, v5
-
-    invoke-virtual {v3, v4}, Landroid/view/View;->setTranslationY(F)V
-
-    .line 259
     iget-object v4, p0, Ldev/oos/nativepanels/HomeStatusBattery;->original:Landroid/widget/LinearLayout;
 
     invoke-virtual {v4}, Landroid/widget/LinearLayout;->getAlpha()F
@@ -1538,17 +1290,33 @@
 
     invoke-virtual {v0}, Landroid/view/View;->getAlpha()F
 
-    move-result v0
+    move-result v5
 
-    invoke-static {v2, v4, v0}, Ldev/oos/nativepanels/HomeStatusBattery;->artworkAlpha(IFF)F
+    invoke-static {v2, v4, v5}, Ldev/oos/nativepanels/HomeStatusBattery;->artworkAlpha(IFF)F
 
-    move-result v0
+    move-result v4
 
-    invoke-virtual {v3, v0}, Landroid/view/View;->setAlpha(F)V
+    invoke-virtual {v3, v4}, Landroid/view/View;->setAlpha(F)V
+
+    move-object v4, p0
+
+    move-object v5, v0
+
+    move-object v6, v3
+
+    iget-object v7, p0, Ldev/oos/nativepanels/HomeStatusBattery;->adjacentSlot:Ljava/lang/String;
+
+    iget-boolean v8, p0, Ldev/oos/nativepanels/HomeStatusBattery;->mobileAdjacent:Z
+
+    iget-boolean v9, p0, Ldev/oos/nativepanels/HomeStatusBattery;->keyguard:Z
+
+    invoke-static/range {v4 .. v9}, Ldev/nonlog/colorosnative/nativeui/AospPanelsBridge;->positionStatusBatteryArtwork(Landroid/view/View;Landroid/view/View;Landroid/view/View;Ljava/lang/String;ZZ)Z
+
+    move-result v4
     :try_end_0
     .catch Ljava/lang/Exception; {:try_start_0 .. :try_end_0} :catch_0
 
-    return v9
+    return v4
 
     :cond_a
     :goto_2
@@ -1600,9 +1368,8 @@
 
 # virtual methods
 .method protected drawChild(Landroid/graphics/Canvas;Landroid/view/View;J)Z
-    .locals 2
+    .locals 1
 
-    .line 388
     iget-boolean v0, p0, Ldev/oos/nativepanels/HomeStatusBattery;->ready:Z
 
     if-nez v0, :cond_1
@@ -1615,10 +1382,6 @@
 
     move-result p0
 
-    if-eqz p0, :cond_0
-
-    const/4 p0, 0x1
-
     return p0
 
     :cond_0
@@ -1626,62 +1389,48 @@
 
     return p0
 
-    .line 389
     :cond_1
     iget-object v0, p0, Ldev/oos/nativepanels/HomeStatusBattery;->original:Landroid/widget/LinearLayout;
 
-    if-eq p2, v0, :cond_2
+    if-ne p2, v0, :cond_2
 
-    invoke-super {p0, p1, p2, p3, p4}, Landroid/widget/FrameLayout;->drawChild(Landroid/graphics/Canvas;Landroid/view/View;J)Z
-
-    move-result p0
+    const/4 p0, 0x0
 
     return p0
 
-    .line 390
     :cond_2
-    invoke-virtual {p1}, Landroid/graphics/Canvas;->save()I
-
-    move-result v0
-
-    .line 392
-    :try_start_0
-    iget-object v1, p0, Ldev/oos/nativepanels/HomeStatusBattery;->bounds:Landroid/graphics/RectF;
-
-    invoke-virtual {p1, v1}, Landroid/graphics/Canvas;->clipOutRect(Landroid/graphics/RectF;)Z
-
-    .line 393
     invoke-super {p0, p1, p2, p3, p4}, Landroid/widget/FrameLayout;->drawChild(Landroid/graphics/Canvas;Landroid/view/View;J)Z
 
     move-result p0
-    :try_end_0
-    .catchall {:try_start_0 .. :try_end_0} :catchall_0
-
-    .line 394
-    invoke-virtual {p1, v0}, Landroid/graphics/Canvas;->restoreToCount(I)V
 
     return p0
-
-    :catchall_0
-    move-exception p0
-
-    invoke-virtual {p1, v0}, Landroid/graphics/Canvas;->restoreToCount(I)V
-
-    throw p0
 .end method
 
 .method neighbour(Ljava/lang/String;Z)V
-    .locals 0
+    .locals 2
 
-    .line 309
+    iget-object v0, p0, Ldev/oos/nativepanels/HomeStatusBattery;->adjacentSlot:Ljava/lang/String;
+
+    invoke-static {v0, p1}, Ljava/util/Objects;->equals(Ljava/lang/Object;Ljava/lang/Object;)Z
+
+    move-result v0
+
+    iget-boolean v1, p0, Ldev/oos/nativepanels/HomeStatusBattery;->mobileAdjacent:Z
+
     iput-object p1, p0, Ldev/oos/nativepanels/HomeStatusBattery;->adjacentSlot:Ljava/lang/String;
 
-    .line 310
     iput-boolean p2, p0, Ldev/oos/nativepanels/HomeStatusBattery;->mobileAdjacent:Z
 
-    .line 311
     invoke-direct {p0}, Ldev/oos/nativepanels/HomeStatusBattery;->scheduleGap()V
 
+    if-eqz v0, :cond_req
+
+    if-eq v1, p2, :cond_done
+
+    :cond_req
+    invoke-virtual {p0}, Ldev/oos/nativepanels/HomeStatusBattery;->requestLayout()V
+
+    :cond_done
     return-void
 .end method
 
@@ -1983,9 +1732,8 @@
 .end method
 
 .method protected onMeasure(II)V
-    .locals 3
+    .locals 7
 
-    .line 371
     iget-object v0, p0, Ldev/oos/nativepanels/HomeStatusBattery;->original:Landroid/widget/LinearLayout;
 
     invoke-virtual {v0}, Landroid/widget/LinearLayout;->getVisibility()I
@@ -2002,75 +1750,41 @@
 
     return-void
 
-    .line 372
     :cond_0
     iget-object v0, p0, Ldev/oos/nativepanels/HomeStatusBattery;->original:Landroid/widget/LinearLayout;
 
     invoke-virtual {v0, p1, p2}, Landroid/widget/LinearLayout;->measure(II)V
 
-    .line 373
     invoke-static {v2, v2}, Landroid/view/View$MeasureSpec;->makeMeasureSpec(II)I
 
     move-result p2
 
-    .line 374
     iget-object v0, p0, Ldev/oos/nativepanels/HomeStatusBattery;->battery:Ldev/oos/nativepanels/ShadeBattery;
 
     iget-object v0, v0, Ldev/oos/nativepanels/ShadeBattery;->view:Landroid/view/View;
 
     invoke-virtual {v0, p2, p2}, Landroid/view/View;->measure(II)V
 
-    .line 375
-    iget-object p2, p0, Ldev/oos/nativepanels/HomeStatusBattery;->original:Landroid/widget/LinearLayout;
+    move-object v0, p0
 
-    invoke-virtual {p2}, Landroid/widget/LinearLayout;->getMeasuredWidth()I
+    iget-object v1, p0, Ldev/oos/nativepanels/HomeStatusBattery;->original:Landroid/widget/LinearLayout;
 
-    move-result p2
+    iget-object v2, p0, Ldev/oos/nativepanels/HomeStatusBattery;->battery:Ldev/oos/nativepanels/ShadeBattery;
 
-    .line 376
-    iget-boolean v0, p0, Ldev/oos/nativepanels/HomeStatusBattery;->failed:Z
+    iget-object v2, v2, Ldev/oos/nativepanels/ShadeBattery;->view:Landroid/view/View;
 
-    if-eqz v0, :cond_1
+    iget-object v3, p0, Ldev/oos/nativepanels/HomeStatusBattery;->adjacentSlot:Ljava/lang/String;
 
-    goto :goto_0
+    iget-boolean v4, p0, Ldev/oos/nativepanels/HomeStatusBattery;->mobileAdjacent:Z
 
-    :cond_1
-    invoke-virtual {p0}, Ldev/oos/nativepanels/HomeStatusBattery;->getResources()Landroid/content/res/Resources;
+    iget-boolean v5, p0, Ldev/oos/nativepanels/HomeStatusBattery;->keyguard:Z
 
-    move-result-object v0
+    iget-boolean v6, p0, Ldev/oos/nativepanels/HomeStatusBattery;->failed:Z
 
-    invoke-virtual {v0}, Landroid/content/res/Resources;->getDisplayMetrics()Landroid/util/DisplayMetrics;
-
-    move-result-object v0
-
-    iget v0, v0, Landroid/util/DisplayMetrics;->density:F
-
-    iget-boolean v1, p0, Ldev/oos/nativepanels/HomeStatusBattery;->keyguard:Z
-
-    if-eqz v1, :cond_home_slot
-
-    const/high16 v1, 0x41480000    # 12.5f
-
-    goto :goto_calc_slot
-
-    :cond_home_slot
-    const/high16 v1, 0x41380000    # 11.5f
-
-    :goto_calc_slot
-    mul-float/2addr v0, v1
-
-    invoke-static {v0}, Ljava/lang/Math;->round(F)I
-
-    move-result v0
-
-    sub-int/2addr p2, v0
-
-    invoke-static {v2, p2}, Ljava/lang/Math;->max(II)I
+    invoke-static/range {v0 .. v6}, Ldev/nonlog/colorosnative/nativeui/AospPanelsBridge;->measureStatusBatterySlotWidth(Landroid/view/View;Landroid/view/View;Landroid/view/View;Ljava/lang/String;ZZZ)I
 
     move-result p2
 
-    .line 377
-    :goto_0
     invoke-static {p2, p1}, Ldev/oos/nativepanels/HomeStatusBattery;->resolveSize(II)I
 
     move-result p1
