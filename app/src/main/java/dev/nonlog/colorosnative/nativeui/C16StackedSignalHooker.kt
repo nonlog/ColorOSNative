@@ -9,7 +9,6 @@ import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
 import kotlin.math.roundToInt
-import dalvik.system.InMemoryDexClassLoader
 import dev.nonlog.colorosnative.xposed.HookLog
 import dev.nonlog.colorosnative.xposed.ModuleRuntime
 import dev.nonlog.colorosnative.xposed.PrefKeys
@@ -17,13 +16,12 @@ import dev.nonlog.colorosnative.xposed.Reflect
 import io.github.libxposed.api.XposedInterface
 import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Proxy
-import java.nio.ByteBuffer
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * ColorOS 17 fixed AOSP/C16 dual-SIM stacked signal hooker.
  *
- * Root-cause fix over ONextBox:
+ * ColorOS 17 Dual-SIM Stacked Signal renderer:
  * On ColorOS 17 devices whose StatusBarFeatureOption.isSignalMobileIconDefaultParallel() is true
  * (e.g. OnePlus 12 CPH2573), OplusMobileIconsInteractorExImpl.isStackableMode() emits false when
  * Settings.System "signal_icon_display_mode" == 0, so SystemUI renders two side-by-side signal
@@ -34,7 +32,7 @@ import java.util.concurrent.CopyOnWriteArrayList
  *    SystemUI's own MutableStateFlow) and StatusBarFeatureOption.isSignalMobileIconDefaultParallel()
  *    to return false whenever C16_STACKED_SIGNAL is enabled.
  * 2) Replaces OplusStackedMobileIconLayoutStrategy.SignalIcon-* drawing with the C16 AOSP
- *    stacked signal Canvas renderer (c16-stacked-signal.dex).
+ *    stacked signal Canvas renderer (pure Kotlin).
  */
 internal object C16StackedSignalHooker {
     private const val TAG = "ColorOSNative-Signal"
@@ -453,29 +451,38 @@ internal object C16StackedSignalHooker {
 
     private class Drawing(private val loader: ClassLoader) {
         private fun type(name: String) = Reflect.findClass(name, loader)
-        private val context = Reflect.findClass("android.app.ActivityThread", loader)
-            .getMethod("currentApplication").invoke(null) as Context
-        private val donor = InMemoryDexClassLoader(
-            ByteBuffer.wrap(
-                context.createPackageContext(PrefKeys.MODULE_PACKAGE, 0)
-                    .assets.open("c16-stacked-signal.dex").use { it.readBytes() }
-            ),
-            loader
+
+        private data class BarsSpec(
+            val totalWidthSp: Float,
+            val horizontalPaddingSp: Float,
+            val barBaseHeightSp: Float,
         )
-        private fun port(name: String) = Class.forName("com.mi.onextbox.port.c16.$name", true, donor)
-        private val four = port("FourBarsDimensions").getField("INSTANCE").get(null)
-        private val five = port("FiveBarsDimensions").getField("INSTANCE").get(null)
-        private val dimensions = port("StackedMobileIconDimensions")
-        private val width = port("BarsDependentDimensions").getMethod("getTotalWidth-XSAIIZE")
-        private val height = dimensions.getField("IconHeightSp").getLong(null)
-        private val iconSpacing = dimensions.getField("IconSpacingSp").getLong(null)
-        private val callback = port("StackedMobileIconKt\$StackedMobileIcon\$3\$1")
-            .declaredConstructors.single().apply { isAccessible = true }
+
+        private val fourBars = BarsSpec(totalWidthSp = 16f, horizontalPaddingSp = 2f, barBaseHeightSp = 4.5f)
+        private val fiveBars = BarsSpec(totalWidthSp = 18.5f, horizontalPaddingSp = 1.5f, barBaseHeightSp = 3.5f)
+
+        private val textUnitKt = type("androidx.compose.ui.unit.TextUnitKt")
+        private val getSpFloat = textUnitKt.getMethod("getSp", Float::class.javaPrimitiveType)
+        private fun sp(v: Float): Long = getSpFloat.invoke(null, v) as Long
+
+        private val iconHeightSp = sp(12f)
+        private val barsVerticalPaddingSp = sp(1.5f)
+        private val barsLevelIncrementSp = sp(1f)
+        private val secondaryBarHeightSp = sp(3f)
+        private val exclamationDiameterSp = sp(1.5f)
+        private val exclamationHeightSp = sp(4.5f)
+        private val exclamationVerticalSpacingSp = sp(1f)
+        private val exclamationHorizontalOffsetSp = sp(1f)
+        private val exclamationCutoutRadiusSp = sp(5f)
+
         private val dualType = type("com.android.systemui.statusbar.pipeline.mobile.ui.model.DualSim")
         private val primary = dualType.getMethod("getPrimary")
         private val secondary = dualType.getMethod("getSecondary")
         private val cellType = primary.returnType
         private val levels = cellType.getMethod("getNumberOfLevels")
+        private val getLevel = cellType.getMethod("getLevel")
+        private val getShowExclamationMark = cellType.getMethod("getShowExclamationMark")
+
         private val composerType = type("androidx.compose.runtime.Composer")
         private val consume = composerType.getMethod("consume", type("androidx.compose.runtime.CompositionLocal"))
         private val densityLocal = type("androidx.compose.ui.platform.CompositionLocalsKt")
@@ -508,16 +515,190 @@ internal object C16StackedSignalHooker {
         }.getOrNull()
         private val horizontalPadding = type("androidx.compose.foundation.layout.PaddingKt")
             .getMethod("padding-VpY3zN4", modifierType, Float::class.javaPrimitiveType, Float::class.javaPrimitiveType)
+        private val function1Type = type("kotlin.jvm.functions.Function1")
+        private val unitInstance = type("kotlin.Unit").getField("INSTANCE").get(null)
         private val canvas = type("androidx.compose.foundation.CanvasKt").getMethod(
             "Canvas",
             modifierType,
-            type("kotlin.jvm.functions.Function1"),
+            function1Type,
             composerType,
             Int::class.javaPrimitiveType
+        )
+
+        private val drawScopeType = type("androidx.compose.ui.graphics.drawscope.DrawScope")
+        private val getSizeMethod = drawScopeType.getMethod("getSize-NH-jbRc")
+        private val toPxMethod = type("androidx.compose.ui.unit.Density").getMethod("toPx--R2X_6o", Long::class.javaPrimitiveType)
+        private val roundToPxMethod = type("androidx.compose.ui.unit.Density").getMethod("roundToPx--R2X_6o", Long::class.javaPrimitiveType)
+        private val fillInstance = type("androidx.compose.ui.graphics.drawscope.Fill").getField("INSTANCE").get(null)
+        private val drawStyleType = type("androidx.compose.ui.graphics.drawscope.DrawStyle")
+        private val colorFilterType = type("androidx.compose.ui.graphics.ColorFilter")
+        private val drawScopeCompanion = drawScopeType.getField("Companion").get(null)
+        private val defaultBlendMode = drawScopeCompanion.javaClass.getMethod("getDefaultBlendMode-0nO6VwU").invoke(drawScopeCompanion) as Int
+        private val blendModeCompanion = type("androidx.compose.ui.graphics.BlendMode").getField("Companion").get(null)
+        private val srcInBlendMode = blendModeCompanion.javaClass.getMethod("getSrcIn-0nO6VwU").invoke(blendModeCompanion) as Int
+        private val colorType = type("androidx.compose.ui.graphics.Color")
+        private val colorCompanion = colorType.getField("Companion").get(null)
+        private val transparentColor = colorCompanion.javaClass.getMethod("getTransparent-0d7_KjU").invoke(colorCompanion) as Long
+        private val colorCopy = colorType.getMethod(
+            "copy-wmQWz5c",
+            Long::class.javaPrimitiveType,
+            Float::class.javaPrimitiveType,
+            Float::class.javaPrimitiveType,
+            Float::class.javaPrimitiveType,
+            Float::class.javaPrimitiveType,
+        )
+        private val colorRed = colorType.getMethod("getRed-impl", Long::class.javaPrimitiveType)
+        private val colorGreen = colorType.getMethod("getGreen-impl", Long::class.javaPrimitiveType)
+        private val colorBlue = colorType.getMethod("getBlue-impl", Long::class.javaPrimitiveType)
+        private val drawRoundRectMethod = drawScopeType.getMethod(
+            "drawRoundRect-u-Aw5IA",
+            Long::class.javaPrimitiveType,
+            Long::class.javaPrimitiveType,
+            Long::class.javaPrimitiveType,
+            Long::class.javaPrimitiveType,
+            drawStyleType,
+            Float::class.javaPrimitiveType,
+            colorFilterType,
+            Int::class.javaPrimitiveType,
+        )
+        private val drawCircleMethod = drawScopeType.getMethod(
+            "drawCircle-VaOC9Bg",
+            Long::class.javaPrimitiveType,
+            Float::class.javaPrimitiveType,
+            Long::class.javaPrimitiveType,
+            Float::class.javaPrimitiveType,
+            drawStyleType,
+            colorFilterType,
+            Int::class.javaPrimitiveType,
         )
         private var reported = false
 
         init { preflight() }
+
+        private fun packFloats(a: Float, b: Float): Long =
+            (a.toRawBits().toLong() shl 32) or (b.toRawBits().toLong() and 0xffffffffL)
+
+        private fun withAlpha(color: Long, alpha: Float): Long {
+            val r = colorRed.invoke(null, color) as Float
+            val g = colorGreen.invoke(null, color) as Float
+            val b = colorBlue.invoke(null, color) as Float
+            return colorCopy.invoke(null, color, alpha, r, g, b) as Long
+        }
+
+        private fun drawBar(
+            drawScope: Any,
+            level: Int,
+            barIndex: Int,
+            x: Float,
+            y: Float,
+            w: Float,
+            h: Float,
+            activeColor: Long,
+            dimColor: Long,
+        ) {
+            val radius = w / 2f
+            drawRoundRectMethod.invoke(
+                drawScope,
+                if (level >= barIndex) activeColor else dimColor,
+                packFloats(x, y),
+                packFloats(w, h),
+                packFloats(radius, radius),
+                fillInstance,
+                1f,
+                null,
+                defaultBlendMode,
+            )
+        }
+
+        private fun drawStacked(drawScope: Any, spec: BarsSpec, numberOfBars: Int, dual: Any, activeColor: Long) {
+            val verticalPad = (roundToPxMethod.invoke(drawScope, barsVerticalPaddingSp) as Int).toFloat()
+            val horizontalPad = (roundToPxMethod.invoke(drawScope, sp(spec.horizontalPaddingSp)) as Int).toFloat()
+            val packedSize = getSizeMethod.invoke(drawScope) as Long
+            val totalW = Float.fromBits((packedSize ushr 32).toInt())
+            val totalH = Float.fromBits((packedSize and 0xffffffffL).toInt())
+            val barWidth = (totalW - (numberOfBars - 1) * horizontalPad) / numberOfBars
+            val secHeight = toPxMethod.invoke(drawScope, secondaryBarHeightSp) as Float
+            val baseHeight = toPxMethod.invoke(drawScope, sp(spec.barBaseHeightSp)) as Float
+            val levelInc = toPxMethod.invoke(drawScope, barsLevelIncrementSp) as Float
+            val dimColor = withAlpha(activeColor, 0.3f)
+
+            val priCell = primary.invoke(dual)!!
+            val secCell = secondary.invoke(dual)!!
+            val priLevels = levels.invoke(priCell) as Int
+            val priLevel = getLevel.invoke(priCell) as Int
+            val secLevels = levels.invoke(secCell) as Int
+            val secLevel = getLevel.invoke(secCell) as Int
+
+            var x = 0f
+            for (barIdx in 1..numberOfBars) {
+                val secY = totalH - secHeight
+                if (barIdx <= secLevels) {
+                    drawBar(drawScope, secLevel, barIdx, x, secY, barWidth, secHeight, activeColor, dimColor)
+                }
+                if (barIdx <= priLevels) {
+                    val priHeight = baseHeight + levelInc * (barIdx - 1)
+                    val priY = secY - verticalPad - priHeight
+                    drawBar(drawScope, priLevel, barIdx, x, priY, barWidth, priHeight, activeColor, dimColor)
+                }
+                x += barWidth + horizontalPad
+            }
+
+            if (getShowExclamationMark.invoke(priCell) as Boolean) {
+                val diam = toPxMethod.invoke(drawScope, exclamationDiameterSp) as Float
+                val rad = diam / 2f
+                val stemH = toPxMethod.invoke(drawScope, exclamationHeightSp) as Float
+                val vSpace = toPxMethod.invoke(drawScope, exclamationVerticalSpacingSp) as Float
+                val totalExclH = vSpace + stemH + diam
+                val centerX = totalW - (toPxMethod.invoke(drawScope, exclamationHorizontalOffsetSp) as Float)
+                val dotCenterY = totalH - rad
+                val cutoutRadius = toPxMethod.invoke(drawScope, exclamationCutoutRadiusSp) as Float
+                drawCircleMethod.invoke(
+                    drawScope,
+                    transparentColor,
+                    cutoutRadius,
+                    packFloats(centerX, totalH - totalExclH / 2f),
+                    1f,
+                    fillInstance,
+                    null,
+                    srcInBlendMode,
+                )
+                drawRoundRectMethod.invoke(
+                    drawScope,
+                    activeColor,
+                    packFloats(centerX - rad, totalH - totalExclH),
+                    packFloats(diam, stemH),
+                    packFloats(rad, rad),
+                    fillInstance,
+                    1f,
+                    null,
+                    defaultBlendMode,
+                )
+                drawCircleMethod.invoke(
+                    drawScope,
+                    activeColor,
+                    rad,
+                    packFloats(centerX, dotCenterY),
+                    1f,
+                    fillInstance,
+                    null,
+                    defaultBlendMode,
+                )
+            }
+        }
+
+        private fun makeDrawCallback(spec: BarsSpec, bars: Int, dual: Any, activeColor: Long): Any =
+            Proxy.newProxyInstance(loader, arrayOf(function1Type)) { proxy, method, args ->
+                when (method.name) {
+                    "invoke" -> {
+                        drawStacked(args!![0]!!, spec, bars, dual, activeColor)
+                        unitInstance
+                    }
+                    "equals" -> proxy === args?.firstOrNull()
+                    "hashCode" -> System.identityHashCode(proxy)
+                    "toString" -> "StackedMobileSignalDraw"
+                    else -> null
+                }
+            }
 
         fun render(args: Array<Any?>, composer: Any) {
             val dual = args[0]!!
@@ -525,7 +706,7 @@ internal object C16StackedSignalHooker {
                 levels.invoke(primary.invoke(dual)) as Int,
                 levels.invoke(secondary.invoke(dual)) as Int
             ) - 1
-            val dims = if (bars == 5) five else four
+            val spec = if (bars == 5) fiveBars else fourBars
             if (viewLocal != null) {
                 runCatching {
                     val hostView = consume.invoke(composer, viewLocal) as? View
@@ -547,13 +728,14 @@ internal object C16StackedSignalHooker {
             } else {
                 horizontalPadding.invoke(null, aligned, 1.8f, 0f)
             }
-            val compactW = (toDp.invoke(density, width.invoke(dims)) as Number).toFloat()
-            val compactH = (toDp.invoke(density, height) as Number).toFloat()
+            val compactW = (toDp.invoke(density, sp(spec.totalWidthSp)) as Number).toFloat()
+            val compactH = (toDp.invoke(density, iconHeightSp) as Number).toFloat()
             val modifier = size.invoke(null, spaced, compactW, compactH)
-            canvas.invoke(null, modifier, callback.newInstance(dims, bars, dual, args[2]), composer, 0)
+            val colorLong = (args[2] as Number).toLong()
+            canvas.invoke(null, modifier, makeDrawCallback(spec, bars, dual, colorLong), composer, 0)
             if (!reported) {
                 reported = true
-                HookLog.i(TAG, "C16 AOSP stacked signal active ($bars bars)")
+                HookLog.i(TAG, "Pure Kotlin AOSP stacked signal active ($bars bars)")
             }
         }
 
@@ -571,7 +753,7 @@ internal object C16StackedSignalHooker {
             try {
                 hostCanvasType.getDeclaredField("internalCanvas").apply { isAccessible = true }
                     .set(hostCanvas, Canvas(bitmap))
-                val packedSize = (96f.toRawBits().toLong() shl 32) or (96f.toRawBits().toLong() and 0xffffffffL)
+                val packedSize = packFloats(96f, 96f)
                 val cell = cellType.getConstructor(
                     Int::class.javaPrimitiveType,
                     Int::class.javaPrimitiveType,
@@ -591,16 +773,16 @@ internal object C16StackedSignalHooker {
                         cell.newInstance(level, count + 1, warning, false),
                         cell.newInstance(count - level, count + 1, warning, false)
                     )
+                    val spec = if (count == 5) fiveBars else fourBars
                     draw.invoke(
                         scope,
                         density,
                         direction,
                         hostCanvas,
                         packedSize,
-                        callback.newInstance(if (count == 5) five else four, count, model, -0x100000000L)
+                        makeDrawCallback(spec, count, model, -1L)
                     )
                 }
-                HookLog.i(TAG, "C16 donor dex ABI preflight passed")
             } finally {
                 bitmap.recycle()
             }

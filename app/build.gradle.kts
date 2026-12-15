@@ -7,59 +7,6 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-// Assemble ONextBox's C16 stacked signal donor smali into assets/c16-stacked-signal.dex
-val c16Smali by configurations.creating
-dependencies {
-    c16Smali("org.smali:smali:2.5.2")
-}
-val c16Assets = layout.buildDirectory.dir("generated/c16StackedSignal/assets")
-val assembleC16StackedSignal by tasks.registering(JavaExec::class) {
-    classpath = c16Smali
-    mainClass.set("org.jf.smali.Main")
-    inputs.dir("src/c16StackedSignal")
-    outputs.file(c16Assets.map { it.file("c16-stacked-signal.dex") })
-    doFirst {
-        val output = c16Assets.get().file("c16-stacked-signal.dex").asFile
-        output.parentFile.mkdirs()
-        args = listOf("assemble", file("src/c16StackedSignal").absolutePath, "-o", output.absolutePath)
-    }
-}
-val aospPanelsDexDir = layout.buildDirectory.dir("generated/aospPanels/dex")
-val assembleAospPanels by tasks.registering(JavaExec::class) {
-    classpath = c16Smali
-    mainClass.set("org.jf.smali.Main")
-    inputs.dir("src/aospPanels")
-    outputs.file(aospPanelsDexDir.map { it.file("aosp-panels.dex") })
-    doFirst {
-        val output = aospPanelsDexDir.get().file("aosp-panels.dex").asFile
-        output.parentFile.mkdirs()
-        args = listOf("assemble", "-a", "34", file("src/aospPanels").absolutePath, "-o", output.absolutePath)
-    }
-}
-tasks.named("preBuild").configure { dependsOn(assembleC16StackedSignal, assembleAospPanels) }
-
-tasks.matching { it.name == "mergeDexRelease" || it.name == "mergeDexDebug" }.configureEach {
-    dependsOn(assembleAospPanels)
-    doLast {
-        val candidateDirs = outputs.files.files.flatMap { f ->
-            when {
-                f.isDirectory -> listOf(f) + (f.listFiles()?.filter { it.isDirectory }.orEmpty())
-                f.parentFile?.isDirectory == true -> listOf(f.parentFile)
-                else -> emptyList()
-            }
-        }.distinct()
-        val dexDir = candidateDirs.firstOrNull { dir ->
-            dir.listFiles()?.any { it.name.matches(Regex("classes\\d*\\.dex")) } == true
-        } ?: error("Could not locate mergeDex output directory in ${outputs.files.files}")
-        val maxIdx = dexDir.listFiles()
-            ?.filter { it.name.matches(Regex("classes\\d*\\.dex")) }
-            ?.maxOfOrNull { f -> f.name.removePrefix("classes").removeSuffix(".dex").toIntOrNull() ?: 1 }
-            ?: 1
-        val target = File(dexDir, "classes${maxIdx + 1}.dex")
-        aospPanelsDexDir.get().file("aosp-panels.dex").asFile.copyTo(target, overwrite = true)
-    }
-}
-
 // Detect if NDK & CMake are installed in Android SDK so native font bridge builds automatically when available
 val sdkDirPath: String? = run {
     val lp = rootProject.file("local.properties")
@@ -77,14 +24,12 @@ android {
     compileSdk = 37
     buildToolsVersion = "36.1.0"
 
-    sourceSets.getByName("main").assets.srcDirs(c16Assets.get().asFile)
-
     defaultConfig {
         applicationId = "dev.nonlog.colorosnative"
         minSdk = 31
         targetSdk = 36
-        versionCode = 223
-        versionName = "2.3.20"
+        versionCode = 224
+        versionName = "2.4.0"
 
         if (hasNdkAndCmake) {
             externalNativeBuild {

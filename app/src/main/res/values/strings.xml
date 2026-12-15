@@ -93,6 +93,8 @@
     <string name="pref_aosp_qs_live_details_off">Detail sheets off · Tap to configure</string>
     <string name="pref_aosp_qs_details_title">Expandable Tile Detail Sheets</string>
     <string name="pref_aosp_qs_details_summary">Inline sheets for Internet, Bluetooth, Audio, Modes, Flashlight &amp; Privacy</string>
+    <string name="pref_aosp_media_waveform_title">Waveform Media Seekbar</string>
+    <string name="pref_aosp_media_waveform_summary">Evolution X animated wavy progress bar on shade and lockscreen media cards</string>
 
     <string name="pref_aosp_notif_cards_title">AOSP Notification Cards</string>
     <string name="pref_aosp_notif_cards_summary">Android 17 M3 grouped cards, flat lockscreen stack &amp; NotificationShelf</string>

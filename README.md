@@ -1,31 +1,51 @@
 # ColorOS Native
 
-轻量级 ColorOS 17 LSPosed (libxposed API 102) 模块，整合以下两大核心能力：
+Native Android 17 Material 3 Expressive UI restoration and system-wide typography engine for ColorOS 17, built on Modern Xposed (`libxposed` API 102).
 
-1. **系统界面 · 原生**（移植自 [ONextBox](https://github.com/MiToverG422/ONextBox)）：
-   - 原生通知图标
-   - 原生通知气泡
-   - 原生关机菜单 (`GlobalActionsDialogLite`)
-   - 原生音量面板（含缩放比例调节与控制中心隐藏）
-   - 原生实时通知胶囊
-   - **原生双卡堆叠信号（ColorOS 17 修复版）**
-   - 原生剪贴板浮窗
-   - 原生充电特效 & 原生充电提示音
-2. **系统字体替换**（移植自 [coloros-mod](https://github.com/rikumi/coloros-mod)）：
-   - 停用 ColorOS OEM 字体替换与假粗体映射
-   - 全局中文 / 英文 / 等宽 / Emoji 字体替换（内置预设 + 自定义 `.ttf/.otf/.ttc` 导入）
-   - 底层挂载脚本 + LSPosed Native Hook (`libcoloros_font_bridge.so`)
+## Features
 
-## 双卡堆叠信号修复说明
+### Status Bar
+- **Stacked Dual-SIM Signal**: Compact Android 17 dual-row stacked mobile signal bars with reactive `isStackableMode` override on parallel-SIM devices.
+- **Network Type Positioning & Vector Glyphs**: Optional left-of-signal `5G` / `LTE` placement and crisp vector network indicators (or isolated `Google Sans Rounded` rendering) immune to custom system fonts.
+- **Native Status Bar Icons & Icon Packs**: Built-in Android 17 vector icons for Wi-Fi, Bluetooth, DND, alarm, and headset battery with live `.apk` / `.zip` icon pack import.
+- **Capsule Battery**: Android 17 horizontal battery capsule with embedded percentage and neighbor-aware optical spacing.
+- **Live Updates**: Android 17 status bar ongoing chips for calls, screen recording, and promoted notifications, with pure native or intelligent Fluid Cloud fallback modes.
+- **Monochrome Notification Icons**: Tinted Material status bar small icons.
 
-在 ColorOS 17 的部分默认双卡并排机型（如 OnePlus 12 `CPH2573`）上，`SystemUI` 的 `MobileIconsViewModel.isStackable` 依赖 `OplusMobileIconsInteractorExImpl.isStackableMode()`，其底层读取 `Settings.System` 中的 `signal_icon_display_mode`（默认由 `StatusBarFeatureOption.isSignalMobileIconDefaultParallel()` 决定为 `0` 并排模式）。
+### Quick Settings & Notifications
+- **Android 17 Quick Settings**: Compose Quick Settings panel with hardware Kawase frosted backdrop blur, 120 Hz fling physics, and expandable inline detail sheets for Internet, Bluetooth, Audio Output, Modes, Flashlight, and Privacy.
+- **Material 3 Expressive Notification Cards**: Grouped `28dp` / `4dp` joined notification cards across the Notification Shade, flat unstacked Lockscreen list, and Heads-Up Banners, with magnetic swipe dismiss, M3 action pills, and dynamic overflow `NotificationShelf`.
+- **Native Lockscreen Media & Waveform Seekbar**: Stock Android 17 Compose media player on the Lockscreen with an optional animated squiggly waveform progress bar.
+- **Notification Channel Sheet & Bubbles**: Stock Android long-press notification channel controls and framework conversation bubble support.
 
-原版 `ONextBox` 仅 Hook 了 `OplusStackedMobileIconLayoutStrategy.SignalIcon-*` 的绘制分支，未接管 `isStackableMode()` 开关，导致并排模式下永远不会进入堆叠信号渲染路径。
+### System Interaction & Charging
+- **Back Gesture Pill**: Android 17 Material 3 Expressive floating edge back-gesture arrow and threshold haptics without interfering with OEM navigation commit.
+- **Volume Dialog, Power Menu & Overlays**: Stock Android floating volume dialog (with scale control and QS auto-hide), `GlobalActions` power sheet, bottom-left clipboard preview overlay, `FloatingToolbar` text selection menu, and native input method switcher.
+- **Settings Dynamic Palette**: Preserves Material You dynamic Monet colors across Settings and system Bluetooth/permission sheets.
+- **Charging Feedback**: AOSP wired charging surface ripple animation and Pixel charging audio cue.
 
-本模块在 `C16StackedSignalHooker` 中补充了对 `OplusMobileIconsInteractorExImpl.isStackableMode()`（返回响应式 `MutableStateFlow<Boolean>`）以及 `StatusBarFeatureOption.isSignalMobileIconDefaultParallel()` 的 Hook，开启开关后即可直接切换为原生 AOSP/C16 双排堆叠信号样式。
+### System Typography
+- **Unified or Per-Slot Font Replacement**: Replace Chinese and Latin together using a single full-coverage or variable font (up to 256 MB), or configure Chinese, Latin, Monospace, and Emoji slots independently.
+- **OEM Font Hijack Suppression**: Blocks ColorOS forced font overrides and faux-bold weight synthesis while preserving native fallback chains.
+- **Isolated Namespace & System Mounts**: Optional `fonts.xml` bind-mounting for isolated WebView/browser processes, KernelSU / Magisk `/system/fonts` overlay sync, and native `libcoloros_font_bridge.so` runtime support.
 
-## 推荐作用域
+## Requirements & LSPosed Scopes
 
-- `system`（系统框架）
-- `com.android.systemui`（系统界面）
-- `com.android.settings`（设置）
+- **OS**: ColorOS 17 (Android 17, `arm64-v8a`)
+- **Framework**: Root (KernelSU / Magisk) + LSPosed supporting `libxposed` API 102
+- **Recommended Scopes**:
+  - `android` (System Framework)
+  - `com.android.systemui` (System UI)
+  - `com.android.settings` (Settings)
+
+## Building
+
+```bash
+./gradlew :app:assembleRelease
+```
+
+Requires JDK 17 and Android SDK 37. When Android NDK and CMake are present in the SDK directory, the native font bridge (`libcoloros_font_bridge.so`) is compiled automatically for `arm64-v8a`.
+
+## License
+
+Released under the [GNU General Public License v3.0](LICENSE).

@@ -42,7 +42,7 @@ internal object NativeSettingsHooker {
     }
 
     /**
-     * Ported from Amalor (`ff.SETTINGS`): prevents COUIThemeOverlay / Oplus ThemeUtils from
+     * Prevents COUIThemeOverlay / Oplus ThemeUtils from
      * overriding Material You dynamic Monet colors inside `com.android.settings`.
      */
     private fun hookRejectCouiTheme(loader: ClassLoader) {

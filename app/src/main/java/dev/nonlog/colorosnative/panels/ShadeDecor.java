@@ -1,0 +1,1187 @@
+package dev.nonlog.colorosnative.panels;
+
+import android.app.ActivityManager;
+import android.content.BroadcastReceiver;
+import android.content.ContentResolver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.content.res.ColorStateList;
+import android.content.res.Configuration;
+import android.database.ContentObserver;
+import android.graphics.Insets;
+import android.graphics.Rect;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.LayerDrawable;
+import android.graphics.drawable.RippleDrawable;
+import android.hardware.SensorManager;
+import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
+import android.os.UserHandle;
+import android.os.UserManager;
+import android.provider.Settings;
+import android.text.TextUtils;
+import android.text.format.DateFormat;
+import android.util.TypedValue;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.ViewParent;
+import android.view.ViewTreeObserver;
+import android.view.WindowInsets;
+import android.view.accessibility.AccessibilityNodeInfo;
+import android.widget.Button;
+import android.widget.FrameLayout;
+import android.widget.ImageButton;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.TextClock;
+import android.widget.TextView;
+import dev.nonlog.colorosnative.nativeui.AospPanelsBridge;
+import java.lang.reflect.Method;
+import java.text.NumberFormat;
+import java.util.Iterator;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.WeakHashMap;
+import java.util.function.Predicate;
+
+final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObserver.OnPreDrawListener {
+    private float addedMotion;
+    private float appliedMotion;
+    private boolean automatic;
+    private final TextView battery;
+    Object brightnessHapticProvider;
+    Object brightnessHaptics;
+    private boolean brightnessWritable;
+    Object buttonFactory;
+    private final TextClock clock;
+    private Object clockGraph;
+    private float clockScale;
+    private final Context context;
+    private final TextClock date;
+    private boolean disposed;
+    int dragStarts;
+    boolean dragging;
+    private final TextClock expandedClock;
+    private ButtonColors fallbackColors;
+    private int foreground;
+    private float fraction;
+    final FrameLayout frame;
+    int hapticAccepted;
+    int hapticRequests;
+    final boolean hasAutomaticBrightness;
+    private final LinearLayout header;
+    private boolean headerBound;
+    Object headerFactory;
+    private FrameLayout headerHost;
+    private float headerTranslation;
+    private final int horizontal;
+    private int lastSharedHeight;
+    private int lastSharedWidth;
+    long lastTick;
+    private final ShadeLayout layout;
+    private boolean listening;
+    private Locale locale;
+    private boolean lockedShade;
+    int mirrorClears;
+    private View movingContent;
+    private boolean open;
+    private int orientation;
+    final int panelPaddingTop;
+    private final int panelVerticalPadding;
+    final BrightnessPreview preview;
+    private ContentResolver resolver;
+    private long retryBrightnessAt;
+    private final PanelRuntime runtime;
+    private final int selectedRadius;
+    private int sideLeft;
+    private int sideRight;
+    Object slider;
+    private final CombinedStatusIcons statusIcons;
+    private int top;
+    private final int unselectedRadius;
+    private final int vertical;
+    private final SplitShadeChrome.SharedHeader sharedHeader = new SplitShadeChrome.SharedHeader();
+    private int lastReserve = -1;
+    private boolean refreshInsets = true;
+    private final SplitShadeChrome splitChrome = new SplitShadeChrome();
+    private int lastPortraitInset = -1;
+    private int lastSplitInset = -1;
+    private final int[] hostOrigin = new int[2];
+    final WeakHashMap<Object, Boolean> hapticTiles = new WeakHashMap<>();
+    int brightnessBand = -1;
+    private final Rect clockBounds = new Rect();
+    private final Map<ImageButton, ButtonColors> buttons = new WeakHashMap();
+    private final int[] location = new int[2];
+    private final ContentObserver observer = new ContentObserver(new Handler(Looper.getMainLooper())) {
+        @Override // android.database.ContentObserver
+        public void onChange(boolean z) {
+            ShadeDecor.this.readMode();
+        }
+    };
+    private final BroadcastReceiver changes = new BroadcastReceiver() {
+        @Override // android.content.BroadcastReceiver
+        public void onReceive(Context context, Intent intent) {
+            if ("android.intent.action.BATTERY_CHANGED".equals(intent.getAction())) {
+                ShadeDecor.this.updateBattery(intent);
+                return;
+            }
+            if (ShadeDecor.this.runtime != null) {
+                ShadeDecor.this.preview.reset();
+                if (ShadeDecor.this.statusIcons != null) {
+                    ShadeDecor.this.statusIcons.bindUser();
+                }
+                ShadeDecor.this.layout.media.stop();
+                if (ShadeDecor.this.open && !ShadeDecor.this.lockedShade) {
+                    ShadeDecor.this.layout.media.start(ShadeDecor.this.context);
+                }
+                ShadeDecor.this.bindBrightness();
+            }
+        }
+    };
+    private int styledNightMode = -1;
+
+    boolean splitLayout() {
+        ShadeLayout shadeLayout = this.layout;
+        return shadeLayout != null && shadeLayout.notificationScrim.splitFor(this.frame);
+    }
+
+    boolean orientationChangedTo(View view) {
+        return this.orientation != view.getResources().getConfiguration().orientation;
+    }
+
+    public void checkOrientation() {
+        int i = this.context.getResources().getConfiguration().orientation;
+        if (this.orientation == i) {
+            return;
+        }
+        this.orientation = i;
+        this.refreshInsets = true;
+        resetPlacement(true);
+        updateHostHeight();
+        this.frame.requestApplyInsets();
+    }
+
+    private void resetPlacement(boolean z) {
+        resetContentMotion();
+        this.headerTranslation = 0.0f;
+        FrameLayout frameLayout = this.headerHost;
+        if (frameLayout != null) {
+            frameLayout.setTranslationY(0.0f);
+        }
+        restoreSharedHeader();
+        this.splitChrome.restore();
+        ShadeLayout shadeLayout = this.layout;
+        if (shadeLayout != null) {
+            shadeLayout.resetGeometry(this, z);
+        }
+    }
+
+    static final class ButtonColors {
+        private final int activeBackground;
+        private final int activeIcon;
+        private final int inactiveBackground;
+        private final int inactiveIcon;
+
+        private /* synthetic */ boolean $record$equals(Object obj) {
+            if (!(obj instanceof ButtonColors)) {
+                return false;
+            }
+            ButtonColors buttonColors = (ButtonColors) obj;
+            return this.activeBackground == buttonColors.activeBackground && this.activeIcon == buttonColors.activeIcon && this.inactiveBackground == buttonColors.inactiveBackground && this.inactiveIcon == buttonColors.inactiveIcon;
+        }
+
+        private /* synthetic */ Object[] $record$getFieldsAsObjects() {
+            return new Object[]{Integer.valueOf(this.activeBackground), Integer.valueOf(this.activeIcon), Integer.valueOf(this.inactiveBackground), Integer.valueOf(this.inactiveIcon)};
+        }
+
+        ButtonColors(int activeBackground, int activeIcon, int inactiveBackground, int inactiveIcon) {
+            this.activeBackground = activeBackground;
+            this.activeIcon = activeIcon;
+            this.inactiveBackground = inactiveBackground;
+            this.inactiveIcon = inactiveIcon;
+        }
+
+        public int activeBackground() {
+            return this.activeBackground;
+        }
+
+        public int activeIcon() {
+            return this.activeIcon;
+        }
+
+        public final boolean equals(Object obj) {
+            return $record$equals(obj);
+        }
+
+        public final int hashCode() {
+            return RecordSupport.m(this.activeBackground, this.activeIcon, this.inactiveBackground, this.inactiveIcon);
+        }
+
+        public int inactiveBackground() {
+            return this.inactiveBackground;
+        }
+
+        public int inactiveIcon() {
+            return this.inactiveIcon;
+        }
+
+        public final String toString() {
+            return RecordSupport.m($record$getFieldsAsObjects(), ButtonColors.class, "activeBackground;activeIcon;inactiveBackground;inactiveIcon");
+        }
+    }
+
+    ShadeDecor(FrameLayout frameLayout, ShadeLayout shadeLayout, PanelRuntime panelRuntime) {
+        this.clockScale = 2.57f;
+        this.frame = frameLayout;
+        this.preview = new BrightnessPreview(this, shadeLayout, panelRuntime);
+        this.layout = shadeLayout;
+        this.runtime = panelRuntime;
+        Context context = frameLayout.getContext();
+        this.context = context;
+        this.orientation = context.getResources().getConfiguration().orientation;
+        this.panelPaddingTop = id("qs_panel_padding_top", "dimen");
+        this.panelVerticalPadding = id("overlay_qs_layout_vertical_padding", "dimen");
+        this.selectedRadius = buttonRadius("common_tile_default_active_icon_corner_radius", 16);
+        this.unselectedRadius = buttonRadius("common_tile_default_inactive_icon_corner_radius", 24);
+        this.horizontal = id("qs_tile_margin_horizontal", "dimen");
+        this.vertical = id("qs_tile_margin_vertical", "dimen");
+        int identifier = context.getResources().getIdentifier("config_automatic_brightness_available", "bool", "android");
+        SensorManager sensorManager = (SensorManager) context.getSystemService(SensorManager.class);
+        this.hasAutomaticBrightness = id("status_bar_qs_brightness_icon_auto", "drawable") != 0 && ((identifier != 0 && context.getResources().getBoolean(identifier)) || !(sensorManager == null || sensorManager.getDefaultSensor(5) == null));
+        LinearLayout linearLayout = new LinearLayout(context) {
+            @Override // android.view.View
+            protected void onConfigurationChanged(Configuration configuration) {
+                super.onConfigurationChanged(configuration);
+                ShadeDecor.this.checkOrientation();
+                if (ShadeDecor.this.statusIcons != null) {
+                    ShadeDecor.this.statusIcons.updateSpacing();
+                }
+            }
+        };
+        this.header = linearLayout;
+        linearLayout.setGravity(16);
+        TextClock textClockHeaderClock = headerClock(context);
+        this.clock = textClockHeaderClock;
+        TextClock textClockHeaderClock2 = headerClock(context);
+        this.expandedClock = textClockHeaderClock2;
+        textClockHeaderClock2.setGravity(8388627);
+        textClockHeaderClock2.setSingleLine(true);
+        textClockHeaderClock2.setIncludeFontPadding(false);
+        textClockHeaderClock2.setVisibility(4);
+        int iId = id("qqs_expand_clock_scale", "dimen");
+        if (iId != 0) {
+            TypedValue typedValue = new TypedValue();
+            context.getResources().getValue(iId, typedValue, true);
+            if (typedValue.type == 4 && typedValue.getFloat() >= 1.0f) {
+                this.clockScale = typedValue.getFloat();
+            }
+        }
+        textClockHeaderClock2.setTextSize(this.clockScale * 14.0f);
+        TextClock textClock = new TextClock(context);
+        this.date = textClock;
+        TextView textView = new TextView(context);
+        this.battery = textView;
+        TextView[] textViewArr = {textClockHeaderClock, textClock, textView};
+        for (int i = 0; i < 3; i++) {
+            TextView textView2 = textViewArr[i];
+            textView2.setSingleLine(true);
+            textView2.setTextSize(14.0f);
+            textView2.setImportantForAccessibility(1);
+            textView2.setGravity(16);
+            textView2.setIncludeFontPadding(false);
+        }
+        this.date.setEllipsize(TextUtils.TruncateAt.END);
+        this.header.addView(this.clock, new LinearLayout.LayoutParams(-2, -1));
+        LinearLayout.LayoutParams layoutParams = new LinearLayout.LayoutParams(0, -2, 1.0f);
+        layoutParams.setMarginStart(dp(10.0f));
+        layoutParams.setMarginEnd(dp(8.0f));
+        this.header.addView(this.date, layoutParams);
+        this.header.addView(this.battery);
+        this.statusIcons = panelRuntime == null ? null : new CombinedStatusIcons(panelRuntime, this.header, this.battery);
+        this.header.setVisibility(4);
+    }
+
+    ImageButton createBrightnessButton(Context context) {
+        if (this.fallbackColors == null) {
+            style();
+        }
+        ImageButton imageButton = new ImageButton(context);
+        int iId = id("status_bar_qs_brightness_icon_auto", "drawable");
+        if (this.hasAutomaticBrightness) {
+            int iId2 = id("status_bar_brightness_auto_mode_icon_alphabet", "drawable");
+            if (iId2 == 0) {
+                imageButton.setImageResource(iId);
+            } else {
+                imageButton.setImageDrawable(new LayerDrawable(new Drawable[]{this.context.getDrawable(iId), this.context.getDrawable(iId2)}));
+            }
+        }
+        int iDp = dp(12.0f);
+        imageButton.setPadding(iDp, iDp, iDp, iDp);
+        imageButton.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        imageButton.setOnClickListener(new View.OnClickListener() {
+            @Override // android.view.View.OnClickListener
+            public final void onClick(View view) {
+                toggleMode(view);
+            }
+        });
+        imageButton.setAccessibilityDelegate(new View.AccessibilityDelegate() {
+            @Override // android.view.View.AccessibilityDelegate
+            public void onInitializeAccessibilityNodeInfo(View view, AccessibilityNodeInfo accessibilityNodeInfo) {
+                super.onInitializeAccessibilityNodeInfo(view, accessibilityNodeInfo);
+                accessibilityNodeInfo.setClassName("android.widget.Switch");
+                accessibilityNodeInfo.setCheckable(true);
+                accessibilityNodeInfo.setChecked(ShadeDecor.this.automatic);
+            }
+        });
+        this.buttons.put(imageButton, null);
+        try {
+            imageButton.setContentDescription(this.runtime.text(PanelIds.string.automatic_brightness, new Object[0]));
+        } catch (RuntimeException unused) {
+            int iId3 = id("state_button_brightness", "string");
+            imageButton.setContentDescription(iId3 == 0 ? "Automatic brightness" : this.context.getText(iId3));
+        }
+        imageButton.setEnabled(this.brightnessWritable);
+        imageButton.setAlpha(this.brightnessWritable ? 1.0f : 0.5f);
+        paintButton(imageButton);
+        return imageButton;
+    }
+
+    private int id(String str, String str2) {
+        return this.context.getResources().getIdentifier(str, str2, this.context.getPackageName());
+    }
+
+    private int dp(float f) {
+        return Math.round(f * this.context.getResources().getDisplayMetrics().density);
+    }
+
+    private int buttonRadius(String str, int i) {
+        int iId = id(str, "dimen");
+        return Math.min(dp(24.0f), iId == 0 ? dp(i) : this.context.getResources().getDimensionPixelSize(iId));
+    }
+
+    boolean isTileGap(int i) {
+        if (i != 0) {
+            return i == this.horizontal || i == this.vertical;
+        }
+        return false;
+    }
+
+    int headerHeight() {
+        int iMax = Math.max(this.top, dp(36.0f));
+        int iMax2 = Math.max(this.clock.getLineHeight(), this.battery.getLineHeight());
+        int iDp = dp(8.0f);
+        return Math.max(iMax, iMax2 + iDp) + iDp;
+    }
+
+    int gridHeaderHeight() {
+        SplitShadeChrome.SharedHeader sharedHeader = this.sharedHeader;
+        return (sharedHeader == null || !sharedHeader.placed()) ? headerHeight() : this.sharedHeader.reserve;
+    }
+
+    int expandedGridHeaderHeight(boolean z) {
+        return expandedSpacer(z ? gridHeaderHeight() : expandedHeight(), this.panelVerticalPadding == 0 ? 0 : this.context.getResources().getDimensionPixelSize(this.panelVerticalPadding), dp(z ? 2.0f : 8.0f));
+    }
+
+    static int expandedSpacer(int i, int i2, int i3) {
+        return Math.max(0, i - Math.min(i2, i3));
+    }
+
+    private void restoreSharedHeader() {
+        if (this.sharedHeader.placed()) {
+            this.sharedHeader.restore(this.header, this.headerHost);
+            this.header.setPadding(this.sideLeft + dp(16.0f), 0, this.sideRight + dp(16.0f), dp(8.0f));
+            this.header.setLayoutParams(new FrameLayout.LayoutParams(-1, headerHeight(), 48));
+            this.refreshInsets = true;
+            this.lastReserve = -1;
+            updateHostHeight();
+            this.layout.measuredHeader(headerHeight(), expandedHeight());
+        }
+    }
+
+    int expandedHeight() {
+        return splitLayout() ? headerHeight() : headerHeight() + this.top + Math.max(dp(44.0f), this.expandedClock.getLineHeight() + dp(6.0f));
+    }
+
+    void expansion(float f) {
+        float fMax = Float.isFinite(f) ? Math.max(0.0f, Math.min(1.0f, f)) : 0.0f;
+        if (this.fraction == fMax) {
+            return;
+        }
+        this.fraction = fMax;
+        updateHostHeight();
+        this.frame.invalidate();
+    }
+
+    void headerTranslation(float f) {
+        if ((this.layout != null && !this.open) || !Float.isFinite(f)) {
+            f = 0.0f;
+        }
+        this.headerTranslation = f;
+        if (this.layout == null) {
+            syncHeaderTranslation();
+        }
+    }
+
+    private int visibleHeaderHeight() {
+        return this.sharedHeader.placed() ? this.sharedHeader.reserve : headerHeight() + Math.round((expandedHeight() - headerHeight()) * this.fraction);
+    }
+
+    private void updateHostHeight() {
+        FrameLayout frameLayout = this.headerHost;
+        if (frameLayout == null) {
+            return;
+        }
+        ViewGroup.LayoutParams layoutParams = frameLayout.getLayoutParams();
+        int iVisibleHeaderHeight = visibleHeaderHeight();
+        if (layoutParams == null || layoutParams.height == iVisibleHeaderHeight) {
+            return;
+        }
+        layoutParams.height = iVisibleHeaderHeight;
+        this.headerHost.setLayoutParams(layoutParams);
+    }
+
+    static float remainingTranslation(float f, float f2) {
+        if (f < 0.0f) {
+            return Math.min(0.0f, f - Math.min(0.0f, f2));
+        }
+        if (f > 0.0f) {
+            return Math.max(0.0f, f - Math.max(0.0f, f2));
+        }
+        return 0.0f;
+    }
+
+    private void resetContentMotion() {
+        View view = this.movingContent;
+        if (view != null && this.addedMotion != 0.0f) {
+            float translationY = view.getTranslationY();
+            float f = this.appliedMotion;
+            if (translationY == f) {
+                this.movingContent.setTranslationY(f - this.addedMotion);
+            }
+        }
+        this.movingContent = null;
+        this.appliedMotion = 0.0f;
+        this.addedMotion = 0.0f;
+    }
+
+    private void syncContentMotion() throws ReflectiveOperationException {
+        boolean z = false;
+        View childAt = this.frame.getChildCount() > 0 ? this.frame.getChildAt(0) : null;
+        if (childAt != this.movingContent) {
+            resetContentMotion();
+        }
+        if (childAt == null || childAt == this.headerHost || this.runtime.settingsLaunch.isTracking(this.frame)) {
+            resetContentMotion();
+            syncHeaderTranslation();
+            return;
+        }
+        float fContentTranslation = this.layout.contentTranslation();
+        if (!Float.isFinite(fContentTranslation)) {
+            resetContentMotion();
+            syncHeaderTranslation();
+            return;
+        }
+        if (fContentTranslation == 0.0f) {
+            resetContentMotion();
+            FrameLayout frameLayout = this.headerHost;
+            if (frameLayout == null || frameLayout.getTranslationY() == 0.0f) {
+                return;
+            }
+            this.headerHost.setTranslationY(0.0f);
+            return;
+        }
+        this.movingContent = childAt;
+        float translationY = childAt.getTranslationY();
+        if (translationY != this.appliedMotion) {
+            this.addedMotion = 0.0f;
+        }
+        FrameLayout frameLayout2 = this.headerHost;
+        if (frameLayout2 != null && frameLayout2.isLaidOut() && (this.headerHost.getParent() instanceof View) && this.headerHost.getParent() != this.frame) {
+            z = true;
+        }
+        (z ? (View) this.headerHost.getParent() : childAt).getLocationInWindow(this.hostOrigin);
+        this.frame.getLocationInWindow(this.location);
+        float translationY2 = ((this.hostOrigin[1] - this.location[1]) + this.frame.getTranslationY()) - this.addedMotion;
+        Object parent = this.frame.getParent();
+        if (parent instanceof View) {
+            translationY2 += ((View) parent).getTranslationY();
+        }
+        float fRound = Math.round(remainingTranslation(fContentTranslation, translationY2));
+        float f = (translationY - this.addedMotion) + fRound;
+        this.appliedMotion = f;
+        this.addedMotion = fRound;
+        if (translationY != f) {
+            childAt.setTranslationY(f);
+        }
+        if (this.headerHost != null) {
+            float fRemainingTranslation = z ? 0.0f : remainingTranslation(fContentTranslation, this.frame.getTranslationY());
+            if (this.headerHost.getTranslationY() != fRemainingTranslation) {
+                this.headerHost.setTranslationY(fRemainingTranslation);
+            }
+        }
+    }
+
+    private void syncHeaderTranslation() {
+        float translationY;
+        FrameLayout frameLayout = this.headerHost;
+        if (frameLayout == null) {
+            return;
+        }
+        if (frameLayout.isLaidOut()) {
+            Object parent = this.headerHost.getParent();
+            if (parent instanceof View) {
+                ((View) parent).getLocationInWindow(this.hostOrigin);
+                this.frame.getLocationInWindow(this.location);
+                translationY = (this.hostOrigin[1] - this.location[1]) + this.frame.getTranslationY();
+            } else {
+                translationY = 0.0f;
+            }
+        } else {
+            translationY = 0.0f;
+        }
+        this.headerHost.setTranslationY(remainingTranslation(this.headerTranslation, translationY));
+    }
+
+    void positionHeader(float f, float f2) {
+        float f3;
+        this.header.setVisibility(0);
+        boolean zIsFinite = Float.isFinite(f);
+        if (zIsFinite) {
+            f3 = 1.0f;
+        } else {
+            f3 = splitLayout() ? 0.0f : this.fraction;
+        }
+        int iExpandedHeight = expandedHeight() - headerHeight();
+        float fChromeAlpha = LockscreenQsMotion.chromeAlpha(f);
+        PanelRuntime panelRuntime = this.runtime;
+        if (panelRuntime != null && this.clockGraph != panelRuntime.graph) {
+            bindClockAction();
+        }
+        boolean z = this.open && fChromeAlpha > 0.0f && !this.preview.visible();
+        clockTarget(this.clock, z && f3 < 0.5f);
+        clockTarget(this.expandedClock, z && f3 >= 0.5f);
+        if (!this.sharedHeader.placed()) {
+            this.header.setAlpha(fChromeAlpha);
+        }
+        this.header.setTranslationY((iExpandedHeight * f3) + (zIsFinite ? LockscreenQsMotion.offset(f, dp(72.0f), f2) : 0.0f));
+        this.clock.setAlpha(1.0f - f3);
+        this.clock.setImportantForAccessibility(f3 < 0.5f ? 1 : 2);
+        this.date.setAlpha(f3 < 0.14f ? 1.0f - (f3 / 0.14f) : Math.max(0.0f, (f3 - 0.58f) / 0.42f));
+        this.date.setTranslationX((this.header.getLayoutDirection() == 1 ? 1 : -1) * (this.clock.getWidth() + dp(10.0f)) * f3);
+        this.expandedClock.setVisibility(f3 <= 0.0f ? 4 : 0);
+        this.expandedClock.setImportantForAccessibility(f3 >= 0.5f ? 1 : 2);
+        this.expandedClock.setAlpha(fChromeAlpha * f3);
+        float f4 = this.clockScale;
+        float f5 = (((f4 - 1.0f) * f3) + 1.0f) / f4;
+        this.expandedClock.setPivotX(this.frame.getLayoutDirection() == 1 ? this.expandedClock.getWidth() : 0.0f);
+        TextClock textClock = this.expandedClock;
+        textClock.setPivotY(textClock.getHeight() / 2.0f);
+        this.expandedClock.setScaleX(f5);
+        this.expandedClock.setScaleY(f5);
+        this.expandedClock.setTranslationY(this.top + (zIsFinite ? LockscreenQsMotion.offset(f, dp(48.0f), f2) : 0.0f));
+    }
+
+    void install() {
+        style();
+        int identifier = this.context.getResources().getIdentifier("status_bar_height", "dimen", "android");
+        this.top = identifier == 0 ? 0 : this.context.getResources().getDimensionPixelSize(identifier);
+        this.header.setPadding(dp(16.0f), 0, dp(16.0f), dp(8.0f));
+        this.header.setLayoutParams(new FrameLayout.LayoutParams(-1, headerHeight(), 48));
+        FrameLayout.LayoutParams layoutParams = new FrameLayout.LayoutParams(-2, (expandedHeight() - headerHeight()) - this.top, 8388659);
+        layoutParams.setMarginStart(dp(16.0f));
+        this.expandedClock.setLayoutParams(layoutParams);
+        this.frame.addOnAttachStateChangeListener(this);
+        if (this.frame.isAttachedToWindow()) {
+            onViewAttachedToWindow(this.frame);
+        }
+    }
+
+    FrameLayout createHeaderHost(Context context) {
+        FrameLayout frameLayout = new FrameLayout(context);
+        frameLayout.setClipChildren(false);
+        frameLayout.setClipToPadding(false);
+        frameLayout.setImportantForAccessibility(2);
+        frameLayout.setLayoutParams(new FrameLayout.LayoutParams(-1, visibleHeaderHeight(), 48));
+        FrameLayout frameLayout2 = this.headerHost;
+        if (frameLayout2 != null) {
+            frameLayout2.removeView(this.header);
+            this.headerHost.removeView(this.expandedClock);
+        }
+        if (!this.sharedHeader.placed()) {
+            frameLayout.addView(this.header);
+        }
+        frameLayout.addView(this.expandedClock);
+        frameLayout.setTranslationY((!this.open || splitLayout()) ? 0.0f : this.headerTranslation);
+        this.headerHost = frameLayout;
+        return frameLayout;
+    }
+
+    private void style() {
+        Locale locale = this.context.getResources().getConfiguration().getLocales().get(0);
+        this.locale = locale;
+        this.clock.setFormat12Hour(DateFormat.getBestDateTimePattern(locale, "hm"));
+        this.clock.setFormat24Hour(DateFormat.getBestDateTimePattern(this.locale, "Hm"));
+        this.expandedClock.setFormat12Hour(this.clock.getFormat12Hour());
+        this.expandedClock.setFormat24Hour(this.clock.getFormat24Hour());
+        String bestDateTimePattern = DateFormat.getBestDateTimePattern(this.locale, "MMMEd");
+        this.date.setFormat12Hour(bestDateTimePattern);
+        this.date.setFormat24Hour(bestDateTimePattern);
+        int i = this.context.getResources().getConfiguration().uiMode & 48;
+        this.styledNightMode = i;
+        boolean z = i == 32;
+        this.foreground = this.context.getColor(z ? android.R.color.system_neutral1_100 : android.R.color.system_neutral1_900);
+        this.fallbackColors = systemButtonColors(z);
+        TextView[] textViewArr = {this.clock, this.date, this.battery};
+        for (int i2 = 0; i2 < 3; i2++) {
+            textViewArr[i2].setTextColor(this.foreground);
+        }
+        this.expandedClock.setTextColor(this.foreground);
+        AospPanelsBridge.styleShadeHeaderViews(this.clock, this.expandedClock, this.date, this.battery, this.locale);
+        this.buttons.keySet().forEach(this::paintButton);
+        CombinedStatusIcons combinedStatusIcons = this.statusIcons;
+        if (combinedStatusIcons != null) {
+            combinedStatusIcons.tint(this.foreground);
+        }
+    }
+
+    void bindHeader(Object obj) {
+        CombinedStatusIcons combinedStatusIcons;
+        if (this.headerBound || (combinedStatusIcons = this.statusIcons) == null) {
+            return;
+        }
+        try {
+            combinedStatusIcons.bind(obj, this.foreground);
+            this.headerBound = true;
+            this.statusIcons.active(this.listening);
+        } catch (Throwable th) {
+            this.layout.warn(th);
+        }
+    }
+
+    private static TextClock headerClock(Context context) {
+        return new TextClock(context) {
+            @Override // android.widget.TextView, android.view.View
+            public CharSequence getAccessibilityClassName() {
+                return isClickable() ? Button.class.getName() : super.getAccessibilityClassName();
+            }
+        };
+    }
+
+    private void bindClockAction() {
+        View.OnClickListener onClickListener;
+        Object obj = this.runtime.graph;
+        this.clockGraph = obj;
+        if (obj != null) {
+            try {
+                final Object objProvider = this.runtime.provider("clockInteractorProvider");
+                final Method method = Reflect.method(objProvider.getClass(), "launchClockActivity", new Class[0]);
+                onClickListener = new View.OnClickListener() {
+                    @Override // android.view.View.OnClickListener
+                    public final void onClick(View view) {
+                        try { lambda$bindClockAction$0(method, objProvider, view); } catch (Throwable _t) { throw Reflect.sneaky(_t); }
+                    }
+                };
+            } catch (Throwable th) {
+                this.layout.warn(th);
+                onClickListener = null;
+            }
+        } else {
+            onClickListener = null;
+        }
+        this.clock.setOnClickListener(onClickListener);
+        this.expandedClock.setOnClickListener(onClickListener);
+    }
+
+    public /* synthetic */ void lambda$bindClockAction$0(Method method, Object obj, View view) throws Throwable {
+        if (this.open && !this.disposed && view.isShown() && view.isClickable() && !this.preview.visible()) {
+            try {
+                Reflect.invoke(method, obj, new Object[0]);
+            } catch (Throwable th) {
+                this.layout.warn(th);
+            }
+        }
+    }
+
+    private static void clockTarget(TextClock textClock, boolean z) {
+        boolean z2 = z && textClock.hasOnClickListeners();
+        if (textClock.isClickable() != z2) {
+            textClock.setClickable(z2);
+        }
+        if (textClock.isFocusable() != z2) {
+            textClock.setFocusable(z2);
+        }
+    }
+
+    boolean hitClock(float f, float f2) {
+        TextClock textClock = this.expandedClock.isClickable() ? this.expandedClock : this.clock;
+        if (!this.open || !textClock.isClickable() || !textClock.isShown() || !textClock.getGlobalVisibleRect(this.clockBounds)) {
+            return false;
+        }
+        textClock.getRootView().getLocationInWindow(this.location);
+        return this.clockBounds.contains((int) Math.floor(f - this.location[0]), (int) Math.floor(f2 - this.location[1]));
+    }
+
+    boolean hitControl(float f, float f2) {
+        boolean z;
+        int[] iArr = new int[2];
+        Iterator<ImageButton> it = this.buttons.keySet().iterator();
+        while (true) {
+            z = false;
+            if (!it.hasNext()) {
+                break;
+            }
+            ImageButton next = it.next();
+            Rect rect = new Rect();
+            if (next.isShown() && next.getLocalVisibleRect(rect)) {
+                next.getLocationInWindow(iArr);
+                z = true;
+                if (rect.contains((int) Math.floor(f - iArr[0]), (int) Math.floor(f2 - iArr[1]))) {
+                    break;
+                }
+            }
+        }
+        return z;
+    }
+
+    void feedback(int i) {
+        this.hapticRequests++;
+        if (this.frame.performHapticFeedback(i)) {
+            this.hapticAccepted++;
+        }
+    }
+
+    String report() {
+        StringBuilder sb = new StringBuilder("QS layout: headerInContent=");
+        FrameLayout frameLayout = this.headerHost;
+        StringBuilder sbAppend = sb.append((frameLayout == null || !frameLayout.isAttachedToWindow() || this.headerHost.getParent() == this.frame) ? false : true).append(" split=").append(splitLayout()).append(" lastSplitHeader=").append(this.lastSharedWidth).append("x").append(this.lastSharedHeight).append(" oosIconsHidden=").append(this.splitChrome.suppressed()).append(" inset(portrait/split)=").append(this.lastPortraitInset).append("/").append(this.lastSplitInset).append(" headerY=").append(this.headerTranslation).append(" header=").append(this.header.getHeight()).append("px mode=").append(this.hasAutomaticBrightness ? "supported" : "unavailable").append(" iconGroup=");
+        CombinedStatusIcons combinedStatusIcons = this.statusIcons;
+        return sbAppend.append(combinedStatusIcons == null ? "none" : combinedStatusIcons.status()).append(" brightnessInSlider=").append(this.buttons.keySet().stream().anyMatch(new Predicate() {
+            @Override // java.util.function.Predicate
+            public final boolean test(Object obj) {
+                return ((ImageButton) obj).isAttachedToWindow();
+            }
+        })).append(" brightnessObserver=").append(this.resolver != null).append(" inlineDragStarts=").append(this.dragStarts).append(" previews=").append(this.preview.shown).append(" previewActive=").append(this.preview.visible()).append(" mirrorClears=").append(this.mirrorClears).append(" hapticsAccepted/requests=").append(this.hapticAccepted).append("/").append(this.hapticRequests).toString();
+    }
+
+    void setOpen(boolean z, boolean z2) {
+        boolean z3 = this.open;
+        if (z3 == z && this.lockedShade == z2) {
+            return;
+        }
+        boolean z4 = this.lockedShade != z2;
+        boolean z5 = (!z || z3 || z2) ? false : true;
+        ShadeLayout shadeLayout = this.layout;
+        if (shadeLayout != null && z && !z2 && (!z3 || z4)) {
+            shadeLayout.cards.beginPull();
+        }
+        this.lockedShade = z2;
+        this.open = z;
+        ShadeLayout shadeLayout2 = this.layout;
+        if (shadeLayout2 != null && (!z || z2)) {
+            shadeLayout2.touch.cancelGestures();
+            this.layout.notificationScrim.endPull();
+            if (!AospPanelsBridge.isLockscreenNotificationCardsEnabled()) {
+                this.layout.cards.clear();
+            }
+        }
+        if (z4 && z2) {
+            this.preview.reset();
+            ShadeLayout shadeLayout3 = this.layout;
+            if (shadeLayout3 != null) {
+                if (this.listening) {
+                    shadeLayout3.media.start(this.context);
+                }
+                shadeLayout3.media.onShadeLocked();
+            }
+            unbindBrightness();
+        } else if (z4 && z && this.listening) {
+            ShadeLayout shadeLayout4 = this.layout;
+            if (shadeLayout4 != null) {
+                shadeLayout4.media.start(this.context);
+            }
+            bindBrightness();
+        }
+        if (z5 && this.layout != null && !this.preview.visible() && this.frame.isAttachedToWindow()) {
+            try {
+                if (!this.layout.isEditing()) {
+                    this.layout.notificationScrim.update(this.frame, this.layout.shadeExpansion, this.fraction);
+                }
+            } catch (Exception e) {
+                this.layout.warn(e);
+            }
+        }
+        if (this.frame.isAttachedToWindow()) {
+            listen(this.open);
+        }
+        if (!z || z2) {
+            restoreSharedHeader();
+            this.splitChrome.restore();
+        }
+        if (z) {
+            return;
+        }
+        resetPlacement(false);
+        CombinedStatusIcons combinedStatusIcons = this.statusIcons;
+        if (combinedStatusIcons != null) {
+            combinedStatusIcons.sample();
+        }
+        this.brightnessBand = -1;
+        this.dragging = false;
+        this.preview.reset();
+        this.header.setVisibility(4);
+        this.expandedClock.setVisibility(4);
+    }
+
+    @Override // android.view.View.OnAttachStateChangeListener
+    public void onViewAttachedToWindow(View view) {
+        this.frame.getViewTreeObserver().addOnPreDrawListener(this);
+        if (this.layout != null) {
+            this.frame.post(new Runnable() {
+                @Override // java.lang.Runnable
+                public final void run() {
+                    try { lambda$onViewAttachedToWindow$1(); } catch (Throwable _t) { throw Reflect.sneaky(_t); }
+                }
+            });
+        }
+        listen(this.open);
+    }
+
+    public /* synthetic */ void lambda$onViewAttachedToWindow$1() throws Throwable {
+        if (this.disposed || !this.frame.isAttachedToWindow()) {
+            return;
+        }
+        try {
+            this.layout.notificationScrim.attachLayer(this.frame);
+        } catch (RuntimeException e) {
+            this.layout.warn(e);
+        }
+    }
+
+    @Override // android.view.View.OnAttachStateChangeListener
+    public void onViewDetachedFromWindow(View view) {
+        resetPlacement(false);
+        if (this.layout != null) {
+            if (!AospPanelsBridge.isLockscreenNotificationCardsEnabled()) {
+                this.layout.cards.clear();
+            }
+            this.layout.notificationScrim.release();
+            this.layout.media.stop();
+        }
+        this.preview.reset();
+        if (this.frame.getViewTreeObserver().isAlive()) {
+            this.frame.getViewTreeObserver().removeOnPreDrawListener(this);
+        }
+        listen(false);
+    }
+
+    void dispose() {
+        this.disposed = true;
+        CombinedStatusIcons combinedStatusIcons = this.statusIcons;
+        if (combinedStatusIcons != null) {
+            combinedStatusIcons.dispose();
+        }
+        restoreSharedHeader();
+        this.preview.reset();
+        if (this.frame.isAttachedToWindow()) {
+            onViewDetachedFromWindow(this.frame);
+        }
+        this.frame.removeOnAttachStateChangeListener(this);
+        FrameLayout frameLayout = this.headerHost;
+        if (frameLayout != null) {
+            frameLayout.removeView(this.header);
+            this.headerHost.removeView(this.expandedClock);
+            ViewParent parent = this.headerHost.getParent();
+            FrameLayout frameLayout2 = this.frame;
+            if (parent == frameLayout2) {
+                frameLayout2.removeView(this.headerHost);
+            }
+            this.headerHost = null;
+        }
+        this.headerFactory = null;
+        this.buttonFactory = null;
+        this.buttons.clear();
+        this.slider = null;
+        this.hapticTiles.clear();
+        this.brightnessHaptics = null;
+        this.brightnessHapticProvider = null;
+    }
+
+    private void listen(boolean z) {
+        if (this.listening == z) {
+            return;
+        }
+        ShadeLayout shadeLayout = this.layout;
+        if (shadeLayout != null && z && !this.lockedShade) {
+            shadeLayout.media.start(this.context);
+        }
+        if (z) {
+            style();
+            CombinedStatusIcons combinedStatusIcons = this.statusIcons;
+            if (combinedStatusIcons != null) {
+                combinedStatusIcons.active(true);
+            }
+            IntentFilter intentFilter = new IntentFilter("android.intent.action.BATTERY_CHANGED");
+            intentFilter.addAction("android.intent.action.USER_SWITCHED");
+            Intent intentRegisterReceiver = this.context.registerReceiver(this.changes, intentFilter);
+            this.listening = true;
+            if (intentRegisterReceiver != null && "android.intent.action.BATTERY_CHANGED".equals(intentRegisterReceiver.getAction())) {
+                updateBattery(intentRegisterReceiver);
+            }
+            bindBrightness();
+            return;
+        }
+        this.listening = false;
+        CombinedStatusIcons combinedStatusIcons2 = this.statusIcons;
+        if (combinedStatusIcons2 != null) {
+            combinedStatusIcons2.active(false);
+        }
+        this.context.unregisterReceiver(this.changes);
+        unbindBrightness();
+    }
+
+    public void updateBattery(Intent intent) {
+        int intExtra = intent.getIntExtra("level", -1);
+        int intExtra2 = intent.getIntExtra("scale", 0);
+        this.battery.setText((intExtra < 0 || intExtra2 <= 0) ? "" : NumberFormat.getPercentInstance(this.locale).format(((double) intExtra) / ((double) intExtra2)));
+    }
+
+    private void enableBrightness(boolean z) {
+        this.brightnessWritable = z;
+        for (ImageButton imageButton : this.buttons.keySet()) {
+            imageButton.setEnabled(z);
+            imageButton.setAlpha(z ? 1.0f : 0.5f);
+        }
+    }
+
+    private void unbindBrightness() {
+        enableBrightness(false);
+        ContentResolver contentResolver = this.resolver;
+        if (contentResolver != null) {
+            contentResolver.unregisterContentObserver(this.observer);
+            this.resolver = null;
+        }
+    }
+
+    public void bindBrightness() {
+        Context context;
+        this.retryBrightnessAt = SystemClock.uptimeMillis() + 2000;
+        unbindBrightness();
+        if (!this.hasAutomaticBrightness || this.lockedShade) {
+            return;
+        }
+        try {
+            try {
+                context = (Context) Reflect.call(this.runtime.provider("provideUserTrackerProvider"), "getUserContext");
+            } catch (IllegalStateException | ReflectiveOperationException unused) {
+                context = (Context) Reflect.method(Context.class, "createContextAsUser", UserHandle.class, Integer.TYPE).invoke(this.context, (UserHandle) Reflect.method(UserHandle.class, "of", Integer.TYPE).invoke(null, Integer.valueOf(((Integer) Reflect.method(ActivityManager.class, "getCurrentUser", new Class[0]).invoke(null, new Object[0])).intValue())), 0);
+            }
+            UserManager userManager = (UserManager) context.getSystemService(UserManager.class);
+            if (userManager == null || !userManager.hasUserRestriction("no_config_brightness")) {
+                ContentResolver contentResolver = context.getContentResolver();
+                contentResolver.registerContentObserver(Settings.System.getUriFor("screen_brightness_mode"), false, this.observer);
+                this.resolver = contentResolver;
+                readMode();
+                enableBrightness(true);
+            }
+        } catch (Throwable th) {
+            this.layout.warn(th);
+        }
+    }
+
+    public void readMode() {
+        ContentResolver contentResolver = this.resolver;
+        if (contentResolver == null) {
+            return;
+        }
+        this.automatic = Settings.System.getInt(contentResolver, "screen_brightness_mode", 0) == 1;
+        this.buttons.keySet().forEach(this::paintButton);
+    }
+
+    private ButtonColors systemButtonColors(boolean z) {
+        if (Build.VERSION.SDK_INT >= 34) {
+            return new ButtonColors(this.context.getColor(z ? android.R.color.system_primary_dark : android.R.color.system_primary_light), this.context.getColor(z ? android.R.color.system_on_primary_dark : android.R.color.system_on_primary_light), this.context.getColor(z ? android.R.color.system_surface_container_high_dark : android.R.color.system_surface_container_high_light), this.context.getColor(z ? android.R.color.system_on_surface_dark : android.R.color.system_on_surface_light));
+        }
+        TypedValue typedValue = new TypedValue();
+        this.context.getTheme().resolveAttribute(android.R.attr.colorAccent, typedValue, true);
+        return new ButtonColors(typedValue.data, z ? -16777216 : -1, this.context.getColor(z ? android.R.color.background_dark : android.R.color.background_light), this.foreground);
+    }
+
+    void setButtonColors(ImageButton imageButton, ButtonColors buttonColors) {
+        if (Objects.equals(this.buttons.put(imageButton, buttonColors), buttonColors)) {
+            return;
+        }
+        paintButton(imageButton);
+    }
+
+    public void paintButton(ImageButton imageButton) {
+        GradientDrawable gradientDrawable = new GradientDrawable();
+        gradientDrawable.setCornerRadius(this.automatic ? this.selectedRadius : this.unselectedRadius);
+        ButtonColors buttonColors = this.buttons.get(imageButton);
+        if (buttonColors == null) {
+            buttonColors = this.fallbackColors;
+        }
+        gradientDrawable.setColor(this.automatic ? buttonColors.activeBackground() : buttonColors.inactiveBackground());
+        imageButton.setBackground(new RippleDrawable(ColorStateList.valueOf(814254216), gradientDrawable, null));
+        imageButton.setSelected(this.automatic);
+        imageButton.setImageTintList(ColorStateList.valueOf(this.automatic ? buttonColors.activeIcon() : buttonColors.inactiveIcon()));
+    }
+
+    public void toggleMode(View view) {
+        Object objProvider;
+        if (this.lockedShade) {
+            return;
+        }
+        PanelRuntime panelRuntime = this.runtime;
+        if (panelRuntime == null || !panelRuntime.locked()) {
+            bindBrightness();
+            if (this.resolver == null) {
+                return;
+            }
+            Method method = null;
+            try {
+                try {
+                    objProvider = this.runtime.provider("autoBrightnessControllerProvider");
+                    try {
+                        method = Reflect.method(objProvider.getClass(), "setAutoBrightnessOn", Boolean.TYPE);
+                    } catch (IllegalStateException | ReflectiveOperationException unused) {
+                    }
+                } catch (IllegalStateException | ReflectiveOperationException unused2) {
+                    objProvider = null;
+                }
+                if (method != null) {
+                    method.invoke(objProvider, Boolean.valueOf(!this.automatic));
+                } else if (!Settings.System.putInt(this.resolver, "screen_brightness_mode", 1 ^ (this.automatic ? 1 : 0))) {
+                    return;
+                }
+                view.performHapticFeedback(4);
+            } catch (Throwable th) {
+                this.layout.warn(th);
+            }
+        }
+    }
+
+    @Override // android.view.ViewTreeObserver.OnPreDrawListener
+    public boolean onPreDraw() {
+        CombinedStatusIcons combinedStatusIcons;
+        if (this.preview.visible() && (!this.frame.hasWindowFocus() || this.runtime.locked())) {
+            this.preview.reset();
+        }
+        if (this.disposed) {
+            return true;
+        }
+        checkOrientation();
+        if (!this.open) {
+            AospPanelsBridge.driveLockscreenCardsWhenShadeClosed(this.frame);
+            return true;
+        }
+        if ((this.context.getResources().getConfiguration().uiMode & 48) != this.styledNightMode) {
+            style();
+        }
+        try {
+            boolean zIsEditing = this.layout.isEditing();
+            boolean z = (this.lockedShade || zIsEditing || this.preview.visible() || !splitLayout() || !this.frame.isShown()) ? false : true;
+            if (z) {
+                this.sharedHeader.place(this.frame, this.header, this.headerHost, dp(16.0f));
+            } else {
+                restoreSharedHeader();
+            }
+            if (this.sharedHeader.placed() && this.lastReserve != this.sharedHeader.reserve) {
+                this.lastReserve = this.sharedHeader.reserve;
+                updateHostHeight();
+                ShadeLayout shadeLayout = this.layout;
+                int i = this.lastReserve;
+                shadeLayout.measuredHeader(i, i);
+            }
+            this.splitChrome.showNativeHeader(this.frame, this.headerBound && z);
+            this.splitChrome.syncPrivacy(this.sharedHeader.placed() && (combinedStatusIcons = this.statusIcons) != null && combinedStatusIcons.chipVisible());
+            if (this.lockedShade || zIsEditing || this.preview.visible()) {
+                this.layout.notificationScrim.hide();
+            } else {
+                this.layout.notificationScrim.update(this.frame, this.layout.shadeExpansion, this.fraction);
+            }
+            boolean zEnabled = this.runtime.enabled("notification_cards");
+            this.layout.cards.setEnabled(zEnabled);
+            if (((this.lockedShade || zIsEditing) && !AospPanelsBridge.isLockscreenNotificationCardsEnabled()) || this.preview.visible() || !zEnabled) {
+                this.layout.cards.clear();
+            } else if (this.fraction < 0.99f || splitLayout()) {
+                this.layout.cards.update(this.frame);
+                AospPanelsBridge.notifyCardsDrivenByShadeDecor();
+            }
+            if (zIsEditing) {
+                resetContentMotion();
+                this.header.setVisibility(4);
+                this.expandedClock.setVisibility(4);
+                return true;
+            }
+        } catch (Exception e) {
+            this.layout.warn(e);
+        }
+        WindowInsets rootWindowInsets = this.frame.getRootWindowInsets();
+        if (!this.sharedHeader.placed() && rootWindowInsets != null) {
+            Insets insetsIgnoringVisibility = rootWindowInsets.getInsetsIgnoringVisibility(WindowInsets.Type.statusBars() | WindowInsets.Type.displayCutout());
+            int iLayoutCoordinate = SplitShadeChrome.layoutCoordinate(this.frame, false);
+            int iLayoutCoordinate2 = SplitShadeChrome.layoutCoordinate(this.frame, true);
+            int iMax = Math.max(0, insetsIgnoringVisibility.top - Math.max(0, iLayoutCoordinate));
+            int iMax2 = Math.max(0, insetsIgnoringVisibility.left - iLayoutCoordinate2);
+            int iMax3 = Math.max(0, insetsIgnoringVisibility.right - ((this.frame.getRootView().getWidth() - iLayoutCoordinate2) - this.frame.getWidth()));
+            if (splitLayout()) {
+                this.lastSplitInset = iMax;
+            } else {
+                this.lastPortraitInset = iMax;
+            }
+            if (this.refreshInsets || iMax != this.top || iMax2 != this.sideLeft || iMax3 != this.sideRight) {
+                this.refreshInsets = false;
+                this.top = iMax;
+                this.sideLeft = iMax2;
+                this.sideRight = iMax3;
+                this.header.setPadding(dp(16.0f) + iMax2, 0, dp(16.0f) + iMax3, dp(8.0f));
+                FrameLayout.LayoutParams layoutParams = (FrameLayout.LayoutParams) this.header.getLayoutParams();
+                layoutParams.height = headerHeight();
+                this.header.setLayoutParams(layoutParams);
+                FrameLayout.LayoutParams layoutParams2 = (FrameLayout.LayoutParams) this.expandedClock.getLayoutParams();
+                int iDp = dp(16.0f);
+                if (this.frame.getLayoutDirection() == 1) {
+                    iMax2 = iMax3;
+                }
+                layoutParams2.setMarginStart(iDp + iMax2);
+                layoutParams2.height = (expandedHeight() - headerHeight()) - this.top;
+                this.expandedClock.setLayoutParams(layoutParams2);
+                updateHostHeight();
+                this.layout.measuredHeader(headerHeight(), expandedHeight());
+            }
+        }
+        try {
+            if (this.preview.visible() || splitLayout()) {
+                resetContentMotion();
+                FrameLayout frameLayout = this.headerHost;
+                if (frameLayout != null && frameLayout.getTranslationY() != 0.0f) {
+                    this.headerHost.setTranslationY(0.0f);
+                }
+            } else {
+                syncContentMotion();
+            }
+            FrameLayout frameLayout2 = this.headerHost;
+            if (frameLayout2 != null && frameLayout2.getParent() == this.frame) {
+                this.headerHost.setAlpha(this.layout.qsAlpha());
+            }
+            if (this.sharedHeader.placed()) {
+                this.header.setAlpha(this.layout.qsAlpha());
+                this.lastSharedWidth = this.header.getWidth();
+                this.lastSharedHeight = this.sharedHeader.height;
+            }
+            float fDirectLockProgress = (!this.lockedShade || this.preview.visible()) ? Float.NaN : this.layout.directLockProgress();
+            positionHeader(fDirectLockProgress, Float.isFinite(fDirectLockProgress) ? this.layout.contentTranslation() : 0.0f);
+            if (!this.lockedShade && !this.buttons.isEmpty() && this.resolver == null && this.listening && SystemClock.uptimeMillis() >= this.retryBrightnessAt) {
+                bindBrightness();
+            }
+        } catch (Exception e2) {
+            this.layout.warn(e2);
+        }
+        return true;
+    }
+}

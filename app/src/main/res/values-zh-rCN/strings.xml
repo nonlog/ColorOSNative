@@ -93,6 +93,8 @@
     <string name="pref_aosp_qs_live_details_off">磁贴二级展开面板已关闭 · 点击配置</string>
     <string name="pref_aosp_qs_details_title">原生磁贴二级展开面板</string>
     <string name="pref_aosp_qs_details_summary">支持互联网、蓝牙、音频输出、勿扰模式、手电筒亮度与隐私详情弹窗</string>
+    <string name="pref_aosp_media_waveform_title">媒体进度条波浪动效</string>
+    <string name="pref_aosp_media_waveform_summary">在控制中心与锁屏媒体卡片上启用 Evolution X 波浪形动态进度条</string>
 
     <string name="pref_aosp_notif_cards_title">原生聚合通知卡片</string>
     <string name="pref_aosp_notif_cards_summary">Android 17 M3 分组圆角卡片、平铺等宽锁屏列表与原生折叠底栏</string>

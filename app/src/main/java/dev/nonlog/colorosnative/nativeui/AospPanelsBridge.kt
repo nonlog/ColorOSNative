@@ -54,7 +54,7 @@ import kotlin.math.roundToInt
 
 /**
  * Bridge, Android 17 M3 Expressive visual policy, and crash-hardening layer for the integrated
- * AOSP Panels engine (`dev.oos.nativepanels.*`):
+ * AOSP Panels engine (`dev.nonlog.colorosnative.panels.*`):
  * - AOSP Quick Settings (`QSFragmentCompose` + combined header, brightness, media, footer & detail sheets)
  * - AOSP Notification Cards (Shade + Lockscreen + Heads-Up Banner, 1:1 `marble` `NotificationBackgroundView`
  *   `SRC_OVER` `25dp` `BackgroundBlurDrawable` frosted glass with 1px-inset uniform-corner `BlurRegion`
@@ -705,6 +705,45 @@ object AospPanelsBridge {
         ModuleRuntime.getBool(PrefKeys.AOSP_NOTIF_TRANSPARENCY_LOCKSCREEN, true)
 
     @JvmStatic
+    fun isMediaWaveformEnabled(): Boolean =
+        ModuleRuntime.getBool(PrefKeys.AOSP_MEDIA_WAVEFORM, true)
+
+    const val GROUP_JOIN_TOP = 1
+    const val GROUP_JOIN_BOTTOM = 2
+    private val groupSummaryJoinFlags = Collections.synchronizedMap(WeakHashMap<View, Int>())
+    private val pendingRowGeometrySync = Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap<View, Boolean>()))
+
+    @JvmStatic
+    fun setGroupSummaryJoinFlags(summaryRow: View?, joinTop: Boolean, joinBottom: Boolean) {
+        if (summaryRow == null) return
+        val mask = (if (joinTop) GROUP_JOIN_TOP else 0) or (if (joinBottom) GROUP_JOIN_BOTTOM else 0)
+        if (mask == 0) {
+            groupSummaryJoinFlags.remove(summaryRow)
+        } else {
+            groupSummaryJoinFlags[summaryRow] = mask
+        }
+    }
+
+    @JvmStatic
+    fun getGroupSummaryJoinFlags(summaryRow: View?): Int =
+        if (summaryRow == null) 0 else (groupSummaryJoinFlags[summaryRow] ?: 0)
+
+    @JvmStatic
+    fun onRowGeometryChanged(row: View?) {
+        if (row == null || !isNotificationCardsEnabled()) return
+        val root = row.rootView ?: row
+        if (!root.isAttachedToWindow) return
+        if (!pendingRowGeometrySync.add(root)) return
+        root.postOnAnimation {
+            pendingRowGeometrySync.remove(root)
+            if (root.isAttachedToWindow && isNotificationCardsEnabled()) {
+                val cards = cardsRef?.get() ?: return@postOnAnimation
+                runCatching { cardsUpdate?.invoke(cards, root) }
+            }
+        }
+    }
+
+    @JvmStatic
     fun portraitQsPullAlpha(progress: Float): Float {
         if (!progress.isFinite()) return 1f
         return ((progress - 0.08f) / 0.62f).coerceIn(0f, 1f)
@@ -974,11 +1013,11 @@ object AospPanelsBridge {
             { cachedEffect2LightId = it },
         ).takeIf { it != 0 } ?: FALLBACK_SURFACE_EFFECT_2_LIGHT
 
-        // 1. ShadeBackdrop (`behindScrim`): matches live marble ScrimController (`0xb9284241` Dark / `0xb997b8b6` Light, alpha = 0xB9 = 0.7255)
+        // 1. ShadeBackdrop (`behindScrim`): matches live marble ShadeColors.shadePanel (`#B9153938` Dark / `#B997B8B6` Light)
         val backdropRgb = if (isDark) {
-            val a2_700 = context.getColor(android.R.color.system_accent2_700)
+            val a1_800 = context.getColor(android.R.color.system_accent1_800)
             val a2_800 = context.getColor(android.R.color.system_accent2_800)
-            blendRgb(a2_700, a2_800, 0.56f)
+            blendRgb(blendRgb(a1_800, a2_800, 0.42f), Color.BLACK, 0.22f)
         } else {
             val a2_300 = context.getColor(android.R.color.system_accent2_300)
             val a1_300 = context.getColor(android.R.color.system_accent1_300)
@@ -1388,10 +1427,11 @@ object AospPanelsBridge {
         hostView: View,
         vri: Any,
         propagateToAncestors: Boolean = true,
+        preferAospBlur: Boolean = false,
     ): Pair<Drawable, Boolean>? {
         ensureBlurDrawableHandles()
         val ctx = hostView.context
-        if (ensureOplusPostEffectHandles(ctx.classLoader)) {
+        if (!preferAospBlur && ensureOplusPostEffectHandles(ctx.classLoader)) {
             val sc = runCatching { vriGetSurfaceControlMethod?.invoke(vri) as? SurfaceControl }.getOrNull()
             if (sc != null && sc.isValid) {
                 val appCtx = ctx.applicationContext ?: ctx
@@ -1537,7 +1577,12 @@ object AospPanelsBridge {
                     entry = null
                 }
                 if (entry == null) {
-                    val created = createManagedBlurDrawable(behind, vri, propagateToAncestors = false)
+                    val created = createManagedBlurDrawable(
+                        behind,
+                        vri,
+                        propagateToAncestors = false,
+                        preferAospBlur = true,
+                    )
                     if (created != null) {
                         val l = object : View.OnAttachStateChangeListener {
                             override fun onViewAttachedToWindow(v: View) {}
@@ -2624,13 +2669,7 @@ internal object AospPanelsHooker {
         entryInstance?.let { return it }
         synchronized(this) {
             entryInstance?.let { return it }
-            val modLoader = requireNotNull(AospPanelsBridge::class.java.classLoader) {
-                "Module ClassLoader unavailable"
-            }
-            val entryClass = Class.forName("dev.oos.nativepanels.ModuleEntry", true, modLoader)
-            return entryClass
-                .getConstructor(XposedModule::class.java)
-                .newInstance(ModuleRuntime.requireModule())
+            return dev.nonlog.colorosnative.panels.ModuleEntry(ModuleRuntime.requireModule())
                 .also { entryInstance = it }
         }
     }
@@ -2644,23 +2683,7 @@ internal object AospPanelsHooker {
     }
 
     fun installOptionalHost(packageName: String, loader: ClassLoader) {
-        if (!AospPanelsBridge.isNativeSettingsThemeEnabled()) return
-        runCatching {
-            val modLoader = requireNotNull(AospPanelsBridge::class.java.classLoader)
-            val entry = ensureEntryInstance()
-            val entryClass = Class.forName("dev.oos.nativepanels.ModuleEntry", true, modLoader)
-            val optClass = Class.forName("dev.oos.nativepanels.OptionalHostHooks", true, modLoader)
-            val installMethod = optClass.getDeclaredMethod(
-                "install",
-                entryClass,
-                String::class.java,
-                ClassLoader::class.java,
-            ).apply { isAccessible = true }
-            installMethod.invoke(null, entry, packageName, loader)
-            HookLog.i(TAG, "Installed AOSP Panels optional host hooks for $packageName")
-        }.onFailure {
-            HookLog.w(TAG, "Optional host hooks skipped for $packageName", it)
-        }
+        // Optional host theming is handled natively by NativeSettingsHooker.
     }
 
     private fun installIconManagerSafetyGuard(loader: ClassLoader) {

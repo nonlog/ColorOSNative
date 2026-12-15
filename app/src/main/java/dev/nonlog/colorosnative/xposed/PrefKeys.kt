@@ -25,6 +25,7 @@ object PrefKeys {
     const val AOSP_STATUS_BATTERY = "systemui_aosp_status_battery"
     const val AOSP_QS_PANEL = "systemui_aosp_qs_panel"
     const val AOSP_QS_DETAIL_PANELS = "systemui_aosp_qs_detail_panels"
+    const val AOSP_MEDIA_WAVEFORM = "systemui_aosp_media_waveform"
     const val AOSP_NOTIFICATION_CARDS = "systemui_aosp_notification_cards"
     const val AOSP_NOTIF_TRANSPARENCY_SHADE = "systemui_aosp_notif_frosted_shade"
     const val AOSP_NOTIF_TRANSPARENCY_LOCKSCREEN = "systemui_aosp_notif_frosted_lockscreen"

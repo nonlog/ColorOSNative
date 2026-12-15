@@ -1,0 +1,1912 @@
+package dev.nonlog.colorosnative.panels;
+
+import android.animation.ValueAnimator;
+import android.app.Notification;
+import android.content.Context;
+import android.content.res.ColorStateList;
+import android.content.res.Resources;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Path;
+import android.graphics.Rect;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.LayerDrawable;
+import android.graphics.drawable.RippleDrawable;
+import android.os.SystemClock;
+import android.service.notification.StatusBarNotification;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.ViewParent;
+import dev.nonlog.colorosnative.nativeui.AospPanelsBridge;
+import io.github.libxposed.api.XposedInterface;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.EnumSet;
+import java.util.HashSet;
+import java.util.IdentityHashMap;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.WeakHashMap;
+import java.util.function.Predicate;
+
+final class NotificationCards {
+    private static final int JOIN_BOTTOM = 2;
+    private static final int JOIN_TOP = 1;
+    private static final String ROW = "com.android.systemui.statusbar.notification.row.";
+    private Method actualHeight;
+    private Method adapterBundle;
+    private Method adapterColorized;
+    private Method adapterSbn;
+    private Method alignRight;
+    private Method animatingHeight;
+    private Method animatingY;
+    private Field appearing;
+    private int attachEvents;
+    private Method attachedGroupChildren;
+    private Field background;
+    private Card backgroundClipCard;
+    private Method bgHeight;
+    private Method bgWidth;
+    private int bigTextLayout;
+    private Field bottomClips;
+    private Field bottomOverlap;
+    private Method bottomRadius;
+    private Field bottomRounded;
+    private int boundPasses;
+    private Method childrenAnimating;
+    private Method childrenContainer;
+    private Method childrenExpanded;
+    private Method clipBottom;
+    private Method clipTop;
+    private int collapsedLayout;
+    private int color;
+    private int columnId;
+    private int commonRows;
+    private Method contentTint;
+    private Method contracted;
+    private Field corners;
+    private Method currentTint;
+    private int darkToken;
+    private int drawCount;
+    private Field drawableAlpha;
+    private int drawsThisPull;
+    private boolean enabled;
+    private Method entry;
+    private Method entryAdapter;
+    private Method expanded;
+    private int expandedLayout;
+    private Method expansionChanging;
+    private Class<?> extensionAnimationType;
+    private Method extensionChildrenAnimating;
+    private Method groupChild;
+    private Field groupHidesBackground;
+    private Method groupSummary;
+    private Method gutsExposed;
+    private Method headsUp;
+    private Object heightProperty;
+    private Field inShelf;
+    private int lastCount;
+    private int lastModified;
+    private int lastTemplates;
+    private Method launchRunning;
+    private int lightToken;
+    private int matchedPeak;
+    private Field nativeBackgroundExtension;
+    private Method nativeBlurProxy;
+    private Method nativeClipBackground;
+    private Method nativeSetRadius;
+    private Method nativeSyncClip;
+    private int normalToken;
+    private Method notificationColorized;
+    private Method notificationParent;
+    private Field onKeyguard;
+    private int otherStyles;
+    private int outerMargin;
+    private Method overlayDefaultDrawable;
+    private int overlayDraws;
+    private int overlayFlushes;
+    private Card paintedRow;
+    private int peakSeams;
+    private Method privateLayout;
+    private boolean ready;
+    private Field removing;
+    private int replacedThisPull;
+    private int restrictedRows;
+    private int rowDraws;
+    private Field rowExtension;
+    private Method rowTranslation;
+    private Class<?> rowType;
+    private Method rowViewState;
+    private Method sbn;
+    private int scannedRows;
+    private View shadeRoot;
+    private Method showingLayout;
+    private Field showingPublic;
+    private int smartReplyId;
+    private Field stateHeight;
+    private Method stateTranslationY;
+    private int templateId;
+    private int tintedThisPull;
+    private Field topOverlap;
+    private Method topRadius;
+    private Field userExpanding;
+    private Method userLocked;
+    private int visiblePeak;
+    private final FluidCardClip fluidCards = new FluidCardClip();
+    private final Map<View, Card> rows = new IdentityHashMap();
+    private final Set<ViewGroup> rowParents = Collections.newSetFromMap(new IdentityHashMap());
+    private final NotificationOverlayRegistry overlayBackgrounds = new NotificationOverlayRegistry();
+    private final NotificationOverlayCorners overlayCorners = new NotificationOverlayCorners();
+    private final Set<Method> overlayDrawMethods = new HashSet();
+    private String overlayHook = "not installed";
+    private String lastPaint = "none";
+    private final Set<View> attached = Collections.newSetFromMap(new WeakHashMap());
+    private final EnumSet<Surface> seenSurfaces = EnumSet.noneOf(Surface.class);
+    private String problem = "";
+
+    static /* bridge */ /* synthetic */ int m82$$Nest$fgetbigTextLayout(NotificationCards notificationCards) {
+        return notificationCards.bigTextLayout;
+    }
+
+    static /* bridge */ /* synthetic */ int m90$$Nest$fgetcolumnId(NotificationCards notificationCards) {
+        return notificationCards.columnId;
+    }
+
+    static /* bridge */ /* synthetic */ int m105$$Nest$fgetouterMargin(NotificationCards notificationCards) {
+        return notificationCards.outerMargin;
+    }
+
+    static /* bridge */ /* synthetic */ NotificationOverlayRegistry m106$$Nest$fgetoverlayBackgrounds(NotificationCards notificationCards) {
+        return notificationCards.overlayBackgrounds;
+    }
+
+    static /* bridge */ /* synthetic */ int m113$$Nest$fgetsmartReplyId(NotificationCards notificationCards) {
+        return notificationCards.smartReplyId;
+    }
+
+    static boolean matchesLayoutId(boolean z, int i, int i2, int i3, int i4) {
+        if (i == 0) {
+            return false;
+        }
+        if (z) {
+            return i == i2;
+        }
+        return i == i3 || i == i4;
+    }
+
+    static boolean ownsCollapsedGroup(boolean z, boolean z2, boolean z3, boolean z4) {
+        return (z || z2 || z3 || z4) ? false : true;
+    }
+
+    NotificationCards() {
+    }
+
+    enum Surface {
+        STANDARD,
+        OUTER_ONLY,
+        COLORIZED,
+        UNBOUND,
+        BUNDLE,
+        SUMMARY,
+        CALL,
+        MEDIA,
+        WAITING_FOR_TINT;
+
+        boolean usesShadeBackground() {
+            return this == STANDARD || this == OUTER_ONLY || this == BUNDLE || this == SUMMARY;
+        }
+    }
+
+    void install(PanelRuntime panelRuntime) throws ReflectiveOperationException {
+        Class<?> clsType = panelRuntime.type("com.android.systemui.statusbar.notification.row.ExpandableNotificationRow");
+        this.rowType = clsType;
+        this.groupChild = clsType.getMethod("isChildInGroup", new Class[0]);
+        this.groupSummary = this.rowType.getMethod("isSummaryWithChildren", new Class[0]);
+        Method method = this.rowType.getMethod("getChildrenContainer", new Class[0]);
+        this.childrenContainer = method;
+        this.attachedGroupChildren = optional(method.getReturnType(), "getAttachedChildren");
+        this.childrenExpanded = this.rowType.getMethod("areChildrenExpanded", new Class[0]);
+        this.expansionChanging = this.rowType.getMethod("isGroupExpansionChanging", new Class[0]);
+        this.notificationParent = optional(this.rowType, "getNotificationParent");
+        this.childrenAnimating = optional(this.rowType, "isChildrenExpandedAnimating");
+        this.rowExtension = Reflect.optionalField(this.rowType, "mRowEx");
+        this.groupHidesBackground = Reflect.field(this.rowType, "mShowNoBackground");
+        this.userExpanding = Reflect.field(this.rowType, "mIsUserSwipingToExpandRow");
+        this.headsUp = this.rowType.getMethod("isHeadsUpState", new Class[0]);
+        Method methodOptional = optional(this.rowType, "getEntryAdapter");
+        this.entryAdapter = methodOptional;
+        if (methodOptional != null) {
+            Class<?> returnType = methodOptional.getReturnType();
+            this.adapterSbn = optional(returnType, "getSbn");
+            this.adapterColorized = optional(returnType, "isColorized");
+            this.adapterBundle = optional(returnType, "isBundle");
+        }
+        Method methodOptional2 = optional(this.rowType, "getEntry");
+        this.entry = methodOptional2;
+        if (methodOptional2 != null) {
+            this.sbn = optional(methodOptional2.getReturnType(), "getSbn");
+        }
+        if (this.adapterSbn == null && this.sbn == null) {
+            throw new NoSuchMethodException("notification entry getSbn");
+        }
+        this.notificationColorized = optional(Notification.class, "isColorized");
+        this.currentTint = optional(this.rowType, "getCurrentBackgroundTint");
+        Method methodOptional3 = optional(this.rowType, "getShowingLayout");
+        this.showingLayout = methodOptional3;
+        if (methodOptional3 != null) {
+            this.contentTint = optional(methodOptional3.getReturnType(), "getBackgroundColorForExpansionState");
+        }
+        Method method2 = this.rowType.getMethod("getPrivateLayout", new Class[0]);
+        this.privateLayout = method2;
+        this.contracted = method2.getReturnType().getMethod("getContractedChild", new Class[0]);
+        this.expanded = this.privateLayout.getReturnType().getMethod("getExpandedChild", new Class[0]);
+        this.showingPublic = Reflect.field(this.rowType, "mShowingPublic");
+        this.onKeyguard = Reflect.field(this.rowType, "mOnKeyguard");
+        Field field = Reflect.field(this.rowType, "mBackgroundNormal");
+        this.background = field;
+        Class<?> type = field.getType();
+        this.corners = Reflect.field(type, "mCornerRadii");
+        this.drawableAlpha = Reflect.field(type, "mDrawableAlpha");
+        this.actualHeight = this.rowType.getMethod("getActualHeight", new Class[0]);
+        this.rowTranslation = optional(this.rowType, "getTranslation");
+        installStackMotion(panelRuntime);
+        this.inShelf = Reflect.optionalField(this.rowType, "mInShelf");
+        this.removing = Reflect.optionalField(this.rowType, "mInRemovalAnimation");
+        this.clipTop = this.rowType.getMethod("getClipTopAmount", new Class[0]);
+        this.clipBottom = this.rowType.getMethod("getClipBottomAmount", new Class[0]);
+        this.bgWidth = type.getMethod("getActualWidth", new Class[0]);
+        this.bgHeight = type.getMethod("getActualHeight", new Class[0]);
+        this.alignRight = Reflect.method(type, "isAlignedToRight", new Class[0]);
+        this.topOverlap = Reflect.optionalField(type, "mTopOverlap");
+        this.bottomOverlap = Reflect.optionalField(type, "mBottomOverlap");
+        this.bottomRounded = Reflect.optionalField(type, "mBottomIsRounded");
+        this.bottomClips = Reflect.optionalField(type, "mBottomAmountClips");
+        this.topRadius = this.rowType.getMethod("getTopCornerRadius", new Class[0]);
+        this.bottomRadius = this.rowType.getMethod("getBottomCornerRadius", new Class[0]);
+        installNativeCorners(panelRuntime, type);
+        installNativeClip(panelRuntime);
+        this.gutsExposed = this.rowType.getMethod("areGutsExposed", new Class[0]);
+        this.launchRunning = this.rowType.getMethod("isExpandAnimationRunning", new Class[0]);
+        this.userLocked = optional(this.rowType, "isUserLocked");
+        this.appearing = null;
+        panelRuntime.module.hook(Reflect.method(panelRuntime.type("com.android.systemui.statusbar.notification.row.ExpandableOutlineView"), "drawChild", Canvas.class, View.class, Long.TYPE)).setId("native-panels:notification-background-child").setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(new XposedInterface.Hooker() {
+            public final Object intercept(XposedInterface.Chain chain) throws Throwable {
+                return lambda$install$1(chain);
+            }
+        });
+        panelRuntime.module.hook(this.rowType.getDeclaredMethod("onAttachedToWindow", new Class[0])).setId("native-panels:notification-row-attach").setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(new XposedInterface.Hooker() {
+            public final Object intercept(XposedInterface.Chain chain) throws Throwable {
+                return lambda$install$2(chain);
+            }
+        });
+        panelRuntime.module.hook(Reflect.method(this.rowType, "onDetachedFromWindow", new Class[0])).setId("native-panels:notification-row-detach").setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(new XposedInterface.Hooker() {
+            public final Object intercept(XposedInterface.Chain chain) throws Throwable {
+                return lambda$install$3(chain);
+            }
+        });
+        panelRuntime.module.hook(this.rowType.getDeclaredMethod("dispatchDraw", Canvas.class)).setId("native-panels:notification-row-draw").setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(new XposedInterface.Hooker() {
+            public final Object intercept(XposedInterface.Chain chain) throws Throwable {
+                return lambda$install$4(chain);
+            }
+        });
+        this.ready = true;
+        installOverlayBackgrounds(panelRuntime);
+        try {
+            this.fluidCards.install(panelRuntime, new Predicate() {
+                @Override // java.util.function.Predicate
+                public final boolean test(Object obj) {
+                    try { return lambda$install$5((View) obj); } catch (Throwable _t) { throw Reflect.sneaky(_t); }
+                }
+            });
+        } catch (Exception unused) {
+        }
+    }
+
+    public /* synthetic */ Object lambda$install$1(final XposedInterface.Chain chain) throws Throwable {
+        boolean zCanTintBackground;
+        int iIntValue;
+        final int i;
+        Card card = this.paintedRow;
+        final int iIntValue2 = 0;
+        if (card != null && card.row == chain.getThisObject() && card.bg == chain.getArg(JOIN_TOP)) {
+            this.replacedThisPull += JOIN_TOP;
+            return false;
+        }
+        final Card card2 = this.rows.get(chain.getThisObject());
+        if (this.enabled && card2 != null && card2.bg == chain.getArg(1) && this.shadeRoot != null && card2.row.getRootView() == this.shadeRoot) {
+            try {
+                if (canTintBackground(card2.row)) {
+                    if (card2.keepNativeFill) {
+                        Objects.requireNonNull(chain);
+                        return withBackgroundClip(card2, chain::proceed);
+                    }
+                    int w = ((Integer) this.bgWidth.invoke(card2.bg, new Object[0])).intValue();
+                    int h = ((Integer) this.bgHeight.invoke(card2.bg, new Object[0])).intValue();
+                    this.tintedThisPull += 1;
+                    this.lastPaint = "native background tinted";
+                    return withBackgroundClip(card2, () -> NotificationCards.lambda$install$0(card2, chain, w, h));
+                }
+            } catch (Exception e3) {
+                this.lastPaint = e3.toString();
+            }
+        }
+        return chain.proceed();
+    }
+
+    static /* synthetic */ Object lambda$install$0(Card card, XposedInterface.Chain chain, int i, int i2) throws Throwable {
+        NotificationBackgroundTint notificationBackgroundTint = card.nativeTint;
+        Canvas canvas = (Canvas) chain.getArg(0);
+        View view = card.bg;
+        Objects.requireNonNull(chain);
+        return notificationBackgroundTint.draw(canvas, view, i, i2, chain::proceed);
+    }
+
+    public /* synthetic */ Object lambda$install$2(XposedInterface.Chain chain) throws Throwable {
+        Object objProceed = chain.proceed();
+        View view = (View) chain.getThisObject();
+        this.attachEvents += JOIN_TOP;
+        this.attached.add(view);
+        return objProceed;
+    }
+
+    public /* synthetic */ Object lambda$install$3(XposedInterface.Chain chain) throws Throwable {
+        View view = (View) chain.getThisObject();
+        if (this.rowType.isInstance(view)) {
+            this.attached.remove(view);
+            Card cardRemove = this.rows.remove(view);
+            if (cardRemove != null) {
+                remove(cardRemove);
+            }
+        }
+        return chain.proceed();
+    }
+
+    public /* synthetic */ Object lambda$install$4(XposedInterface.Chain chain) throws Throwable {
+        View view = (View) chain.getThisObject();
+        Card card = this.paintedRow;
+        this.paintedRow = null;
+        try {
+            if (this.shadeRoot != null && view.getRootView() == this.shadeRoot) {
+                this.rowDraws += JOIN_TOP;
+                if (this.attached.add(view)) {
+                    this.shadeRoot.postInvalidateOnAnimation();
+                }
+                Card card2 = this.rows.get(view);
+                if (card2 != null) {
+                    this.boundPasses += JOIN_TOP;
+                    this.lastPaint = "transition or restricted";
+                    try {
+                        if (!restricted(view) && !((Boolean) this.gutsExposed.invoke(view, new Object[0])).booleanValue() && !((Boolean) this.launchRunning.invoke(view, new Object[0])).booleanValue() && card2.drawInRow((Canvas) chain.getArg(0))) {
+                            this.lastPaint = "painted";
+                            this.paintedRow = card2;
+                            this.drawCount += JOIN_TOP;
+                            this.drawsThisPull += JOIN_TOP;
+                        }
+                    } catch (Exception e) {
+                        this.lastPaint = e.toString();
+                    }
+                }
+            }
+            Object objProceed = chain.proceed();
+            this.paintedRow = card;
+            return objProceed;
+        } catch (Throwable th) {
+            this.paintedRow = card;
+            throw th;
+        }
+    }
+
+    public /* synthetic */ boolean lambda$install$5(View view) throws Throwable {
+        return this.enabled && this.shadeRoot != null && view.getRootView() == this.shadeRoot;
+    }
+
+    private void installOverlayBackgrounds(final PanelRuntime panelRuntime) {
+        try {
+            Class<?> clsType = panelRuntime.type("com.oplus.systemui.statusbar.notification.stack.OplusNotificationChildrenContainerOverlayExImpl");
+            Method method = Reflect.method(clsType, "flushBackground", View.class, this.rowType, String.class);
+            try {
+                this.overlayDefaultDrawable = Reflect.method(panelRuntime.type("com.oplusos.systemui.common.blurability.drawable.AutoBlurDrawable"), "getDefaultDrawable", new Class[0]);
+            } catch (Exception unused) {
+            }
+            panelRuntime.module.hook(method).setId("native-panels:notification-overlay-bind").setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(new XposedInterface.Hooker() {
+                public final Object intercept(XposedInterface.Chain chain) throws Throwable {
+                    return lambda$installOverlayBackgrounds$6(panelRuntime, chain);
+                }
+            });
+            deoptimizeOverlayMethod(panelRuntime, method);
+            Method[] declaredMethods = clsType.getDeclaredMethods();
+            int length = declaredMethods.length;
+            for (int i = 0; i < length; i += JOIN_TOP) {
+                Method method2 = declaredMethods[i];
+                String name = method2.getName();
+                if (name.equals("onUiModeChanged") || name.equals("getOverlayBlurDrawable") || name.equals("updateOverlayClipping")) {
+                    deoptimizeOverlayMethod(panelRuntime, method2);
+                }
+            }
+            try {
+                deoptimizeOverlayMethod(panelRuntime, Reflect.method(panelRuntime.type(clsType.getName() + "$createOverlayContainer$2$1"), "onViewAttachedToWindow", View.class));
+            } catch (Exception unused2) {
+            }
+            this.overlayHook = "ready";
+        } catch (Exception e) {
+            this.overlayHook = "unavailable: " + e;
+        }
+    }
+
+    public /* synthetic */ Object lambda$installOverlayBackgrounds$6(PanelRuntime panelRuntime, XposedInterface.Chain chain) throws Throwable {
+        Drawable background;
+        Drawable drawable;
+        Object objProceed = chain.proceed();
+        try {
+            Object arg = chain.getArg(0);
+            Object arg2 = chain.getArg(JOIN_TOP);
+            if (arg instanceof View) {
+                View view = (View) arg;
+                if (arg2 instanceof View) {
+                    View view2 = (View) arg2;
+                    if (this.rowType.isInstance(view2) && (background = view.getBackground()) != null) {
+                        hookOverlayDrawable(panelRuntime, background);
+                        this.overlayBackgrounds.register(background, view, view2);
+                        this.overlayFlushes += JOIN_TOP;
+                        Method method = this.overlayDefaultDrawable;
+                        if (method != null && method.getDeclaringClass().isInstance(background)) {
+                            Object objInvoke = this.overlayDefaultDrawable.invoke(background, new Object[0]);
+                            if ((objInvoke instanceof Drawable) && (drawable = (Drawable) objInvoke) != background) {
+                                hookOverlayDrawable(panelRuntime, drawable);
+                                this.overlayBackgrounds.registerDefault(drawable, background, view, view2, this.overlayDefaultDrawable);
+                                view = view;
+                            }
+                        }
+                        Card card = this.rows.get(view2);
+                        if (this.enabled && card != null && card.shapePrepared && canTintBackground(view2)) {
+                            if (card.nativeCornersOwned && this.overlayBackgrounds.ownerOf(background, this.shadeRoot) == view2) {
+                                this.overlayCorners.nativeFallbackSource(view, card.appliedTop, card.appliedBottom, card.originalTop, card.originalBottom);
+                            }
+                            card.applyOverlayCorners();
+                            return objProceed;
+                        }
+                    }
+                }
+            }
+        } catch (Exception e) {
+            this.overlayHook = "background unavailable: " + e;
+        }
+        return objProceed;
+    }
+
+    private void hookOverlayDrawable(PanelRuntime panelRuntime, Drawable drawable) throws ReflectiveOperationException {
+        Method method = Reflect.method(drawable.getClass(), "draw", Canvas.class);
+        if (this.overlayDrawMethods.contains(method)) {
+            return;
+        }
+        panelRuntime.module.hook(method).setId("native-panels:notification-overlay-draw:" + method.getDeclaringClass().getName()).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(new XposedInterface.Hooker() {
+            public final Object intercept(XposedInterface.Chain chain) throws Throwable {
+                return lambda$hookOverlayDrawable$7(chain);
+            }
+        });
+        this.overlayDrawMethods.add(method);
+        deoptimizeOverlayMethod(panelRuntime, method);
+    }
+
+    public /* synthetic */ Object lambda$hookOverlayDrawable$7(XposedInterface.Chain chain) throws Throwable {
+        boolean zCanTintBackground;
+        View view;
+        Drawable drawable = (Drawable) chain.getThisObject();
+        View viewOwnerOf = (!this.enabled || (view = this.shadeRoot) == null) ? null : this.overlayBackgrounds.ownerOf(drawable, view);
+        Card card = viewOwnerOf != null ? this.rows.get(viewOwnerOf) : null;
+        if (card == null || card.keepNativeFill) {
+            zCanTintBackground = false;
+        } else {
+            try {
+                zCanTintBackground = canTintBackground(viewOwnerOf);
+            } catch (Exception unused) {
+                zCanTintBackground = false;
+            }
+        }
+        if (!zCanTintBackground) {
+            return chain.proceed();
+        }
+        this.overlayDraws += JOIN_TOP;
+        this.lastPaint = "native group overlay tinted";
+        NotificationBackgroundTint notificationBackgroundTint = card.nativeTint;
+        Canvas canvas = (Canvas) chain.getArg(0);
+        Rect bounds = drawable.getBounds();
+        Objects.requireNonNull(chain);
+        return notificationBackgroundTint.draw(canvas, bounds, chain::proceed);
+    }
+
+    private void installNativeCorners(PanelRuntime panelRuntime, Class<?> cls) {
+        try {
+            Method method = Reflect.method(cls, "setRadius", Float.TYPE, Float.TYPE, Boolean.TYPE);
+            panelRuntime.module.hook(method).setId("native-panels:notification-corners").setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(new XposedInterface.Hooker() {
+                public final Object intercept(XposedInterface.Chain chain) throws Throwable {
+                    return lambda$installNativeCorners$8(chain);
+                }
+            });
+            this.nativeSetRadius = method;
+            try {
+                this.nativeBackgroundExtension = Reflect.field(cls, "mExt");
+                this.nativeBlurProxy = Reflect.method(panelRuntime.type("com.oplus.systemui.statusbar.notification.row.NotificationBackgroundViewExtImp"), "getViewBlurProxy", new Class[0]);
+            } catch (Exception unused) {
+            }
+            deoptimizeOverlayMethod(panelRuntime, method);
+            try {
+                deoptimizeOverlayMethod(panelRuntime, Reflect.method(panelRuntime.type("com.android.systemui.statusbar.notification.row.ActivatableNotificationView"), "applyRoundnessAndInvalidate", new Class[0]));
+            } catch (Exception unused2) {
+            }
+        } catch (Exception unused3) {
+            this.nativeSetRadius = null;
+        }
+    }
+
+    public /* synthetic */ Object lambda$installNativeCorners$8(XposedInterface.Chain chain) throws Throwable {
+        boolean zCanTintBackground;
+        Card cardCardForBackground = cardForBackground((View) chain.getThisObject());
+        if (cardCardForBackground == null || cardCardForBackground.applyingNativeCorners) {
+            return chain.proceed();
+        }
+        cardCardForBackground.prepareNativeBlur();
+        cardCardForBackground.captureNativeCorners(((Float) chain.getArg(0)).floatValue(), ((Float) chain.getArg(JOIN_TOP)).floatValue());
+        try {
+            zCanTintBackground = ((this.enabled && this.shadeRoot != null && cardCardForBackground.row.getRootView() == this.shadeRoot) ? true : false) & canTintBackground(cardCardForBackground.row);
+            if (zCanTintBackground) {
+                cardCardForBackground.resolveCorners(SystemClock.uptimeMillis());
+            }
+        } catch (Exception unused) {
+            zCanTintBackground = false;
+        }
+        if (!zCanTintBackground) {
+            cardCardForBackground.releaseCorners();
+            return chain.proceed();
+        }
+        cardCardForBackground.nativeCornersOwned = true;
+        cardCardForBackground.appliedTop = cardCardForBackground.radii[0];
+        cardCardForBackground.appliedBottom = cardCardForBackground.radii[4];
+        Object objProceed = chain.proceed(new Object[]{Float.valueOf(cardCardForBackground.appliedTop), Float.valueOf(cardCardForBackground.appliedBottom), chain.getArg(JOIN_BOTTOM)});
+        if (cardCardForBackground.nativeBlur != null) {
+            cardCardForBackground.nativeBlur.written();
+        }
+        Field field = this.bottomRounded;
+        if (field != null) {
+            field.setBoolean(cardCardForBackground.bg, cardCardForBackground.originalBottom != 0.0f ? true : false);
+        }
+        cardCardForBackground.applyOverlayCorners();
+        return objProceed;
+    }
+
+    private void installNativeClip(PanelRuntime panelRuntime) {
+        try {
+            Class<?> clsType = panelRuntime.type("com.android.systemui.statusbar.notification.row.ExpandableOutlineView");
+            Method method = Reflect.method(clsType, "getRoundedRectPath", Integer.TYPE, Integer.TYPE, Integer.TYPE, Integer.TYPE, Float.TYPE, Float.TYPE, Path.class);
+            panelRuntime.module.hook(method).setId("native-panels:notification-background-clip").setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(new XposedInterface.Hooker() {
+                public final Object intercept(XposedInterface.Chain chain) throws Throwable {
+                    return lambda$installNativeClip$9(chain);
+                }
+            });
+            Class<?> clsType2 = panelRuntime.type("com.oplus.systemui.statusbar.notification.row.OplusActivatableNotificationViewExImpl");
+            final Method method2 = Reflect.method(clsType2, "getNotiBgView", new Class[0]);
+            Method method3 = Reflect.method(clsType2, "syncClipCanvasToBgView", Float.TYPE, Integer.TYPE, Integer.TYPE, Float.TYPE, Integer.TYPE, Integer.TYPE);
+            panelRuntime.module.hook(method3).setId("native-panels:notification-background-clip-sync").setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(new XposedInterface.Hooker() {
+                public final Object intercept(XposedInterface.Chain chain) throws Throwable {
+                    return lambda$installNativeClip$10(method2, chain);
+                }
+            });
+            this.nativeSyncClip = method3;
+            this.nativeClipBackground = method2;
+            deoptimizeOverlayMethod(panelRuntime, method);
+            deoptimizeOverlayMethod(panelRuntime, method3);
+            deoptimizeOverlayMethod(panelRuntime, Reflect.method(clsType, "getClipPath", Boolean.TYPE));
+        } catch (Exception unused) {
+        }
+    }
+
+    public /* synthetic */ Object lambda$installNativeClip$9(XposedInterface.Chain chain) throws Throwable {
+        View view = (View) chain.getThisObject();
+        Card card = this.backgroundClipCard;
+        if (card == null || card.row != view) {
+            return chain.proceed();
+        }
+        return chain.proceed(new Object[]{chain.getArg(0), chain.getArg(JOIN_TOP), chain.getArg(JOIN_BOTTOM), chain.getArg(3), Float.valueOf(backgroundClipRadius(view, ((Float) chain.getArg(4)).floatValue(), true)), Float.valueOf(backgroundClipRadius(view, ((Float) chain.getArg(5)).floatValue(), false)), chain.getArg(6)});
+    }
+
+    public /* synthetic */ Object lambda$installNativeClip$10(Method method, XposedInterface.Chain chain) throws Throwable {
+        Card cardCardForBackground = cardForBackground((View) method.invoke(chain.getThisObject(), new Object[0]));
+        if (cardCardForBackground == null || cardCardForBackground.applyingNativeCorners || !cardCardForBackground.nativeCornersOwned || !this.enabled || this.shadeRoot == null || cardCardForBackground.row.getRootView() != this.shadeRoot || !canTintBackground(cardCardForBackground.row)) {
+            if (cardCardForBackground != null && !cardCardForBackground.applyingNativeCorners) {
+                cardCardForBackground.clearNativeClipOwnership();
+            }
+            return chain.proceed();
+        }
+        cardCardForBackground.prepareNativeBlur();
+        if (cardCardForBackground.nativeBlur != null) {
+            cardCardForBackground.nativeBlur.nativeRadius(((Float) chain.getArg(0)).floatValue(), ((Float) chain.getArg(3)).floatValue());
+        }
+        Object objProceed = chain.proceed(cardCardForBackground.nativeClipArguments(chain.getThisObject(), ((Float) chain.getArg(0)).floatValue(), ((Integer) chain.getArg(JOIN_TOP)).intValue(), ((Integer) chain.getArg(JOIN_BOTTOM)).intValue(), ((Float) chain.getArg(3)).floatValue(), ((Integer) chain.getArg(4)).intValue(), ((Integer) chain.getArg(5)).intValue()));
+        if (cardCardForBackground.nativeBlur != null) {
+            cardCardForBackground.nativeBlur.written();
+        }
+        return objProceed;
+    }
+
+    private Card cardForBackground(View view) {
+        if (view == null) {
+            return null;
+        }
+        Card card = this.rows.get(view.getParent());
+        if (card != null && card.bg == view) {
+            return card;
+        }
+        for (Card card2 : this.rows.values()) {
+            if (card2.bg == view) {
+                return card2;
+            }
+        }
+        return null;
+    }
+
+    private void installStackMotion(PanelRuntime panelRuntime) {
+        try {
+            Class<?> clsType = panelRuntime.type("com.android.systemui.statusbar.notification.stack.ViewState");
+            Class<?> clsType2 = panelRuntime.type("com.android.systemui.statusbar.notification.PhysicsProperty");
+            this.rowViewState = this.rowType.getMethod("getViewState", new Class[0]);
+            this.stateTranslationY = clsType.getMethod("getYTranslation", new Class[0]);
+            this.stateHeight = Reflect.field(this.rowViewState.getReturnType(), "height");
+            this.animatingY = clsType.getMethod("isAnimatingY", View.class);
+            this.animatingHeight = clsType.getMethod("isAnimating", View.class, clsType2);
+            this.heightProperty = Reflect.field(panelRuntime.type("com.android.systemui.statusbar.notification.row.ExpandableView"), "HEIGHT_PROPERTY").get(null);
+        } catch (Exception unused) {
+            this.animatingHeight = null;
+            this.animatingY = null;
+            this.stateTranslationY = null;
+            this.rowViewState = null;
+            this.stateHeight = null;
+            this.heightProperty = null;
+        }
+    }
+
+    private Object withBackgroundClip(Card card, NotificationBackgroundTint.Draw draw) throws Throwable {
+        Card card2 = this.backgroundClipCard;
+        if (!card.nativeCornersOwned) {
+            card = null;
+        }
+        this.backgroundClipCard = card;
+        try {
+            return draw.run();
+        } finally {
+            this.backgroundClipCard = card2;
+        }
+    }
+
+    private float backgroundClipRadius(View view, float f, boolean z) {
+        Card card = this.backgroundClipCard;
+        if (card == null || card.row != view) {
+            return f;
+        }
+        return card.radii[z ? (char) 0 : (char) 4];
+    }
+
+    private static void deoptimizeOverlayMethod(PanelRuntime panelRuntime, Method method) {
+        if (Modifier.isAbstract(method.getModifiers()) || Modifier.isNative(method.getModifiers())) {
+            return;
+        }
+        try {
+            panelRuntime.module.deoptimize(method);
+        } catch (RuntimeException unused) {
+        }
+    }
+
+    public boolean restricted(View view) throws ReflectiveOperationException {
+        if (restrictedSurface(view)) {
+            return true;
+        }
+        if (((Boolean) this.groupChild.invoke(view, new Object[0])).booleanValue()) {
+            Method method = this.notificationParent;
+            View view2 = method == null ? null : (View) method.invoke(view, new Object[0]);
+            return view2 == null || restrictedSurface(view2) || this.groupHidesBackground.getBoolean(view) || !((Boolean) this.childrenExpanded.invoke(view2, new Object[0])).booleanValue() || ((Boolean) this.expansionChanging.invoke(view2, new Object[0])).booleanValue() || groupAnimationRunning(view2) || ((Boolean) this.gutsExposed.invoke(view2, new Object[0])).booleanValue() || ((Boolean) this.launchRunning.invoke(view2, new Object[0])).booleanValue();
+        }
+        if (((Boolean) this.groupSummary.invoke(view, new Object[0])).booleanValue()) {
+            return groupAnimationRunning(view) || !ownsCollapsedGroup(((Boolean) this.childrenExpanded.invoke(view, new Object[0])).booleanValue(), ((Boolean) this.expansionChanging.invoke(view, new Object[0])).booleanValue(), this.userExpanding.getBoolean(view), this.groupHidesBackground.getBoolean(view));
+        }
+        return false;
+    }
+
+    boolean isExpandedGroupSummaryForJoin(View view) throws ReflectiveOperationException {
+        if (!((Boolean) this.groupSummary.invoke(view, new Object[0])).booleanValue()) {
+            return false;
+        }
+        if (restrictedSurface(view) || ((Boolean) this.gutsExposed.invoke(view, new Object[0])).booleanValue() || ((Boolean) this.launchRunning.invoke(view, new Object[0])).booleanValue()) {
+            return false;
+        }
+        return ((Boolean) this.childrenExpanded.invoke(view, new Object[0])).booleanValue();
+    }
+
+    private boolean groupAnimationRunning(View view) throws ReflectiveOperationException {
+        Method method = this.childrenAnimating;
+        if (method != null && ((Boolean) method.invoke(view, new Object[0])).booleanValue()) {
+            return true;
+        }
+        Field field = this.rowExtension;
+        Object obj = field == null ? null : field.get(view);
+        if (obj == null) {
+            return false;
+        }
+        Class<?> cls = obj.getClass();
+        if (this.extensionAnimationType != cls) {
+            this.extensionAnimationType = cls;
+            this.extensionChildrenAnimating = optional(cls, "isChildrenExpandedAnimating");
+        }
+        Method method2 = this.extensionChildrenAnimating;
+        return method2 != null && ((Boolean) method2.invoke(obj, new Object[0])).booleanValue();
+    }
+
+    private boolean restrictedSurface(View view) throws ReflectiveOperationException {
+        return AospPanelsBridge.isRestrictedNotificationSurface(this.onKeyguard.getBoolean(view), ((Boolean) this.headsUp.invoke(view, new Object[0])).booleanValue());
+    }
+
+    public boolean canTintBackground(View view) throws ReflectiveOperationException {
+        if (!safeNativeBackground(view)) {
+            return false;
+        }
+        if (!((Boolean) this.groupChild.invoke(view, new Object[0])).booleanValue()) {
+            return true;
+        }
+        Method method = this.notificationParent;
+        View view2 = method == null ? null : (View) method.invoke(view, new Object[0]);
+        return view2 != null && safeNativeBackground(view2);
+    }
+
+    private boolean safeNativeBackground(View view) throws ReflectiveOperationException {
+        return (restrictedSurface(view) || ((Boolean) this.gutsExposed.invoke(view, new Object[0])).booleanValue() || ((Boolean) this.launchRunning.invoke(view, new Object[0])).booleanValue()) ? false : true;
+    }
+
+    static int summaryHeight(int i, int i2, int i3) {
+        return Math.max(0, (i - i2) - Math.max(0, i3));
+    }
+
+    static boolean supportedTemplate(String str) {
+        return str == null || str.isEmpty() || Notification.BigTextStyle.class.getName().equals(str);
+    }
+
+    private static Method optional(Class<?> cls, String str) {
+        try {
+            return cls.getMethod(str, new Class[0]);
+        } catch (NoSuchMethodException unused) {
+            return null;
+        }
+    }
+
+    static Surface surface(String str, String str2, boolean z, boolean z2) {
+        if ("call".equals(str2) || "android.app.Notification$CallStyle".equals(str)) {
+            return Surface.CALL;
+        }
+        if ("android.app.Notification$MediaStyle".equals(str) || "android.app.Notification$DecoratedMediaCustomViewStyle".equals(str)) {
+            return Surface.MEDIA;
+        }
+        if (z2) {
+            return Surface.COLORIZED;
+        }
+        if (z) {
+            return Surface.SUMMARY;
+        }
+        return supportedTemplate(str) ? Surface.STANDARD : Surface.OUTER_ONLY;
+    }
+
+    private Surface surfaceForRow(View view) throws ReflectiveOperationException {
+        Method method;
+        Object objInvoke;
+        Method method2;
+        Method method3;
+        Method method4 = this.entryAdapter;
+        Object objInvoke2 = method4 == null ? null : method4.invoke(view, new Object[0]);
+        if (objInvoke2 != null && (method3 = this.adapterBundle) != null && ((Boolean) method3.invoke(objInvoke2, new Object[0])).booleanValue()) {
+            return Surface.BUNDLE;
+        }
+        StatusBarNotification statusBarNotification = (objInvoke2 == null || (method2 = this.adapterSbn) == null) ? null : (StatusBarNotification) method2.invoke(objInvoke2, new Object[0]);
+        if (statusBarNotification == null && this.sbn != null && (objInvoke = this.entry.invoke(view, new Object[0])) != null) {
+            statusBarNotification = (StatusBarNotification) this.sbn.invoke(objInvoke, new Object[0]);
+        }
+        Notification notification = statusBarNotification == null ? null : statusBarNotification.getNotification();
+        if (notification == null) {
+            return Surface.UNBOUND;
+        }
+        String string = notification.extras != null ? notification.extras.getString("android.template") : null;
+        boolean zBooleanValue = (notification.extras == null || !notification.extras.getBoolean("android.colorized")) ? false : true;
+        if (zBooleanValue) {
+            if (objInvoke2 == null || (method = this.adapterColorized) == null) {
+                Method method5 = this.notificationColorized;
+                if (method5 != null) {
+                    zBooleanValue = ((Boolean) method5.invoke(notification, new Object[0])).booleanValue();
+                }
+            } else {
+                zBooleanValue = ((Boolean) method.invoke(objInvoke2, new Object[0])).booleanValue();
+            }
+        }
+        return surface(string, notification.category, (notification.flags & 512) != 0 ? true : false, zBooleanValue);
+    }
+
+    boolean isReady() {
+        return this.ready;
+    }
+
+    void setEnabled(boolean z) {
+        this.enabled = z;
+    }
+
+    private int id(Resources resources, String str) {
+        return resources.getIdentifier(str, "id", "android");
+    }
+
+    void update(View view) {
+        Iterator<View> it;
+        int i;
+        View view2;
+        Object obj;
+        View view3;
+        View viewFindTemplate;
+        Card card;
+        Card card2;
+        Iterator<Inset> it2;
+        Object objInvoke;
+        if (this.ready && this.enabled) {
+            try {
+                if (this.shadeRoot != view.getRootView()) {
+                    clear();
+                    View rootView = view.getRootView();
+                    this.shadeRoot = rootView;
+                    this.scannedRows = Math.max(this.scannedRows, discover(rootView));
+                    Resources resources = view.getResources();
+                    this.columnId = id(resources, "notification_main_column");
+                    this.templateId = id(resources, "status_bar_latest_event_content");
+                    this.collapsedLayout = resources.getIdentifier("notification_2025_template_collapsed_base", "layout", "android");
+                    this.expandedLayout = resources.getIdentifier("notification_2025_template_expanded_base", "layout", "android");
+                    this.bigTextLayout = resources.getIdentifier("notification_2025_template_expanded_big_text", "layout", "android");
+                    this.smartReplyId = id(resources, "smart_reply_container");
+                    this.normalToken = resources.getIdentifier("customColorSurfaceEffect1", "color", "android");
+                    this.darkToken = resources.getIdentifier("system_surface_container_dark", "color", "android");
+                    this.lightToken = resources.getIdentifier("system_surface_container_light", "color", "android");
+                    this.outerMargin = resources.getIdentifier("notification_2025_margin", "dimen", "android");
+                }
+                Context context = view.getContext();
+                int i2 = 0;
+                int i3 = (context.getResources().getConfiguration().uiMode & 48) == 32 ? this.darkToken : this.lightToken;
+                if (i3 == 0 && (i3 = this.normalToken) == 0) {
+                    clear();
+                    this.problem = "missing notification surface color";
+                    return;
+                }
+                this.color = AospPanelsBridge.resolveNotificationCardColor(context, i3);
+                Iterator<Card> it3 = this.rows.values().iterator();
+                while (it3.hasNext()) {
+                    it3.next().present = false;
+                }
+                this.problem = "";
+                int i4 = 0, i5 = 0, i6 = 0, i7 = 0, i8 = 0, i9 = 0, i10 = 0;
+                for (View next : this.attached) {
+                    if (!next.isAttachedToWindow() || next.getRootView() != this.shadeRoot) {
+                        continue;
+                    }
+                    i4++;
+                    if (!next.isShown()) {
+                        continue;
+                    }
+                    i5++;
+                    try {
+                        if (restricted(next) && !canTintBackground(next)) {
+                            i6++;
+                            continue;
+                        }
+                        Surface surfaceForRow = surfaceForRow(next);
+                        this.seenSurfaces.add(surfaceForRow);
+                        int rowTint = this.color;
+                        if (surfaceForRow == Surface.COLORIZED) {
+                            int ct = this.currentTint == null ? 0 : ((Integer) this.currentTint.invoke(next, new Object[0])).intValue();
+                            if (ct == 0) {
+                                i6++;
+                                continue;
+                            }
+                            rowTint = ct;
+                        } else if (surfaceForRow != Surface.CALL && !surfaceForRow.usesShadeBackground()) {
+                            i8++;
+                        }
+                        i7++;
+                        View bgView = (View) this.background.get(next);
+                        if (bgView == null) {
+                            continue;
+                        }
+                        View smallTpl = null;
+                        View largeTpl = null;
+                        boolean isSummary = ((Boolean) this.groupSummary.invoke(next, new Object[0])).booleanValue();
+                        boolean isChild = ((Boolean) this.groupChild.invoke(next, new Object[0])).booleanValue();
+                        Object priv = (surfaceForRow == Surface.STANDARD && !isSummary && !isChild)
+                                ? this.privateLayout.invoke(next, new Object[0]) : null;
+                        if (priv != null) {
+                            try {
+                                smallTpl = findTemplate((View) this.contracted.invoke(priv, new Object[0]), true);
+                                largeTpl = findTemplate((View) this.expanded.invoke(priv, new Object[0]), false);
+                            } catch (Exception eTpl) {
+                                this.problem = eTpl.toString();
+                            }
+                        }
+                        Card existing = this.rows.get(next);
+                        if (existing != null && existing.bg != bgView) {
+                            remove(existing);
+                            this.rows.remove(next);
+                            existing = null;
+                        }
+                        if (existing == null) {
+                            existing = new Card(next, bgView);
+                            this.rows.put(next, existing);
+                            next.invalidate();
+                        }
+                        existing.present = true;
+                        existing.update(surfaceForRow, smallTpl, largeTpl, rowTint);
+                        if (smallTpl != null || largeTpl != null) {
+                            i9++;
+                        }
+                        for (Inset ins : existing.insets) {
+                            if (ins.owned) i10++;
+                        }
+                    } catch (Exception eRow) {
+                        this.problem = eRow.toString();
+                    }
+                }
+                Iterator<Card> it5 = this.rows.values().iterator();
+                while (it5.hasNext()) {
+                    Card next2 = it5.next();
+                    if (!next2.present) {
+                        remove(next2);
+                        it5.remove();
+                    }
+                }
+                updateJoinedCorners();
+                this.matchedPeak = Math.max(this.matchedPeak, i4);
+                this.visiblePeak = Math.max(this.visiblePeak, i5);
+                this.lastCount = Math.max(this.lastCount, this.rows.size());
+                this.commonRows = Math.max(this.commonRows, i7);
+                this.restrictedRows = Math.max(this.restrictedRows, i6);
+                this.otherStyles = Math.max(this.otherStyles, i8);
+                this.lastTemplates = Math.max(this.lastTemplates, i9);
+                this.lastModified = Math.max(this.lastModified, i10);
+            } catch (RuntimeException e4) {
+                clear();
+                this.problem = e4.toString();
+            }
+        }
+    }
+
+    private int discover(View view) {
+        int iDiscover;
+        this.fluidCards.invalidateIfRow(view);
+        if (this.rowType.isInstance(view)) {
+            this.attached.add(view);
+            iDiscover = JOIN_TOP;
+        } else {
+            iDiscover = 0;
+        }
+        if (view instanceof ViewGroup) {
+            ViewGroup viewGroup = (ViewGroup) view;
+            for (int i = 0; i < viewGroup.getChildCount(); i += JOIN_TOP) {
+                iDiscover += discover(viewGroup.getChildAt(i));
+            }
+        }
+        return iDiscover;
+    }
+
+    private boolean isGroupContainer(ViewGroup viewGroup) {
+        try {
+            for (int idx = 0; idx < viewGroup.getChildCount(); idx++) {
+                View ch = viewGroup.getChildAt(idx);
+                if (this.rowType.isInstance(ch) && ((Boolean) this.groupChild.invoke(ch, new Object[0])).booleanValue()) {
+                    View parentRow = this.notificationParent != null ? (View) this.notificationParent.invoke(ch, new Object[0]) : null;
+                    return parentRow != null && this.childrenContainer.invoke(parentRow, new Object[0]) == viewGroup;
+                }
+            }
+        } catch (Exception ignored) {}
+        return false;
+    }
+
+    private void updateJoinedCorners() {
+        int i;
+        this.rowParents.clear();
+        for (Card card : this.rows.values()) {
+            card.nextJoined = 0;
+            ViewParent parent = card.row.getParent();
+            if (parent instanceof ViewGroup) {
+                this.rowParents.add((ViewGroup) parent);
+            }
+        }
+        int i2 = 0;
+        ArrayList<ViewGroup> groupContainers = new ArrayList<>();
+        for (ViewGroup viewGroup : this.rowParents) {
+            if (isGroupContainer(viewGroup)) {
+                groupContainers.add(viewGroup);
+                continue;
+            }
+            List<View> listSortedVisibleStackChildren = AospPanelsBridge.sortedVisibleStackChildren(viewGroup);
+            Card card2 = null;
+            for (int i3 = 0; i3 < listSortedVisibleStackChildren.size(); i3++) {
+                View view = listSortedVisibleStackChildren.get(i3);
+                if (view.getVisibility() == 0 && view.getAlpha() > 0.0f && view.getHeight() != 0) {
+                    Card card3 = this.rows.get(view);
+                    if (card3 == null || !card3.measureStackPosition()) {
+                        card2 = null;
+                    } else {
+                        if (card2 != null && sameSeam(card2.stackBottom, card3.stackTop, card2.stackX, card3.stackX, card2.row.getWidth(), view.getWidth(), card3.joinGap, card3.alignmentTolerance) && card2.bottomClip <= (i = card3.joinGap) && card3.topClip <= i) {
+                            card2.nextJoined |= JOIN_BOTTOM;
+                            card3.nextJoined |= JOIN_TOP;
+                            i2++;
+                        }
+                        card2 = card3;
+                    }
+                }
+            }
+        }
+        for (Card card : this.rows.values()) {
+            try {
+                if (((Boolean) this.groupSummary.invoke(card.row, new Object[0])).booleanValue()) {
+                    AospPanelsBridge.setGroupSummaryJoinFlags(
+                            card.row,
+                            (card.nextJoined & JOIN_TOP) != 0,
+                            (card.nextJoined & JOIN_BOTTOM) != 0
+                    );
+                }
+            } catch (Exception ignored) {}
+        }
+        for (ViewGroup groupVg : groupContainers) {
+            int gSeams = joinGroupCorners(groupVg);
+            if (gSeams > 0) {
+                i2 += gSeams;
+            }
+        }
+        this.rowParents.clear();
+        this.peakSeams = Math.max(this.peakSeams, i2);
+        long jUptimeMillis = SystemClock.uptimeMillis();
+        boolean zAreAnimatorsEnabled = ValueAnimator.areAnimatorsEnabled();
+        for (Card card4 : this.rows.values()) {
+            card4.joined = card4.nextJoined;
+            card4.cornerTransition.target(card4.joined, jUptimeMillis, zAreAnimatorsEnabled);
+            try {
+                card4.updateCorners(jUptimeMillis);
+            } catch (Exception e) {
+                this.problem = e.toString();
+            }
+        }
+    }
+
+    private int joinGroupCorners(ViewGroup viewGroup) {
+        try {
+            View view = null;
+            for (int i2 = 0; i2 < viewGroup.getChildCount(); i2++) {
+                View childAt = viewGroup.getChildAt(i2);
+                if (this.rowType.isInstance(childAt) && ((Boolean) this.groupChild.invoke(childAt, new Object[0])).booleanValue()) {
+                    Method method2 = this.notificationParent;
+                    if (method2 != null) {
+                        view = (View) method2.invoke(childAt, new Object[0]);
+                        break;
+                    }
+                }
+            }
+            if (view == null || this.childrenContainer.invoke(view, new Object[0]) != viewGroup) {
+                return -1;
+            }
+            Method method = this.userLocked;
+            if (!((Boolean) this.childrenExpanded.invoke(view, new Object[0])).booleanValue()
+                    && !((Boolean) this.expansionChanging.invoke(view, new Object[0])).booleanValue()
+                    && !groupAnimationRunning(view)
+                    && !this.userExpanding.getBoolean(view)
+                    && (method == null || !((Boolean) method.invoke(view, new Object[0])).booleanValue())) {
+                return 0;
+            }
+            List<?> list;
+            Method method3 = this.attachedGroupChildren;
+            if (method3 != null) {
+                list = (List<?>) method3.invoke(viewGroup, new Object[0]);
+            } else {
+                ArrayList<View> arrayList = new ArrayList<>();
+                for (int i3 = 0; i3 < viewGroup.getChildCount(); i3++) {
+                    if (this.rowType.isInstance(viewGroup.getChildAt(i3))) {
+                        arrayList.add(viewGroup.getChildAt(i3));
+                    }
+                }
+                arrayList.sort((a, b) -> Float.compare(a.getY(), b.getY()));
+                list = arrayList;
+            }
+            int i4 = 0;
+            Card card = null;
+            for (Object obj : list) {
+                if (obj instanceof View) {
+                    View view2 = (View) obj;
+                    if (view2.getParent() == viewGroup && this.rowType.isInstance(view2)
+                            && ((Boolean) this.groupChild.invoke(view2, new Object[0])).booleanValue()
+                            && this.notificationParent.invoke(view2, new Object[0]) == view) {
+                        if (view2.getVisibility() == 0 && view2.getAlpha() > 0.0f && view2.getHeight() != 0) {
+                            Card card2 = this.rows.get(view2);
+                            if (card2 != null && card2.hasVisibleGroupBackground() && card2.measureStackPosition(true)) {
+                                if (card != null) {
+                                    int gap = card2.joinGap;
+                                    if (sameSeam(card.stackBottom, card2.stackTop, card.stackX, card2.stackX, card.row.getWidth(), view2.getWidth(), gap, card2.alignmentTolerance)
+                                            && card.bottomClip <= gap && card2.topClip <= gap) {
+                                        card.nextJoined |= JOIN_BOTTOM;
+                                        card2.nextJoined |= JOIN_TOP;
+                                        i4++;
+                                    }
+                                } else if (card2.topClip <= card2.joinGap) {
+                                    card2.nextJoined |= JOIN_TOP;
+                                    i4++;
+                                }
+                                card = card2;
+                            }
+                        }
+                    }
+                }
+            }
+            if (card != null) {
+                Card summaryCard = this.rows.get(view);
+                if (summaryCard != null && (summaryCard.nextJoined & JOIN_BOTTOM) != 0 && card.bottomClip <= card.joinGap) {
+                    card.nextJoined |= JOIN_BOTTOM;
+                    i4++;
+                }
+            }
+            return i4;
+        } catch (Throwable unused) {
+            return 0;
+        }
+    }
+
+    static boolean sameSeam(float f, float f2, float f3, float f4, int i, int i2, int i3, int i4) {
+        float f5 = f2 - f;
+        return f5 >= ((float) (-i4)) && f5 <= ((float) (i3 + JOIN_TOP)) && Math.abs(f3 - f4) <= ((float) i4) && i > 0 && Math.abs(i - i2) <= i4;
+    }
+
+    void beginPull() {
+        this.peakSeams = 0;
+        this.tintedThisPull = 0;
+        this.replacedThisPull = 0;
+        this.boundPasses = 0;
+        this.lastPaint = "none";
+        this.seenSurfaces.clear();
+        this.rowDraws = 0;
+        this.drawsThisPull = 0;
+        this.visiblePeak = 0;
+        this.matchedPeak = 0;
+        this.scannedRows = 0;
+        this.lastModified = 0;
+        this.lastTemplates = 0;
+        this.otherStyles = 0;
+        this.restrictedRows = 0;
+        this.commonRows = 0;
+        this.lastCount = 0;
+    }
+
+    private View findTemplate(View view, boolean z) {
+        if (view == null) {
+            return null;
+        }
+        if (matchesTemplate(view, z)) {
+            return view;
+        }
+        int i = this.templateId;
+        View viewFindViewById = i == 0 ? null : view.findViewById(i);
+        if (viewFindViewById == null || viewFindViewById == view || !matchesTemplate(viewFindViewById, z)) {
+            return null;
+        }
+        return viewFindViewById;
+    }
+
+    private boolean matchesTemplate(View view, boolean z) {
+        Object tag = view.getTag(android.R.id.widget_frame);
+        if (tag instanceof Integer) {
+            Integer num = (Integer) tag;
+            if (num.intValue() != 0) {
+                return matchesLayoutId(z, num.intValue(), this.collapsedLayout, this.expandedLayout, this.bigTextLayout);
+            }
+        }
+        if (this.templateId == 0 || view.getId() != this.templateId) {
+            return false;
+        }
+        Object tag2 = view.getTag();
+        if (z) {
+            return "base".equals(tag2);
+        }
+        return "big".equals(tag2) || "bigText".equals(tag2);
+    }
+
+    private void remove(Card card) {
+        card.releaseCorners();
+        card.restore();
+        card.ripple.jumpToCurrentState();
+        card.ripple.setCallback(null);
+        card.row.invalidate();
+        card.bg.invalidate();
+        this.overlayBackgrounds.invalidateOwner(card.row);
+    }
+
+    void clear() {
+        if (this.rows.isEmpty() && this.shadeRoot == null) {
+            return;
+        }
+        this.fluidCards.clear();
+        Iterator<Card> it = this.rows.values().iterator();
+        while (it.hasNext()) {
+            remove(it.next());
+        }
+        this.overlayBackgrounds.invalidateAll();
+        this.overlayCorners.clear();
+        this.rowParents.clear();
+        this.rows.clear();
+        this.shadeRoot = null;
+    }
+
+    String report() {
+        String str;
+        StringBuilder sb = new StringBuilder();
+        if (this.ready) {
+            str = "enabled=" + this.enabled + " active=" + this.rows.size() + " peak=" + this.lastCount + " attachedEvents=" + this.attachEvents + " scanned=" + this.scannedRows + " matched=" + this.matchedPeak + " shown=" + this.visiblePeak + " rowDraws=" + this.rowDraws + " seamsPeak=" + this.peakSeams + " eligible=" + this.commonRows + " templates=" + this.lastTemplates + " insets=" + this.lastModified + " draws=" + this.drawCount + " drawsThisPull=" + this.drawsThisPull + " replacedChild=" + this.replacedThisPull + " tintedChild=" + this.tintedThisPull + " boundPasses=" + this.boundPasses + " lastPaint=" + this.lastPaint + " restricted=" + this.restrictedRows + " other=" + this.otherStyles + " overlayHook=" + this.overlayHook + " overlayDrawHooks=" + this.overlayDrawMethods.size() + " overlayBindings=" + this.overlayFlushes + " overlayDraws=" + this.overlayDraws + " nativeCorners=" + (this.nativeSetRadius != null ? true : false) + "/" + (this.nativeSyncClip != null) + " kinds=" + this.seenSurfaces + " tint=#" + Integer.toHexString(this.color);
+        } else {
+            str = "unavailable";
+        }
+        return sb.append(str).append(this.problem.isEmpty() ? "" : " " + this.problem).toString();
+    }
+
+    final class Card {
+        final int alignmentTolerance;
+        float appliedBottom;
+        float appliedTop;
+        boolean applyingNativeCorners;
+        final LayerDrawable art;
+        final GradientDrawable base;
+        final View bg;
+        int bottomClip;
+        final Drawable.Callback callback;
+        final int innerRadius;
+        final int joinGap;
+        int joined;
+        boolean keepNativeFill;
+        View large;
+        NotificationNativeBlurSnapshot nativeBlur;
+        Object[] nativeClipOwned;
+        Object nativeClipOwner;
+        Object[] nativeClipSource;
+        boolean nativeCornersOwned;
+        int nextJoined;
+        float originalBottom;
+        float originalTop;
+        final int outerRadius;
+        boolean present;
+        final float[] radii;
+        final RippleDrawable ripple;
+        final View row;
+        boolean shapePrepared;
+        View small;
+        float stackBottom;
+        float stackTop;
+        float stackX;
+        int tint;
+        int topClip;
+        final NotificationBackgroundTint nativeTint = new NotificationBackgroundTint();
+        final NotificationCornerTransition cornerTransition = new NotificationCornerTransition();
+        final NotificationCornerTransition nativeCornerTransition = new NotificationCornerTransition();
+        final Set<View> shapedOverlays = Collections.newSetFromMap(new WeakHashMap());
+        final ArrayList<Inset> insets = new ArrayList<>();
+
+        Card(final View view, final View view2) throws ReflectiveOperationException {
+            float[] fArr = new float[8];
+            this.radii = fArr;
+            this.row = view;
+            this.bg = view2;
+            Resources resources = view.getResources();
+            int identifier = resources.getIdentifier("notification_material_bg", "drawable", view.getContext().getPackageName());
+            Drawable drawable = identifier == 0 ? null : view.getContext().getDrawable(identifier);
+            if (drawable != null) {
+                Drawable drawableMutate = drawable.mutate();
+                if (drawableMutate instanceof LayerDrawable) {
+                    LayerDrawable layerDrawable = (LayerDrawable) drawableMutate;
+                    if (layerDrawable.getNumberOfLayers() > 0) {
+                        Drawable drawable2 = layerDrawable.getDrawable(0);
+                        if (drawable2 instanceof GradientDrawable) {
+                            this.art = layerDrawable;
+                            this.base = (GradientDrawable) drawable2;
+                        } else {
+                            GradientDrawable gradientDrawable = new GradientDrawable();
+                            this.base = gradientDrawable;
+                            this.art = new LayerDrawable(new Drawable[]{gradientDrawable});
+                        }
+                    } else {
+                        GradientDrawable gradientDrawable2 = new GradientDrawable();
+                        this.base = gradientDrawable2;
+                        this.art = new LayerDrawable(new Drawable[]{gradientDrawable2});
+                    }
+                } else {
+                    GradientDrawable gradientDrawable3 = new GradientDrawable();
+                    this.base = gradientDrawable3;
+                    this.art = new LayerDrawable(new Drawable[]{gradientDrawable3});
+                }
+            } else {
+                GradientDrawable gradientDrawable4 = new GradientDrawable();
+                this.base = gradientDrawable4;
+                this.art = new LayerDrawable(new Drawable[]{gradientDrawable4});
+            }
+            int identifier2 = resources.getIdentifier("notification_ripple_untinted_color", "color", view.getContext().getPackageName());
+            int color = identifier2 != 0 ? view.getContext().getColor(identifier2) : 536870912;
+            GradientDrawable gradientDrawable5 = new GradientDrawable();
+            gradientDrawable5.setColor(-1);
+            RippleDrawable rippleDrawable = new RippleDrawable(ColorStateList.valueOf(color), this.art, gradientDrawable5);
+            this.ripple = rippleDrawable;
+            Drawable.Callback callback = new Drawable.Callback() {
+                @Override // android.graphics.drawable.Drawable.Callback
+                public void invalidateDrawable(Drawable drawable3) {
+                    view.invalidate();
+                }
+
+                @Override // android.graphics.drawable.Drawable.Callback
+                public void scheduleDrawable(Drawable drawable3, Runnable runnable, long j) {
+                    if (view2.getHandler() != null) {
+                        view2.getHandler().postAtTime(runnable, drawable3, j);
+                    }
+                }
+
+                @Override // android.graphics.drawable.Drawable.Callback
+                public void unscheduleDrawable(Drawable drawable3, Runnable runnable) {
+                    view2.removeCallbacks(runnable);
+                }
+            };
+            this.callback = callback;
+            rippleDrawable.setCallback(callback);
+            resources.getIdentifier("notification_corner_radius_small", "dimen", view.getContext().getPackageName());
+            this.innerRadius = dp(4);
+            this.joinGap = dp(12);
+            this.alignmentTolerance = Math.max(NotificationCards.JOIN_TOP, dp(NotificationCards.JOIN_TOP));
+            this.outerRadius = dp(28);
+            Arrays.fill(fArr, -1.0f);
+            float[] fArr2 = (float[]) NotificationCards.this.corners.get(view2);
+            captureNativeCorners(fArr2[0], fArr2[4]);
+        }
+
+        int dp(int i) {
+            return Math.round(i * this.row.getResources().getDisplayMetrics().density);
+        }
+
+        boolean drawInRow(Canvas canvas) throws ReflectiveOperationException {
+            int iMax;
+            int iMax2;
+            if (this.keepNativeFill) {
+                return false;
+            }
+            boolean zBooleanValue = ((Boolean) NotificationCards.this.groupChild.invoke(this.row, new Object[0])).booleanValue();
+            if (zBooleanValue && (this.bg.getVisibility() != 0 || this.bg.getAlpha() <= 0.0f || NotificationCards.this.drawableAlpha.getInt(this.bg) <= 0)) {
+                NotificationCards.this.lastPaint = "group background hidden";
+                return false;
+            }
+            boolean zBooleanValue2 = ((Boolean) NotificationCards.this.groupSummary.invoke(this.row, new Object[0])).booleanValue();
+            View view = zBooleanValue2 ? (View) NotificationCards.this.childrenContainer.invoke(this.row, new Object[0]) : null;
+            if (view == null || !view.isShown() || view.getAlpha() <= 0.0f) {
+                view = (View) NotificationCards.this.privateLayout.invoke(this.row, new Object[0]);
+            }
+            View viewResolveVisibleCardContentLayout = AospPanelsBridge.resolveVisibleCardContentLayout(this.row, view);
+            if (viewResolveVisibleCardContentLayout == null || !viewResolveVisibleCardContentLayout.isShown() || viewResolveVisibleCardContentLayout.getAlpha() <= 0.0f) {
+                NotificationCards.this.lastPaint = "no visible content";
+                return false;
+            }
+            int iIntValue = ((Integer) NotificationCards.this.actualHeight.invoke(this.row, new Object[0])).intValue();
+            int iIntValue2 = ((Integer) NotificationCards.this.bgWidth.invoke(this.bg, new Object[0])).intValue();
+            int iIntValue3 = ((Integer) NotificationCards.this.bgHeight.invoke(this.bg, new Object[0])).intValue();
+            View view2 = (this.bg.getWidth() <= 0 || this.bg.getVisibility() != 0) ? viewResolveVisibleCardContentLayout : this.bg;
+            if (view2 == viewResolveVisibleCardContentLayout || iIntValue2 <= 0) {
+                iIntValue2 = view2.getWidth();
+            }
+            if (view2 == viewResolveVisibleCardContentLayout || iIntValue3 <= 0) {
+                iIntValue3 = iIntValue;
+            }
+            int iIntValue4 = ((Integer) NotificationCards.this.clipTop.invoke(this.row, new Object[0])).intValue();
+            int iIntValue5 = ((Integer) NotificationCards.this.clipBottom.invoke(this.row, new Object[0])).intValue();
+            int iMax3 = (view2 != this.bg || NotificationCards.this.topOverlap == null) ? 0 : Math.max(0, NotificationCards.this.topOverlap.getInt(this.bg));
+            int iMax4 = (view2 != this.bg || NotificationCards.this.bottomOverlap == null) ? 0 : Math.max(0, NotificationCards.this.bottomOverlap.getInt(this.bg));
+            if (zBooleanValue2) {
+                int iRound = Math.round(view2.getY());
+                int iSummaryHeight = NotificationCards.summaryHeight(iIntValue, iRound, iMax4);
+                iMax = Math.max(iMax3, iIntValue4 - iRound);
+                iMax2 = Math.max(0, iIntValue5 - iMax4);
+                iIntValue3 = iSummaryHeight;
+            } else {
+                iMax = Math.max(iIntValue4, iMax3);
+                iMax2 = Math.max(iIntValue5, iMax4);
+            }
+            int iMin = (zBooleanValue2 ? iIntValue3 : Math.min(iIntValue, iIntValue3)) - Math.max(0, iMax2);
+            if (iIntValue2 <= 0 || iIntValue3 <= 0 || iMin <= Math.max(0, iMax)) {
+                NotificationCards.this.lastPaint = "empty bounds";
+                return false;
+            }
+            if (iMax2 <= 0) {
+                iIntValue3 = iMin;
+            } else if (NotificationCards.this.bottomClips != null && NotificationCards.this.bottomRounded != null && NotificationCards.this.bottomClips.getBoolean(this.bg) && NotificationCards.this.bottomRounded.getBoolean(this.bg)) {
+                iIntValue3 = iMin;
+            }
+            int width = ((Boolean) NotificationCards.this.alignRight.invoke(this.bg, new Object[0])).booleanValue() ? view2.getWidth() - iIntValue2 : 0;
+            prepare(zBooleanValue2, zBooleanValue);
+            int iSave = canvas.save();
+            try {
+                canvas.translate(AospPanelsBridge.resolveCardCanvasLeft(this.row, view2), view2.getTop());
+                canvas.concat(view2.getMatrix());
+                int iMax5 = Math.max(0, iMax);
+                int i = iIntValue2 + width;
+                if (!canvas.clipRect(width, iMax5, i, iMin)) {
+                    NotificationCards.this.lastPaint = "canvas clipped";
+                    return false;
+                }
+                this.ripple.setBounds(width, 0, i, iIntValue3);
+                AospPanelsBridge.applyCardClipBounds(this.row, width, iMax5, i, iMin);
+                this.ripple.draw(canvas);
+                return true;
+            } finally {
+                canvas.restoreToCount(iSave);
+            }
+        }
+
+        boolean measureStackPosition() {
+            return measureStackPosition(false);
+        }
+
+        /*
+            Code decompiled incorrectly, please refer to instructions dump.
+        */
+        boolean measureStackPosition(boolean isGroupChild) {
+            int i;
+            try {
+                if (!isGroupChild && ((Boolean) NotificationCards.this.groupChild.invoke(this.row, new Object[0])).booleanValue()) {
+                    return false;
+                }
+                if (isGroupChild) {
+                    if (!NotificationCards.this.canTintBackground(this.row)) {
+                        return false;
+                    }
+                } else if (NotificationCards.this.restricted(this.row) && !NotificationCards.this.isExpandedGroupSummaryForJoin(this.row)) {
+                    return false;
+                }
+                if (NotificationCards.this.inShelf != null && NotificationCards.this.inShelf.getBoolean(this.row)) {
+                    return false;
+                }
+                if ((NotificationCards.this.removing != null && NotificationCards.this.removing.getBoolean(this.row))
+                        || ((Boolean) NotificationCards.this.gutsExposed.invoke(this.row, new Object[0])).booleanValue()
+                        || ((Boolean) NotificationCards.this.launchRunning.invoke(this.row, new Object[0])).booleanValue()
+                        || AospPanelsBridge.shouldForceSwipedOuterCorners(this.row)) {
+                    return false;
+                }
+                int iIntValue = ((Integer) NotificationCards.this.actualHeight.invoke(this.row, new Object[0])).intValue();
+                this.topClip = ((Integer) NotificationCards.this.clipTop.invoke(this.row, new Object[0])).intValue();
+                this.bottomClip = ((Integer) NotificationCards.this.clipBottom.invoke(this.row, new Object[0])).intValue();
+                if (iIntValue <= Math.max(0, this.topClip) + Math.max(0, this.bottomClip)) {
+                    return false;
+                }
+                this.stackTop = this.row.getY();
+                if (NotificationCards.this.rowViewState != null) {
+                    try {
+                        Object objInvoke = NotificationCards.this.rowViewState.invoke(this.row, new Object[0]);
+                        if (objInvoke != null) {
+                            float top = this.stackTop;
+                            if (((Boolean) NotificationCards.this.animatingY.invoke(null, this.row)).booleanValue()) {
+                                float fFloatValue = ((Float) NotificationCards.this.stateTranslationY.invoke(objInvoke, new Object[0])).floatValue();
+                                if (Float.isFinite(fFloatValue)) {
+                                    top = this.row.getTop() + fFloatValue;
+                                }
+                            }
+                            if (!((Boolean) NotificationCards.this.animatingHeight.invoke(null, this.row, NotificationCards.this.heightProperty)).booleanValue()
+                                    || (i = NotificationCards.this.stateHeight.getInt(objInvoke)) <= 0) {
+                                i = iIntValue;
+                            }
+                            this.stackTop = top;
+                            iIntValue = i;
+                        }
+                    } catch (Exception unused2) {
+                    }
+                }
+                this.stackBottom = this.stackTop + iIntValue;
+                this.stackX = this.row.getLeft();
+                return iIntValue > Math.max(0, this.topClip) + Math.max(0, this.bottomClip);
+            } catch (Exception unused) {
+                return false;
+            }
+        }
+
+        boolean hasVisibleGroupBackground() throws ReflectiveOperationException {
+            if (!NotificationCards.this.groupHidesBackground.getBoolean(this.row) && this.bg.getVisibility() == 0 && this.bg.getAlpha() > 0.0f && NotificationCards.this.drawableAlpha.getInt(this.bg) > 0) {
+                return true;
+            }
+            for (View view : NotificationCards.this.overlayBackgrounds.targetsForOwner(this.row, NotificationCards.this.shadeRoot)) {
+                if (view.isShown() && view.getAlpha() > 0.0f) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        void prepare(boolean z, boolean z2) throws ReflectiveOperationException {
+            if (!this.shapePrepared) {
+                long jUptimeMillis = SystemClock.uptimeMillis();
+                this.cornerTransition.target(this.joined, jUptimeMillis, false);
+                resolveCorners(jUptimeMillis);
+            }
+            int iRound = NotificationCards.this.drawableAlpha.getInt(this.bg);
+            if (z2) {
+                iRound = Math.round(iRound * this.bg.getAlpha());
+            } else if (iRound <= 0 || this.bg.getVisibility() != 0) {
+                iRound = 255;
+            }
+            if (this.ripple.getAlpha() != iRound) {
+                this.ripple.setAlpha(iRound);
+            }
+            AospPanelsBridge.syncCardSurfaceAndRipple(this.ripple, this.row, this.art, this.base, this.radii);
+            this.ripple.setLayoutDirection(this.bg.getLayoutDirection());
+        }
+
+        void captureNativeCorners(float f, float f2) {
+            this.originalTop = f;
+            this.originalBottom = f2;
+            NotificationNativeBlurSnapshot notificationNativeBlurSnapshot = this.nativeBlur;
+            if (notificationNativeBlurSnapshot != null) {
+                notificationNativeBlurSnapshot.nativeRadius(f, f2);
+            }
+        }
+
+        void prepareNativeBlur() {
+            if (NotificationCards.this.nativeBackgroundExtension == null || NotificationCards.this.nativeBlurProxy == null) {
+                return;
+            }
+            try {
+                Object obj = NotificationCards.this.nativeBackgroundExtension.get(this.bg);
+                if (obj != null && NotificationCards.this.nativeBlurProxy.getDeclaringClass().isInstance(obj)) {
+                    Object objInvoke = NotificationCards.this.nativeBlurProxy.invoke(obj, new Object[0]);
+                    NotificationNativeBlurSnapshot notificationNativeBlurSnapshot = this.nativeBlur;
+                    if (notificationNativeBlurSnapshot != null && !notificationNativeBlurSnapshot.matches(objInvoke)) {
+                        this.nativeBlur.restore();
+                        this.nativeBlur = null;
+                    }
+                    if (this.nativeBlur == null && objInvoke != null) {
+                        this.nativeBlur = NotificationNativeBlurSnapshot.capture(objInvoke);
+                    }
+                    NotificationNativeBlurSnapshot notificationNativeBlurSnapshot2 = this.nativeBlur;
+                    if (notificationNativeBlurSnapshot2 != null) {
+                        notificationNativeBlurSnapshot2.beforeWrite();
+                    }
+                }
+            } catch (Exception unused) {
+            }
+        }
+
+        void resolveCorners(long j) throws ReflectiveOperationException {
+            ((Boolean) NotificationCards.this.groupSummary.invoke(this.row, new Object[0])).booleanValue();
+            boolean z = (this.originalTop > 0.0f || this.originalBottom > 0.0f) ? true : false;
+            if (!z) {
+                ((Float) NotificationCards.this.topRadius.invoke(this.row, new Object[0])).floatValue();
+            }
+            if (z) {
+                float f = this.originalBottom;
+            } else {
+                ((Float) NotificationCards.this.bottomRadius.invoke(this.row, new Object[0])).floatValue();
+            }
+            float fDp = dp(28);
+            this.nativeCornerTransition.target(fDp, fDp, j, ValueAnimator.areAnimatorsEnabled());
+            float pVar = this.nativeCornerTransition.top(j);
+            float fBottom = this.nativeCornerTransition.bottom(j);
+            float pVar2 = pVar + ((this.innerRadius - pVar) * this.cornerTransition.top(j));
+            float fBottom2 = fBottom + ((this.innerRadius - fBottom) * this.cornerTransition.bottom(j));
+            boolean z2 = !this.shapePrepared;
+            int i = 0;
+            while (true) {
+                float[] fArr = this.radii;
+                if (i >= fArr.length) {
+                    break;
+                }
+                float f2 = i < 4 ? pVar2 : fBottom2;
+                if (fArr[i] != f2) {
+                    fArr[i] = f2;
+                    z2 = true;
+                }
+                i += NotificationCards.JOIN_TOP;
+            }
+            this.shapePrepared = true;
+            if (z2) {
+                for (int i2 = 0; i2 < this.art.getNumberOfLayers(); i2 += NotificationCards.JOIN_TOP) {
+                    Drawable drawable = this.art.getDrawable(i2);
+                    if (drawable instanceof GradientDrawable) {
+                        ((GradientDrawable) drawable).setCornerRadii(this.radii);
+                    }
+                }
+                this.row.invalidate();
+            }
+        }
+
+        void updateCorners(long j) throws ReflectiveOperationException {
+            float[] fArr = (float[]) NotificationCards.this.corners.get(this.bg);
+            if (!this.nativeCornersOwned || fArr[0] != this.appliedTop || fArr[4] != this.appliedBottom) {
+                captureNativeCorners(fArr[0], fArr[4]);
+                this.nativeCornersOwned = false;
+                clearNativeClipOwnership();
+            }
+            resolveCorners(j);
+            if (!NotificationCards.this.canTintBackground(this.row)) {
+                releaseCorners();
+                return;
+            }
+            applyNativeCorners();
+            applyOverlayCorners();
+            AospPanelsBridge.syncCardSurfaceAndRipple(this.ripple, this.row, this.art, this.base, this.radii);
+            if (this.cornerTransition.isRunning(j) || this.nativeCornerTransition.isRunning(j)) {
+                this.row.postInvalidateOnAnimation();
+                NotificationCards.this.overlayBackgrounds.invalidateOwner(this.row);
+            }
+        }
+
+        void applyNativeCorners() throws ReflectiveOperationException {
+            if (NotificationCards.this.nativeSetRadius == null) {
+                return;
+            }
+            if (this.nativeCornersOwned) {
+                float f = this.appliedTop;
+                float[] fArr = this.radii;
+                if (f == fArr[0] && this.appliedBottom == fArr[4]) {
+                    return;
+                }
+            }
+            prepareNativeBlur();
+            float[] fArr2 = this.radii;
+            this.appliedTop = fArr2[0];
+            this.appliedBottom = fArr2[4];
+            boolean z = true;
+            this.nativeCornersOwned = true;
+            this.applyingNativeCorners = true;
+            try {
+                NotificationCards.this.nativeSetRadius.invoke(this.bg, Float.valueOf(this.appliedTop), Float.valueOf(this.appliedBottom), false);
+                NotificationNativeBlurSnapshot notificationNativeBlurSnapshot = this.nativeBlur;
+                if (notificationNativeBlurSnapshot != null) {
+                    notificationNativeBlurSnapshot.written();
+                }
+                if (NotificationCards.this.bottomRounded != null) {
+                    Field field = NotificationCards.this.bottomRounded;
+                    View view = this.bg;
+                    if (this.originalBottom == 0.0f) {
+                        z = false;
+                    }
+                    field.setBoolean(view, z);
+                }
+            } finally {
+                this.applyingNativeCorners = false;
+            }
+        }
+
+        void applyOverlayCorners() {
+            List<View> listTargetsForOwner = NotificationCards.this.overlayBackgrounds.targetsForOwner(this.row, NotificationCards.this.shadeRoot);
+            Iterator<View> it = this.shapedOverlays.iterator();
+            while (it.hasNext()) {
+                View next = it.next();
+                if (!listTargetsForOwner.contains(next)) {
+                    NotificationCards.this.overlayCorners.restore(next);
+                    it.remove();
+                }
+            }
+            for (View view : listTargetsForOwner) {
+                NotificationOverlayCorners notificationOverlayCorners = NotificationCards.this.overlayCorners;
+                float[] fArr = this.radii;
+                notificationOverlayCorners.apply(view, fArr[0], fArr[4]);
+                this.shapedOverlays.add(view);
+            }
+        }
+
+        Object[] nativeClipArguments(Object obj, float f, int i, int i2, float f2, int i3, int i4) {
+            this.nativeClipOwner = obj;
+            if (this.nativeClipSource == null) {
+                this.nativeClipSource = new Object[6];
+                this.nativeClipOwned = new Object[6];
+            }
+            this.nativeClipSource[0] = Float.valueOf(f);
+            Object[] objArr = this.nativeClipSource;
+            Object[] objArr2 = this.nativeClipOwned;
+            Integer numValueOf = Integer.valueOf(i);
+            objArr2[NotificationCards.JOIN_TOP] = numValueOf;
+            objArr[NotificationCards.JOIN_TOP] = numValueOf;
+            Object[] objArr3 = this.nativeClipSource;
+            Object[] objArr4 = this.nativeClipOwned;
+            Integer numValueOf2 = Integer.valueOf(i2);
+            objArr4[NotificationCards.JOIN_BOTTOM] = numValueOf2;
+            objArr3[NotificationCards.JOIN_BOTTOM] = numValueOf2;
+            this.nativeClipSource[3] = Float.valueOf(f2);
+            Object[] objArr5 = this.nativeClipSource;
+            Object[] objArr6 = this.nativeClipOwned;
+            Integer numValueOf3 = Integer.valueOf(i3);
+            objArr6[4] = numValueOf3;
+            objArr5[4] = numValueOf3;
+            Object[] objArr7 = this.nativeClipSource;
+            Object[] objArr8 = this.nativeClipOwned;
+            Integer numValueOf4 = Integer.valueOf(i4);
+            objArr8[5] = numValueOf4;
+            objArr7[5] = numValueOf4;
+            this.nativeClipOwned[0] = Float.valueOf(this.radii[0]);
+            this.nativeClipOwned[3] = Float.valueOf(this.radii[4]);
+            return this.nativeClipOwned;
+        }
+
+        void clearNativeClipOwnership() {
+            this.nativeClipOwner = null;
+            this.nativeClipOwned = null;
+            this.nativeClipSource = null;
+        }
+
+        void releaseCorners() {
+            Iterator<View> it = this.shapedOverlays.iterator();
+            while (it.hasNext()) {
+                NotificationCards.this.overlayCorners.restore(it.next());
+            }
+            this.shapedOverlays.clear();
+            if (!this.nativeCornersOwned) {
+                clearNativeClipOwnership();
+                NotificationNativeBlurSnapshot notificationNativeBlurSnapshot = this.nativeBlur;
+                if (notificationNativeBlurSnapshot != null) {
+                    notificationNativeBlurSnapshot.restore();
+                }
+                this.nativeBlur = null;
+                return;
+            }
+            this.nativeCornersOwned = false;
+            this.applyingNativeCorners = true;
+            try {
+                float[] fArr = (float[]) NotificationCards.this.corners.get(this.bg);
+                if (fArr[0] == this.appliedTop && fArr[4] == this.appliedBottom) {
+                    if (NotificationCards.this.nativeSetRadius != null) {
+                        NotificationCards.this.nativeSetRadius.invoke(this.bg, Float.valueOf(this.originalTop), Float.valueOf(this.originalBottom), false);
+                    }
+                    if (NotificationCards.this.nativeSyncClip != null && this.nativeClipOwner != null && this.nativeClipSource != null && (NotificationCards.this.nativeClipBackground == null || NotificationCards.this.nativeClipBackground.invoke(this.nativeClipOwner, new Object[0]) == this.bg)) {
+                        NotificationCards.this.nativeSyncClip.invoke(this.nativeClipOwner, this.nativeClipSource);
+                    }
+                }
+            } catch (Exception e) {
+                NotificationCards.this.problem = e.toString();
+            } finally {
+                NotificationNativeBlurSnapshot notificationNativeBlurSnapshot2 = this.nativeBlur;
+                if (notificationNativeBlurSnapshot2 != null) {
+                    notificationNativeBlurSnapshot2.restore();
+                }
+                this.nativeBlur = null;
+                clearNativeClipOwnership();
+                this.applyingNativeCorners = false;
+            }
+        }
+
+        /*  JADX ERROR: Types fix failed
+            jadx.core.utils.exceptions.JadxRuntimeException: Type update failed for variable: r0v1 ??, new type: boolean
+            	at jadx.core.dex.visitors.typeinference.TypeUpdate.apply(TypeUpdate.java:109)
+            	at jadx.core.dex.visitors.typeinference.TypeUpdate.apply(TypeUpdate.java:59)
+            	at jadx.core.dex.visitors.typeinference.FixTypesVisitor.tryPossibleTypes(FixTypesVisitor.java:186)
+            	at jadx.core.dex.visitors.typeinference.FixTypesVisitor.deduceType(FixTypesVisitor.java:245)
+            	at jadx.core.dex.visitors.typeinference.FixTypesVisitor.tryDeduceTypes(FixTypesVisitor.java:224)
+            	at jadx.core.dex.visitors.typeinference.FixTypesVisitor.visit(FixTypesVisitor.java:94)
+            Caused by: java.lang.NullPointerException: Cannot invoke "jadx.core.dex.instructions.args.InsnArg.getType()" because "arg" is null
+            	at jadx.core.dex.visitors.typeinference.TypeUpdate.verifyType(TypeUpdate.java:210)
+            	at jadx.core.dex.visitors.typeinference.TypeUpdate.queueTypeUpdate(TypeUpdate.java:171)
+            	at jadx.core.dex.visitors.typeinference.TypeUpdate.sameFirstArgListener(TypeUpdate.java:454)
+            	at jadx.core.dex.visitors.typeinference.TypeUpdate.requestUpdate(TypeUpdate.java:310)
+            	at jadx.core.dex.visitors.typeinference.TypeUpdate.runUpdate(TypeUpdate.java:124)
+            	at jadx.core.dex.visitors.typeinference.TypeUpdate.apply(TypeUpdate.java:91)
+            	... 5 more
+            */
+        void update(Surface surface, View smallView, View largeView, int tintColor) {
+            boolean keepFill = false;
+            if (this.keepNativeFill != keepFill || (!keepFill && this.tint != tintColor)) {
+                this.keepNativeFill = keepFill;
+                if (!keepFill) {
+                    this.tint = tintColor;
+                    this.base.setColor(tintColor);
+                    this.nativeTint.setColor(tintColor);
+                }
+                this.row.invalidate();
+                NotificationCards.this.overlayBackgrounds.invalidateOwner(this.row);
+            }
+            if (this.small != smallView || this.large != largeView || (!this.insets.isEmpty() && this.insets.get(0).density != this.row.getResources().getDisplayMetrics().densityDpi)) {
+                restore();
+                this.small = smallView;
+                this.large = largeView;
+                if (NotificationCards.this.outerMargin == 0) {
+                    return;
+                }
+                int outerPx = this.row.getResources().getDimensionPixelSize(NotificationCards.this.outerMargin);
+                if (this.large != null) {
+                    boolean isBigText = "bigText".equals(this.large.getTag()) || Integer.valueOf(NotificationCards.this.bigTextLayout).equals(this.large.getTag(android.R.id.widget_frame));
+                    add(this.large, NotificationCards.this.columnId, isBigText, outerPx, dp(16));
+                    add(this.large, NotificationCards.this.smartReplyId, false, outerPx, dp(16));
+                }
+            }
+            for (Inset inset : this.insets) {
+                inset.apply();
+            }
+        }
+
+        void add(View view, int i, boolean z, int i2, int i3) {
+            View viewFindViewById;
+            if (i == 0 || i2 == i3 || (viewFindViewById = view.findViewById(i)) == null || !(viewFindViewById.getLayoutParams() instanceof ViewGroup.MarginLayoutParams)) {
+                return;
+            }
+            this.insets.add(new Inset(viewFindViewById, z, i2, i3));
+        }
+
+        void restore() {
+            Iterator<Inset> it = this.insets.iterator();
+            while (it.hasNext()) {
+                it.next().restore();
+            }
+            this.insets.clear();
+            this.large = null;
+            this.small = null;
+        }
+    }
+
+    static float scaleRadius(float f, float f2, float f3, float f4) {
+        return (f <= f2 || f3 <= f2) ? f : f2 + (Math.min(1.0f, (f - f2) / (f3 - f2)) * (f4 - f2));
+    }
+
+    private static final class Inset {
+        final int density;
+        final int from;
+        boolean owned;
+        final boolean padding;
+        int previous;
+        final int to;
+        final View view;
+
+        Inset(View view, boolean z, int i, int i2) {
+            this.view = view;
+            this.padding = z;
+            this.from = i;
+            this.to = i2;
+            this.density = view.getResources().getDisplayMetrics().densityDpi;
+        }
+
+        int get(ViewGroup.MarginLayoutParams marginLayoutParams) {
+            return this.padding ? this.view.getPaddingEnd() : marginLayoutParams.getMarginEnd();
+        }
+
+        void set(ViewGroup.MarginLayoutParams marginLayoutParams, int i) {
+            if (this.padding) {
+                View view = this.view;
+                view.setPaddingRelative(view.getPaddingStart(), this.view.getPaddingTop(), i, this.view.getPaddingBottom());
+            } else {
+                marginLayoutParams.setMarginEnd(i);
+                this.view.setLayoutParams(marginLayoutParams);
+            }
+        }
+
+        void apply() {
+            ViewGroup.MarginLayoutParams marginLayoutParams;
+            int i;
+            int i2;
+            ViewGroup.LayoutParams layoutParams = this.view.getLayoutParams();
+            if (!(layoutParams instanceof ViewGroup.MarginLayoutParams) || (i = get((marginLayoutParams = (ViewGroup.MarginLayoutParams) layoutParams))) == (i2 = this.to)) {
+                return;
+            }
+            this.owned = false;
+            if (i == this.from) {
+                this.previous = i;
+                set(marginLayoutParams, i2);
+                this.owned = true;
+            }
+        }
+
+        void restore() {
+            if (this.owned) {
+                ViewGroup.LayoutParams layoutParams = this.view.getLayoutParams();
+                if (layoutParams instanceof ViewGroup.MarginLayoutParams) {
+                    ViewGroup.MarginLayoutParams marginLayoutParams = (ViewGroup.MarginLayoutParams) layoutParams;
+                    if (get(marginLayoutParams) == this.to) {
+                        set(marginLayoutParams, this.previous);
+                    }
+                }
+            }
+        }
+    }
+}

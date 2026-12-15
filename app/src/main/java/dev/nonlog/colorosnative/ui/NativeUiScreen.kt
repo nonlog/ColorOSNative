@@ -118,6 +118,7 @@ internal fun NativeUiScreen(
     // Section 2: Quick Settings & Notifications
     var aospQs by remember { mutableStateOf(AppPrefStore.getBool(context, PrefKeys.AOSP_QS_PANEL)) }
     var aospQsDetails by remember { mutableStateOf(AppPrefStore.getBool(context, PrefKeys.AOSP_QS_DETAIL_PANELS, true)) }
+    var aospMediaWaveform by remember { mutableStateOf(AppPrefStore.getBool(context, PrefKeys.AOSP_MEDIA_WAVEFORM, true)) }
     var aospNotifCards by remember { mutableStateOf(AppPrefStore.getBool(context, PrefKeys.AOSP_NOTIFICATION_CARDS)) }
     var aospNotifTransShade by remember { mutableStateOf(AppPrefStore.getBool(context, PrefKeys.AOSP_NOTIF_TRANSPARENCY_SHADE, true)) }
     var aospNotifTransLs by remember { mutableStateOf(AppPrefStore.getBool(context, PrefKeys.AOSP_NOTIF_TRANSPARENCY_LOCKSCREEN, true)) }
@@ -789,15 +790,28 @@ internal fun NativeUiScreen(
                             title = stringResource(R.string.pref_aosp_qs_title),
                             subtitle = stringResource(R.string.pref_aosp_qs_summary),
                         )
-                        SheetSwitchCard(
-                            title = stringResource(R.string.pref_aosp_qs_details_title),
-                            summary = stringResource(R.string.pref_aosp_qs_details_summary),
-                            checked = aospQsDetails,
-                            onCheckedChange = {
-                                aospQsDetails = it
-                                AppPrefStore.setBool(context, PrefKeys.AOSP_QS_DETAIL_PANELS, it)
-                            },
-                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            SheetSwitchCard(
+                                title = stringResource(R.string.pref_aosp_qs_details_title),
+                                summary = stringResource(R.string.pref_aosp_qs_details_summary),
+                                checked = aospQsDetails,
+                                position = SegmentPosition.Top,
+                                onCheckedChange = {
+                                    aospQsDetails = it
+                                    AppPrefStore.setBool(context, PrefKeys.AOSP_QS_DETAIL_PANELS, it)
+                                },
+                            )
+                            SheetSwitchCard(
+                                title = stringResource(R.string.pref_aosp_media_waveform_title),
+                                summary = stringResource(R.string.pref_aosp_media_waveform_summary),
+                                checked = aospMediaWaveform,
+                                position = SegmentPosition.Bottom,
+                                onCheckedChange = {
+                                    aospMediaWaveform = it
+                                    AppPrefStore.setBool(context, PrefKeys.AOSP_MEDIA_WAVEFORM, it)
+                                },
+                            )
+                        }
                     }
 
                     NativeUiSubSheet.NotificationCards -> {
