@@ -1568,7 +1568,7 @@ internal object ColorOs17QsFixes {
                 loader
             )?.let { editTileKt ->
                 editTileKt.declaredMethods.filter {
-                    !Modifier.isSynthetic(it.modifiers) && it.parameterTypes.any { p -> p.simpleName == "Composer" }
+                    !it.isSynthetic && it.parameterTypes.any { p -> p.simpleName == "Composer" }
                 }.forEach { m ->
                     deoptimizeSafe(m)
                     ModuleRuntime.hookFast("panels:cos17-edittile-scope:${m.name}:${m.parameterCount}", m, XposedInterface.Hooker { chain ->
