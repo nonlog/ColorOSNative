@@ -2860,14 +2860,13 @@ internal object ColorOs17NotificationFixes {
             }
 
             // 6. Style notification action buttons (strip ColorOS frosted gray box -> M3 transparent pill ripple + Monet accent text,
-            //    while preserving Android 17 CallStyle / EmphasizedNotificationButton colored Answer/Hang-up/Speaker pills!)
+            //    while preserving Android 17 CallStyle colored Answer/Hang-up/Speaker pills!)
             fun styleActionButton(btn: TextView) {
                 if (!AospPanelsBridge.isNotificationCardsEnabled()) return
                 if (btn is Button && btn.parent?.javaClass?.name?.endsWith("SmartReplyView") == true) {
                     smartReplyStylist?.invoke(btn)
                     return
                 }
-                if (btn.javaClass.name.endsWith("EmphasizedNotificationButton")) return
                 var anc = btn.parent
                 while (anc is View) {
                     val ancName = anc.javaClass.name
@@ -2884,6 +2883,9 @@ internal object ColorOs17NotificationFixes {
                 btn.setTextColor(accent)
                 btn.setShadowLayer(0f, 0f, 0f, Color.TRANSPARENT)
                 btn.backgroundTintList = null
+                btn.minimumHeight = 0
+                btn.minHeight = 0
+                btn.includeFontPadding = false
                 if (styledActionButtons[btn] != accent || btn.background !is RippleDrawable) {
                     val content = PillGradientDrawable().apply {
                         setColor(Color.TRANSPARENT)
@@ -2896,9 +2898,13 @@ internal object ColorOs17NotificationFixes {
                     )
                     btn.background = RippleDrawable(rippleTint, content, mask)
                     val padH = dp(btn, 12f)
-                    if (btn.paddingStart < padH || btn.paddingEnd < padH) {
-                        btn.setPaddingRelative(padH, btn.paddingTop, padH, btn.paddingBottom)
-                    }
+                    val padV = dp(btn, 4f)
+                    btn.setPaddingRelative(
+                        maxOf(btn.paddingStart, padH),
+                        minOf(btn.paddingTop, padV),
+                        maxOf(btn.paddingEnd, padH),
+                        minOf(btn.paddingBottom, padV)
+                    )
                     styledActionButtons[btn] = accent
                 }
             }
@@ -2913,8 +2919,14 @@ internal object ColorOs17NotificationFixes {
                 }
                 val actionsGroup = (if (ids.actions != 0) root.findViewById<View>(ids.actions) else null) as? ViewGroup
                 if (actionsGroup != null) {
+                    actionsGroup.clipChildren = false
+                    actionsGroup.clipToPadding = false
+                    (actionsGroup.parent as? ViewGroup)?.let { p ->
+                        p.clipChildren = false
+                        p.clipToPadding = false
+                    }
                     for (i in 0 until actionsGroup.childCount) {
-                        (actionsGroup.getChildAt(i) as? Button)?.let { styleActionButton(it) }
+                        (actionsGroup.getChildAt(i) as? TextView)?.let { styleActionButton(it) }
                     }
                 }
             }

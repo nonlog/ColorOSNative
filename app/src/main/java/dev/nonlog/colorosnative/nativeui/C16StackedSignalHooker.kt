@@ -769,14 +769,12 @@ internal object C16StackedSignalHooker {
                 val stackedVm = if (oplusVm != null && oplusVmStackedField != null && oplusVmStackedField.declaringClass.isInstance(oplusVm)) {
                     oplusVmStackedField.get(oplusVm)
                 } else null
-                if (stackedVm != null) {
-                    if ((isRoamingVisibleMethod?.invoke(stackedVm) as? Boolean) == true) return true
-                    if ((getRoamingMethod?.invoke(stackedVm) as? Boolean) == true) return true
+                if (stackedVm != null && isRoamingVisibleMethod != null) {
+                    return (isRoamingVisibleMethod.invoke(stackedVm) as? Boolean) == true
                 }
             }
             val priSub = runCatching { primarySubIdField?.getInt(dual) ?: -1 }.getOrDefault(-1)
-            val secSub = runCatching { secondarySubIdField?.getInt(dual) ?: -1 }.getOrDefault(-1)
-            return isSubIdRoaming(hostCtx, priSub) || isSubIdRoaming(hostCtx, secSub)
+            return isSubIdRoaming(hostCtx, priSub)
         }
 
         private fun extractNativeCanvas(drawScope: Any): Canvas? {
