@@ -6255,7 +6255,7 @@ internal object ColorOs17NotificationFixes {
                 }.getOrNull()
 
                 // Capture MediaColorScheme.primary (matching Play/Pause pill background 1:1 on marble!)
-                @Volatile var latestMediaPrimaryArgb: Int = 0
+                val latestMediaPrimaryArgb = java.util.concurrent.atomic.AtomicInteger(0)
                 Reflect.findClassIfExists(
                     "com.android.systemui.media.remedia.shared.model.MediaColorScheme",
                     loader
@@ -6273,7 +6273,7 @@ internal object ColorOs17NotificationFixes {
                                     runCatching {
                                         val argb = toArgbMethod.invoke(null, primaryField.getLong(self)) as? Int
                                         if (argb != null && Color.alpha(argb) > 40) {
-                                            latestMediaPrimaryArgb = argb
+                                            latestMediaPrimaryArgb.set(argb)
                                         }
                                     }
                                 }
@@ -6290,7 +6290,7 @@ internal object ColorOs17NotificationFixes {
                                     runCatching {
                                         val argb = toArgbMethod.invoke(null, packed) as? Int
                                         if (argb != null && Color.alpha(argb) > 40) {
-                                            latestMediaPrimaryArgb = argb
+                                            latestMediaPrimaryArgb.set(argb)
                                         }
                                     }
                                 }
@@ -6415,7 +6415,7 @@ internal object ColorOs17NotificationFixes {
                                     runCatching { ctx.getColor(android.R.color.system_accent1_100) }.getOrNull()
                                 } ?: 0xFFD9E4F0.toInt()
                                 val sliderActiveColor = (activeTrackField?.getLong(colorsObj)?.let { toArgbMethod.invoke(null, it) as? Int }) ?: Color.WHITE
-                                val wavePrimaryColor = latestMediaPrimaryArgb.takeIf { Color.alpha(it) > 40 } ?: fallbackAccent
+                                val wavePrimaryColor = latestMediaPrimaryArgb.get().takeIf { Color.alpha(it) > 40 } ?: fallbackAccent
 
                                 // Exact 1:1 marble WaveformSeekBar geometry & colors:
                                 // progressPaint = mediaColorScheme.primary (same as Play/Pause pill), backgroundPaint = primary @ alpha 77,
