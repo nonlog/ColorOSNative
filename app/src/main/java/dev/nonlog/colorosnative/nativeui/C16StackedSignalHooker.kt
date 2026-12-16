@@ -2,8 +2,6 @@ package dev.nonlog.colorosnative.nativeui
 
 import android.content.Context
 import android.content.SharedPreferences
-import android.graphics.Bitmap
-import android.graphics.Canvas
 import android.os.Handler
 import android.os.Looper
 import android.view.View
@@ -543,8 +541,8 @@ internal object C16StackedSignalHooker {
         private val fiveBars = BarsSpec(totalWidthSp = 18.0f, horizontalPaddingSp = 1.5f, barBaseHeightSp = 2.8f)
 
         private val textUnitKt = type("androidx.compose.ui.unit.TextUnitKt")
-        private val getSpFloat = textUnitKt.getMethod("getSp", Float::class.javaPrimitiveType)
-        private fun sp(v: Float): Long = getSpFloat.invoke(null, v) as Long
+        private val getSpDouble = textUnitKt.getMethod("getSp", Double::class.javaPrimitiveType)
+        private fun sp(v: Float): Long = getSpDouble.invoke(null, v.toDouble()) as Long
 
         private val iconHeightSp = sp(12f)
         private val barsVerticalPaddingSp = sp(1.4f)
@@ -620,17 +618,6 @@ internal object C16StackedSignalHooker {
         private val colorType = type("androidx.compose.ui.graphics.Color")
         private val colorCompanion = colorType.getField("Companion").get(null)
         private val transparentColor = colorCompanion.javaClass.getMethod("getTransparent-0d7_KjU").invoke(colorCompanion) as Long
-        private val colorCopy = colorType.getMethod(
-            "copy-wmQWz5c",
-            Long::class.javaPrimitiveType,
-            Float::class.javaPrimitiveType,
-            Float::class.javaPrimitiveType,
-            Float::class.javaPrimitiveType,
-            Float::class.javaPrimitiveType,
-        )
-        private val colorRed = colorType.getMethod("getRed-impl", Long::class.javaPrimitiveType)
-        private val colorGreen = colorType.getMethod("getGreen-impl", Long::class.javaPrimitiveType)
-        private val colorBlue = colorType.getMethod("getBlue-impl", Long::class.javaPrimitiveType)
         private val drawRoundRectMethod = drawScopeType.getMethod(
             "drawRoundRect-u-Aw5IA",
             Long::class.javaPrimitiveType,
@@ -657,13 +644,6 @@ internal object C16StackedSignalHooker {
         private fun packFloats(a: Float, b: Float): Long =
             (a.toRawBits().toLong() shl 32) or (b.toRawBits().toLong() and 0xffffffffL)
 
-        private fun withAlpha(color: Long, alpha: Float): Long {
-            val r = colorRed.invoke(null, color) as Float
-            val g = colorGreen.invoke(null, color) as Float
-            val b = colorBlue.invoke(null, color) as Float
-            return colorCopy.invoke(null, color, alpha, r, g, b) as Long
-        }
-
         private fun drawBar(
             drawScope: Any,
             level: Int,
@@ -673,17 +653,16 @@ internal object C16StackedSignalHooker {
             w: Float,
             h: Float,
             activeColor: Long,
-            dimColor: Long,
         ) {
             val radius = w / 2f
             drawRoundRectMethod.invoke(
                 drawScope,
-                if (level >= barIndex) activeColor else dimColor,
+                activeColor,
                 packFloats(x, y),
                 packFloats(w, h),
                 packFloats(radius, radius),
                 fillInstance,
-                1f,
+                if (level >= barIndex) 1f else 0.3f,
                 null,
                 defaultBlendMode,
             )
@@ -699,7 +678,6 @@ internal object C16StackedSignalHooker {
             val secHeight = toPxMethod.invoke(drawScope, secondaryBarHeightSp) as Float
             val baseHeight = toPxMethod.invoke(drawScope, sp(spec.barBaseHeightSp)) as Float
             val levelInc = toPxMethod.invoke(drawScope, barsLevelIncrementSp) as Float
-            val dimColor = withAlpha(activeColor, 0.3f)
 
             val priCell = primary.invoke(dual)!!
             val secCell = secondary.invoke(dual)!!
@@ -712,12 +690,12 @@ internal object C16StackedSignalHooker {
             for (barIdx in 1..numberOfBars) {
                 val secY = totalH - secHeight
                 if (barIdx <= secLevels) {
-                    drawBar(drawScope, secLevel, barIdx, x, secY, barWidth, secHeight, activeColor, dimColor)
+                    drawBar(drawScope, secLevel, barIdx, x, secY, barWidth, secHeight, activeColor)
                 }
                 if (barIdx <= priLevels) {
                     val priHeight = baseHeight + levelInc * (barIdx - 1)
                     val priY = secY - verticalPad - priHeight
-                    drawBar(drawScope, priLevel, barIdx, x, priY, barWidth, priHeight, activeColor, dimColor)
+                    drawBar(drawScope, priLevel, barIdx, x, priY, barWidth, priHeight, activeColor)
                 }
                 x += barWidth + horizontalPad
             }
