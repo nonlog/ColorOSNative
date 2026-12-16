@@ -138,23 +138,18 @@ final class NotificationStackScrim {
                 canvas.restoreToCount(iSave);
             }
         }
-        if (!this.effectiveSplit && AospPanelsBridge.isCombinedQsEnabled()) {
+        if (!this.effectiveSplit && AospPanelsBridge.isCombinedQsEnabled() && AospPanelsBridge.isShadeDecorOpen()) {
             if (AospPanelsBridge.shouldSuppressNotificationStackDraw()) {
                 return null;
             }
-            if (this.panel != null && view.getRootView() == this.panel.getRootView() && (this.visible || this.paintedTop > 0)) {
+            if (this.panel != null && view.getRootView() == this.panel.getRootView() && this.visible && !this.shape.isEmpty()) {
                 Canvas canvas2 = (Canvas) chain.getArg(0);
                 view.getLocationInWindow(this.nsslPos);
                 int iSave2 = canvas2.save();
                 try {
-                    if (this.visible && !this.shape.isEmpty()) {
-                        this.nsslClipShape.set(this.shape);
-                        this.nsslClipShape.offset(this.hostPos[0] - this.nsslPos[0], this.hostPos[1] - this.nsslPos[1]);
-                        canvas2.clipPath(this.nsslClipShape);
-                    } else {
-                        int localTop = Math.max(0, this.paintedTop - this.nsslPos[1]);
-                        canvas2.clipRect(0, localTop, view.getWidth(), view.getHeight());
-                    }
+                    this.nsslClipShape.set(this.shape);
+                    this.nsslClipShape.offset(this.hostPos[0] - this.nsslPos[0], this.hostPos[1] - this.nsslPos[1]);
+                    canvas2.clipPath(this.nsslClipShape);
                     return chain.proceed();
                 } finally {
                     canvas2.restoreToCount(iSave2);
@@ -424,6 +419,17 @@ final class NotificationStackScrim {
             Rect rect = (Rect) this.lastClip.get(this.controller);
             Field field = this.minHeight;
             int i2 = field == null ? 0 : field.getInt(this.controller);
+            int stackScrollY = 0;
+            if (this.stack != null) {
+                try {
+                    Object scVal = Reflect.call(this.stack, "getOwnScrollY");
+                    if (scVal instanceof Number) {
+                        stackScrollY = Math.max(0, ((Number) scVal).intValue());
+                    }
+                } catch (Throwable ignored) {
+                    stackScrollY = Math.max(0, this.stack.getScrollY());
+                }
+            }
             if (rect != null && !rect.isEmpty() && (view3 = this.nativeScrim) != null) {
                 view3.getLocationInWindow(this.scrimPos);
                 int i3 = this.scrimPos[0] - this.hostPos[0];
@@ -431,7 +437,7 @@ final class NotificationStackScrim {
                 width = rect.right + i3;
                 height = (rect.bottom + this.scrimPos[1]) - this.hostPos[1];
                 iRound = Math.max(0, rect.top + this.scrimPos[1]);
-                if (i2 > 0) {
+                if (i2 > 0 && f < 0.90f && stackScrollY <= 0) {
                     float qqsShiftY = (view != null && view instanceof ViewGroup && ((ViewGroup) view).getChildCount() > 0) ? Math.min(0.0f, ((ViewGroup) view).getChildAt(0).getTranslationY()) : 0.0f;
                     int qqsMinTop = Math.max(0, i2 + Math.round(qqsShiftY));
                     iRound = Math.max(iRound, qqsMinTop);
@@ -440,7 +446,7 @@ final class NotificationStackScrim {
                 width = view7.getWidth();
                 height = rootView.getHeight() - this.hostPos[1];
                 float qqsShiftY2 = (view != null && view instanceof ViewGroup && ((ViewGroup) view).getChildCount() > 0) ? Math.min(0.0f, ((ViewGroup) view).getChildAt(0).getTranslationY()) : 0.0f;
-                iRound = Math.max(0, i2 + Math.round(qqsShiftY2));
+                iRound = Math.max(0, i2 + Math.round(qqsShiftY2) - stackScrollY);
                 i = 0;
             } else {
                 hide();
@@ -539,8 +545,13 @@ final class NotificationStackScrim {
             }
             this.splitLayer.hideColumn();
         }
-        if (this.visible) {
-            this.visible = false;
+        boolean wasActive = this.visible || this.paintedTop > 0 || !this.shape.isEmpty();
+        this.visible = false;
+        this.paintedTop = 0;
+        this.rawTop = 0;
+        this.shape.rewind();
+        this.bounds.setEmpty();
+        if (wasActive) {
             View view = this.drawHost;
             View view2 = this.layer;
             if (view == view2 && view2 != null) {
@@ -549,6 +560,10 @@ final class NotificationStackScrim {
             View view3 = this.drawHost;
             if (view3 != null) {
                 view3.invalidate();
+            }
+            View stackView = this.stack;
+            if (stackView != null) {
+                stackView.invalidate();
             }
         }
     }

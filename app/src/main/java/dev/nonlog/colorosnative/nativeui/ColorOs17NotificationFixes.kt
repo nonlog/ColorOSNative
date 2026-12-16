@@ -2874,8 +2874,72 @@ internal object ColorOs17NotificationFixes {
                     }
                 }
 
+                fun syncGeminiOrDistinctChildSummaryHeader(container: View) {
+                    runCatching {
+                        val summaryRow = getObjectFieldInHierarchy(container, "mContainingNotification") as? View ?: return@runCatching
+                        val entryAdapter = runCatching { cachedPublicMethod(summaryRow.javaClass, "getEntryAdapter", 0)?.invoke(summaryRow) }.getOrNull()
+                        val entry = runCatching { cachedPublicMethod(summaryRow.javaClass, "getEntry", 0)?.invoke(summaryRow) }.getOrNull()
+                        val sbn = (runCatching {
+                            (if (entryAdapter != null) cachedPublicMethod(entryAdapter.javaClass, "getSbn", 0)?.invoke(entryAdapter) else null)
+                                ?: (if (entry != null) cachedPublicMethod(entry.javaClass, "getSbn", 0)?.invoke(entry) else null)
+                        }.getOrNull()) as? android.service.notification.StatusBarNotification ?: return@runCatching
+                        val pkg = sbn.packageName ?: return@runCatching
+                        if (pkg != "com.google.android.googlequicksearchbox") return@runCatching
+                        val summaryNotif = sbn.notification ?: return@runCatching
+                        val attached = getObjectFieldInHierarchy(container, "mAttachedChildren") as? List<*> ?: return@runCatching
+                        val firstChildRow = attached.firstOrNull() as? View ?: return@runCatching
+                        val childAdapter = runCatching { cachedPublicMethod(firstChildRow.javaClass, "getEntryAdapter", 0)?.invoke(firstChildRow) }.getOrNull()
+                        val childEntry = runCatching { cachedPublicMethod(firstChildRow.javaClass, "getEntry", 0)?.invoke(firstChildRow) }.getOrNull()
+                        val childSbn = (runCatching {
+                            (if (childAdapter != null) cachedPublicMethod(childAdapter.javaClass, "getSbn", 0)?.invoke(childAdapter) else null)
+                                ?: (if (childEntry != null) cachedPublicMethod(childEntry.javaClass, "getSbn", 0)?.invoke(childEntry) else null)
+                        }.getOrNull()) as? android.service.notification.StatusBarNotification ?: return@runCatching
+                        val childNotif = childSbn.notification ?: return@runCatching
+                        val isGemini = summaryNotif.channelId?.contains("Gemini", ignoreCase = true) == true ||
+                            childNotif.channelId?.contains("Gemini", ignoreCase = true) == true ||
+                            childNotif.shortcutId?.contains("Gemini", ignoreCase = true) == true
+                        if (!isGemini) return@runCatching
+                        val childSmallIcon = childNotif.smallIcon ?: return@runCatching
+                        val curIcon = summaryNotif.smallIcon
+                        val needIconSwap = curIcon == null || (childSmallIcon.type == android.graphics.drawable.Icon.TYPE_RESOURCE &&
+                            (curIcon.type != android.graphics.drawable.Icon.TYPE_RESOURCE || curIcon.resId != childSmallIcon.resId))
+                        if (needIconSwap) {
+                            findFieldInHierarchy(android.app.Notification::class.java, "mSmallIcon")?.set(summaryNotif, childSmallIcon)
+                            summaryNotif.extras?.putCharSequence("android.substName", "Gemini")
+                            val clickL = getObjectFieldInHierarchy(container, "mHeaderClickListener")
+                            val recM = container.javaClass.methods.firstOrNull { it.name == "recreateNotificationHeader" && it.parameterCount == 2 }
+                            if (recM != null) {
+                                recM.invoke(container, clickL, true)
+                            }
+                        }
+                        val appNameId = Resources.getSystem().getIdentifier("app_name_text", "id", "android")
+                        val childDrawable = runCatching { childSmallIcon.loadDrawable(container.context) }.getOrNull()
+                        listOfNotNull(
+                            getObjectFieldInHierarchy(container, "mGroupHeader") as? View,
+                            getObjectFieldInHierarchy(container, "mMinimizedGroupHeader") as? View,
+                        ).forEach { hdr ->
+                            if (appNameId != 0) {
+                                (hdr.findViewById<View>(appNameId) as? TextView)?.let { tv ->
+                                    if (tv.text?.toString() != "Gemini") tv.text = "Gemini"
+                                }
+                            }
+                            if (childDrawable != null) {
+                                (hdr.findViewById<View>(android.R.id.icon) as? ImageView)?.let { iv ->
+                                    if (needIconSwap || iv.tag != childSmallIcon.resId) {
+                                        iv.tag = childSmallIcon.resId
+                                        iv.imageTintList = null
+                                        iv.colorFilter = null
+                                        iv.setImageDrawable(childDrawable.constantState?.newDrawable(container.resources)?.mutate() ?: childDrawable)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 fun syncContainerExpanderCount(container: View) {
                     if (!AospPanelsBridge.isNotificationCardsEnabled()) return
+                    syncGeminiOrDistinctChildSummaryHeader(container)
                     runCatching {
                         findFieldInHierarchy(container.javaClass, "mShowGroupCountInExpander")?.setBoolean(container, true)
                         (getObjectFieldInHierarchy(container, "mOverflowNumber") as? View)?.let { ov ->
@@ -2938,7 +3002,8 @@ internal object ColorOs17NotificationFixes {
                     }
 
                     cls.declaredMethods.filter {
-                        it.name == "setUntruncatedChildCount" ||
+                        it.name == "addNotification" ||
+                            it.name == "setUntruncatedChildCount" ||
                             it.name == "updateGroupOverflow" ||
                             it.name == "onNotificationUpdated" ||
                             it.name == "recreateNotificationHeader" ||
@@ -3143,6 +3208,42 @@ internal object ColorOs17NotificationFixes {
                     })
                 }
             }
+            // Suppress ColorOS LevelPositionAlgorithmImpl rubber-band card spread during pull-down so adjacent cards stay joined at 2dp/4dp
+            Reflect.findClassIfExists(
+                "com.oplus.systemui.panelanimation.LevelPositionAlgorithmImpl",
+                loader
+            )?.let { lpaClass ->
+                val curFracField = findFieldInHierarchy(lpaClass, "currentFraction")
+                lpaClass.declaredMethods.forEach { method ->
+                    when {
+                        method.name == "isInPanelAnimation" && method.parameterCount == 0 -> {
+                            deoptimizeSafe(method)
+                            ModuleRuntime.hookFast("panels:cos17-lpa-no-anim", method, XposedInterface.Hooker { chain ->
+                                if (AospPanelsBridge.isNotificationCardsEnabled() || AospPanelsBridge.isCombinedQsEnabled()) false else chain.proceed()
+                            })
+                        }
+                        (method.name == "getPaddingWithIndex" || method.name == "getFirstViewMoveDistance" || method.name == "getScrollHeight" || method.name == "getGapWithIndex") &&
+                            method.returnType == Float::class.javaPrimitiveType -> {
+                            deoptimizeSafe(method)
+                            ModuleRuntime.hookFast("panels:cos17-lpa-zero-gap:${method.name}:${method.parameterCount}", method, XposedInterface.Hooker { chain ->
+                                if (AospPanelsBridge.isNotificationCardsEnabled() || AospPanelsBridge.isCombinedQsEnabled()) 0.0f else chain.proceed()
+                            })
+                        }
+                        method.name == "initAlgorithm" -> {
+                            deoptimizeSafe(method)
+                            ModuleRuntime.hookFast("panels:cos17-lpa-skip-init:${method.parameterCount}", method, XposedInterface.Hooker { chain ->
+                                if (AospPanelsBridge.isNotificationCardsEnabled() || AospPanelsBridge.isCombinedQsEnabled()) {
+                                    chain.thisObject?.let { self -> runCatching { curFracField?.setFloat(self, 0f) } }
+                                    null
+                                } else {
+                                    chain.proceed()
+                                }
+                            })
+                        }
+                    }
+                }
+            }
+
             HookLog.i(TAG, "Installed Android 17 2dp card / 16dp section notification spacing hooks")
         }.onFailure {
             HookLog.w(TAG, "Notification spacing hook skipped", it)
@@ -6153,6 +6254,52 @@ internal object ColorOs17NotificationFixes {
                     sliderColorsClass?.getDeclaredField("inactiveTrackColor")?.apply { isAccessible = true }
                 }.getOrNull()
 
+                // Capture MediaColorScheme.primary (matching Play/Pause pill background 1:1 on marble!)
+                @Volatile var latestMediaPrimaryArgb: Int = 0
+                Reflect.findClassIfExists(
+                    "com.android.systemui.media.remedia.shared.model.MediaColorScheme",
+                    loader
+                )?.let { schemeCls ->
+                    val primaryField = schemeCls.declaredFields.firstOrNull {
+                        it.name.contains("primary", ignoreCase = true) && !it.name.contains("onPrimary", ignoreCase = true) &&
+                            it.type == Long::class.javaPrimitiveType
+                    }?.apply { isAccessible = true }
+                    if (primaryField != null && toArgbMethod != null) {
+                        schemeCls.declaredConstructors.forEachIndexed { cIdx, ctor ->
+                            ModuleRuntime.hookFast("panels:cos17-media-scheme-ctor:$cIdx", ctor, XposedInterface.Hooker { chain ->
+                                val res = chain.proceed()
+                                val self = chain.thisObject
+                                if (self != null) {
+                                    runCatching {
+                                        val argb = toArgbMethod.invoke(null, primaryField.getLong(self)) as? Int
+                                        if (argb != null && Color.alpha(argb) > 40) {
+                                            latestMediaPrimaryArgb = argb
+                                        }
+                                    }
+                                }
+                                res
+                            })
+                        }
+                        schemeCls.declaredMethods.firstOrNull {
+                            it.name.startsWith("getPrimary") && it.parameterCount == 0 && it.returnType == Long::class.javaPrimitiveType
+                        }?.let { gm ->
+                            ModuleRuntime.hookFast("panels:cos17-media-scheme-get-primary", gm, XposedInterface.Hooker { chain ->
+                                val res = chain.proceed()
+                                val packed = res as? Long
+                                if (packed != null) {
+                                    runCatching {
+                                        val argb = toArgbMethod.invoke(null, packed) as? Int
+                                        if (argb != null && Color.alpha(argb) > 40) {
+                                            latestMediaPrimaryArgb = argb
+                                        }
+                                    }
+                                }
+                                res
+                            })
+                        }
+                    }
+                }
+
                 // Hide default 4dp x 16dp vertical stick thumb when EvoX waveform is active
                 val transparentThumbCache = ConcurrentHashMap<Any, Any>()
                 mediaKtClass?.declaredMethods?.filter {
@@ -6264,11 +6411,15 @@ internal object ColorOs17NotificationFixes {
                                 val frac = if (maxVal > minVal) ((rawVal - minVal) / (maxVal - minVal)).coerceIn(0f, 1f) else 0f
 
                                 val colorsObj = colorsF.get(self) ?: return@runCatching false
-                                val activeColor = (activeTrackField?.getLong(colorsObj)?.let { toArgbMethod.invoke(null, it) as? Int }) ?: Color.WHITE
-                                val inactiveColor = (inactiveTrackField?.getLong(colorsObj)?.let { toArgbMethod.invoke(null, it) as? Int }) ?: 0x4DFFFFFF
-                                val thumbColor = (thumbColorField?.getLong(colorsObj)?.let { toArgbMethod.invoke(null, it) as? Int })?.takeIf { Color.alpha(it) > 20 } ?: activeColor
+                                val fallbackAccent = AospPanelsBridge.hostApplicationContext()?.let { ctx ->
+                                    runCatching { ctx.getColor(android.R.color.system_accent1_100) }.getOrNull()
+                                } ?: 0xFFD9E4F0.toInt()
+                                val sliderActiveColor = (activeTrackField?.getLong(colorsObj)?.let { toArgbMethod.invoke(null, it) as? Int }) ?: Color.WHITE
+                                val wavePrimaryColor = latestMediaPrimaryArgb.takeIf { Color.alpha(it) > 40 } ?: fallbackAccent
 
-                                // Exact 1:1 marble WaveformSeekBar geometry (trackHeight=6dp, cornerRadius=8dp, thumbRadius=8dp, waveHeight=12dp, waveLength=80dp)
+                                // Exact 1:1 marble WaveformSeekBar geometry & colors:
+                                // progressPaint = mediaColorScheme.primary (same as Play/Pause pill), backgroundPaint = primary @ alpha 77,
+                                // thumbPaint = Color.WHITE (#FFFFFFFF) 8dp radius (16dp diameter) with 4dp shadow
                                 val trackH = 6f * density
                                 val cornerR = 8f * density
                                 val thumbR = 8f * density
@@ -6279,12 +6430,13 @@ internal object ColorOs17NotificationFixes {
                                 val f6 = centerY + trackH * 0.5f
                                 val progress = (w * frac).coerceIn(0f, w)
 
-                                bgTrackPaint.color = Color.argb(77, Color.red(inactiveColor), Color.green(inactiveColor), Color.blue(inactiveColor))
+                                bgTrackPaint.color = Color.argb(77, Color.red(wavePrimaryColor), Color.green(wavePrimaryColor), Color.blue(wavePrimaryColor))
                                 trackRect.set(0f, f5, w, f6)
                                 nativeCanvas.drawRoundRect(trackRect, cornerR, cornerR, bgTrackPaint)
 
-                                waveFillPaint.color = Color.argb(255, Color.red(activeColor), Color.green(activeColor), Color.blue(activeColor))
-                                val waveAmpMul = (ampDp / 3f).coerceIn(0f, 1f)
+                                waveFillPaint.color = Color.argb(255, Color.red(wavePrimaryColor), Color.green(wavePrimaryColor), Color.blue(wavePrimaryColor))
+                                val playingNow = AospPanelsBridge.isAnyMediaCurrentlyPlaying()
+                                val waveAmpMul = if (playingNow) maxOf((ampDp / 3f).coerceIn(0f, 1f), 1f) else (ampDp / 3f).coerceIn(0f, 1f)
                                 val wavePhase = ((android.os.SystemClock.uptimeMillis() % 3500L).toFloat() / 3500f) * 6.2831855f
 
                                 fun calcMarbleWaveY(px: Float, startX: Float, endX: Float, topY: Float, scale: Float): Float {
@@ -6365,9 +6517,11 @@ internal object ColorOs17NotificationFixes {
                                     }
                                 }
 
-                                val thumbCx = progress.coerceIn(thumbR, (w - thumbR).coerceAtLeast(thumbR))
-                                nativeCanvas.drawCircle(thumbCx, centerY + 1.5f * density, thumbR + 0.5f * density, thumbShadowPaint)
-                                thumbPaint.color = Color.argb(255, Color.red(thumbColor), Color.green(thumbColor), Color.blue(thumbColor))
+                                // Pure white 16dp circular thumb with drop shadow matching marble WaveformSeekBar lines 268-269
+                                val thumbCx = progress
+                                nativeCanvas.drawCircle(thumbCx, centerY + 2.0f * density, thumbR, thumbShadowPaint)
+                                thumbPaint.color = if (Color.alpha(sliderActiveColor) > 20) Color.WHITE else Color.WHITE
+                                thumbPaint.setShadowLayer(4.0f * density, 0f, 2.0f * density, Color.argb(80, 0, 0, 0))
                                 nativeCanvas.drawCircle(thumbCx, centerY, thumbR, thumbPaint)
                                 true
                             }.getOrDefault(false)

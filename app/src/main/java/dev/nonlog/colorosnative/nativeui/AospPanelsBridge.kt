@@ -1165,7 +1165,7 @@ object AospPanelsBridge {
             val kgRgb = blendRgb(eff1Dark, Color.BLACK, 0.83f)
             Color.argb(0xA6, Color.red(kgRgb), Color.green(kgRgb), Color.blue(kgRgb))
         } else {
-            Color.argb(0x98, Color.red(eff1Light), Color.green(eff1Light), Color.blue(eff1Light))
+            Color.argb(0xD0, Color.red(eff1Light), Color.green(eff1Light), Color.blue(eff1Light))
         }
 
         val frostedHun = if (isDark) {
@@ -1718,7 +1718,7 @@ object AospPanelsBridge {
             entry = null
         }
         if (entry == null) {
-            val created = createManagedBlurDrawable(row, vri) ?: return null
+            val created = createManagedBlurDrawable(row, vri, preferAospBlur = true) ?: return null
             val listener = object : View.OnAttachStateChangeListener {
                 override fun onViewAttachedToWindow(v: View) {}
                 override fun onViewDetachedFromWindow(v: View) {
@@ -1871,7 +1871,7 @@ object AospPanelsBridge {
             entry = null
         }
         if (entry == null) {
-            val created = createManagedBlurDrawable(bgNormal, vri)
+            val created = createManagedBlurDrawable(bgNormal, vri, preferAospBlur = true)
             if (created != null) {
                 val l = object : View.OnAttachStateChangeListener {
                     override fun onViewAttachedToWindow(v: View) {}
@@ -1965,7 +1965,7 @@ object AospPanelsBridge {
             entry = null
         }
         if (entry == null) {
-            val created = createManagedBlurDrawable(bgView, vri)
+            val created = createManagedBlurDrawable(bgView, vri, preferAospBlur = true)
             if (created != null) {
                 val l = object : View.OnAttachStateChangeListener {
                     override fun onViewAttachedToWindow(v: View) {}
@@ -2672,6 +2672,9 @@ object AospPanelsBridge {
     }
 
     @JvmStatic
+    fun isShadeDecorOpen(): Boolean = shadeDecorCurrentlyOpen
+
+    @JvmStatic
     fun isFullQsOrEditorCoveringNotifications(): Boolean =
         shadeFullQsOrEditing && isCombinedQsEnabled()
 
@@ -2687,6 +2690,8 @@ object AospPanelsBridge {
     fun driveLockscreenCardsWhenShadeClosed(frame: View?) {
         shadeDecorCurrentlyOpen = false
         shadeFullQsOrEditing = false
+        fullQsExitActive = false
+        fullQsCollapseSuppressUntilMs = 0L
         currentQsExpansion = 0f
         if (frame == null) return
         driveNotificationCardsInternal(frame, allowWhenCombinedQsEnabled = true)
