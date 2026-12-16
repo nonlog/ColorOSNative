@@ -2083,7 +2083,7 @@ object AospPanelsBridge {
             }
             if (swappedToBlur) {
                 art.invalidateSelf()
-                (getRowBgNormal(row) as? View)?.invalidate()
+                ripple.invalidateSelf()
                 row.invalidate()
             }
         } else {
@@ -2092,7 +2092,7 @@ object AospPanelsBridge {
                 base.callback = art
                 base.bounds = art.bounds
                 art.invalidateSelf()
-                (getRowBgNormal(row) as? View)?.invalidate()
+                ripple.invalidateSelf()
                 row.invalidate()
             }
             val targetFillColor = resolveCardColorForSurface(ctx, onKeyguard)
