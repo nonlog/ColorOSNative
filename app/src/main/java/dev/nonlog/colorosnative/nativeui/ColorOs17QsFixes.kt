@@ -47,7 +47,19 @@ internal object ColorOs17QsFixes {
     @Volatile private var cachedComposeEffectVal1: Long? = null
     @Volatile private var cachedComposeEffectKey2: Int = 0
     @Volatile private var cachedComposeEffectVal2: Long? = null
+    @Volatile private var cachedNarrowScreen: Boolean = false
+    @Volatile private var cachedNarrowScreenAtMs: Long = 0L
     private val touchResponseInterpolator = PathInterpolator(0.3f, 0f, 0.1f, 1f)
+
+    private fun isNarrowScreenFast(): Boolean {
+        val now = android.os.SystemClock.uptimeMillis()
+        if (now - cachedNarrowScreenAtMs < 1000L) return cachedNarrowScreen
+        val sw = AospPanelsBridge.hostApplicationContext()?.resources?.configuration?.screenWidthDp ?: 411
+        val narrow = sw < 385
+        cachedNarrowScreen = narrow
+        cachedNarrowScreenAtMs = now
+        return narrow
+    }
 
     fun install(loader: ClassLoader) {
         installTileViewModelSpecStamp(loader)
@@ -618,6 +630,37 @@ internal object ColorOs17QsFixes {
                         val ctx = AospPanelsBridge.hostApplicationContext()
                         if (ctx != null) AospPanelsBridge.isCrossWindowBlurActive(ctx) else AospPanelsBridge.isOplusHardwareBlurSupported()
                     })
+                }
+            }
+
+            // Coalesce duplicate per-frame window blur emissions in DefaultBlurChoreographer without Log.w spam
+            Reflect.findClassIfExists(
+                "com.android.systemui.window.ui.DefaultBlurChoreographer",
+                loader
+            )?.let { blurChoreoClass ->
+                val wasScheduledField = runCatching {
+                    blurChoreoClass.getDeclaredField("wasUpdateScheduledForThisFrame").apply { isAccessible = true }
+                }.getOrNull()
+                val lastEffectField = runCatching {
+                    blurChoreoClass.getDeclaredField("lastScheduledBlurEffect").apply { isAccessible = true }
+                }.getOrNull()
+                blurChoreoClass.declaredMethods.firstOrNull {
+                    it.name == "applyBlur" && it.parameterCount == 1
+                }?.let { applyBlurMethod ->
+                    if (wasScheduledField != null && lastEffectField != null) {
+                        deoptimizeSafe(applyBlurMethod)
+                        ModuleRuntime.hookFast("panels:cos17-coalesce-blur-choreographer", applyBlurMethod, XposedInterface.Hooker { chain ->
+                            val self = chain.thisObject
+                            val effect = chain.args.getOrNull(0)
+                            if (self != null && effect != null && AospPanelsBridge.isCombinedQsEnabled()) {
+                                if (wasScheduledField.getBoolean(self)) {
+                                    lastEffectField.set(self, effect)
+                                    return@Hooker null
+                                }
+                            }
+                            chain.proceed()
+                        })
+                    }
                 }
             }
             HookLog.i(TAG, "Installed ColorOS 17 ShadeBackdrop & BlurUtils hardware blur unlock")
@@ -1427,8 +1470,7 @@ internal object ColorOs17QsFixes {
                 ModuleRuntime.hookFast("panels:cos17-qs-tile-start-pad", m, XposedInterface.Hooker { chain ->
                     val orig = (chain.proceed() as? Float) ?: return@Hooker 12.0f
                     if (!AospPanelsBridge.isCombinedQsEnabled()) return@Hooker orig
-                    val sw = AospPanelsBridge.hostApplicationContext()?.resources?.configuration?.screenWidthDp ?: 411
-                    if (sw < 385) orig.coerceAtMost(8.0f) else orig
+                    if (isNarrowScreenFast()) orig.coerceAtMost(8.0f) else orig
                 })
             }
             defaultsClass?.declaredMethods?.firstOrNull {
@@ -1438,8 +1480,7 @@ internal object ColorOs17QsFixes {
                 ModuleRuntime.hookFast("panels:cos17-qs-dual-end-pad", m, XposedInterface.Hooker { chain ->
                     val orig = (chain.proceed() as? Float) ?: return@Hooker 8.0f
                     if (!AospPanelsBridge.isCombinedQsEnabled()) return@Hooker orig
-                    val sw = AospPanelsBridge.hostApplicationContext()?.resources?.configuration?.screenWidthDp ?: 411
-                    if (sw < 385) orig.coerceAtMost(6.0f) else orig
+                    if (isNarrowScreenFast()) orig.coerceAtMost(6.0f) else orig
                 })
             }
             defaultsClass?.declaredMethods?.firstOrNull {
@@ -1449,8 +1490,7 @@ internal object ColorOs17QsFixes {
                 ModuleRuntime.hookFast("panels:cos17-qs-toggle-target-size", m, XposedInterface.Hooker { chain ->
                     val orig = (chain.proceed() as? Float) ?: return@Hooker 56.0f
                     if (!AospPanelsBridge.isCombinedQsEnabled()) return@Hooker orig
-                    val sw = AospPanelsBridge.hostApplicationContext()?.resources?.configuration?.screenWidthDp ?: 411
-                    if (sw < 385) orig.coerceAtMost(48.0f) else orig
+                    if (isNarrowScreenFast()) orig.coerceAtMost(48.0f) else orig
                 })
             }
 
@@ -1514,23 +1554,20 @@ internal object ColorOs17QsFixes {
                 return created
             }
 
+            // Keep LargeTileLabels, SmallTileContent, EditTileKt, and PaginatedGridLayout.TileGrid in AOT/JIT
+            // compiled machine code (never deoptimize large @Composable functions into Switch interpreter!).
             Reflect.findClassIfExists(
                 "com.android.systemui.qs.panels.ui.compose.infinitegrid.CommonTileKt",
                 loader
             )?.let { commonTileKt ->
                 commonTileKt.declaredMethods.filter {
-                    it.name == "LargeTileLabels" || it.name == "SmallTileContent"
-                }.forEach { deoptimizeSafe(it) }
-                commonTileKt.declaredMethods.filter {
                     it.name == "TileLabel" && it.parameterCount >= 6
                 }.forEach { m ->
-                    deoptimizeSafe(m)
                     val styleIdx = m.parameterTypes.indexOfFirst { textStyleClass != null && it == textStyleClass }
                     ModuleRuntime.hookFast("panels:cos17-qs-tile-label-fit:${m.parameterCount}", m, XposedInterface.Hooker { chain ->
                         if (!AospPanelsBridge.isCombinedQsEnabled()) return@Hooker chain.proceed()
                         val label = chain.args.getOrNull(0) as? String ?: return@Hooker chain.proceed()
-                        val sw = AospPanelsBridge.hostApplicationContext()?.resources?.configuration?.screenWidthDp ?: 411
-                        if (sw < 385 && label.length >= 12 && styleIdx >= 0) {
+                        if (isNarrowScreenFast() && label.length >= 12 && styleIdx >= 0) {
                             val args = chain.args.toTypedArray()
                             val baseStyle = args[styleIdx]
                             if (baseStyle != null) {
@@ -1545,44 +1582,6 @@ internal object ColorOs17QsFixes {
                         chain.proceed()
                     })
                 }
-            }
-
-            val inEditTileCompose = ThreadLocal<Boolean>()
-            Reflect.findClassIfExists(
-                "com.android.systemui.qs.panels.ui.compose.infinitegrid.EditTileKt",
-                loader
-            )?.let { editTileKt ->
-                editTileKt.declaredMethods.filter {
-                    !it.isSynthetic && it.parameterTypes.any { p -> p.simpleName == "Composer" }
-                }.forEach { m ->
-                    deoptimizeSafe(m)
-                    ModuleRuntime.hookFast("panels:cos17-edittile-scope:${m.name}:${m.parameterCount}", m, XposedInterface.Hooker { chain ->
-                        if (!AospPanelsBridge.isCombinedQsEnabled()) return@Hooker chain.proceed()
-                        val prev = inEditTileCompose.get() == true
-                        inEditTileCompose.set(true)
-                        try {
-                            chain.proceed()
-                        } finally {
-                            inEditTileCompose.set(prev)
-                        }
-                    })
-                }
-            }
-
-            Reflect.findClassIfExists("androidx.compose.material3.Typography", loader)?.declaredMethods?.firstOrNull {
-                it.name == "getLabelMedium" && it.parameterCount == 0
-            }?.let { m ->
-                deoptimizeSafe(m)
-                ModuleRuntime.hookFast("panels:cos17-edittile-label-medium", m, XposedInterface.Hooker { chain ->
-                    val base = chain.proceed() ?: return@Hooker null
-                    if (inEditTileCompose.get() == true && AospPanelsBridge.isCombinedQsEnabled()) {
-                        val sw = AospPanelsBridge.hostApplicationContext()?.resources?.configuration?.screenWidthDp ?: 411
-                        if (sw < 385) {
-                            return@Hooker cloneTextStyleWithSp(base, 10.5, 12.5, scaledEditStyleCache)
-                        }
-                    }
-                    base
-                })
             }
             HookLog.i(TAG, "Installed QS & EditTile label truncation fit hooks")
         }.onFailure {
@@ -1608,7 +1607,6 @@ internal object ColorOs17QsFixes {
             paginatedClass.declaredMethods.filter {
                 it.name == "TileGrid" && it.parameterTypes.contains(modifierClass)
             }.forEach { m ->
-                deoptimizeSafe(m)
                 val modIdx = m.parameterTypes.indexOfFirst { it == modifierClass }
                 ModuleRuntime.hookFast("panels:cos17-qs-paginated-outer-clip:${m.parameterCount}", m, XposedInterface.Hooker { chain ->
                     if (!AospPanelsBridge.isCombinedQsEnabled() || modIdx < 0) return@Hooker chain.proceed()

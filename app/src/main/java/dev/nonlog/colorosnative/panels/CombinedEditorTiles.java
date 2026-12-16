@@ -609,21 +609,12 @@ final class CombinedEditorTiles {
     }
 
     private void installEagerTilesFlowIfNeeded(Object vm, Session readyWarmSession) {
-        if (vm == null || this.tilesFlowPrewarmed || this.vmTilesField == null || this.vmAppScopeField == null || this.vmFlatMapCtor == null || this.flowStateIn == null || this.sharingEagerly == null) {
-            return;
-        }
-        try {
+        // Keep only the warmFallbackSession snapshot without replacing EditModeViewModel.tiles with an
+        // always-active SharingStarted.Eagerly MutableStateFlow(TRUE): keeping the 50+ tile edit pipeline
+        // running 24/7 outside Edit Mode caused continuous background CustomTile Icon.loadDrawable
+        // AssetManager mutex contention on 120Hz Control Center swipes.
+        if (readyWarmSession != null) {
             this.warmFallbackSession = readyWarmSession;
-            Object alwaysTrue = this.stateFlowMutableOf.invoke(null, Boolean.TRUE);
-            Object fn3 = this.vmFlatMapCtor.newInstance(vm, null);
-            Object transformed = this.flowTransformLatest.invoke(null, alwaysTrue, fn3);
-            Object appScope = this.vmAppScopeField.get(vm);
-            Object eagerFlow = this.flowStateIn.invoke(null, transformed, appScope, this.sharingEagerly, Collections.emptyList());
-            if (eagerFlow != null) {
-                this.vmTilesField.set(vm, eagerFlow);
-                this.tilesFlowPrewarmed = true;
-            }
-        } catch (Throwable ignored) {
         }
     }
 

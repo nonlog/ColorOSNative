@@ -2,35 +2,40 @@ package dev.nonlog.colorosnative.nativeui
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Path
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
+import android.telephony.TelephonyManager
 import android.view.View
 import android.view.ViewGroup
-import kotlin.math.roundToInt
 import dev.nonlog.colorosnative.xposed.HookLog
 import dev.nonlog.colorosnative.xposed.ModuleRuntime
 import dev.nonlog.colorosnative.xposed.PrefKeys
 import dev.nonlog.colorosnative.xposed.Reflect
 import io.github.libxposed.api.XposedInterface
+import java.lang.reflect.Field
 import java.lang.reflect.InvocationTargetException
+import java.lang.reflect.Method
+import java.lang.reflect.Modifier
 import java.lang.reflect.Proxy
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.math.roundToInt
 
 /**
- * ColorOS 17 fixed AOSP/C16 dual-SIM stacked signal hooker.
+ * ColorOS 17 fixed AOSP/C16 dual-SIM stacked signal hooker (1:1 `marble` Evolution X 12.4 parity).
  *
- * ColorOS 17 Dual-SIM Stacked Signal renderer:
- * On ColorOS 17 devices whose StatusBarFeatureOption.isSignalMobileIconDefaultParallel() is true
- * (e.g. OnePlus 12 CPH2573), OplusMobileIconsInteractorExImpl.isStackableMode() emits false when
- * Settings.System "signal_icon_display_mode" == 0, so SystemUI renders two side-by-side signal
- * icons and never enters OplusStackedMobileIconLayoutStrategy.SignalIcon-cf5BqRc.
- *
- * This hooker:
- * 1) Forces OplusMobileIconsInteractorExImpl.isStackableMode() to emit true (reactively via
- *    SystemUI's own MutableStateFlow) and StatusBarFeatureOption.isSignalMobileIconDefaultParallel()
- *    to return false whenever C16_STACKED_SIGNAL is enabled.
- * 2) Replaces OplusStackedMobileIconLayoutStrategy.SignalIcon-* drawing with the C16 AOSP
- *    stacked signal Canvas renderer (pure Kotlin).
+ * 1) Forces `OplusMobileIconsInteractorExImpl.isStackableMode()` to emit `true` reactively and
+ *    `StatusBarFeatureOption.isSignalMobileIconDefaultParallel()` to return `false` when enabled.
+ * 2) Suppresses ColorOS's left-side `OplusStackedMobileIconLayoutStrategyKt.RoamingText-*` composable.
+ * 3) Replaces `OplusStackedMobileIconLayoutStrategy.SignalIcon-*` drawing with 1:1 `marble`
+ *    `StackedMobileIconDimensions` (`16x12dp` 4-bar / `18.5x12dp` 5-bar) AND renders `marble`'s
+ *    `stat_sys_roaming_updated` vector `"R"` (`10dp` tall, `1dp` top offset, `2dp` right of the
+ *    4 stacked signal bars: `!!!!R` / `5G !!!!R`) whenever either the primary or secondary SIM in
+ *    `DualSim` is roaming.
  */
 internal object C16StackedSignalHooker {
     private const val TAG = "ColorOSNative-Signal"
@@ -39,8 +44,8 @@ internal object C16StackedSignalHooker {
     private data class StackableOverride(
         val overrideFlow: Any,
         val originalFlow: Any?,
-        val setValue: java.lang.reflect.Method,
-        val getValue: java.lang.reflect.Method?,
+        val setValue: Method,
+        val getValue: Method?,
     )
 
     private val stackableOverrides = CopyOnWriteArrayList<StackableOverride>()
@@ -60,6 +65,7 @@ internal object C16StackedSignalHooker {
 
     fun hook(loader: ClassLoader) {
         hookStackableModeGate(loader)
+        hookSuppressOplusLeftRoamingText(loader)
         hookStackedSignalRenderer(loader)
         hookSignalTypeLeftOrder(loader)
         hookSuppressStackedActivityArrows(loader)
@@ -70,6 +76,36 @@ internal object C16StackedSignalHooker {
 
     private val signalRenderActive = ThreadLocal<Boolean>()
 
+    private fun deoptimizeSafe(m: Method) {
+        if (Modifier.isAbstract(m.modifiers) || Modifier.isNative(m.modifiers)) return
+        runCatching { ModuleRuntime.deoptimize(m) }
+    }
+
+    private fun hookSuppressOplusLeftRoamingText(loader: ClassLoader) {
+        runCatching {
+            val strategyKtClass = Reflect.findClassIfExists(
+                PREFIX + "OplusStackedMobileIconLayoutStrategyKt",
+                loader
+            ) ?: return
+            strategyKtClass.declaredMethods.filter {
+                it.name.startsWith("RoamingText-") && it.parameterCount >= 8
+            }.forEach { method ->
+                deoptimizeSafe(method)
+                ModuleRuntime.hookFast("c16-signal:suppress-left-roaming-text", method, XposedInterface.Hooker { chain ->
+                    if (!enabled()) return@Hooker chain.proceed()
+                    // Pass roaming = false into RoamingText so its Compose restart group stays 100% balanced while emitting zero nodes!
+                    val modified = chain.args.toTypedArray()
+                    if (modified.isNotEmpty() && modified[0] is Boolean) {
+                        modified[0] = false
+                    }
+                    chain.proceed(modified)
+                })
+            }
+        }.onFailure {
+            HookLog.w(TAG, "Left RoamingText suppression skipped", it)
+        }
+    }
+
     private fun hookSuppressStackedActivityArrows(loader: ClassLoader) {
         runCatching {
             listOf(
@@ -78,20 +114,20 @@ internal object C16StackedSignalHooker {
             ).forEach { fqcn ->
                 Reflect.findClassIfExists(fqcn, loader)?.let { vmClass ->
                     vmClass.declaredMethods.firstOrNull {
-                        it.name == "getActivityContainerVisible" && it.parameterCount == 0 && !java.lang.reflect.Modifier.isAbstract(it.modifiers)
+                        it.name == "getActivityContainerVisible" && it.parameterCount == 0 && !Modifier.isAbstract(it.modifiers)
                     }?.let { m ->
+                        deoptimizeSafe(m)
                         ModuleRuntime.hookFast("c16-signal:no-activity-container:${vmClass.simpleName}", m, XposedInterface.Hooker { chain ->
                             if (suppressActivityArrowsEnabled()) false else chain.proceed()
                         })
-                        ModuleRuntime.deoptimize(m)
                     }
                     vmClass.declaredMethods.firstOrNull {
-                        it.name == "getActivityIndicatorIconResId" && it.parameterCount == 0 && !java.lang.reflect.Modifier.isAbstract(it.modifiers)
+                        it.name == "getActivityIndicatorIconResId" && it.parameterCount == 0 && !Modifier.isAbstract(it.modifiers)
                     }?.let { m ->
+                        deoptimizeSafe(m)
                         ModuleRuntime.hookFast("c16-signal:no-activity-res:${vmClass.simpleName}", m, XposedInterface.Hooker { chain ->
                             if (suppressActivityArrowsEnabled()) 0 else chain.proceed()
                         })
-                        ModuleRuntime.deoptimize(m)
                     }
                 }
             }
@@ -106,27 +142,32 @@ internal object C16StackedSignalHooker {
                 val falseFlow = runCatching { flowOfOne?.invoke(null, false) }.getOrNull()
                 if (falseFlow != null) {
                     listOf("getActivityInVisible", "getActivityOutVisible", "getActivityContainerVisible").forEach { mName ->
-                        mobileVmClass.declaredMethods.firstOrNull { it.name == mName && it.parameterCount == 0 }?.let { m ->
+                        mobileVmClass.declaredMethods.firstOrNull {
+                            it.name == mName && it.parameterCount == 0 && !Modifier.isAbstract(it.modifiers)
+                        }?.let { m ->
+                            deoptimizeSafe(m)
                             ModuleRuntime.hookFast("c16-signal:mobile-vm-$mName", m, XposedInterface.Hooker { chain ->
                                 if (suppressActivityArrowsEnabled()) falseFlow else chain.proceed()
                             })
-                            ModuleRuntime.deoptimize(m)
                         }
                     }
                 }
             }
-            Reflect.findClassIfExists(
+            listOf(
+                "com.android.systemui.statusbar.pipeline.shared.ConnectivityConstantsImpl",
                 "com.android.systemui.statusbar.pipeline.shared.ConnectivityConstants",
-                loader
-            )?.let { ccClass ->
-                ccClass.declaredMethods.filter {
-                    it.name.contains("ShouldShowActivityConfig", ignoreCase = true) &&
-                        it.returnType == Boolean::class.javaPrimitiveType
-                }.forEach { m ->
-                    ModuleRuntime.hookFast("c16-signal:no-conn-activity:${m.name}", m, XposedInterface.Hooker { chain ->
-                        if (suppressActivityArrowsEnabled()) false else chain.proceed()
-                    })
-                    ModuleRuntime.deoptimize(m)
+            ).forEach { ccFqcn ->
+                Reflect.findClassIfExists(ccFqcn, loader)?.let { ccClass ->
+                    ccClass.declaredMethods.filter {
+                        it.name.contains("ShouldShowActivityConfig", ignoreCase = true) &&
+                            it.returnType == Boolean::class.javaPrimitiveType &&
+                            !Modifier.isAbstract(it.modifiers)
+                    }.forEach { m ->
+                        deoptimizeSafe(m)
+                        ModuleRuntime.hookFast("c16-signal:no-conn-activity:${ccClass.simpleName}:${m.name}", m, XposedInterface.Hooker { chain ->
+                            if (suppressActivityArrowsEnabled()) false else chain.proceed()
+                        })
+                    }
                 }
             }
         }.onFailure {
@@ -143,10 +184,10 @@ internal object C16StackedSignalHooker {
             featureOption?.declaredMethods?.filter {
                 it.name == "isSignalMobileIconDefaultParallel" && it.parameterCount == 0
             }?.forEach { method ->
+                deoptimizeSafe(method)
                 ModuleRuntime.hookFast("c16-signal:default-parallel", method, XposedInterface.Hooker { chain ->
                     if (enabled()) false else chain.proceed()
                 })
-                ModuleRuntime.deoptimize(method)
                 HookLog.i(TAG, "Hooked StatusBarFeatureOption.isSignalMobileIconDefaultParallel")
             }
         }.onFailure {
@@ -169,6 +210,7 @@ internal object C16StackedSignalHooker {
             val setValue = mutableType.getMethod("setValue", Any::class.java)
             val getValue = stateType.getMethod("getValue")
 
+            deoptimizeSafe(method)
             ModuleRuntime.hookFast("c16-signal:stackable-mode", method, XposedInterface.Hooker { chain ->
                 val original = chain.proceed()
                 val initial = if (enabled()) true else (runCatching {
@@ -180,7 +222,6 @@ internal object C16StackedSignalHooker {
                 HookLog.i(TAG, "Injected reactive isStackableMode override (initial=$initial)")
                 overrideFlow
             })
-            ModuleRuntime.deoptimize(method)
         }.onFailure {
             HookLog.w(TAG, "OplusMobileIconsInteractorExImpl.isStackableMode hook unavailable", it)
         }
@@ -223,9 +264,9 @@ internal object C16StackedSignalHooker {
             candidateClasses.forEach { simpleName ->
                 val cls = Reflect.findClassIfExists(PREFIX + simpleName, loader) ?: return@forEach
                 cls.declaredMethods.filter {
-                    it.name.startsWith("SignalIcon-") && it.parameterCount == 7 && !java.lang.reflect.Modifier.isAbstract(it.modifiers)
+                    it.name.startsWith("SignalIcon-") && it.parameterCount == 7 && !Modifier.isAbstract(it.modifiers)
                 }.forEach { method ->
-                    ModuleRuntime.deoptimize(method)
+                    deoptimizeSafe(method)
                     ModuleRuntime.hookFast("c16-stacked-signal:render:$simpleName", method, XposedInterface.Hooker { chain ->
                         if (unavailable || signalRenderActive.get() == true) return@Hooker chain.proceed()
                         val renderer = adapter ?: runCatching { Adapter(loader) }.getOrElse {
@@ -277,7 +318,7 @@ internal object C16StackedSignalHooker {
             Reflect.findClassIfExists(PREFIX + "OplusStackedMobileIconLayoutStrategy\$ComposeDefaultImpls", loader)
                 ?.declaredMethods
                 ?.filter { it.name.contains("SignalIcon") }
-                ?.forEach { ModuleRuntime.deoptimize(it) }
+                ?.forEach { deoptimizeSafe(it) }
 
             HookLog.i(TAG, "C16 AOSP stacked signal renderer installed across $hookedCount SignalIcon method(s)")
         }.onFailure {
@@ -330,15 +371,16 @@ internal object C16StackedSignalHooker {
                 }.also { leftHelper = it }
             }
 
+            deoptimizeSafe(getStrategyMethod)
             ModuleRuntime.hookFast("c16-signal:strategy-left-force", getStrategyMethod, XposedInterface.Hooker { chain ->
                 if (signalTypeLeftEnabled()) bigTypeInstance else chain.proceed()
             })
-            ModuleRuntime.deoptimize(getStrategyMethod)
 
             Reflect.findClassIfExists(PREFIX + "OplusStackedMobileIconKt", loader)?.declaredMethods
                 ?.filter { it.name == "OplusStackedMobileIcon" }
-                ?.forEach { ModuleRuntime.deoptimize(it) }
+                ?.forEach { deoptimizeSafe(it) }
 
+            deoptimizeSafe(stackedMobileIconMethod)
             ModuleRuntime.hookFast("c16-signal:bigtype-stacked-entry", stackedMobileIconMethod, XposedInterface.Hooker { chain ->
                 val composer = chain.args.getOrNull(6) ?: return@Hooker chain.proceed()
                 val prev = swapFrameLocal.get()
@@ -354,8 +396,8 @@ internal object C16StackedSignalHooker {
                     swapFrameLocal.set(prev)
                 }
             })
-            ModuleRuntime.deoptimize(stackedMobileIconMethod)
 
+            deoptimizeSafe(signalDefaultMethod)
             ModuleRuntime.hookFast("c16-signal:bigtype-signal-order", signalDefaultMethod, XposedInterface.Hooker { chain ->
                 val frame = swapFrameLocal.get()
                 if (frame == null || frame.replayingSignal) {
@@ -374,8 +416,8 @@ internal object C16StackedSignalHooker {
                     null
                 }
             })
-            ModuleRuntime.deoptimize(signalDefaultMethod)
 
+            deoptimizeSafe(networkTypeTextMethod)
             ModuleRuntime.hookFast("c16-signal:bigtype-nettype-order", networkTypeTextMethod, XposedInterface.Hooker { chain ->
                 val frame = swapFrameLocal.get()
                 if (frame == null || !frame.groupOpened) {
@@ -410,7 +452,6 @@ internal object C16StackedSignalHooker {
                     }
                 }
             })
-            ModuleRuntime.deoptimize(networkTypeTextMethod)
             HookLog.i(TAG, "Installed 5G / network-type left-of-signal Compose order hook")
         }.onFailure {
             HookLog.w(TAG, "5G left-of-signal hook unavailable", it)
@@ -420,9 +461,9 @@ internal object C16StackedSignalHooker {
     private class LeftOrderComposeHelper(private val loader: ClassLoader) {
         private fun type(name: String) = Reflect.findClass(name, loader)
         private val composerType = type("androidx.compose.runtime.Composer")
-        val startReplaceGroup: java.lang.reflect.Method =
+        val startReplaceGroup: Method =
             composerType.getMethod("startReplaceGroup", Int::class.javaPrimitiveType)
-        val endReplaceGroup: java.lang.reflect.Method =
+        val endReplaceGroup: Method =
             composerType.getMethod("endReplaceGroup")
         private val snapshots = type("androidx.compose.runtime.SnapshotStateKt")
         private val state = snapshots.getMethod(
@@ -539,7 +580,8 @@ internal object C16StackedSignalHooker {
 
         // Exact 1:1 Evolution X 12.4 (marble) StackedMobileIconDimensions:
         // IconHeight=12, FourBars(width=16, padH=2, baseH=4.5), FiveBars(width=18.5, padH=1.5, baseH=3.5),
-        // BarsVerticalPadding=1.5, BarsLevelIncrement=1.0, SecondaryBarHeight=3.0
+        // BarsVerticalPadding=1.5, BarsLevelIncrement=1.0, SecondaryBarHeight=3.0,
+        // IconSpacing=2.0, RoamingIconHeight=10.0 (viewport 6.16x10.14 -> width=6.08dp), RoamingIconPaddingTop=1.0
         private val fourBars = BarsSpec(totalWidthSp = 16.0f, horizontalPaddingSp = 2.0f, barBaseHeightSp = 4.5f)
         private val fiveBars = BarsSpec(totalWidthSp = 18.5f, horizontalPaddingSp = 1.5f, barBaseHeightSp = 3.5f)
 
@@ -553,18 +595,64 @@ internal object C16StackedSignalHooker {
         private val exclamationHorizontalOffsetDp = 1.0f
         private val exclamationCutoutRadiusDp = 5.0f
 
+        private val roamingSpacingDp = 2.0f
+        private val roamingHeightDp = 10.0f
+        private val roamingTopOffsetDp = 1.0f
+        private val roamingViewportW = 6.16f
+        private val roamingViewportH = 10.14f
+        private val roamingWidthDp = roamingHeightDp * (roamingViewportW / roamingViewportH) // 6.075dp
+
+        // Exact stat_sys_roaming_updated.xml vector path from Evolution X 12.4 (marble)
+        private val roamingVectorPath: Path = run {
+            val rawPathData =
+                "M0.983,10.132C0.712,10.132 0.479,10.034 0.283,9.838C0.092,9.637 -0.004,9.402 -0.004,9.131" +
+                "L-0.004,1.081C-0.004,0.787 0.103,0.533 0.318,0.318C0.533,0.103 0.787,-0.004 1.081,-0.004" +
+                "L2.908,-0.004C3.851,-0.004 4.595,0.253 5.141,0.766C5.687,1.275 5.96,1.979 5.96,2.88" +
+                "L5.96,3.279C5.96,4.208 5.678,4.938 5.113,5.47C4.548,6.002 3.818,6.268 2.922,6.268" +
+                "L0.85,6.268L0.85,4.77L2.817,4.77C3.167,4.77 3.447,4.66 3.657,4.441C3.872,4.217 3.979,3.923 3.979,3.559" +
+                "L3.979,2.95C3.979,2.572 3.874,2.278 3.664,2.068C3.459,1.853 3.181,1.746 2.831,1.746" +
+                "L1.97,1.746L1.97,9.131C1.97,9.402 1.872,9.637 1.676,9.838C1.485,10.034 1.254,10.132 0.983,10.132Z" +
+                "M5.19,10.125C4.999,10.125 4.824,10.074 4.665,9.971C4.506,9.864 4.387,9.731 4.308,9.572" +
+                "L2.271,5.484L4.308,5.407L5.995,8.662C6.196,9.003 6.205,9.332 6.023,9.649C5.841,9.966 5.563,10.125 5.19,10.125Z"
+            runCatching {
+                val parserCls = Class.forName("android.util.PathParser")
+                parserCls.getMethod("createPathFromPathData", String::class.java).invoke(null, rawPathData) as Path
+            }.getOrElse {
+                buildFallbackRoamingPath()
+            }
+        }
+        private val roamingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+        }
+
         private val dualType = type("com.android.systemui.statusbar.pipeline.mobile.ui.model.DualSim")
         private val primary = dualType.getMethod("getPrimary")
         private val secondary = dualType.getMethod("getSecondary")
+        private val primarySubIdField: Field? = runCatching { dualType.getField("primarySubId") }.getOrNull()
+        private val secondarySubIdField: Field? = runCatching { dualType.getField("secondarySubId") }.getOrNull()
         private val cellType = primary.returnType
         private val levels = cellType.getMethod("getNumberOfLevels")
         private val getLevel = cellType.getMethod("getLevel")
         private val getShowExclamationMark = cellType.getMethod("getShowExclamationMark")
 
+        private val oplusVmStackedField: Field? = runCatching {
+            type("com.oplus.systemui.statusbar.pipeline.ui.viewmodel.OplusStackedMobileIconViewModelImpl")
+                .getDeclaredField("stackedMobileIconViewModel").apply { isAccessible = true }
+        }.getOrNull()
+        private val isRoamingVisibleMethod: Method? = runCatching {
+            type("com.android.systemui.statusbar.pipeline.mobile.ui.viewmodel.StackedMobileIconViewModel")
+                .methods.firstOrNull { it.name == "isRoamingVisible" && it.parameterCount == 0 }
+        }.getOrNull()
+        private val getRoamingMethod: Method? = runCatching {
+            type("com.android.systemui.statusbar.pipeline.mobile.ui.viewmodel.StackedMobileIconViewModel")
+                .methods.firstOrNull { it.name == "getRoaming" && it.parameterCount == 0 }
+        }.getOrNull()
+
+        private data class SubRoamingCacheEntry(val roaming: Boolean, val checkedAtMs: Long)
+        private val subRoamingCache = ConcurrentHashMap<Int, SubRoamingCacheEntry>()
+
         private val composerType = type("androidx.compose.runtime.Composer")
         private val consume = composerType.getMethod("consume", type("androidx.compose.runtime.CompositionLocal"))
-        private val densityLocal = type("androidx.compose.ui.platform.CompositionLocalsKt")
-            .getMethod("getLocalDensity").invoke(null)
         private val viewLocal = runCatching {
             type("androidx.compose.ui.platform.AndroidCompositionLocals_androidKt")
                 .getMethod("getLocalView").invoke(null)
@@ -604,6 +692,15 @@ internal object C16StackedSignalHooker {
 
         private val drawScopeType = type("androidx.compose.ui.graphics.drawscope.DrawScope")
         private val getSizeMethod = drawScopeType.getMethod("getSize-NH-jbRc")
+        private val getDrawContextMethod = drawScopeType.getMethod("getDrawContext")
+        private val getComposeCanvasMethod = getDrawContextMethod.returnType.getMethod("getCanvas")
+        private val androidCanvasKtMethod: Method? = runCatching {
+            type("androidx.compose.ui.graphics.AndroidCanvas_androidKt")
+                .getMethod("getNativeCanvas", getComposeCanvasMethod.returnType)
+        }.getOrNull()
+        private val colorKtToArgb: Method = type("androidx.compose.ui.graphics.ColorKt")
+            .getMethod("toArgb-8_81llA", Long::class.javaPrimitiveType)
+
         private val fillInstance = type("androidx.compose.ui.graphics.drawscope.Fill").getField("INSTANCE").get(null)
         private val drawStyleType = type("androidx.compose.ui.graphics.drawscope.DrawStyle")
         private val colorFilterType = type("androidx.compose.ui.graphics.ColorFilter")
@@ -637,6 +734,61 @@ internal object C16StackedSignalHooker {
         )
         private var reported = false
 
+        private fun buildFallbackRoamingPath(): Path = Path().apply {
+            moveTo(0.98f, 10.13f)
+            lineTo(0f, 10.13f)
+            lineTo(0f, 0f)
+            lineTo(3.1f, 0f)
+            cubicTo(4.9f, 0f, 5.96f, 1.1f, 5.96f, 3.0f)
+            cubicTo(5.96f, 4.6f, 5.0f, 5.7f, 3.6f, 6.1f)
+            lineTo(6.05f, 10.12f)
+            lineTo(4.3f, 10.12f)
+            lineTo(2.1f, 6.2f)
+            lineTo(1.97f, 6.2f)
+            lineTo(1.97f, 10.13f)
+            close()
+        }
+
+        private fun isSubIdRoaming(ctx: Context?, subId: Int): Boolean {
+            if (ctx == null || subId <= 0) return false
+            val now = SystemClock.uptimeMillis()
+            val cached = subRoamingCache[subId]
+            if (cached != null && now - cached.checkedAtMs < 1500L) {
+                return cached.roaming
+            }
+            val roam = runCatching {
+                val tm = ctx.getSystemService(TelephonyManager::class.java)
+                tm?.createForSubscriptionId(subId)?.isNetworkRoaming == true
+            }.getOrDefault(false)
+            subRoamingCache[subId] = SubRoamingCacheEntry(roam, now)
+            return roam
+        }
+
+        private fun resolveIsRoaming(dual: Any, oplusVm: Any?, hostCtx: Context?): Boolean {
+            runCatching {
+                val stackedVm = if (oplusVm != null && oplusVmStackedField != null && oplusVmStackedField.declaringClass.isInstance(oplusVm)) {
+                    oplusVmStackedField.get(oplusVm)
+                } else null
+                if (stackedVm != null) {
+                    if ((isRoamingVisibleMethod?.invoke(stackedVm) as? Boolean) == true) return true
+                    if ((getRoamingMethod?.invoke(stackedVm) as? Boolean) == true) return true
+                }
+            }
+            val priSub = runCatching { primarySubIdField?.getInt(dual) ?: -1 }.getOrDefault(-1)
+            val secSub = runCatching { secondarySubIdField?.getInt(dual) ?: -1 }.getOrDefault(-1)
+            return isSubIdRoaming(hostCtx, priSub) || isSubIdRoaming(hostCtx, secSub)
+        }
+
+        private fun extractNativeCanvas(drawScope: Any): Canvas? {
+            return runCatching {
+                val drawCtx = getDrawContextMethod.invoke(drawScope) ?: return null
+                val composeCanvas = getComposeCanvasMethod.invoke(drawCtx) ?: return null
+                (androidCanvasKtMethod?.invoke(null, composeCanvas) as? Canvas)
+                    ?: (composeCanvas.javaClass.declaredFields.firstOrNull { it.name == "internalCanvas" }
+                        ?.apply { isAccessible = true }?.get(composeCanvas) as? Canvas)
+            }.getOrNull()
+        }
+
         private fun packFloats(a: Float, b: Float): Long =
             (a.toRawBits().toLong() shl 32) or (b.toRawBits().toLong() and 0xffffffffL)
 
@@ -664,14 +816,22 @@ internal object C16StackedSignalHooker {
             )
         }
 
-        private fun drawStacked(drawScope: Any, spec: BarsSpec, numberOfBars: Int, dual: Any, activeColor: Long) {
+        private fun drawStacked(
+            drawScope: Any,
+            spec: BarsSpec,
+            numberOfBars: Int,
+            dual: Any,
+            activeColor: Long,
+            showRoaming: Boolean,
+        ) {
             val densityScale = (getDensityMethod.invoke(drawScope) as Number).toFloat().coerceAtLeast(1f)
             val verticalPad = (barsVerticalPaddingDp * densityScale).roundToInt().toFloat()
             val horizontalPad = (spec.horizontalPaddingSp * densityScale).roundToInt().toFloat()
             val packedSize = getSizeMethod.invoke(drawScope) as Long
-            val totalW = Float.fromBits((packedSize ushr 32).toInt())
+            val canvasW = Float.fromBits((packedSize ushr 32).toInt())
             val totalH = Float.fromBits((packedSize and 0xffffffffL).toInt())
-            val barWidth = (totalW - (numberOfBars - 1) * horizontalPad) / numberOfBars
+            val barsTotalW = if (showRoaming) (spec.totalWidthSp * densityScale) else canvasW
+            val barWidth = (barsTotalW - (numberOfBars - 1) * horizontalPad) / numberOfBars
             val secHeight = secondaryBarHeightDp * densityScale
             val baseHeight = spec.barBaseHeightSp * densityScale
             val levelInc = barsLevelIncrementDp * densityScale
@@ -703,7 +863,7 @@ internal object C16StackedSignalHooker {
                 val stemH = exclamationHeightDp * densityScale
                 val vSpace = exclamationVerticalSpacingDp * densityScale
                 val totalExclH = vSpace + stemH + diam
-                val centerX = totalW - (exclamationHorizontalOffsetDp * densityScale)
+                val centerX = barsTotalW - (exclamationHorizontalOffsetDp * densityScale)
                 val dotCenterY = totalH - rad
                 val cutoutRadius = exclamationCutoutRadiusDp * densityScale
                 drawCircleMethod.invoke(
@@ -738,13 +898,30 @@ internal object C16StackedSignalHooker {
                     defaultBlendMode,
                 )
             }
+
+            if (showRoaming) {
+                val nativeCanvas = extractNativeCanvas(drawScope)
+                if (nativeCanvas != null) {
+                    val argb = (colorKtToArgb.invoke(null, activeColor) as Number).toInt()
+                    roamingPaint.color = argb
+                    val targetH = roamingHeightDp * densityScale
+                    val scale = targetH / roamingViewportH
+                    val roamX = barsTotalW + roamingSpacingDp * densityScale
+                    val roamY = ((totalH - targetH) * 0.5f) + (roamingTopOffsetDp * 0.5f * densityScale)
+                    val save = nativeCanvas.save()
+                    nativeCanvas.translate(roamX, roamY)
+                    nativeCanvas.scale(scale, scale)
+                    nativeCanvas.drawPath(roamingVectorPath, roamingPaint)
+                    nativeCanvas.restoreToCount(save)
+                }
+            }
         }
 
-        private fun makeDrawCallback(spec: BarsSpec, bars: Int, dual: Any, activeColor: Long): Any =
+        private fun makeDrawCallback(spec: BarsSpec, bars: Int, dual: Any, activeColor: Long, showRoaming: Boolean): Any =
             Proxy.newProxyInstance(loader, arrayOf(function1Type)) { proxy, method, args ->
                 when (method.name) {
                     "invoke" -> {
-                        drawStacked(args!![0]!!, spec, bars, dual, activeColor)
+                        drawStacked(args!![0]!!, spec, bars, dual, activeColor, showRoaming)
                         unitInstance
                     }
                     "equals" -> proxy === args?.firstOrNull()
@@ -756,14 +933,17 @@ internal object C16StackedSignalHooker {
 
         fun render(args: Array<Any?>, composer: Any) {
             val dual = args[0]!!
+            val oplusVm = args.getOrNull(1)
             val bars = maxOf(
                 levels.invoke(primary.invoke(dual)) as Int,
                 levels.invoke(secondary.invoke(dual)) as Int
             ) - 1
             val spec = if (bars == 5) fiveBars else fourBars
+            var hostCtx: Context? = AospPanelsBridge.hostApplicationContext()
             if (viewLocal != null) {
                 runCatching {
                     val hostView = consume.invoke(composer, viewLocal) as? View
+                    if (hostCtx == null) hostCtx = hostView?.context
                     val composeHost = hostView?.parent as? View
                     val lp = composeHost?.layoutParams
                     if (composeHost != null && lp != null) {
@@ -775,20 +955,25 @@ internal object C16StackedSignalHooker {
                     }
                 }
             }
+            val showRoaming = resolveIsRoaming(dual, oplusVm, hostCtx)
             val aligned = alignInRow.invoke(rowScope, args[4], centerVertically)
             val spaced = if (padding4 != null) {
                 padding4.invoke(null, aligned, 0.75f, 0f, 2.0f, 0f)
             } else {
                 horizontalPadding.invoke(null, aligned, 1.5f, 0f)
             }
-            val compactW = spec.totalWidthSp
+            val compactW = if (showRoaming) {
+                spec.totalWidthSp + roamingSpacingDp + roamingWidthDp
+            } else {
+                spec.totalWidthSp
+            }
             val compactH = iconHeightDp
             val modifier = size.invoke(null, spaced, compactW, compactH)
             val colorLong = (args[2] as Number).toLong()
-            canvas.invoke(null, modifier, makeDrawCallback(spec, bars, dual, colorLong), composer, 0)
+            canvas.invoke(null, modifier, makeDrawCallback(spec, bars, dual, colorLong, showRoaming), composer, 0)
             if (!reported) {
                 reported = true
-                HookLog.i(TAG, "Pure Kotlin AOSP stacked signal active ($bars bars)")
+                HookLog.i(TAG, "Pure Kotlin AOSP stacked signal active ($bars bars, roaming=$showRoaming)")
             }
         }
     }

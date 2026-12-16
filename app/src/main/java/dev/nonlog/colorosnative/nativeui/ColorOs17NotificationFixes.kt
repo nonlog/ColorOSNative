@@ -153,6 +153,7 @@ internal object ColorOs17NotificationFixes {
     private val topLineBindings = Collections.synchronizedMap(WeakHashMap<ViewGroup, TopLineBinding>())
     private val updatingCompactTime = ThreadLocal<Boolean>()
     @Volatile private var dateTimeMillisField: Field? = null
+    @Volatile private var geminiSummarySyncer: ((View) -> Unit)? = null
     @Volatile private var dateTimeFieldResolved = false
     @Volatile private var activeMagneticRowManager: Any? = null
     @Volatile private var magneticIsDismissibleMethod: Method? = null
@@ -391,10 +392,22 @@ internal object ColorOs17NotificationFixes {
                         if (replacement != null) {
                             val modified = chain.args.toTypedArray()
                             modified[1] = replacement
-                            return@Hooker chain.proceed(modified)
+                            val out = chain.proceed(modified)
+                            if (row != null) {
+                                (getObjectFieldInHierarchy(row, "mChildrenContainer") as? View)?.let {
+                                    geminiSummarySyncer?.invoke(it)
+                                }
+                            }
+                            return@Hooker out
                         }
                     }
-                    chain.proceed()
+                    val out = chain.proceed()
+                    if (row != null) {
+                        (getObjectFieldInHierarchy(row, "mChildrenContainer") as? View)?.let {
+                            geminiSummarySyncer?.invoke(it)
+                        }
+                    }
+                    out
                 })
             }
             HookLog.i(TAG, "Installed ColorOS 17 Shade + Lockscreen + HUN notification contrast hooks")
@@ -2216,29 +2229,32 @@ internal object ColorOs17NotificationFixes {
                 })
             }
 
-            Reflect.findClassIfExists(
+            listOf(
+                "com.oplus.systemui.statusbar.notification.row.OplusExpandableNotificationRowExImpl",
                 "com.oplus.systemui.notification.row.OplusExpandableNotificationRowExImpl",
-                loader
-            )?.let { rowExClass ->
-                rowExClass.declaredMethods.firstOrNull {
-                    it.name == "isChildrenExpandedAnimating" && it.parameterCount == 0
-                }?.let { method ->
-                    deoptimizeSafe(method)
-                    ModuleRuntime.hookFast("panels:cos17-row-no-expand-anim-flag", method, XposedInterface.Hooker { chain ->
-                        if (AospPanelsBridge.isNotificationCardsEnabled()) false else chain.proceed()
-                    })
-                }
-                rowExClass.declaredMethods.firstOrNull {
-                    it.name == "setChildrenExpandedAnimating" && it.parameterCount == 1
-                }?.let { method ->
-                    deoptimizeSafe(method)
-                    ModuleRuntime.hookFast("panels:cos17-row-clear-expand-anim-flag", method, XposedInterface.Hooker { chain ->
-                        if (AospPanelsBridge.isNotificationCardsEnabled()) {
-                            chain.proceed(arrayOf<Any?>(false))
-                        } else {
-                            chain.proceed()
-                        }
-                    })
+            ).forEach { rowExFqcn ->
+                Reflect.findClassIfExists(rowExFqcn, loader)?.let { rowExClass ->
+                    val slug = rowExClass.name.hashCode().toUInt().toString(16)
+                    rowExClass.declaredMethods.firstOrNull {
+                        it.name == "isChildrenExpandedAnimating" && it.parameterCount == 0
+                    }?.let { method ->
+                        deoptimizeSafe(method)
+                        ModuleRuntime.hookFast("panels:cos17-row-no-expand-anim-flag:$slug", method, XposedInterface.Hooker { chain ->
+                            if (AospPanelsBridge.isNotificationCardsEnabled()) false else chain.proceed()
+                        })
+                    }
+                    rowExClass.declaredMethods.firstOrNull {
+                        it.name == "setChildrenExpandedAnimating" && it.parameterCount == 1
+                    }?.let { method ->
+                        deoptimizeSafe(method)
+                        ModuleRuntime.hookFast("panels:cos17-row-clear-expand-anim-flag:$slug", method, XposedInterface.Hooker { chain ->
+                            if (AospPanelsBridge.isNotificationCardsEnabled()) {
+                                chain.proceed(arrayOf<Any?>(false))
+                            } else {
+                                chain.proceed()
+                            }
+                        })
+                    }
                 }
             }
 
@@ -2925,10 +2941,11 @@ internal object ColorOs17NotificationFixes {
                             }
                             if (childDrawable != null) {
                                 (hdr.findViewById<View>(android.R.id.icon) as? ImageView)?.let { iv ->
+                                    iv.imageTintList = null
+                                    iv.colorFilter = null
+                                    runCatching { cachedPublicMethod(iv.javaClass, "setOriginalIconColor", 1)?.invoke(iv, 1) }
                                     if (needIconSwap || iv.tag != childSmallIcon.resId) {
                                         iv.tag = childSmallIcon.resId
-                                        iv.imageTintList = null
-                                        iv.colorFilter = null
                                         iv.setImageDrawable(childDrawable.constantState?.newDrawable(container.resources)?.mutate() ?: childDrawable)
                                     }
                                 }
@@ -2936,6 +2953,7 @@ internal object ColorOs17NotificationFixes {
                         }
                     }
                 }
+                geminiSummarySyncer = ::syncGeminiOrDistinctChildSummaryHeader
 
                 fun syncContainerExpanderCount(container: View) {
                     if (!AospPanelsBridge.isNotificationCardsEnabled()) return
@@ -2945,6 +2963,10 @@ internal object ColorOs17NotificationFixes {
                         (getObjectFieldInHierarchy(container, "mOverflowNumber") as? View)?.let { ov ->
                             if (ov.visibility != View.GONE) ov.visibility = View.GONE
                         }
+                        val summaryRow = getObjectFieldInHierarchy(container, "mContainingNotification") as? View
+                        val childrenExp = (summaryRow?.let {
+                            (runCatching { cachedPublicMethod(it.javaClass, "areChildrenExpanded", 0)?.invoke(it) as? Boolean }.getOrNull()) == true
+                        } ?: false) || (findFieldInHierarchy(container.javaClass, "mChildrenExpanded")?.getBoolean(container) == true)
                         val untruncated = findFieldInHierarchy(container.javaClass, "mUntruncatedChildCount")?.getInt(container) ?: 0
                         val attachedSize = (getObjectFieldInHierarchy(container, "mAttachedChildren") as? Collection<*>)?.size ?: 0
                         val count = maxOf(untruncated, attachedSize)
@@ -2964,12 +2986,97 @@ internal object ColorOs17NotificationFixes {
                             }
                             if (ids.expandBtn != 0) {
                                 hdr.findViewById<View>(ids.expandBtn)?.let { expBtn ->
-                                    cachedPublicMethod(expBtn.javaClass, "setNumber", 1)?.invoke(expBtn, count)
+                                    cachedPublicMethod(expBtn.javaClass, "setExpanded", 1)?.invoke(expBtn, childrenExp)
+                                    cachedPublicMethod(expBtn.javaClass, "setNumber", 1)?.invoke(expBtn, if (childrenExp) 0 else count)
                                 }
                             }
                             expandButtonStylist?.invoke(hdr)
                         }
                     }
+                }
+
+                fun clearRowExpandAnimFlags(rowView: View?) {
+                    if (rowView == null) return
+                    runCatching { findFieldInHierarchy(rowView.javaClass, "mExpandAnimationRunning")?.setBoolean(rowView, false) }
+                    for (fieldName in arrayOf("mRowEx", "mExt")) {
+                        runCatching {
+                            val ext = getObjectFieldInHierarchy(rowView, fieldName)
+                            if (ext != null) {
+                                cachedPublicMethod(ext.javaClass, "setChildrenExpandedAnimating", 1)?.invoke(ext, false)
+                            }
+                        }
+                    }
+                }
+
+                fun enforceGroupCollapseAndSurface(container: View, expanded: Boolean) {
+                    if (!AospPanelsBridge.isNotificationCardsEnabled()) return
+                    runCatching {
+                        val summaryRow = getObjectFieldInHierarchy(container, "mContainingNotification") as? View
+                        clearRowExpandAnimFlags(summaryRow)
+                        listOfNotNull(
+                            getObjectFieldInHierarchy(container, "mGroupHeaderWrapper"),
+                            getObjectFieldInHierarchy(container, "mMinimizedGroupHeaderWrapper"),
+                        ).forEach { wrapper ->
+                            runCatching { cachedPublicMethod(wrapper.javaClass, "setExpanded", 1)?.invoke(wrapper, expanded) }
+                        }
+                        val attached = getObjectFieldInHierarchy(container, "mAttachedChildren") as? List<*>
+                        attached?.forEach { c -> clearRowExpandAnimFlags(c as? View) }
+                        syncContainerExpanderCount(container)
+                        if (!expanded) {
+                            if (summaryRow != null) {
+                                cachedPublicMethod(summaryRow.javaClass, "updateBackgroundForGroupState", 0)?.invoke(summaryRow)
+                                findFieldInHierarchy(summaryRow.javaClass, "mShowNoBackground")?.setBoolean(summaryRow, false)
+                                (getObjectFieldInHierarchy(summaryRow, "mBackgroundNormal") as? View)?.let { bg ->
+                                    bg.visibility = View.VISIBLE
+                                    bg.alpha = 1f
+                                }
+                            }
+                            attached?.forEach { c ->
+                                val childRow = c as? View ?: return@forEach
+                                cachedPublicMethod(childRow.javaClass, "updateBackgroundForGroupState", 0)?.invoke(childRow)
+                                findFieldInHierarchy(childRow.javaClass, "mShowNoBackground")?.setBoolean(childRow, true)
+                                (getObjectFieldInHierarchy(childRow, "mBackgroundNormal") as? View)?.let { bg ->
+                                    bg.visibility = View.INVISIBLE
+                                }
+                                for (lf in arrayOf("mPrivateLayout", "mPublicLayout")) {
+                                    val layout = getObjectFieldInHierarchy(childRow, lf)
+                                    if (layout != null) {
+                                        cachedPublicMethod(layout.javaClass, "selectLayout", 2)?.invoke(layout, false, true)
+                                    }
+                                }
+                            }
+                            runCatching { cachedPublicMethod(container.javaClass, "updateState", 0)?.invoke(container) }
+                        }
+                        if (summaryRow != null) {
+                            summaryRow.requestLayout()
+                            AospPanelsBridge.onRowGeometryChanged(summaryRow)
+                            summaryRow.invalidate()
+                        }
+                    }
+                }
+
+                Reflect.findClassIfExists(
+                    "com.android.systemui.statusbar.notification.row.ExpandableNotificationRow",
+                    loader
+                )?.declaredMethods?.filter {
+                    it.name == "onExpansionChanged" && it.parameterCount == 2
+                }?.forEach { expChangedMethod ->
+                    deoptimizeSafe(expChangedMethod)
+                    ModuleRuntime.hookFast("panels:cos17-row-on-expansion-changed", expChangedMethod, XposedInterface.Hooker { chain ->
+                        val res = chain.proceed()
+                        val row = chain.thisObject as? View
+                        if (row != null && AospPanelsBridge.isNotificationCardsEnabled()) {
+                            val isSummary = (runCatching { cachedPublicMethod(row.javaClass, "isSummaryWithChildren", 0)?.invoke(row) as? Boolean }.getOrNull()) == true
+                            if (isSummary) {
+                                val container = getObjectFieldInHierarchy(row, "mChildrenContainer") as? View
+                                val nowExp = (runCatching { cachedPublicMethod(row.javaClass, "areChildrenExpanded", 0)?.invoke(row) as? Boolean }.getOrNull()) == true
+                                if (container != null) {
+                                    enforceGroupCollapseAndSurface(container, nowExp)
+                                }
+                            }
+                        }
+                        res
+                    })
                 }
 
                 listOfNotNull(
@@ -3047,41 +3154,16 @@ internal object ColorOs17NotificationFixes {
                                         }
                                         clearGroupPressedAndRippleState()
                                         container.postOnAnimation { clearGroupPressedAndRippleState() }
+                                        enforceGroupCollapseAndSurface(container, expanded)
                                         if (!expanded) {
-                                            runCatching {
-                                                if (summaryRow != null) {
-                                                    val ext = getObjectFieldInHierarchy(summaryRow, "mExt")
-                                                    if (ext != null) {
-                                                        cachedPublicMethod(ext.javaClass, "setChildrenExpandedAnimating", 1)?.invoke(ext, false)
-                                                    }
-                                                    findFieldInHierarchy(summaryRow.javaClass, "mExpandAnimationRunning")?.setBoolean(summaryRow, false)
-                                                    cachedPublicMethod(summaryRow.javaClass, "updateBackgroundForGroupState", 0)?.invoke(summaryRow)
-                                                    findFieldInHierarchy(summaryRow.javaClass, "mShowNoBackground")?.setBoolean(summaryRow, false)
-                                                    (getObjectFieldInHierarchy(summaryRow, "mBackgroundNormal") as? View)?.let { bg ->
-                                                        bg.visibility = View.VISIBLE
-                                                        bg.alpha = 1f
-                                                    }
-                                                }
-                                                val attached = getObjectFieldInHierarchy(container, "mAttachedChildren") as? List<*>
-                                                attached?.forEach { c ->
-                                                    val childRow = c as? View ?: return@forEach
-                                                    cachedPublicMethod(childRow.javaClass, "updateBackgroundForGroupState", 0)?.invoke(childRow)
-                                                    findFieldInHierarchy(childRow.javaClass, "mShowNoBackground")?.setBoolean(childRow, true)
-                                                    (getObjectFieldInHierarchy(childRow, "mBackgroundNormal") as? View)?.let { bg ->
-                                                        bg.visibility = View.INVISIBLE
-                                                    }
-                                                    listOf("mPrivateLayout", "mPublicLayout").forEach { lf ->
-                                                        val layout = getObjectFieldInHierarchy(childRow, lf)
-                                                        if (layout != null) {
-                                                            cachedPublicMethod(layout.javaClass, "selectLayout", 2)?.invoke(layout, false, true)
-                                                        }
-                                                    }
+                                            container.post {
+                                                val stillCollapsed = (summaryRow?.let {
+                                                    (runCatching { cachedPublicMethod(it.javaClass, "areChildrenExpanded", 0)?.invoke(it) as? Boolean }.getOrNull()) == true
+                                                } ?: false).not() && (findFieldInHierarchy(container.javaClass, "mChildrenExpanded")?.getBoolean(container) != true)
+                                                if (stillCollapsed) {
+                                                    enforceGroupCollapseAndSurface(container, false)
                                                 }
                                             }
-                                        }
-                                        if (summaryRow != null) {
-                                            AospPanelsBridge.onRowGeometryChanged(summaryRow)
-                                            summaryRow.invalidate()
                                         }
                                     }
                                 }
@@ -4872,6 +4954,7 @@ internal object ColorOs17NotificationFixes {
                 }
             }
 
+            val isUpdatingExpandBtn = ThreadLocal<Boolean>()
             fun styleExpandButtonTarget(rootOrButton: View) {
                 if (!AospPanelsBridge.isNotificationCardsEnabled()) return
                 syncInlineTimestampInContainer(rootOrButton)
@@ -4952,15 +5035,23 @@ internal object ColorOs17NotificationFixes {
                     // and Oplus group headers may bypass expandBtn.setNumber(count) entirely.
                     if (numTv != null && expandBtnHost != null) {
                         val numberField = findFieldInHierarchy(expandBtnHost.javaClass, "mNumber")
+                        val expandedField = findFieldInHierarchy(expandBtnHost.javaClass, "mExpanded")
                         val rawNumberVal = runCatching { numberField?.getInt(expandBtnHost) }.getOrNull() ?: 0
                         val groupContainer = containerAnc
                         val effectiveNumberVal = if (groupContainer != null) {
                             val isGroupExpanded = (ancRow?.let { r ->
-                                (runCatching { cachedPublicMethod(r.javaClass, "areChildrenExpanded", 0)?.invoke(r) as? Boolean }.getOrNull()) == true ||
-                                    (runCatching { cachedPublicMethod(r.javaClass, "isGroupExpanded", 0)?.invoke(r) as? Boolean }.getOrNull()) == true
+                                (runCatching { cachedPublicMethod(r.javaClass, "areChildrenExpanded", 0)?.invoke(r) as? Boolean }.getOrNull()) == true
                             } ?: false) ||
-                                (runCatching { findFieldInHierarchy(groupContainer.javaClass, "mChildrenExpanded")?.getBoolean(groupContainer) }.getOrNull() == true) ||
-                                (runCatching { findFieldInHierarchy(expandBtnHost.javaClass, "mExpanded")?.getBoolean(expandBtnHost) }.getOrNull() == true)
+                                (runCatching { findFieldInHierarchy(groupContainer.javaClass, "mChildrenExpanded")?.getBoolean(groupContainer) }.getOrNull() == true)
+                            val curBtnExp = runCatching { expandedField?.getBoolean(expandBtnHost) }.getOrNull()
+                            if (curBtnExp != null && curBtnExp != isGroupExpanded && isUpdatingExpandBtn.get() != true) {
+                                isUpdatingExpandBtn.set(true)
+                                try {
+                                    runCatching { cachedPublicMethod(expandBtnHost.javaClass, "setExpanded", 1)?.invoke(expandBtnHost, isGroupExpanded) }
+                                } finally {
+                                    isUpdatingExpandBtn.remove()
+                                }
+                            }
                             if (isGroupExpanded) {
                                 0
                             } else {
@@ -4972,7 +5063,7 @@ internal object ColorOs17NotificationFixes {
                             }
                         } else {
                             val isBtnExpanded = runCatching {
-                                findFieldInHierarchy(expandBtnHost.javaClass, "mExpanded")?.getBoolean(expandBtnHost)
+                                expandedField?.getBoolean(expandBtnHost)
                             }.getOrNull() ?: false
                             if (isBtnExpanded) 0 else rawNumberVal
                         }
@@ -5117,6 +5208,34 @@ internal object ColorOs17NotificationFixes {
                             }
                         }
                         chain.proceed()
+                    })
+                }
+            }
+
+            // ColorOS 17 NotificationHeaderViewWrapper.setExpanded(boolean) early-returns when
+            // mRow.mIsSummaryWithChildren == true, leaving group summary NotificationExpandButton arrow
+            // stuck pointing down ('v') forever. Force mExpandButton.setExpanded(z) on group summaries too.
+            Reflect.findClassIfExists(
+                "com.android.systemui.statusbar.notification.row.wrapper.NotificationHeaderViewWrapper",
+                loader
+            )?.let { hdrWrapperClass ->
+                val expBtnField = findFieldInHierarchy(hdrWrapperClass, "mExpandButton")
+                hdrWrapperClass.declaredMethods.firstOrNull {
+                    it.name == "setExpanded" && it.parameterCount == 1 && it.parameterTypes[0] == Boolean::class.javaPrimitiveType
+                }?.let { method ->
+                    deoptimizeSafe(method)
+                    ModuleRuntime.hookFast("panels:cos17-hdr-wrapper-set-expanded", method, XposedInterface.Hooker { chain ->
+                        val res = chain.proceed()
+                        if (AospPanelsBridge.isNotificationCardsEnabled()) {
+                            val expanded = (chain.args.getOrNull(0) as? Boolean) ?: false
+                            val wrapper = chain.thisObject
+                            val expBtn = runCatching { expBtnField?.get(wrapper) as? View }.getOrNull()
+                            if (expBtn != null) {
+                                runCatching { cachedPublicMethod(expBtn.javaClass, "setExpanded", 1)?.invoke(expBtn, expanded) }
+                                styleExpandButtonTarget(expBtn)
+                            }
+                        }
+                        res
                     })
                 }
             }
@@ -6046,6 +6165,24 @@ internal object ColorOs17NotificationFixes {
                 })
             }
 
+            val composeModifierClass = Reflect.findClassIfExists("androidx.compose.ui.Modifier", loader)
+            val composeSizeKtClass = Reflect.findClassIfExists("androidx.compose.foundation.layout.SizeKt", loader)
+            val composeRequiredHeightMethod = runCatching {
+                if (composeModifierClass != null && composeSizeKtClass != null) {
+                    (composeSizeKtClass.declaredMethods.firstOrNull {
+                        it.name.startsWith("requiredHeight-") &&
+                            it.parameterCount == 2 &&
+                            it.parameterTypes[0] == composeModifierClass &&
+                            it.parameterTypes[1] == Float::class.javaPrimitiveType
+                    } ?: composeSizeKtClass.declaredMethods.firstOrNull {
+                        it.name.startsWith("height-") &&
+                            it.parameterCount == 2 &&
+                            it.parameterTypes[0] == composeModifierClass &&
+                            it.parameterTypes[1] == Float::class.javaPrimitiveType
+                    })?.apply { isAccessible = true }
+                } else null
+            }.getOrNull()
+
             Reflect.findClassIfExists(
                 "com.android.systemui.media.remedia.ui.compose.MediaKt",
                 loader
@@ -6053,6 +6190,7 @@ internal object ColorOs17NotificationFixes {
                 it.name.contains("SeekBarTrack", ignoreCase = true) || it.name.contains("Squiggly", ignoreCase = true)
             }?.forEach { method ->
                 val boolIdx = method.parameterTypes.indexOfFirst { it == Boolean::class.javaPrimitiveType }
+                val modIdx = if (composeModifierClass != null) method.parameterTypes.indexOfFirst { it == composeModifierClass } else -1
                 if (boolIdx >= 0) {
                     deoptimizeSafe(method)
                     ModuleRuntime.hookFast("panels:cos17-media-compose-wave:${method.name}", method, XposedInterface.Hooker { chain ->
@@ -6060,12 +6198,24 @@ internal object ColorOs17NotificationFixes {
                             val args = chain.args.toTypedArray()
                             args[boolIdx] = false
                             chain.proceed(args)
-                        } else if ((chain.args.getOrNull(boolIdx) as? Boolean) != true && AospPanelsBridge.isAnyMediaCurrentlyPlaying()) {
-                            val args = chain.args.toTypedArray()
-                            args[boolIdx] = true
-                            chain.proceed(args)
                         } else {
-                            chain.proceed()
+                            val args = chain.args.toTypedArray()
+                            var mutated = false
+                            if ((args.getOrNull(boolIdx) as? Boolean) != true && AospPanelsBridge.isAnyMediaCurrentlyPlaying()) {
+                                args[boolIdx] = true
+                                mutated = true
+                            }
+                            if (modIdx >= 0 && composeRequiredHeightMethod != null) {
+                                val origMod = args.getOrNull(modIdx)
+                                if (origMod != null) {
+                                    val tallerMod = runCatching { composeRequiredHeightMethod.invoke(null, origMod, 36.0f) }.getOrNull()
+                                    if (tallerMod != null) {
+                                        args[modIdx] = tallerMod
+                                        mutated = true
+                                    }
+                                }
+                            }
+                            if (mutated) chain.proceed(args) else chain.proceed()
                         }
                     })
                 }

@@ -738,7 +738,10 @@ final class NotificationCards {
         if (((Boolean) this.groupSummary.invoke(view, new Object[0])).booleanValue()) {
             boolean isSummaryExpanded = ((Boolean) this.childrenExpanded.invoke(view, new Object[0])).booleanValue();
             if (!isSummaryExpanded && !this.userExpanding.getBoolean(view)) {
-                return this.groupHidesBackground.getBoolean(view);
+                if (this.groupHidesBackground.getBoolean(view)) {
+                    this.groupHidesBackground.setBoolean(view, false);
+                }
+                return false;
             }
             return groupAnimationRunning(view) || !ownsCollapsedGroup(isSummaryExpanded, ((Boolean) this.expansionChanging.invoke(view, new Object[0])).booleanValue(), this.userExpanding.getBoolean(view), this.groupHidesBackground.getBoolean(view));
         }
@@ -759,6 +762,9 @@ final class NotificationCards {
         Method method = this.childrenAnimating;
         if (method != null && ((Boolean) method.invoke(view, new Object[0])).booleanValue()) {
             return true;
+        }
+        if (this.enabled) {
+            return false;
         }
         Field field = this.rowExtension;
         Object obj = field == null ? null : field.get(view);
@@ -828,7 +834,7 @@ final class NotificationCards {
         return supportedTemplate(str) ? Surface.STANDARD : Surface.OUTER_ONLY;
     }
 
-    private Surface surfaceForRow(View view) throws ReflectiveOperationException {
+    private Surface surfaceForRow(View view, Card cachedCard) throws ReflectiveOperationException {
         Method method;
         Object objInvoke;
         Method method2;
@@ -846,6 +852,9 @@ final class NotificationCards {
         if (notification == null) {
             return Surface.UNBOUND;
         }
+        if (cachedCard != null && cachedCard.cachedNotification == notification && cachedCard.cachedSurface != null) {
+            return cachedCard.cachedSurface;
+        }
         String string = notification.extras != null ? notification.extras.getString("android.template") : null;
         boolean zBooleanValue = (notification.extras == null || !notification.extras.getBoolean("android.colorized")) ? false : true;
         if (zBooleanValue) {
@@ -858,7 +867,12 @@ final class NotificationCards {
                 zBooleanValue = ((Boolean) method.invoke(objInvoke2, new Object[0])).booleanValue();
             }
         }
-        return surface(string, notification.category, (notification.flags & 512) != 0 ? true : false, zBooleanValue);
+        Surface resolved = surface(string, notification.category, (notification.flags & 512) != 0 ? true : false, zBooleanValue);
+        if (cachedCard != null) {
+            cachedCard.cachedNotification = notification;
+            cachedCard.cachedSurface = resolved;
+        }
+        return resolved;
     }
 
     boolean isReady() {
@@ -932,7 +946,8 @@ final class NotificationCards {
                             i6++;
                             continue;
                         }
-                        Surface surfaceForRow = surfaceForRow(next);
+                        Card existing = this.rows.get(next);
+                        Surface surfaceForRow = surfaceForRow(next, existing);
                         this.seenSurfaces.add(surfaceForRow);
                         int rowTint = this.color;
                         if (surfaceForRow == Surface.COLORIZED) {
@@ -964,7 +979,6 @@ final class NotificationCards {
                                 this.problem = eTpl.toString();
                             }
                         }
-                        Card existing = this.rows.get(next);
                         if (existing != null && existing.bg != bgView) {
                             remove(existing);
                             this.rows.remove(next);
@@ -1332,6 +1346,8 @@ final class NotificationCards {
         float stackX;
         int tint;
         int topClip;
+        Notification cachedNotification;
+        Surface cachedSurface;
         final NotificationBackgroundTint nativeTint = new NotificationBackgroundTint();
         final NotificationCornerTransition cornerTransition = new NotificationCornerTransition();
         final NotificationCornerTransition nativeCornerTransition = new NotificationCornerTransition();
