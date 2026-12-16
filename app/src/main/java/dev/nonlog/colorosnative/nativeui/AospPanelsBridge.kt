@@ -2899,6 +2899,15 @@ object AospPanelsBridge {
     @JvmStatic
     fun onQsDetailDialogShown(dialog: Dialog?) {
         if (dialog == null) return
+        val name = dialog.javaClass.name
+        if (name.contains("ScreenRecord", ignoreCase = true) ||
+            name.contains("MediaProjection", ignoreCase = true) ||
+            name.contains("Recorder", ignoreCase = true) ||
+            name.contains("Cast", ignoreCase = true)
+        ) {
+            clearQsDialogShadeHold()
+            return
+        }
         activeQsDetailDialogs[dialog] = true
         qsDialogHoldShadeOpenUntilMs = SystemClock.uptimeMillis() + 800L
     }

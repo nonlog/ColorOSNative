@@ -87,10 +87,13 @@ internal object NativeLiveUpdateHooker {
             }
         }
 
+        private val isPromotedOngoingMethod = Notification::class.java.declaredMethods.firstOrNull {
+            it.name == "isPromotedOngoing" && it.parameterCount == 0
+        }
+
         private fun active() = ready && ModuleRuntime.getBool(PrefKeys.NATIVE_LIVE_UPDATE, false)
-        // Always suppress ColorOS punch-hole Fluid Cloud capsule when Native Live Updates is enabled
-        private fun cosFallback() = false
-        private fun suppressCosContainer() = active()
+        private fun cosFallback() = ModuleRuntime.getBool(PrefKeys.NATIVE_LIVE_UPDATE_COS_FALLBACK, true)
+        private fun suppressCosContainer() = active() && (!cosFallback() || nativeChipActive)
 
         private fun schedule() {
             main.removeCallbacks(refresh)
@@ -115,44 +118,27 @@ internal object NativeLiveUpdateHooker {
                 !notifs.isNullOrEmpty()
         }.getOrDefault(false)
 
-        private fun isEligibleNativeLiveUpdateNotification(notif: Notification): Boolean {
-            if ((notif.flags and Notification.FLAG_GROUP_SUMMARY) != 0) return false
-            val isOngoing = (notif.flags and (Notification.FLAG_ONGOING_EVENT or Notification.FLAG_FOREGROUND_SERVICE)) != 0
-            if (!isOngoing) return false
+        private fun isGenuineNativeChipEntry(entry: Any?): Boolean {
+            if (entry == null) return false
+            val notif = runCatching {
+                (Reflect.callMethod(entry, "getSbn") as? StatusBarNotification)?.notification
+            }.getOrNull() ?: return false
             val template = notif.extras?.getString(Notification.EXTRA_TEMPLATE).orEmpty()
-            // Android 17 (marble) never renders a media player capsule in the status bar
-            if (notif.category == Notification.CATEGORY_TRANSPORT ||
-                template == Notification.MediaStyle::class.java.name ||
-                template.contains("MediaStyle")
-            ) {
-                return false
-            }
-            // Ongoing calls (`CATEGORY_CALL` / `CallStyle`) are natively handled by Android 17 `CallChipViewModel`
-            // (`OngoingCallInteractor`), so do not duplicate them into `NotifChipsViewModel` via `isPromotedOngoing`.
             if (notif.category == Notification.CATEGORY_CALL ||
                 template == Notification.CallStyle::class.java.name ||
                 template.contains("CallStyle")
             ) {
-                return false
+                return true
             }
-            if (notif.extras?.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER, false) == true) return true
-            if (template.contains("ProgressStyle")) return true
-            val extras = notif.extras
-            if (extras != null) {
-                val pMax = extras.getInt(Notification.EXTRA_PROGRESS_MAX, 0)
-                val pInd = extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE, false)
-                if (pMax > 0 || pInd) return true
-                for (k in extras.keySet()) {
-                    if (k != null && (k.contains("live_alert", ignoreCase = true) || k.contains("liveAlert", ignoreCase = true) || k.contains("fluid", ignoreCase = true))) {
-                        return true
-                    }
-                }
-            }
-            return false
+            return runCatching {
+                (isPromotedOngoingMethod?.invoke(notif) as? Boolean) == true
+            }.getOrDefault(false)
         }
 
         private fun shouldInterceptEntry(entry: Any?): Boolean {
-            return active()
+            if (!active()) return false
+            if (!cosFallback()) return true
+            return isGenuineNativeChipEntry(entry)
         }
 
         fun install() {
@@ -269,7 +255,7 @@ internal object NativeLiveUpdateHooker {
                 }
             })
 
-            // Suppress ColorOS MediaSeedling / MediaLiveAlertController / OplusLiveAlertViewModel punch-hole capsules
+            // Suppress ColorOS MediaSeedling / MediaLiveAlertController punch-hole capsules only when Fluid Cloud fallback is disabled
             runCatching {
                 Reflect.findClassIfExists("com.oplus.media.MediaSeedlingControlExImpl", loader)?.let { msCls ->
                     msCls.declaredMethods.filter {
@@ -278,7 +264,7 @@ internal object NativeLiveUpdateHooker {
                     }.forEach { m ->
                         ModuleRuntime.hookMethod(m, object : MethodHook() {
                             override fun before(param: Param) {
-                                if (active()) param.result = false
+                                if (active() && !cosFallback()) param.result = false
                             }
                         })
                     }
@@ -297,30 +283,15 @@ internal object NativeLiveUpdateHooker {
                     }?.forEach { m ->
                         ModuleRuntime.hookMethod(m, object : MethodHook() {
                             override fun before(param: Param) {
-                                if (active()) param.result = null
+                                if (active() && !cosFallback()) param.result = null
                             }
                         })
                     }
                 }
                 // Restore StatusBarIconView chip icon stripped by ColorOS 17 (`IconPack.getStatusBarChipIcon() { return null; }`),
                 // required by Compose `OngoingActivityChipKt.ChipIcon` -> `StatusBarNotificationIconViewStore.iconView(key)`
-                // for BOTH Ongoing Call Chips (`CallChipViewModel`) and Live Update Notification Chips (`NotifChipsViewModel`).
+                // for BOTH Ongoing Call Chips (`CallChipViewModel`) and genuine Live Update Notification Chips (`NotifChipsViewModel`).
                 installStatusBarChipIconPackRestore(loader)
-
-                // Promote eligible ongoing Live Alert / Timer / Progress notifications to Android 17 native OngoingActivityChipsViewModel
-                Notification::class.java.declaredMethods.firstOrNull {
-                    it.name == "isPromotedOngoing" && it.parameterCount == 0
-                }?.let { m ->
-                    ModuleRuntime.hookMethod(m, object : MethodHook() {
-                        override fun after(param: Param) {
-                            if (!active() || param.result == true) return
-                            val notif = param.thisObject as? Notification ?: return
-                            if (isEligibleNativeLiveUpdateNotification(notif)) {
-                                param.result = true
-                            }
-                        }
-                    })
-                }
             }
 
             ready = true
@@ -424,6 +395,7 @@ internal object NativeLiveUpdateHooker {
                 }?.apply { isAccessible = true }
 
                 fun buildChipIconView(mgr: Any, entry: Any): View? = runCatching {
+                    if (!isGenuineNativeChipEntry(entry)) return@runCatching null
                     val icons = entry.javaClass.getMethod("getIcons").invoke(entry) ?: return@runCatching null
                     val avail = (icons.javaClass.getMethod("getAreIconsAvailable").invoke(icons) as? Boolean) ?: false
                     if (!avail) return@runCatching null
@@ -521,7 +493,7 @@ internal object NativeLiveUpdateHooker {
             if (!on && !modeApplied) return
             if (on) modeApplied = true
             nativeChipActive = chipRelay.reconcile(on)
-            val suppress = on && !cosFallback()
+            val suppress = on && (!cosFallback() || nativeChipActive)
             applyControllers(suppress)
             repository.get()?.let { repo ->
                 Reflect.callMethod(repo, "reInitLiveAlert")
