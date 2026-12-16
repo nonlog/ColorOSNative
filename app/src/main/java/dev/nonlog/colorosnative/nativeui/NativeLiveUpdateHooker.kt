@@ -130,7 +130,7 @@ internal object NativeLiveUpdateHooker {
             if (notif.category == Notification.CATEGORY_CALL || template == Notification.CallStyle::class.java.name) {
                 return true
             }
-            if (notif.showsChronometer()) return true
+            if (notif.extras?.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER, false) == true) return true
             if (template.contains("ProgressStyle")) return true
             val extras = notif.extras
             if (extras != null) {
