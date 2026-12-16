@@ -2071,18 +2071,29 @@ object AospPanelsBridge {
         }
 
         if (blurComposite != null && art != null && art.numberOfLayers > 0) {
+            var swappedToBlur = false
             if (art.getDrawable(0) !== blurComposite) {
                 art.setDrawable(0, blurComposite)
                 blurComposite.callback = art
+                swappedToBlur = true
             }
             if (blurComposite.bounds != art.bounds) {
                 blurComposite.bounds = art.bounds
+                swappedToBlur = true
+            }
+            if (swappedToBlur) {
+                art.invalidateSelf()
+                (getRowBgNormal(row) as? View)?.invalidate()
+                row.invalidate()
             }
         } else {
             if (art != null && base != null && art.numberOfLayers > 0 && art.getDrawable(0) !== base) {
                 art.setDrawable(0, base)
                 base.callback = art
                 base.bounds = art.bounds
+                art.invalidateSelf()
+                (getRowBgNormal(row) as? View)?.invalidate()
+                row.invalidate()
             }
             val targetFillColor = resolveCardColorForSurface(ctx, onKeyguard)
             val baseFill = base ?: run {

@@ -30,7 +30,8 @@ final class ShadeBackdrop implements View.OnAttachStateChangeListener {
     private Field occluding;
     private Method onBlurApplied;
     private int paintedColor;
-    private Configuration paletteConfig;
+    private int paletteUiMode = -1;
+    private int paletteDensityDpi = -1;
     private boolean paletteHasBlur;
     private int panelColor;
     private boolean ready;
@@ -275,9 +276,10 @@ final class ShadeBackdrop implements View.OnAttachStateChangeListener {
         }
         boolean zBooleanValue = ((Boolean) this.blurSupported.invoke(this.scrim, new Object[0])).booleanValue();
         Configuration configuration = this.behind.getResources().getConfiguration();
-        if (this.paletteHasBlur != zBooleanValue || !configuration.equals(this.paletteConfig)) {
+        if (this.paletteHasBlur != zBooleanValue || configuration.uiMode != this.paletteUiMode || configuration.densityDpi != this.paletteDensityDpi) {
             this.panelColor = AospPanelsBridge.resolveShadeBackdropColor(this.behind.getContext(), zBooleanValue);
-            this.paletteConfig = new Configuration(configuration);
+            this.paletteUiMode = configuration.uiMode;
+            this.paletteDensityDpi = configuration.densityDpi;
             this.paletteHasBlur = zBooleanValue;
         }
         applyTint();
@@ -317,7 +319,8 @@ final class ShadeBackdrop implements View.OnAttachStateChangeListener {
             this.depth = null;
             this.scrim = null;
             this.viewExtension = null;
-            this.paletteConfig = null;
+            this.paletteUiMode = -1;
+            this.paletteDensityDpi = -1;
             this.paintedColor = 0;
             view.removeOnAttachStateChangeListener(this);
             try {
@@ -332,7 +335,8 @@ final class ShadeBackdrop implements View.OnAttachStateChangeListener {
             this.depth = null;
             this.scrim = null;
             this.viewExtension = null;
-            this.paletteConfig = null;
+            this.paletteUiMode = -1;
+            this.paletteDensityDpi = -1;
             this.paintedColor = 0;
             view.removeOnAttachStateChangeListener(this);
             try {
@@ -345,7 +349,8 @@ final class ShadeBackdrop implements View.OnAttachStateChangeListener {
             this.depth = null;
             this.scrim = null;
             this.viewExtension = null;
-            this.paletteConfig = null;
+            this.paletteUiMode = -1;
+            this.paletteDensityDpi = -1;
             this.paintedColor = 0;
             view.removeOnAttachStateChangeListener(this);
             try {

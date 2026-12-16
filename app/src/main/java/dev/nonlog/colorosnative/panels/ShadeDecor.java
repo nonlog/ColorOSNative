@@ -1130,7 +1130,7 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
             this.layout.cards.setEnabled(zEnabled);
             if (((this.lockedShade || zIsEditing) && !AospPanelsBridge.isLockscreenNotificationCardsEnabled()) || this.preview.visible() || !zEnabled) {
                 this.layout.cards.clear();
-            } else if (!zIsEditing && (this.fraction < 0.98f || splitLayout())) {
+            } else if (!zIsEditing && !AospPanelsBridge.shouldSuppressNotificationStackDraw() && (this.fraction < 0.94f || splitLayout())) {
                 this.layout.cards.update(this.frame);
             }
             if (zIsEditing) {
