@@ -620,7 +620,12 @@ final class CombinedEditorTiles {
     }
 
     void warmAsync() {
-        if (this.session != null || this.warming || this.runtime.combinedQs.layout.isEditing()) {
+        boolean editingNow = false;
+        try {
+            editingNow = this.runtime.combinedQs.layout.isEditing();
+        } catch (Throwable ignored) {
+        }
+        if (this.session != null || this.warming || editingNow) {
             return;
         }
         float curQsExp = AospPanelsBridge.currentQsExpansionFraction();
