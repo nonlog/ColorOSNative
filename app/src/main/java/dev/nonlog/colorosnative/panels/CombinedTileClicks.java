@@ -237,6 +237,9 @@ final class CombinedTileClicks {
         boolean z3 = field2.getBoolean(objInvoke);
         if (zRecorderBackend) {
             action = recorderAction(z, field3 != null && field3.getBoolean(objInvoke), i, z3);
+            if (action != Action.DETAIL_OPLUS) {
+                dev.nonlog.colorosnative.nativeui.AospPanelsBridge.notifyQsDialogActivityLaunch();
+            }
         } else {
             action = action(z, name, i, z3, z2);
         }

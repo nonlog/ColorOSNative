@@ -164,6 +164,7 @@ final class RecorderTileDialog {
         if (display.detail != Reflect.get(obj, "detailInteractor")) {
             return chain.proceed();
         }
+        dev.nonlog.colorosnative.nativeui.AospPanelsBridge.notifyQsDialogActivityLaunch();
         display.select(new Runnable() {
             @Override // java.lang.Runnable
             public final void run() {
@@ -178,6 +179,7 @@ final class RecorderTileDialog {
             if (this.r.locked() || ((Boolean) Reflect.call(obj, "screenRecordDisabled")).booleanValue()) {
                 return;
             }
+            dev.nonlog.colorosnative.nativeui.AospPanelsBridge.notifyQsDialogActivityLaunch();
             Reflect.invoke(method, obj2, obj3);
         } catch (Throwable th) {
             this.r.combinedQs.layout.warn(th);

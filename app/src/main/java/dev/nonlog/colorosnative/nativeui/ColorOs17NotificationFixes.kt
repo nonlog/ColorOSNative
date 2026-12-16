@@ -1022,6 +1022,29 @@ internal object ColorOs17NotificationFixes {
                     return shelf != null && AospPanelsBridge.isRowOnKeyguard(shelf)
                 }
 
+                val restoredShelfIcons = Collections.synchronizedMap(WeakHashMap<Any, ImageView>())
+                var latestNotifIconMgrRef: WeakReference<Any>? = null
+                var latestIconBuilderField: Field? = null
+                var latestGetDescriptorsMethod: Method? = null
+                var latestSetIcon3Method: Method? = null
+
+                Reflect.findClassIfExists(
+                    "com.android.systemui.statusbar.notification.icon.IconPack",
+                    loader
+                )?.let { iconPackClass ->
+                    iconPackClass.declaredMethods.firstOrNull {
+                        it.name == "getShelfIcon" && it.parameterCount == 0
+                    }?.let { m ->
+                        deoptimizeSafe(m)
+                        ModuleRuntime.hookFast("panels:cos17-iconpack-shelf-icon", m, XposedInterface.Hooker { chain ->
+                            val orig = chain.proceed()
+                            if (orig != null || !AospPanelsBridge.isNotificationCardsEnabled()) return@Hooker orig
+                            val pack = chain.thisObject ?: return@Hooker null
+                            restoredShelfIcons[pack]
+                        })
+                    }
+                }
+
                 // Restore shelfIcon creation stripped by ColorOS 17 in IconManager.createIcons(NotificationEntry)
                 Reflect.findClassIfExists(
                     "com.android.systemui.statusbar.notification.icon.IconManager",
@@ -1045,6 +1068,9 @@ internal object ColorOs17NotificationFixes {
                     val setIcon3Method = notifIconMgrClass.declaredMethods.firstOrNull {
                         it.name == "setIcon" && it.parameterCount == 3
                     }?.apply { isAccessible = true }
+                    latestIconBuilderField = iconBuilderField
+                    latestGetDescriptorsMethod = getDescriptorsMethod
+                    latestSetIcon3Method = setIcon3Method
                     val toSbIconMethod = notifIconMgrClass.declaredMethods.firstOrNull {
                         it.name == "toStatusBarIcon" && it.parameterCount == 3
                     }?.apply { isAccessible = true }
@@ -1152,17 +1178,20 @@ internal object ColorOs17NotificationFixes {
                             val res = chain.proceed()
                             if (!AospPanelsBridge.isNotificationCardsEnabled()) return@Hooker res
                             val mgr = chain.thisObject ?: return@Hooker res
+                            latestNotifIconMgrRef = WeakReference(mgr)
                             val entry = chain.args.getOrNull(0) ?: return@Hooker res
                             runCatching {
                                 val icons = cachedPublicMethod(entry.javaClass, "getIcons", 0)?.invoke(entry) ?: return@runCatching
                                 val avail = (cachedPublicMethod(icons.javaClass, "getAreIconsAvailable", 0)?.invoke(icons) as? Boolean) ?: false
-                                val existingShelf = cachedPublicMethod(icons.javaClass, "getShelfIcon", 0)?.invoke(icons) as? ImageView
+                                val existingShelf = (cachedPublicMethod(icons.javaClass, "getShelfIcon", 0)?.invoke(icons) as? ImageView)
+                                    ?: restoredShelfIcons[icons]
                                 val sbIcon = cachedPublicMethod(icons.javaClass, "getStatusBarIcon", 0)?.invoke(icons)
                                 if (!avail || sbIcon == null) return@runCatching
                                 val pair = getDescriptorsMethod?.invoke(mgr, entry) ?: return@runCatching
                                 val desc2 = cachedPublicMethod(pair.javaClass, "component2", 0)?.invoke(pair) ?: return@runCatching
                                 if (existingShelf != null) {
                                     setIcon3Method?.invoke(mgr, entry, desc2, existingShelf)
+                                    restoredShelfIcons[icons] = existingShelf
                                     return@runCatching
                                 }
                                 val builder = iconBuilderField?.get(mgr) ?: return@runCatching
@@ -1171,7 +1200,8 @@ internal object ColorOs17NotificationFixes {
                                 shelfIconView.scaleType = ImageView.ScaleType.CENTER_INSIDE
                                 shelfIconView.visibility = View.VISIBLE
                                 setIcon3Method?.invoke(mgr, entry, desc2, shelfIconView)
-                                findFieldInHierarchy(icons.javaClass, "mShelfIcon")?.set(icons, shelfIconView)
+                                restoredShelfIcons[icons] = shelfIconView
+                                runCatching { findFieldInHierarchy(icons.javaClass, "mShelfIcon")?.set(icons, shelfIconView) }
                             }
                             res
                         })
@@ -1475,23 +1505,71 @@ internal object ColorOs17NotificationFixes {
                         cachedPublicMethod(entry.javaClass, "getIcons", 0)?.invoke(entry)
                             ?: getObjectFieldInHierarchy(entry, "mIcons")
                     }.getOrNull() ?: return null
-                    val existing = (runCatching {
-                        cachedPublicMethod(iconsObj.javaClass, "getShelfIcon", 0)?.invoke(iconsObj) as? View
-                    }.getOrNull()) ?: (getObjectFieldInHierarchy(iconsObj, "mShelfIcon") as? View) ?: (getObjectFieldInHierarchy(iconsObj, "shelfIcon") as? View)
-                    if (existing != null) return existing
+                    val existing = restoredShelfIcons[iconsObj] ?: (runCatching {
+                        cachedPublicMethod(iconsObj.javaClass, "getShelfIcon", 0)?.invoke(iconsObj) as? ImageView
+                    }.getOrNull()) ?: (getObjectFieldInHierarchy(iconsObj, "mShelfIcon") as? ImageView) ?: (getObjectFieldInHierarchy(iconsObj, "shelfIcon") as? ImageView)
+                    if (existing != null && existing.drawable != null) {
+                        restoredShelfIcons[iconsObj] = existing
+                        return existing
+                    }
+                    // Primary path: use live IconManager + iconBuilder.createIconView(entry)
+                    val mgr = latestNotifIconMgrRef?.get()
+                    if (mgr != null) {
+                        val built = runCatching {
+                            val builder = latestIconBuilderField?.get(mgr) ?: return@runCatching null
+                            val createView = cachedPublicMethod(builder.javaClass, "createIconView", 1) ?: return@runCatching null
+                            val v = createView.invoke(builder, entry) as? ImageView ?: return@runCatching null
+                            v.scaleType = ImageView.ScaleType.CENTER_INSIDE
+                            v.visibility = View.VISIBLE
+                            val pair = latestGetDescriptorsMethod?.invoke(mgr, entry)
+                            val desc2 = pair?.let { cachedPublicMethod(it.javaClass, "component2", 0)?.invoke(it) }
+                            if (desc2 != null) {
+                                latestSetIcon3Method?.invoke(mgr, entry, desc2, v)
+                            }
+                            if (v.drawable == null) {
+                                val sbn = cachedPublicMethod(entry.javaClass, "getSbn", 0)?.invoke(entry) as? android.service.notification.StatusBarNotification
+                                sbn?.notification?.smallIcon?.let { v.setImageIcon(it) }
+                            }
+                            if (v.drawable != null) v else null
+                        }.getOrNull()
+                        if (built != null) {
+                            restoredShelfIcons[iconsObj] = built
+                            runCatching { findFieldInHierarchy(iconsObj.javaClass, "mShelfIcon")?.set(iconsObj, built) }
+                            return built
+                        }
+                    }
+                    // Fallback path: typed 3-arg StatusBarIconView(Context, String, StatusBarNotification)
                     return runCatching {
                         val sbIconView = (cachedPublicMethod(iconsObj.javaClass, "getStatusBarIcon", 0)?.invoke(iconsObj) as? ImageView)
                             ?: (getObjectFieldInHierarchy(iconsObj, "mStatusBarIcon") as? ImageView)
+                        val sbn = (cachedPublicMethod(entry.javaClass, "getSbn", 0)?.invoke(entry) as? android.service.notification.StatusBarNotification)
+                            ?: (sbIconView?.let { findFieldInHierarchy(it.javaClass, "mNotification")?.get(it) as? android.service.notification.StatusBarNotification })
+                        val sbViewCls = sbIconView?.javaClass
+                            ?: Reflect.findClassIfExists("com.android.systemui.statusbar.StatusBarIconView", loader)
                             ?: return@runCatching null
-                        val curSbIcon = cachedPublicMethod(sbIconView.javaClass, "getStatusBarIcon", 0)?.invoke(sbIconView) ?: return@runCatching null
-                        val clonedSbIcon = cachedPublicMethod(curSbIcon.javaClass, "clone", 0)?.invoke(curSbIcon) ?: curSbIcon
-                        val slot = (findFieldInHierarchy(sbIconView.javaClass, "mSlot")?.get(sbIconView) as? String) ?: "notif"
-                        val sbn = findFieldInHierarchy(sbIconView.javaClass, "mNotification")?.get(sbIconView)
-                        val ctor = sbIconView.javaClass.constructors.firstOrNull { it.parameterCount == 3 } ?: return@runCatching null
+                        val slot = (sbIconView?.let { findFieldInHierarchy(it.javaClass, "mSlot")?.get(it) as? String })
+                            ?: sbn?.packageName ?: "notif"
+                        val ctor = sbViewCls.constructors.firstOrNull {
+                            it.parameterCount == 3 &&
+                                Context::class.java.isAssignableFrom(it.parameterTypes[0]) &&
+                                it.parameterTypes[1] == String::class.java
+                        } ?: return@runCatching null
                         val created = ctor.newInstance(row.context, slot, sbn) as? ImageView ?: return@runCatching null
                         created.scaleType = ImageView.ScaleType.CENTER_INSIDE
-                        cachedPublicMethod(created.javaClass, "set", 1)?.invoke(created, clonedSbIcon)
-                        findFieldInHierarchy(iconsObj.javaClass, "mShelfIcon")?.set(iconsObj, created)
+                        val curSbIcon = sbIconView?.let { cachedPublicMethod(it.javaClass, "getStatusBarIcon", 0)?.invoke(it) }
+                        if (curSbIcon != null) {
+                            val clonedSbIcon = cachedPublicMethod(curSbIcon.javaClass, "clone", 0)?.invoke(curSbIcon) ?: curSbIcon
+                            cachedPublicMethod(created.javaClass, "set", 1)?.invoke(created, clonedSbIcon)
+                        }
+                        if (created.drawable == null) {
+                            sbn?.notification?.smallIcon?.let { created.setImageIcon(it) }
+                        }
+                        if (created.drawable == null && sbIconView?.drawable != null) {
+                            sbIconView.drawable.constantState?.newDrawable()?.mutate()?.let { created.setImageDrawable(it) }
+                        }
+                        if (created.drawable == null) return@runCatching null
+                        restoredShelfIcons[iconsObj] = created
+                        runCatching { findFieldInHierarchy(iconsObj.javaClass, "mShelfIcon")?.set(iconsObj, created) }
                         created
                     }.getOrNull()
                 }
@@ -1588,7 +1666,15 @@ internal object ColorOs17NotificationFixes {
                                     shelf.visibility = View.INVISIBLE
                                     shelf.alpha = 0f
                                 } else {
+                                    runCatching { cachedPublicMethod(shelf.javaClass, "setHideBackground", 1)?.invoke(shelf, false) }
+                                    shelf.visibility = View.VISIBLE
                                     shelf.alpha = 1f
+                                    runCatching {
+                                        (shelfIconsField?.get(shelf) as? View)?.let {
+                                            it.visibility = View.VISIBLE
+                                            it.alpha = 1f
+                                        }
+                                    }
                                 }
                                 if (shelfHidden || shelf.visibility != View.VISIBLE || shelf.alpha <= 0.02f) {
                                     val nssl = shelf.parent as? ViewGroup
@@ -1789,6 +1875,15 @@ internal object ColorOs17NotificationFixes {
                                                     vsGoneField?.setBoolean(vs, false)
                                                     vsHiddenField?.setBoolean(vs, false)
                                                     setViewStateAlpha(vs, 1f)
+                                                    runCatching { cachedPublicMethod(child.javaClass, "setHideBackground", 1)?.invoke(child, false) }
+                                                    child.visibility = View.VISIBLE
+                                                    child.alpha = 1f
+                                                    runCatching {
+                                                        (shelfIconsField?.get(child) as? View)?.let {
+                                                            it.visibility = View.VISIBLE
+                                                            it.alpha = 1f
+                                                        }
+                                                    }
                                                     styleShelfSurface(child)
                                                 }
                                             }

@@ -170,6 +170,7 @@ final class CombinedQsExpansion {
                     panelRuntime.combinedQs.layout.notificationScrim.bind(thisObject2, field5 != null && field5.getBoolean(thisObject2));
                     float fFloatValue = field6.getFloat(thisObject2);
                     panelRuntime.combinedQs.layout.shadeExpansion = fFloatValue;
+                    dev.nonlog.colorosnative.nativeui.AospPanelsBridge.reportShadeExpansionFraction(fFloatValue);
                     int i = field2.getInt(thisObject2);
                     boolean z7 = true;
                     boolean z8 = i == 1 || i == 2;

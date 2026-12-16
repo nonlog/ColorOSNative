@@ -979,7 +979,8 @@ internal object ColorOs17QsFixes {
                         val rawHeight = (chain.args.getOrNull(0) as? Number)?.toFloat() ?: return@Hooker chain.proceed()
                         val maxDist = (chain.args.getOrNull(1) as? Number)?.toInt() ?: return@Hooker chain.proceed()
                         if (maxDist <= 0) return@Hooker 0f
-                        rawHeight.coerceIn(0f, maxDist.toFloat())
+                        // rawHeight is dy (negative when swiping UP to collapse shade/QS); preserve negative delta
+                        rawHeight.coerceIn(-maxDist.toFloat(), maxDist.toFloat())
                     })
                 }
 

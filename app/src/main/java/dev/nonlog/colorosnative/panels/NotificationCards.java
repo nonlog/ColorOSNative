@@ -1087,6 +1087,7 @@ final class NotificationCards {
                 continue;
             }
             List<View> listSortedVisibleStackChildren = AospPanelsBridge.sortedVisibleStackChildren(viewGroup);
+            boolean pullingDown = AospPanelsBridge.isShadePullingDown();
             Card card2 = null;
             for (int i3 = 0; i3 < listSortedVisibleStackChildren.size(); i3++) {
                 View view = listSortedVisibleStackChildren.get(i3);
@@ -1096,7 +1097,10 @@ final class NotificationCards {
                         card2 = null;
                     } else {
                         card3.measuredThisPass = true;
-                        if (card2 != null && sameSeam(card2.stackBottom, card3.stackTop, card2.stackX, card3.stackX, card2.row.getWidth(), view.getWidth(), card3.joinGap, card3.alignmentTolerance) && card2.bottomClip <= (i = card3.joinGap) && card3.topClip <= i) {
+                        int effGap = pullingDown ? Math.max(card3.joinGap, Math.round(view.getResources().getDisplayMetrics().density * 20f)) : card3.joinGap;
+                        int effTol = pullingDown ? Math.max(card3.alignmentTolerance, Math.round(view.getResources().getDisplayMetrics().density * 16f)) : card3.alignmentTolerance;
+                        int clipLimit = pullingDown ? Math.max(card3.joinGap, Math.round(view.getResources().getDisplayMetrics().density * 24f)) : card3.joinGap;
+                        if (card2 != null && sameSeam(card2.stackBottom, card3.stackTop, card2.stackX, card3.stackX, card2.row.getWidth(), view.getWidth(), effGap, effTol) && card2.bottomClip <= clipLimit && card3.topClip <= clipLimit) {
                             card2.nextJoined |= JOIN_BOTTOM;
                             card3.nextJoined |= JOIN_TOP;
                             i2++;
