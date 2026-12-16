@@ -48,6 +48,8 @@ final class NotificationStackScrim {
     private View stack;
     private int stackId;
     private Method surfaceColor;
+    private Method ownScrollYMethod;
+    private boolean ownScrollYResolved;
     private boolean tracking;
     private boolean visible;
     private Class<?> windowType;
@@ -183,6 +185,9 @@ final class NotificationStackScrim {
         View view = (View) chain.getThisObject();
         SplitShadeChrome.Surface surface = this.splitLayer;
         if (surface == null || !surface.forList(view)) {
+            if (iIntValue > 0 && AospPanelsBridge.isNotificationCardsEnabled() && AospPanelsBridge.isShadeDecorOpen() && !AospPanelsBridge.isRowOnKeyguard(view)) {
+                return Integer.valueOf(iIntValue + Math.round(view.getResources().getDisplayMetrics().density * 64.0f));
+            }
             return Integer.valueOf(iIntValue);
         }
         return Integer.valueOf(scrollRange(iIntValue, field.getInt(view), field2.getInt(view), this.splitLayer.scrollEnd(field3 == null ? 0 : field3.getInt(view))));
@@ -422,7 +427,15 @@ final class NotificationStackScrim {
             int stackScrollY = 0;
             if (this.stack != null) {
                 try {
-                    Object scVal = Reflect.call(this.stack, "getOwnScrollY");
+                    if (!this.ownScrollYResolved) {
+                        this.ownScrollYResolved = true;
+                        try {
+                            this.ownScrollYMethod = this.stack.getClass().getMethod("getOwnScrollY", new Class[0]);
+                        } catch (NoSuchMethodException ignored2) {
+                            this.ownScrollYMethod = null;
+                        }
+                    }
+                    Object scVal = this.ownScrollYMethod != null ? this.ownScrollYMethod.invoke(this.stack, new Object[0]) : Integer.valueOf(this.stack.getScrollY());
                     if (scVal instanceof Number) {
                         stackScrollY = Math.max(0, ((Number) scVal).intValue());
                     }
@@ -435,7 +448,7 @@ final class NotificationStackScrim {
                 int i3 = this.scrimPos[0] - this.hostPos[0];
                 i = rect.left + i3;
                 width = rect.right + i3;
-                height = (rect.bottom + this.scrimPos[1]) - this.hostPos[1];
+                height = Math.max((rect.bottom + this.scrimPos[1]) - this.hostPos[1], rootView != null ? rootView.getHeight() - this.hostPos[1] : 0);
                 iRound = Math.max(0, rect.top + this.scrimPos[1]);
                 if (i2 > 0 && f < 0.90f && stackScrollY <= 0) {
                     float qqsShiftY = (view != null && view instanceof ViewGroup && ((ViewGroup) view).getChildCount() > 0) ? Math.min(0.0f, ((ViewGroup) view).getChildAt(0).getTranslationY()) : 0.0f;

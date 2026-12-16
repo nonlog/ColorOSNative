@@ -173,11 +173,11 @@ internal object ColorOs17QsFixes {
                 loader
             )?.declaredMethods?.filter { it.name == "emit" }?.forEach { deoptimizeSafe(it) }
 
+            val cachedProviders = ConcurrentHashMap<Int, Any>()
             deoptimizeSafe(toIconProvider)
             ModuleRuntime.hookFast("panels:cos17-qs-tile-icons", toIconProvider, XposedInterface.Hooker { chain ->
                 if (!AospPanelsBridge.isCombinedQsEnabled()) return@Hooker chain.proceed()
                 val rawState = chain.args.getOrNull(0) ?: return@Hooker chain.proceed()
-                val ctx = AospPanelsBridge.hostApplicationContext() ?: return@Hooker chain.proceed()
 
                 val rawSpec = (runCatching { specField.get(rawState) as? String }.getOrNull())?.lowercase()?.trim().orEmpty()
                 val labelText = (runCatching { labelField?.get(rawState) as? CharSequence }.getOrNull())
@@ -187,6 +187,9 @@ internal object ColorOs17QsFixes {
                     ?.toString().orEmpty()
 
                 val resId = resolveMarbleQsIconRes(rawSpec, labelText, tileState, secondary) ?: return@Hooker chain.proceed()
+                cachedProviders[resId]?.let { return@Hooker it }
+
+                val ctx = AospPanelsBridge.hostApplicationContext() ?: return@Hooker chain.proceed()
                 val drawable = loadModuleDrawable(ctx, resId) ?: return@Hooker chain.proceed()
                 val iconObj = runCatching { drawableIconCtor.newInstance(drawable) }.getOrNull()
                     ?: return@Hooker chain.proceed()
@@ -194,7 +197,11 @@ internal object ColorOs17QsFixes {
                 val copied = runCatching { copyMethod.invoke(rawState) }.getOrNull() ?: return@Hooker chain.proceed()
                 iconField.set(copied, iconObj)
                 iconSupplierField?.set(copied, null)
-                chain.proceed(arrayOf(copied))
+                val provider = chain.proceed(arrayOf(copied))
+                if (provider != null) {
+                    cachedProviders[resId] = provider
+                }
+                provider
             })
             HookLog.i(TAG, "Installed Android 17 marble QS tile icon replacement hook (25+ tile types)")
         }.onFailure {
@@ -1549,27 +1556,41 @@ internal object ColorOs17QsFixes {
             val scaledQsLongStyleCache = ConcurrentHashMap<Any, Any>()
             val scaledEditStyleCache = ConcurrentHashMap<Any, Any>()
 
+            val unsafePair = runCatching {
+                val unsafeCls = Class.forName("sun.misc.Unsafe")
+                val unsafe = unsafeCls.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
+                val alloc = unsafeCls.getMethod("allocateInstance", Class::class.java)
+                unsafe to alloc
+            }.getOrNull()
+            val classFieldsCache = ConcurrentHashMap<Class<*>, List<Field>>()
+            fun copyableFieldsOf(cls: Class<*>): List<Field> =
+                classFieldsCache.getOrPut(cls) {
+                    val list = ArrayList<Field>()
+                    var c: Class<*>? = cls
+                    while (c != null && c != Any::class.java) {
+                        for (f in c.declaredFields) {
+                            if (Modifier.isStatic(f.modifiers)) continue
+                            f.isAccessible = true
+                            list.add(f)
+                        }
+                        c = c.superclass
+                    }
+                    list
+                }
+
             fun cloneTextStyleWithSp(baseStyle: Any, fontSp: Double, lineSp: Double, cache: ConcurrentHashMap<Any, Any>): Any {
                 cache[baseStyle]?.let { return it }
                 val created = runCatching {
+                    val (unsafe, alloc) = unsafePair ?: return@runCatching baseStyle
                     if (fontSizeField == null || spanFontSizeField == null) return@runCatching baseStyle
                     val newFontUnit = packSp(fontSp.toFloat())
                     val newLineUnit = packSp(lineSp.toFloat())
                     val baseSpan = fontSizeField.get(baseStyle) ?: return@runCatching baseStyle
                     val basePara = paraStyleField?.get(baseStyle)
-                    val unsafeCls = Class.forName("sun.misc.Unsafe")
-                    val unsafe = unsafeCls.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
-                    val alloc = unsafeCls.getMethod("allocateInstance", Class::class.java)
                     fun shallowClone(src: Any): Any {
                         val dst = alloc.invoke(unsafe, src.javaClass)
-                        var c: Class<*>? = src.javaClass
-                        while (c != null && c != Any::class.java) {
-                            for (f in c.declaredFields) {
-                                if (Modifier.isStatic(f.modifiers)) continue
-                                f.isAccessible = true
-                                f.set(dst, f.get(src))
-                            }
-                            c = c.superclass
+                        for (f in copyableFieldsOf(src.javaClass)) {
+                            f.set(dst, f.get(src))
                         }
                         return dst
                     }

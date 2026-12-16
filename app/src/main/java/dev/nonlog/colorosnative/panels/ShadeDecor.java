@@ -431,7 +431,7 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
     }
 
     private int visibleHeaderHeight() {
-        return this.sharedHeader.placed() ? this.sharedHeader.reserve : headerHeight() + Math.round((expandedHeight() - headerHeight()) * this.fraction);
+        return this.sharedHeader.placed() ? this.sharedHeader.reserve : expandedHeight();
     }
 
     private void updateHostHeight() {
@@ -1105,6 +1105,16 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
         }
         try {
             boolean zIsEditing = this.layout.isEditing();
+            if (zIsEditing && this.wasEditing) {
+                AospPanelsBridge.updateShadeDecorState(true, true);
+                if (this.header.getVisibility() != 4) {
+                    this.header.setVisibility(4);
+                }
+                if (this.expandedClock.getVisibility() != 4) {
+                    this.expandedClock.setVisibility(4);
+                }
+                return true;
+            }
             AospPanelsBridge.updateShadeDecorState(true, zIsEditing || (this.fraction >= 0.98f && !splitLayout()));
             boolean z = (this.lockedShade || zIsEditing || this.preview.visible() || !splitLayout() || !this.frame.isShown()) ? false : true;
             if (z) {

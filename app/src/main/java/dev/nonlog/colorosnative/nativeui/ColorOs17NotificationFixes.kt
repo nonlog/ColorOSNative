@@ -40,6 +40,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import dev.nonlog.colorosnative.xposed.HookLog
 import dev.nonlog.colorosnative.xposed.ModuleRuntime
+import dev.nonlog.colorosnative.xposed.PrefKeys
 import dev.nonlog.colorosnative.xposed.Reflect
 import io.github.libxposed.api.XposedInterface
 import java.lang.ref.WeakReference
@@ -159,6 +160,136 @@ internal object ColorOs17NotificationFixes {
     @Volatile private var magneticIsDismissibleMethod: Method? = null
     @Volatile private var expandButtonStylist: ((View) -> Unit)? = null
     @Volatile private var smartReplyStylist: ((View) -> Unit)? = null
+    @Volatile private var cachedGeminiMonoSmallIcon: android.graphics.drawable.Icon? = null
+    @Volatile private var cachedGeminiColoredIcon: android.graphics.drawable.Icon? = null
+    @Volatile private var cachedGeminiColoredBitmap: android.graphics.Bitmap? = null
+    private val knownGeminiGroupKeys = Collections.synchronizedSet(HashSet<String>())
+
+    private fun isGeminiNotifDirect(sbn: android.service.notification.StatusBarNotification?): Boolean {
+        if (sbn == null || sbn.packageName != "com.google.android.googlequicksearchbox") return false
+        val notif = sbn.notification ?: return false
+        if (notif.channelId?.contains("gemini", ignoreCase = true) == true) return true
+        if (notif.shortcutId?.contains("gemini", ignoreCase = true) == true) return true
+        val extras = notif.extras
+        if (extras != null) {
+            if (extras.getString("chime.client_id")?.contains("gemini", ignoreCase = true) == true) return true
+            if (extras.getCharSequence("android.substName")?.toString()?.contains("gemini", ignoreCase = true) == true) return true
+        }
+        val gk = sbn.groupKey
+        if (!gk.isNullOrEmpty() && knownGeminiGroupKeys.contains(gk)) return true
+        return false
+    }
+
+    private fun extractMessagingSenderIcon(notif: android.app.Notification?): android.graphics.drawable.Icon? {
+        val extras = notif?.extras ?: return null
+        return runCatching {
+            @Suppress("DEPRECATION")
+            val rawArr = extras.getParcelableArray("android.messages") ?: return@runCatching null
+            val msgs = android.app.Notification.MessagingStyle.Message.getMessagesFromBundleArray(rawArr)
+            @Suppress("DEPRECATION")
+            val selfUser = extras.getParcelable<android.app.Person>("android.messagingUser")
+            for (i in msgs.indices.reversed()) {
+                val sender = msgs[i].senderPerson
+                if (sender != null && sender != selfUser && sender.icon != null) {
+                    return@runCatching sender.icon
+                }
+            }
+            for (i in msgs.indices.reversed()) {
+                val ic = msgs[i].senderPerson?.icon
+                if (ic != null) return@runCatching ic
+            }
+            null
+        }.getOrNull()
+    }
+
+    private fun harvestGeminiIconsFromSbn(
+        ctx: Context?,
+        sbn: android.service.notification.StatusBarNotification?,
+        launcherApps: android.content.pm.LauncherApps? = null,
+    ) {
+        if (!isGeminiNotifDirect(sbn) || sbn == null) return
+        val notif = sbn.notification ?: return
+        sbn.groupKey?.takeIf { it.isNotEmpty() }?.let { knownGeminiGroupKeys.add(it) }
+        val isSummary = (notif.flags and android.app.Notification.FLAG_GROUP_SUMMARY) != 0
+        if (!isSummary && notif.smallIcon != null) {
+            cachedGeminiMonoSmallIcon = notif.smallIcon
+        }
+        extractMessagingSenderIcon(notif)?.let { senderIcon ->
+            cachedGeminiColoredIcon = senderIcon
+            if (cachedGeminiColoredBitmap == null && ctx != null) {
+                runCatching {
+                    val d = senderIcon.loadDrawable(ctx)
+                    if (d != null) {
+                        val sz = (24f * ctx.resources.displayMetrics.density).roundToInt().coerceIn(48, 128)
+                        val bmp = android.graphics.Bitmap.createBitmap(sz, sz, android.graphics.Bitmap.Config.ARGB_8888)
+                        d.setBounds(0, 0, sz, sz)
+                        d.draw(Canvas(bmp))
+                        cachedGeminiColoredBitmap = bmp
+                    }
+                }
+            }
+        }
+        if (cachedGeminiColoredBitmap == null && ctx != null) {
+            runCatching {
+                val la = launcherApps ?: ctx.getSystemService(android.content.pm.LauncherApps::class.java)
+                if (la != null) {
+                    val q = android.content.pm.LauncherApps.ShortcutQuery()
+                        .setPackage("com.google.android.googlequicksearchbox")
+                        .setShortcutIds(listOf("Gemini_shortcut_id"))
+                        .setQueryFlags(
+                            android.content.pm.LauncherApps.ShortcutQuery.FLAG_MATCH_DYNAMIC or
+                                android.content.pm.LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED or
+                                android.content.pm.LauncherApps.ShortcutQuery.FLAG_MATCH_MANIFEST or
+                                android.content.pm.LauncherApps.ShortcutQuery.FLAG_MATCH_CACHED
+                        )
+                    val shortcuts = la.getShortcuts(q, sbn.user)
+                    val info = shortcuts?.firstOrNull()
+                    if (info != null) {
+                        val d = la.getShortcutIconDrawable(info, ctx.resources.displayMetrics.densityDpi)
+                        if (d != null) {
+                            val sz = (24f * ctx.resources.displayMetrics.density).roundToInt().coerceIn(48, 128)
+                            val bmp = android.graphics.Bitmap.createBitmap(sz, sz, android.graphics.Bitmap.Config.ARGB_8888)
+                            d.setBounds(0, 0, sz, sz)
+                            d.draw(Canvas(bmp))
+                            cachedGeminiColoredBitmap = bmp
+                            if (cachedGeminiColoredIcon == null) {
+                                cachedGeminiColoredIcon = android.graphics.drawable.Icon.createWithBitmap(bmp)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (cachedGeminiMonoSmallIcon == null) {
+            val bmp = cachedGeminiColoredBitmap
+            if (bmp != null) {
+                runCatching {
+                    val mono = android.graphics.Bitmap.createBitmap(bmp.width, bmp.height, android.graphics.Bitmap.Config.ARGB_8888)
+                    val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        colorFilter = android.graphics.PorterDuffColorFilter(Color.WHITE, PorterDuff.Mode.SRC_IN)
+                    }
+                    Canvas(mono).drawBitmap(bmp, 0f, 0f, paint)
+                    cachedGeminiMonoSmallIcon = android.graphics.drawable.Icon.createWithBitmap(mono)
+                }
+            }
+        }
+    }
+
+    private fun resolveGeminiColoredHeaderDrawable(
+        ctx: Context,
+        summarySbn: android.service.notification.StatusBarNotification?,
+        childSbn: android.service.notification.StatusBarNotification?,
+    ): Drawable? {
+        harvestGeminiIconsFromSbn(ctx, childSbn)
+        harvestGeminiIconsFromSbn(ctx, summarySbn)
+        cachedGeminiColoredBitmap?.let { bmp ->
+            return android.graphics.drawable.BitmapDrawable(ctx.resources, bmp)
+        }
+        val icon = extractMessagingSenderIcon(childSbn?.notification)
+            ?: extractMessagingSenderIcon(summarySbn?.notification)
+            ?: cachedGeminiColoredIcon
+        return icon?.let { runCatching { it.loadDrawable(ctx) }.getOrNull() }
+    }
 
     fun install(loader: ClassLoader) {
         installNotificationContrastFix(loader)
@@ -899,12 +1030,120 @@ internal object ColorOs17NotificationFixes {
                     val iconBuilderField = runCatching {
                         notifIconMgrClass.getDeclaredField("iconBuilder").apply { isAccessible = true }
                     }.getOrNull()
+                    val notifCollectionField = runCatching {
+                        notifIconMgrClass.getDeclaredField("notifCollection").apply { isAccessible = true }
+                    }.getOrNull()
+                    val launcherAppsField = runCatching {
+                        notifIconMgrClass.getDeclaredField("launcherApps").apply { isAccessible = true }
+                    }.getOrNull()
+                    val shadeContextField = runCatching {
+                        notifIconMgrClass.getDeclaredField("shadeContext").apply { isAccessible = true }
+                    }.getOrNull()
                     val getDescriptorsMethod = notifIconMgrClass.declaredMethods.firstOrNull {
                         it.name == "getIconDescriptors" && it.parameterCount == 1 && !Modifier.isStatic(it.modifiers)
                     }?.apply { isAccessible = true }
                     val setIcon3Method = notifIconMgrClass.declaredMethods.firstOrNull {
                         it.name == "setIcon" && it.parameterCount == 3
                     }?.apply { isAccessible = true }
+                    val toSbIconMethod = notifIconMgrClass.declaredMethods.firstOrNull {
+                        it.name == "toStatusBarIcon" && it.parameterCount == 3
+                    }?.apply { isAccessible = true }
+                    val notifSmallIconField = findFieldInHierarchy(android.app.Notification::class.java, "mSmallIcon")
+                    val sbIconTypeClass = Reflect.findClassIfExists("com.android.internal.statusbar.StatusBarIcon\$Type", loader)
+                    val typePeopleAvatar = enumConst(sbIconTypeClass, "PeopleAvatar")
+                    val typeNotifSmallIcon = enumConst(sbIconTypeClass, "NotifSmallIcon")
+
+                    fun scanGeminiSiblingsIfNeeded(mgr: Any, targetSbn: android.service.notification.StatusBarNotification) {
+                        val ctx = (runCatching { shadeContextField?.get(mgr) as? Context }.getOrNull())
+                            ?: AospPanelsBridge.hostApplicationContext()
+                        val la = runCatching { launcherAppsField?.get(mgr) as? android.content.pm.LauncherApps }.getOrNull()
+                        val coll = runCatching { notifCollectionField?.get(mgr) }.getOrNull()
+                        val all = runCatching {
+                            cachedPublicMethod(coll?.javaClass ?: return@runCatching null, "getAllNotifs", 0)?.invoke(coll) as? Collection<*>
+                        }.getOrNull()
+                        all?.forEach { item ->
+                            if (item == null) return@forEach
+                            val itemSbn = runCatching {
+                                cachedPublicMethod(item.javaClass, "getSbn", 0)?.invoke(item) as? android.service.notification.StatusBarNotification
+                            }.getOrNull() ?: return@forEach
+                            if (itemSbn.packageName == "com.google.android.googlequicksearchbox") {
+                                if (isGeminiNotifDirect(itemSbn)) {
+                                    harvestGeminiIconsFromSbn(ctx, itemSbn, la)
+                                }
+                            }
+                        }
+                        harvestGeminiIconsFromSbn(ctx, targetSbn, la)
+                    }
+
+                    // Normalize Gemini group summary & child status-bar / shelf icons so Google 'G' (0x7f080ebc)
+                    // NEVER appears in the status bar or NotificationShelf!
+                    notifIconMgrClass.declaredMethods.firstOrNull {
+                        it.name == "getIconDescriptor" && it.parameterCount == 2 &&
+                            it.parameterTypes[1] == Boolean::class.javaPrimitiveType
+                    }?.let { descMethod ->
+                        ModuleRuntime.hookFast("panels:cos17-gemini-icon-descriptor", descMethod, XposedInterface.Hooker { chain ->
+                            val mgr = chain.thisObject ?: return@Hooker chain.proceed()
+                            val entry = chain.args.getOrNull(0) ?: return@Hooker chain.proceed()
+                            val redact = (chain.args.getOrNull(1) as? Boolean) ?: false
+                            val sbn = runCatching {
+                                cachedPublicMethod(entry.javaClass, "getSbn", 0)?.invoke(entry) as? android.service.notification.StatusBarNotification
+                            }.getOrNull()
+                            if (sbn != null && sbn.packageName == "com.google.android.googlequicksearchbox") {
+                                if (!isGeminiNotifDirect(sbn)) {
+                                    scanGeminiSiblingsIfNeeded(mgr, sbn)
+                                }
+                                if (isGeminiNotifDirect(sbn)) {
+                                    if (cachedGeminiMonoSmallIcon == null || cachedGeminiColoredIcon == null) {
+                                        scanGeminiSiblingsIfNeeded(mgr, sbn)
+                                    } else {
+                                        val ctx = (runCatching { shadeContextField?.get(mgr) as? Context }.getOrNull())
+                                            ?: AospPanelsBridge.hostApplicationContext()
+                                        val la = runCatching { launcherAppsField?.get(mgr) as? android.content.pm.LauncherApps }.getOrNull()
+                                        harvestGeminiIconsFromSbn(ctx, sbn, la)
+                                    }
+                                    val notif = sbn.notification
+                                    notif?.extras?.putCharSequence("android.substName", "Gemini")
+                                    val iconsPack = runCatching { cachedPublicMethod(entry.javaClass, "getIcons", 0)?.invoke(entry) }.getOrNull()
+                                    val monoIcon = cachedGeminiMonoSmallIcon
+                                    if (notif != null && monoIcon != null) {
+                                        val isSummary = (notif.flags and android.app.Notification.FLAG_GROUP_SUMMARY) != 0
+                                        if (isSummary && notif.smallIcon !== monoIcon) {
+                                            runCatching { notifSmallIconField?.set(notif, monoIcon) }
+                                        }
+                                    }
+                                    val useAospMono = ModuleRuntime.getBool(PrefKeys.NATIVE_NOTIFY_ICON, false)
+                                    if (!redact && !useAospMono) {
+                                        val colorIcon = extractMessagingSenderIcon(notif) ?: cachedGeminiColoredIcon
+                                        if (colorIcon != null && toSbIconMethod != null && typePeopleAvatar != null) {
+                                            val built = runCatching { toSbIconMethod.invoke(mgr, colorIcon, entry, typePeopleAvatar) }.getOrNull()
+                                            if (built != null) {
+                                                if (iconsPack != null) {
+                                                    runCatching {
+                                                        cachedPublicMethod(iconsPack.javaClass, "setPeopleAvatarDescriptor", 1)?.invoke(iconsPack, built)
+                                                    }
+                                                }
+                                                return@Hooker built
+                                            }
+                                        }
+                                    } else if (monoIcon != null && toSbIconMethod != null && typeNotifSmallIcon != null) {
+                                        val builtMono = runCatching { toSbIconMethod.invoke(mgr, monoIcon, entry, typeNotifSmallIcon) }.getOrNull()
+                                        if (builtMono != null) {
+                                            if (iconsPack != null) {
+                                                runCatching {
+                                                    cachedPublicMethod(iconsPack.javaClass, "setSmallIconDescriptor", 1)?.invoke(iconsPack, builtMono)
+                                                    if (useAospMono) {
+                                                        cachedPublicMethod(iconsPack.javaClass, "setPeopleAvatarDescriptor", 1)?.invoke(iconsPack, null)
+                                                    }
+                                                }
+                                            }
+                                            return@Hooker builtMono
+                                        }
+                                    }
+                                }
+                            }
+                            chain.proceed()
+                        })
+                    }
 
                     notifIconMgrClass.declaredMethods.filter {
                         (it.name == "createIcons" || it.name == "updateIcons") && it.parameterCount >= 1
@@ -917,16 +1156,20 @@ internal object ColorOs17NotificationFixes {
                             runCatching {
                                 val icons = cachedPublicMethod(entry.javaClass, "getIcons", 0)?.invoke(entry) ?: return@runCatching
                                 val avail = (cachedPublicMethod(icons.javaClass, "getAreIconsAvailable", 0)?.invoke(icons) as? Boolean) ?: false
-                                val existingShelf = cachedPublicMethod(icons.javaClass, "getShelfIcon", 0)?.invoke(icons)
+                                val existingShelf = cachedPublicMethod(icons.javaClass, "getShelfIcon", 0)?.invoke(icons) as? ImageView
                                 val sbIcon = cachedPublicMethod(icons.javaClass, "getStatusBarIcon", 0)?.invoke(icons)
-                                if (!avail || existingShelf != null || sbIcon == null) return@runCatching
+                                if (!avail || sbIcon == null) return@runCatching
+                                val pair = getDescriptorsMethod?.invoke(mgr, entry) ?: return@runCatching
+                                val desc2 = cachedPublicMethod(pair.javaClass, "component2", 0)?.invoke(pair) ?: return@runCatching
+                                if (existingShelf != null) {
+                                    setIcon3Method?.invoke(mgr, entry, desc2, existingShelf)
+                                    return@runCatching
+                                }
                                 val builder = iconBuilderField?.get(mgr) ?: return@runCatching
                                 val createView = cachedPublicMethod(builder.javaClass, "createIconView", 1) ?: return@runCatching
                                 val shelfIconView = createView.invoke(builder, entry) as? ImageView ?: return@runCatching
                                 shelfIconView.scaleType = ImageView.ScaleType.CENTER_INSIDE
                                 shelfIconView.visibility = View.VISIBLE
-                                val pair = getDescriptorsMethod?.invoke(mgr, entry) ?: return@runCatching
-                                val desc2 = cachedPublicMethod(pair.javaClass, "component2", 0)?.invoke(pair) ?: return@runCatching
                                 setIcon3Method?.invoke(mgr, entry, desc2, shelfIconView)
                                 findFieldInHierarchy(icons.javaClass, "mShelfIcon")?.set(icons, shelfIconView)
                             }
@@ -939,8 +1182,14 @@ internal object ColorOs17NotificationFixes {
                 var lastNsslRef: WeakReference<ViewGroup>? = null
                 val showShelfField = findFieldInHierarchy(shelfClass, "mShowNotificationShelf")
                 val enableShelfClipField = findFieldInHierarchy(shelfClass, "mEnableNotificationClipping")
+                val shelfPaddingField = findFieldInHierarchy(shelfClass, "mPaddingBetweenElements")
+                val shelfCornerAnimField = findFieldInHierarchy(shelfClass, "mCornerAnimationDistance")
+                val shelfNormalColorField = findFieldInHierarchy(shelfClass, "mNormalColor")
                 val setActualHeightMethod = shelfClass.methods.firstOrNull {
                     it.name == "setActualHeight" && it.parameterCount == 1
+                }
+                val setActualWidthMethod = shelfClass.methods.firstOrNull {
+                    it.name == "setActualWidth" && it.parameterCount == 1
                 }
                 val getActualHeightMethod = cachedPublicMethod(shelfClass, "getActualHeight", 0)
                 val bgNormalField = findFieldInHierarchy(shelfClass, "mBackgroundNormal")
@@ -953,6 +1202,10 @@ internal object ColorOs17NotificationFixes {
                 val shelfIconSizeField = shelfIconsClass?.let { findFieldInHierarchy(it, "mIconSize") }
                 val shelfDotDiamField = shelfIconsClass?.let { findFieldInHierarchy(it, "mStaticDotDiameter") }
                 val shelfDotPadField = shelfIconsClass?.let { findFieldInHierarchy(it, "mDotPadding") }
+                val shelfThemedPrimaryField = shelfIconsClass?.let { findFieldInHierarchy(it, "mThemedTextColorPrimary") }
+                val shelfThemedInverseField = shelfIconsClass?.let { findFieldInHierarchy(it, "mThemedTextColorPrimaryInverse") }
+                val shelfOverrideColorField = shelfIconsClass?.let { findFieldInHierarchy(it, "mOverrideIconColor") }
+                val shelfUseInverseField = shelfIconsClass?.let { findFieldInHierarchy(it, "mUseInverseOverrideIconColor") }
 
                 // Prevent StatusIconContainer.initDimens() on uiMode/config reloads from resetting shelf iconSize back to 0
                 if (shelfIconsClass != null) {
@@ -1028,6 +1281,11 @@ internal object ColorOs17NotificationFixes {
                     runCatching {
                         showShelfField?.setBoolean(shelf, true)
                         enableShelfClipField?.setBoolean(shelf, true)
+                        shelfPaddingField?.setInt(shelf, dp(shelf, 4f))
+                        shelfCornerAnimField?.setFloat(shelf, dp(shelf, 48f).toFloat())
+                        val isNight = (shelf.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+                        val opaqueShelfBg = (AospPanelsBridge.resolveCardColorForSurface(shelf.context, onKeyguard = false) and 0x00FFFFFF) or -0x1000000
+                        shelfNormalColorField?.setInt(shelf, opaqueShelfBg)
                         // ColorOS 17 zeroed R.dimen.notification_shelf_height to 1px and mIconSize to 0; restore marble's 48dp shelf!
                         shelf.layoutParams?.let { lp ->
                             if (lp.height != targetH) {
@@ -1053,10 +1311,15 @@ internal object ColorOs17NotificationFixes {
                                     icons.layoutParams = ilp
                                 }
                             }
-                            val padH = dp(shelf, 16f)
+                            val padH = dp(shelf, 14f)
                             if (icons.paddingLeft != padH || icons.paddingRight != padH) {
                                 icons.setPadding(padH, 0, padH, 0)
                             }
+                            val shelfIconTint = if (isNight) 0xFFE1E3E3.toInt() else 0xFF191C1C.toInt()
+                            shelfThemedPrimaryField?.setInt(icons, shelfIconTint)
+                            shelfThemedInverseField?.setInt(icons, shelfIconTint)
+                            shelfOverrideColorField?.setBoolean(icons, true)
+                            shelfUseInverseField?.setBoolean(icons, false)
                             if (shelfIconSizeField != null) shelfIconSizeField.setInt(icons, targetIconSize)
                             else setNumericFieldInHierarchy(icons, "mIconSize", targetIconSize)
                             if (shelfDotDiamField != null) shelfDotDiamField.setInt(icons, dp(shelf, 4f))
@@ -1072,23 +1335,23 @@ internal object ColorOs17NotificationFixes {
                     nssl: ViewGroup?,
                     ambient: Any?,
                     stackEnd: Float,
+                    margin: Int,
                     tol: Float,
                 ): Boolean {
                     if (nssl == null || AospPanelsBridge.isFullQsOrEditorCoveringNotifications()) return false
                     if (ambient != null) {
                         ensureAmbientFields(ambient)
                         val expFrac = runCatching { ambExpFracField?.getFloat(ambient) }.getOrNull()
-                        if (expFrac != null && expFrac in 0.001f..0.55f) return false
-                        val qsExpFrac = runCatching { ambQsExpFracField?.getFloat(ambient) }.getOrNull()
-                        if (qsExpFrac != null && qsExpFrac > 0.12f) return false
+                        if (expFrac != null && expFrac in 0.001f..0.45f) return false
                     }
                     val density = nssl.resources.displayMetrics.density
+                    val effMargin = maxOf(margin, (16f * density).roundToInt())
+                    val effStackEnd = stackEnd - effMargin
                     val scrollY = runCatching {
                         (if (ambient != null) ambScrollYField?.getInt(ambient) else null)
                             ?: (cachedPublicMethod(nssl.javaClass, "getOwnScrollY", 0)?.invoke(nssl) as? Number)?.toInt()
                             ?: nssl.scrollY
-                    }.getOrDefault(0)
-                    if (scrollY > (2f * density).roundToInt()) return true
+                    }.getOrDefault(0).coerceAtLeast(0)
 
                     val topPad = runCatching {
                         (if (ambient != null) (ambTopPadField?.get(ambient) as? Number)?.toFloat() else null)
@@ -1112,13 +1375,13 @@ internal object ColorOs17NotificationFixes {
                             val isHidden = (vs?.let { runCatching { vsHiddenField?.getBoolean(it) }.getOrNull() }) ?: false
                             if (isHidden) continue
                             val vsY = (vs?.let { runCatching { vsYField?.getFloat(it) }.getOrNull() }) ?: child.translationY
-                            if (vsY > 0f && vsY < minChildY) minChildY = vsY
+                            if (vsY < minChildY) minChildY = vsY
                             val intrinsicH = (runCatching {
                                 (cachedPublicMethod(child.javaClass, "getIntrinsicHeight", 0)?.invoke(child) as? Number)?.toInt()
                             }.getOrNull()
                                 ?: (vs?.let { runCatching { vsHeightField?.getInt(it) }.getOrNull() })
                                 ?: child.height).coerceAtLeast(0)
-                            if (vsY + intrinsicH > stackEnd + tol) return true
+                            if (scrollY == 0 && vsY + intrinsicH > effStackEnd + tol) return true
                             cumHeight += intrinsicH + (if (itemCount > 0) rowGap else 0f)
                             rowCount++
                             itemCount++
@@ -1128,20 +1391,59 @@ internal object ColorOs17NotificationFixes {
                             val isHidden = (vs?.let { runCatching { vsHiddenField?.getBoolean(it) }.getOrNull() }) ?: false
                             if (isGone || isHidden) continue
                             val vsY = (vs?.let { runCatching { vsYField?.getFloat(it) }.getOrNull() }) ?: child.translationY
-                            if (vsY > 0f && vsY < minChildY) minChildY = vsY
+                            if (vsY < minChildY) minChildY = vsY
                             val hdrH = ((vs?.let { runCatching { vsHeightField?.getInt(it) }.getOrNull() }) ?: child.height).coerceAtLeast(0)
                             cumHeight += hdrH + (if (itemCount > 0) sectionGap else 0f)
                             itemCount++
                         }
                     }
                     if (rowCount == 0) return false
-                    if (minChildY < Float.MAX_VALUE * 0.5f && stackEnd < minChildY + 80f * density) return false
-                    val startY = if (minChildY < Float.MAX_VALUE * 0.5f) minChildY + scrollY.coerceAtLeast(0) else topPad
-                    return (startY + cumHeight) > (stackEnd + tol)
+                    val unscrolledStartY = when {
+                        topPad > 40f * density -> topPad
+                        minChildY < Float.MAX_VALUE * 0.5f -> (minChildY + scrollY).coerceAtLeast(0f)
+                        else -> topPad
+                    }
+                    if (effStackEnd < unscrolledStartY + 80f * density) return false
+                    return (unscrolledStartY + cumHeight) > (effStackEnd + tol)
+                }
+
+                fun syncShelfHorizontalAlignment(shelf: View) {
+                    val nssl = shelf.parent as? ViewGroup ?: return
+                    var refRow: View? = null
+                    for (i in 0 until nssl.childCount) {
+                        val c = nssl.getChildAt(i) ?: continue
+                        if (c.visibility != View.GONE && c.width > 0 && c.javaClass.simpleName.endsWith("ExpandableNotificationRow")) {
+                            refRow = c
+                            break
+                        }
+                    }
+                    val targetRow = refRow ?: return
+                    if (shelf.width > 0) {
+                        val targetTx = (targetRow.left - shelf.left).toFloat()
+                        if (abs(shelf.translationX - targetTx) > 0.5f) {
+                            shelf.translationX = targetTx
+                        }
+                        if (abs(shelf.width - targetRow.width) > 2) {
+                            runCatching { setActualWidthMethod?.invoke(shelf, targetRow.width.toFloat()) }
+                        }
+                    }
                 }
 
                 fun styleShelfSurface(shelf: View) {
                     if (!AospPanelsBridge.isNotificationCardsEnabled()) return
+                    val isNight = (shelf.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+                    val opaqueShelfBg = (AospPanelsBridge.resolveCardColorForSurface(shelf.context, onKeyguard = false) and 0x00FFFFFF) or -0x1000000
+                    runCatching { shelfNormalColorField?.setInt(shelf, opaqueShelfBg) }
+                    (runCatching { shelfIconsField?.get(shelf) as? View }.getOrNull())?.let { icons ->
+                        val shelfIconTint = if (isNight) 0xFFE1E3E3.toInt() else 0xFF191C1C.toInt()
+                        runCatching {
+                            shelfThemedPrimaryField?.setInt(icons, shelfIconTint)
+                            shelfThemedInverseField?.setInt(icons, shelfIconTint)
+                            shelfOverrideColorField?.setBoolean(icons, true)
+                            shelfUseInverseField?.setBoolean(icons, false)
+                        }
+                    }
+                    syncShelfHorizontalAlignment(shelf)
                     val bgNormal = (bgNormalField?.get(shelf) as? View)
                         ?: (getObjectFieldInHierarchy(shelf, "mBackgroundNormal") as? View)
                         ?: return
@@ -1226,6 +1528,16 @@ internal object ColorOs17NotificationFixes {
                                 (curParent as? ViewGroup)?.removeView(shelfIcon)
                                 iconsGroup.addView(shelfIcon, ViewGroup.LayoutParams(iconSize, iconSize))
                             }
+                            if (shelfIcon.width != iconSize || shelfIcon.height != iconSize) {
+                                val exactSpec = View.MeasureSpec.makeMeasureSpec(iconSize, View.MeasureSpec.EXACTLY)
+                                shelfIcon.measure(exactSpec, exactSpec)
+                                val shelfH = if (shelf.height > 0) shelf.height else dp(shelf, 48f)
+                                val top = ((shelfH - iconSize) / 2).coerceAtLeast(0)
+                                shelfIcon.layout(0, top, iconSize, top + iconSize)
+                            }
+                        }
+                        if (shelfIconSizeField != null) {
+                            shelfIconSizeField.setInt(iconsGroup, iconSize)
                         }
                         for (idx in iconsGroup.childCount - 1 downTo 0) {
                             val existing = iconsGroup.getChildAt(idx) ?: continue
@@ -1262,15 +1574,21 @@ internal object ColorOs17NotificationFixes {
                                 !isShelfOnKeyguard(shelf)
                             ) {
                                 val shelfVs = runCatching { getViewStateMethod?.invoke(shelf) }.getOrNull()
-                                val forceHide = countRenderableShelfIcons(shelf) == 0 || AospPanelsBridge.isFullQsOrEditorCoveringNotifications() || AospPanelsBridge.currentQsExpansionFraction() > 0.06f
-                                val shelfHidden = forceHide || ((shelfVs?.let { runCatching { vsHiddenField?.getBoolean(it) }.getOrNull() }) ?: false)
+                                val forceHide = countRenderableShelfIcons(shelf) == 0 ||
+                                    AospPanelsBridge.isFullQsOrEditorCoveringNotifications() ||
+                                    AospPanelsBridge.shouldSuppressNotificationStackDraw()
+                                val shelfHidden = forceHide ||
+                                    shelf.visibility != View.VISIBLE ||
+                                    ((shelfVs?.let { runCatching { vsHiddenField?.getBoolean(it) }.getOrNull() }) ?: false)
                                 if (shelfHidden) {
-                                    if (shelfVs != null) {
+                                    if (forceHide && shelfVs != null) {
                                         runCatching { vsHiddenField?.setBoolean(shelfVs, true) }
                                         setViewStateAlpha(shelfVs, 0f)
                                     }
                                     shelf.visibility = View.INVISIBLE
                                     shelf.alpha = 0f
+                                } else {
+                                    shelf.alpha = 1f
                                 }
                                 if (shelfHidden || shelf.visibility != View.VISIBLE || shelf.alpha <= 0.02f) {
                                     val nssl = shelf.parent as? ViewGroup
@@ -1375,6 +1693,7 @@ internal object ColorOs17NotificationFixes {
 
                     var lastAmbientRef: WeakReference<Any>? = null
                     var cachedStackEnd = 3000f
+                    var cachedMarginBottom = 0
 
                     // Block ColorOS OplusStackedNotificationExImpl from clobbering NotificationShelf.yTranslation to 3168 offscreen on Unlocked Shade
                     Reflect.findClassIfExists(
@@ -1438,8 +1757,8 @@ internal object ColorOs17NotificationFixes {
                                 runCatching {
                                     val tol = 4f * cachedDensity
                                     val stackEnd = if (cachedStackEnd > 200f) cachedStackEnd else (cachedNsslHeight - 48f * cachedDensity)
-                                    val qsCovering = AospPanelsBridge.isFullQsOrEditorCoveringNotifications() || AospPanelsBridge.currentQsExpansionFraction() > 0.06f
-                                    val isOverflowing = !qsCovering && doesUnlockedStackOverflow(nssl, ambient, stackEnd, tol)
+                                    val qsCovering = AospPanelsBridge.isFullQsOrEditorCoveringNotifications() || AospPanelsBridge.shouldSuppressNotificationStackDraw()
+                                    val isOverflowing = !qsCovering && doesUnlockedStackOverflow(nssl, ambient, stackEnd, cachedMarginBottom, tol)
                                     for (i in 0 until nssl.childCount) {
                                         val child = nssl.getChildAt(i) ?: continue
                                         val simple = child.javaClass.simpleName
@@ -1507,15 +1826,17 @@ internal object ColorOs17NotificationFixes {
                             val f2 = (chain.args.getOrNull(1) as? Number)?.toFloat() ?: return@Hooker chain.proceed()
                             val margin = (chain.args.getOrNull(2) as? Number)?.toInt() ?: 0
                             cachedStackEnd = f
+                            cachedMarginBottom = margin
                             val nssl = lastNsslRef?.get()
                             val ambient = lastAmbientRef?.get()
                             val tol = 4f * cachedDensity
-                            if (!doesUnlockedStackOverflow(nssl, ambient, f, tol)) {
+                            if (!doesUnlockedStackOverflow(nssl, ambient, f, margin, tol)) {
                                 return@Hooker f + tol
                             }
                             val minShelfH = 48f * cachedDensity
                             val effShelfH = if (f2 < minShelfH * 0.5f) minShelfH else f2
-                            (f - margin) - effShelfH
+                            val effMargin = maxOf(margin, (16f * cachedDensity).roundToInt())
+                            (f - effMargin) - effShelfH
                         })
                     }
                 }
@@ -2927,25 +3248,20 @@ internal object ColorOs17NotificationFixes {
                                 ?: (if (childEntry != null) cachedPublicMethod(childEntry.javaClass, "getSbn", 0)?.invoke(childEntry) else null)
                         }.getOrNull()) as? android.service.notification.StatusBarNotification ?: return@runCatching
                         val childNotif = childSbn.notification ?: return@runCatching
-                        val isGemini = summaryNotif.channelId?.contains("Gemini", ignoreCase = true) == true ||
-                            childNotif.channelId?.contains("Gemini", ignoreCase = true) == true ||
-                            childNotif.shortcutId?.contains("Gemini", ignoreCase = true) == true
+                        val isGemini = isGeminiNotifDirect(sbn) || isGeminiNotifDirect(childSbn)
                         if (!isGemini) return@runCatching
-                        val childSmallIcon = childNotif.smallIcon ?: return@runCatching
+                        sbn.groupKey?.takeIf { it.isNotEmpty() }?.let { knownGeminiGroupKeys.add(it) }
+                        val childSmallIcon = childNotif.smallIcon
                         val curIcon = summaryNotif.smallIcon
-                        val needIconSwap = curIcon == null || (childSmallIcon.type == android.graphics.drawable.Icon.TYPE_RESOURCE &&
-                            (curIcon.type != android.graphics.drawable.Icon.TYPE_RESOURCE || curIcon.resId != childSmallIcon.resId))
-                        if (needIconSwap) {
+                        val needIconSwap = childSmallIcon != null && (curIcon == null ||
+                            (childSmallIcon.type == android.graphics.drawable.Icon.TYPE_RESOURCE &&
+                                (curIcon.type != android.graphics.drawable.Icon.TYPE_RESOURCE || curIcon.resId != childSmallIcon.resId)))
+                        if (needIconSwap && childSmallIcon != null) {
                             findFieldInHierarchy(android.app.Notification::class.java, "mSmallIcon")?.set(summaryNotif, childSmallIcon)
-                            summaryNotif.extras?.putCharSequence("android.substName", "Gemini")
-                            val clickL = getObjectFieldInHierarchy(container, "mHeaderClickListener")
-                            val recM = cachedPublicMethod(container.javaClass, "recreateNotificationHeader", 2)
-                            if (recM != null) {
-                                recM.invoke(container, clickL, true)
-                            }
                         }
+                        summaryNotif.extras?.putCharSequence("android.substName", "Gemini")
                         val appNameId = Resources.getSystem().getIdentifier("app_name_text", "id", "android")
-                        val childDrawable = runCatching { childSmallIcon.loadDrawable(container.context) }.getOrNull()
+                        val coloredHeaderDrawable = resolveGeminiColoredHeaderDrawable(container.context, sbn, childSbn)
                         listOfNotNull(
                             getObjectFieldInHierarchy(container, "mGroupHeader") as? View,
                             getObjectFieldInHierarchy(container, "mMinimizedGroupHeader") as? View,
@@ -2955,14 +3271,16 @@ internal object ColorOs17NotificationFixes {
                                     if (tv.text?.toString() != "Gemini") tv.text = "Gemini"
                                 }
                             }
-                            if (childDrawable != null) {
+                            if (coloredHeaderDrawable != null) {
                                 (hdr.findViewById<View>(android.R.id.icon) as? ImageView)?.let { iv ->
                                     iv.imageTintList = null
                                     iv.colorFilter = null
                                     runCatching { cachedPublicMethod(iv.javaClass, "setOriginalIconColor", 1)?.invoke(iv, 1) }
-                                    if (needIconSwap || iv.tag != childSmallIcon.resId) {
-                                        iv.tag = childSmallIcon.resId
-                                        iv.setImageDrawable(childDrawable.constantState?.newDrawable(container.resources)?.mutate() ?: childDrawable)
+                                    if (iv.drawable == null || iv.drawable !== iv.tag) {
+                                        val fresh = coloredHeaderDrawable.constantState?.newDrawable(container.resources)?.mutate()
+                                            ?: coloredHeaderDrawable
+                                        iv.tag = fresh
+                                        iv.setImageDrawable(fresh)
                                     }
                                 }
                             }

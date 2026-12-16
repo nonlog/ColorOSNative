@@ -127,8 +127,13 @@ internal object NativeLiveUpdateHooker {
             ) {
                 return false
             }
-            if (notif.category == Notification.CATEGORY_CALL || template == Notification.CallStyle::class.java.name) {
-                return true
+            // Ongoing calls (`CATEGORY_CALL` / `CallStyle`) are natively handled by Android 17 `CallChipViewModel`
+            // (`OngoingCallInteractor`), so do not duplicate them into `NotifChipsViewModel` via `isPromotedOngoing`.
+            if (notif.category == Notification.CATEGORY_CALL ||
+                template == Notification.CallStyle::class.java.name ||
+                template.contains("CallStyle")
+            ) {
+                return false
             }
             if (notif.extras?.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER, false) == true) return true
             if (template.contains("ProgressStyle")) return true
@@ -297,6 +302,11 @@ internal object NativeLiveUpdateHooker {
                         })
                     }
                 }
+                // Restore StatusBarIconView chip icon stripped by ColorOS 17 (`IconPack.getStatusBarChipIcon() { return null; }`),
+                // required by Compose `OngoingActivityChipKt.ChipIcon` -> `StatusBarNotificationIconViewStore.iconView(key)`
+                // for BOTH Ongoing Call Chips (`CallChipViewModel`) and Live Update Notification Chips (`NotifChipsViewModel`).
+                installStatusBarChipIconPackRestore(loader)
+
                 // Promote eligible ongoing Live Alert / Timer / Progress notifications to Android 17 native OngoingActivityChipsViewModel
                 Notification::class.java.declaredMethods.firstOrNull {
                     it.name == "isPromotedOngoing" && it.parameterCount == 0
@@ -385,6 +395,125 @@ internal object NativeLiveUpdateHooker {
             if (suppress == lastContainerSuppressed) return
             if (suppress) modeApplied = true
             applyControllers(suppress)
+        }
+
+        private val restoredChipIcons = java.util.Collections.synchronizedMap(WeakHashMap<Any, View>())
+        @Volatile private var latestNotifIconMgrRef = WeakReference<Any>(null)
+
+        private fun installStatusBarChipIconPackRestore(loader: ClassLoader) {
+            runCatching {
+                val iconPackClass = Reflect.findClassIfExists(
+                    "com.android.systemui.statusbar.notification.icon.IconPack",
+                    loader
+                ) ?: return
+                val iconMgrClass = Reflect.findClassIfExists(
+                    "com.android.systemui.statusbar.notification.icon.IconManager",
+                    loader
+                ) ?: return
+                val iconBuilderField = runCatching {
+                    iconMgrClass.getDeclaredField("iconBuilder").apply { isAccessible = true }
+                }.getOrNull()
+                val getDescriptorsMethod = iconMgrClass.declaredMethods.firstOrNull {
+                    it.name == "getIconDescriptors" && it.parameterCount == 1 && !java.lang.reflect.Modifier.isStatic(it.modifiers)
+                }?.apply { isAccessible = true }
+                val setIcon3Method = iconMgrClass.declaredMethods.firstOrNull {
+                    it.name == "setIcon" && it.parameterCount == 3
+                }?.apply { isAccessible = true }
+                val createSbIconViewMethod = iconMgrClass.declaredMethods.firstOrNull {
+                    it.name == "createSbIconView" && it.parameterCount == 2
+                }?.apply { isAccessible = true }
+
+                fun buildChipIconView(mgr: Any, entry: Any): View? = runCatching {
+                    val icons = entry.javaClass.getMethod("getIcons").invoke(entry) ?: return@runCatching null
+                    val avail = (icons.javaClass.getMethod("getAreIconsAvailable").invoke(icons) as? Boolean) ?: false
+                    if (!avail) return@runCatching null
+                    restoredChipIcons[icons]?.let { return@runCatching it }
+                    val builder = iconBuilderField?.get(mgr)
+                    val ctx = (builder?.let { runCatching { Reflect.getObjectField(it, "context") as? android.content.Context }.getOrNull() })
+                        ?: AospPanelsBridge.hostApplicationContext()
+                    val created = if (createSbIconViewMethod != null && ctx != null) {
+                        createSbIconViewMethod.invoke(mgr, ctx, entry) as? android.widget.ImageView
+                    } else if (builder != null) {
+                        val createM = builder.javaClass.methods.firstOrNull { it.name == "createIconView" && it.parameterCount == 1 }
+                        (createM?.invoke(builder, entry) as? android.widget.ImageView)?.also { iv ->
+                            iv.scaleType = android.widget.ImageView.ScaleType.CENTER_INSIDE
+                            val pair = getDescriptorsMethod?.invoke(mgr, entry)
+                            val desc1 = pair?.javaClass?.getMethod("component1")?.invoke(pair)
+                            if (desc1 != null) setIcon3Method?.invoke(mgr, entry, desc1, iv)
+                        }
+                    } else null
+                    if (created != null) {
+                        created.visibility = View.VISIBLE
+                        restoredChipIcons[icons] = created
+                    }
+                    created
+                }.getOrNull()
+
+                iconPackClass.declaredMethods.firstOrNull {
+                    it.name == "getStatusBarChipIcon" && it.parameterCount == 0
+                }?.let { getChipMethod ->
+                    runCatching { ModuleRuntime.requireModule().deoptimize(getChipMethod) }
+                    ModuleRuntime.hookMethod(getChipMethod, object : MethodHook() {
+                        override fun after(param: Param) {
+                            if (param.result != null) return
+                            val pack = param.thisObject ?: return
+                            restoredChipIcons[pack]?.let { param.result = it }
+                        }
+                    })
+                }
+
+                iconMgrClass.declaredMethods.filter {
+                    (it.name == "createIcons" || it.name == "updateIcons") && it.parameterCount >= 1
+                }.forEach { m ->
+                    runCatching { ModuleRuntime.requireModule().deoptimize(m) }
+                    ModuleRuntime.hookMethod(m, object : MethodHook() {
+                        override fun after(param: Param) {
+                            if (param.throwable != null) return
+                            val mgr = param.thisObject ?: return
+                            latestNotifIconMgrRef = WeakReference(mgr)
+                            val entry = param.args.getOrNull(0) ?: return
+                            if (m.name == "createIcons") {
+                                buildChipIconView(mgr, entry)
+                            } else {
+                                val icons = runCatching { entry.javaClass.getMethod("getIcons").invoke(entry) }.getOrNull()
+                                if (icons != null && restoredChipIcons[icons] == null) {
+                                    buildChipIconView(mgr, entry)
+                                }
+                            }
+                        }
+                    })
+                }
+
+                // Fallback for entries created before IconManager hook or queried lazily by StatusBarNotificationIconViewStore
+                Reflect.findClassIfExists(
+                    "com.android.systemui.statusbar.notification.icon.ui.viewbinder.NotificationIconContainerViewBinderKt\$iconViewStoreBy\$1",
+                    loader
+                )?.declaredMethods?.firstOrNull {
+                    it.name == "iconView" && it.parameterCount == 1
+                }?.let { iconViewMethod ->
+                    runCatching { ModuleRuntime.requireModule().deoptimize(iconViewMethod) }
+                    ModuleRuntime.hookMethod(iconViewMethod, object : MethodHook() {
+                        override fun after(param: Param) {
+                            if (param.result != null) return
+                            val self = param.thisObject ?: return
+                            val key = param.args.getOrNull(0) as? String ?: return
+                            val mgr = latestNotifIconMgrRef.get() ?: return
+                            runCatching {
+                                val pipeline = Reflect.getObjectField(self, "\$this_iconViewStoreBy") ?: return@runCatching
+                                val entry = pipeline.javaClass.getMethod("getEntry", String::class.java).invoke(pipeline, key)
+                                    ?: return@runCatching
+                                val created = buildChipIconView(mgr, entry)
+                                if (created != null) {
+                                    param.result = created
+                                }
+                            }
+                        }
+                    })
+                }
+                HookLog.i(TAG, "Installed ColorOS 17 IconPack.getStatusBarChipIcon restore for Ongoing Call & Live Update chips")
+            }.onFailure {
+                HookLog.w(TAG, "IconPack.getStatusBarChipIcon restore skipped", it)
+            }
         }
 
         private fun reconcile(forceStock: Boolean = false) {

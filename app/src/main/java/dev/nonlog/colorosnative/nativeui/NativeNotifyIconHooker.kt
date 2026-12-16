@@ -46,7 +46,6 @@ internal object NativeNotifyIconHooker {
     }
 
     fun hook(loader: ClassLoader) {
-        if (!ModuleRuntime.getBool(PrefKeys.NATIVE_NOTIFY_ICON, false)) return
         var count = 0
         Reflect.findClassIfExists(
             "com.oplus.systemui.statusbar.notification.util.OplusNotificationSmallIconUtil",
