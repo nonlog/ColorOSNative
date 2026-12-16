@@ -27,7 +27,6 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.outlined.AutoAwesomeMosaic
 import androidx.compose.material.icons.outlined.BatteryChargingFull
-import androidx.compose.material.icons.outlined.BatteryStd
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.ColorLens
 import androidx.compose.material.icons.outlined.ContentPaste
@@ -84,6 +83,7 @@ import kotlin.math.roundToInt
 
 private enum class NativeUiSubSheet {
     StatusBarIcons,
+    ClockFont,
     LiveUpdate,
     QuickSettings,
     NotificationCards,
@@ -110,7 +110,8 @@ internal fun NativeUiScreen(
     var aospSbIcons by remember { mutableStateOf(AppPrefStore.getBool(context, PrefKeys.AOSP_STATUS_BAR_ICONS)) }
     var sbPackMode by remember { mutableIntStateOf(StatusBarIconPackStore.currentMode(context)) }
     var sbPackLabel by remember { mutableStateOf(StatusBarIconPackStore.currentCustomLabel(context)) }
-    var aospBattery by remember { mutableStateOf(AppPrefStore.getBool(context, PrefKeys.AOSP_STATUS_BATTERY)) }
+    var sbClockFont by remember { mutableStateOf(AppPrefStore.getBool(context, PrefKeys.STATUS_BAR_CLOCK_FONT, true)) }
+    var sbClockFontStyle by remember { mutableIntStateOf(AppPrefStore.getInt(context, PrefKeys.STATUS_BAR_CLOCK_FONT_STYLE, 1).coerceIn(1, 4)) }
     var liveUpdate by remember { mutableStateOf(AppPrefStore.getBool(context, PrefKeys.NATIVE_LIVE_UPDATE)) }
     var liveUpdateCosFallback by remember { mutableStateOf(AppPrefStore.getBool(context, PrefKeys.NATIVE_LIVE_UPDATE_COS_FALLBACK, true)) }
     var notifyIcon by remember { mutableStateOf(AppPrefStore.getBool(context, PrefKeys.NATIVE_NOTIFY_ICON)) }
@@ -214,7 +215,7 @@ internal fun NativeUiScreen(
         }
     }
 
-    val statusBarItems = listOf(stackedSignal, signalTypeLeft, networkTypeFont, aospSbIcons, aospBattery, liveUpdate, notifyIcon)
+    val statusBarItems = listOf(stackedSignal, signalTypeLeft, networkTypeFont, aospSbIcons, sbClockFont, liveUpdate, notifyIcon)
     val qsNotifItems = listOf(aospQs, aospNotifCards, bubbles)
     val interactionItems = listOf(backGesture, volume, powerMenu, clipboard, floatingToolbar, imeSwitcher, settingsTheme)
     val chargingItems = listOf(chargingEffect, chargingSound)
@@ -228,6 +229,18 @@ internal fun NativeUiScreen(
         stringResource(R.string.pref_aosp_sb_icons_live_custom, sbPackLabel!!)
     } else {
         stringResource(R.string.pref_aosp_sb_icons_live_builtin)
+    }
+
+    val clockFontStyleLabel = when (sbClockFontStyle) {
+        2 -> "Inter"
+        3 -> "Manrope"
+        4 -> "Figtree"
+        else -> "Google Sans Flex"
+    }
+    val clockFontLiveSummary = if (!sbClockFont) {
+        stringResource(R.string.pref_sb_clock_font_summary)
+    } else {
+        stringResource(R.string.pref_sb_clock_font_live, clockFontStyleLabel)
     }
 
     val liveUpdateSummary = if (!liveUpdate) {
@@ -354,16 +367,17 @@ internal fun NativeUiScreen(
                 )
             }
         }
-        item(key = "sb_aosp_battery", contentType = "switch_row") {
+        item(key = "sb_clock_font", contentType = "two_target_row") {
             SegmentedItem(SegmentPosition.Middle) {
-                SettingSwitchRow(
-                    icon = Icons.Outlined.BatteryStd,
-                    title = stringResource(R.string.pref_aosp_battery_title),
-                    summary = stringResource(R.string.pref_aosp_battery_summary),
-                    checked = aospBattery,
+                SettingTwoTargetRow(
+                    icon = Icons.Outlined.TextFormat,
+                    title = stringResource(R.string.pref_sb_clock_font_title),
+                    summary = clockFontLiveSummary,
+                    checked = sbClockFont,
+                    onOpenDetails = { activeSheet = NativeUiSubSheet.ClockFont },
                     onCheckedChange = {
-                        aospBattery = it
-                        AppPrefStore.setBool(context, PrefKeys.AOSP_STATUS_BATTERY, it)
+                        sbClockFont = it
+                        AppPrefStore.setBool(context, PrefKeys.STATUS_BAR_CLOCK_FONT, it)
                     },
                 )
             }
@@ -723,6 +737,52 @@ internal fun NativeUiScreen(
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+
+                    NativeUiSubSheet.ClockFont -> {
+                        SheetHeaderBlock(
+                            icon = Icons.Outlined.TextFormat,
+                            title = stringResource(R.string.pref_sb_clock_font_title),
+                            subtitle = stringResource(R.string.pref_sb_clock_font_summary),
+                        )
+                        val fontOptions = listOf(
+                            1 to "Google Sans Flex",
+                            2 to "Inter",
+                            3 to "Manrope",
+                            4 to "Figtree",
+                        )
+                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                            fontOptions.forEachIndexed { idx, (styleId, label) ->
+                                SegmentedButton(
+                                    selected = sbClockFont && sbClockFontStyle == styleId,
+                                    onClick = {
+                                        sbClockFont = true
+                                        sbClockFontStyle = styleId
+                                        AppPrefStore.setBool(context, PrefKeys.STATUS_BAR_CLOCK_FONT, true)
+                                        AppPrefStore.setInt(context, PrefKeys.STATUS_BAR_CLOCK_FONT_STYLE, styleId)
+                                    },
+                                    shape = SegmentedButtonDefaults.itemShape(index = idx, count = fontOptions.size),
+                                ) {
+                                    Text(
+                                        text = if (styleId == 1) "Sans Flex" else label,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.pref_sb_clock_font_hint, clockFontStyleLabel),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(14.dp),
                             )
                         }
                     }

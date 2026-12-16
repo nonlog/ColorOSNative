@@ -58,21 +58,23 @@
     <string name="pref_network_style_vector_hint">Renders Evolution X 17 (or active custom icon pack) vector 5G / LTE glyphs on Dual &amp; Single SIM</string>
     <string name="pref_network_style_font_hint">Renders isolated Google Sans Rounded Bold from APK ByteBuffer, unaffected by custom fonts</string>
 
-    <string name="pref_aosp_sb_icons_title">AOSP Status Bar Icons</string>
-    <string name="pref_aosp_sb_icons_summary">Replace Wi-Fi, Bluetooth, DND &amp; status icons with native vectors</string>
-    <string name="pref_aosp_sb_icons_live_builtin">Evolution X 17 vectors · Tap for icon pack</string>
+    <string name="pref_aosp_sb_icons_title">AOSP Status Bar Icons &amp; Battery</string>
+    <string name="pref_aosp_sb_icons_summary">Replace Wi-Fi, Bluetooth, Location, DND &amp; battery capsule with native Android 17 style</string>
+    <string name="pref_aosp_sb_icons_live_builtin">Evolution X 17 icons &amp; battery · Tap for icon pack</string>
     <string name="pref_aosp_sb_icons_live_custom">Pack: %1$s · Tap to configure</string>
     <string name="pref_sb_pack_builtin">Evolution X 17</string>
     <string name="pref_sb_pack_custom">Custom Pack</string>
-    <string name="pref_sb_pack_builtin_hint">Built-in Evolution X 12.4 (Android 17 marble) vector status bar icons with uniform optical spacing</string>
+    <string name="pref_sb_pack_builtin_hint">Built-in Evolution X 12.4 (Android 17 marble) vector status bar icons and horizontal capsule battery</string>
     <string name="pref_sb_pack_custom_active">Active pack: %1$s</string>
     <string name="pref_sb_pack_custom_none">No custom pack imported yet (using built-in Evolution X fallback)</string>
     <string name="pref_sb_pack_import_btn">Import Icon Pack (.apk / .zip)</string>
     <string name="snackbar_sb_pack_imported">Imported %1$s (%2$d icons) — applied live</string>
     <string name="toast_sb_pack_import_failed">Icon pack import failed: %1$s</string>
 
-    <string name="pref_aosp_battery_title">AOSP Capsule Battery</string>
-    <string name="pref_aosp_battery_summary">Android 17 horizontal battery capsule with embedded percentage</string>
+    <string name="pref_sb_clock_font_title">Status Bar Clock &amp; Date Font</string>
+    <string name="pref_sb_clock_font_summary">Apply Google Sans Flex to status bar clock and shade header clock/date</string>
+    <string name="pref_sb_clock_font_live">%1$s · Tap to switch typeface</string>
+    <string name="pref_sb_clock_font_hint">Active typeface: %1$s (loaded isolated from APK, immune to custom system fonts)</string>
 
     <string name="pref_live_update_title">Native Live Updates</string>
     <string name="pref_live_update_summary">Android 17 status bar chips for calls, recording &amp; promoted tasks</string>

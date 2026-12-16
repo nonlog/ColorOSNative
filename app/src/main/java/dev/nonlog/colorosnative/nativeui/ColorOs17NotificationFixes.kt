@@ -419,7 +419,7 @@ internal object ColorOs17NotificationFixes {
                 }.getOrNull()
 
                 fun forceUnstacked(ruler: Any?) {
-                    if (ruler == null) return
+                    if (ruler == null || AospPanelsBridge.isFullQsOrEditorCoveringNotifications()) return
                     runCatching { curStackedField?.setBoolean(ruler, false) }
                     runCatching {
                         val flow = flowField?.get(ruler) ?: return@runCatching
@@ -826,8 +826,29 @@ internal object ColorOs17NotificationFixes {
                     runCatching { bgCls.getDeclaredField("mBackground").apply { isAccessible = true } }.getOrNull()
                 }
 
+                var ambSbStateField: Field? = null
+                var ambExpFracField: Field? = null
+                var ambQsExpFracField: Field? = null
+                var ambScrollYField: Field? = null
+                var ambTopPadField: Field? = null
+                var ambFieldsResolved = false
+
+                fun ensureAmbientFields(ambient: Any) {
+                    if (ambFieldsResolved) return
+                    val cls = ambient.javaClass
+                    ambSbStateField = findFieldInHierarchy(cls, "mStatusBarState")
+                    ambExpFracField = findFieldInHierarchy(cls, "mExpansionFraction")
+                    ambQsExpFracField = findFieldInHierarchy(cls, "mQsExpansionFraction")
+                    ambScrollYField = findFieldInHierarchy(cls, "mScrollY")
+                    ambTopPadField = findFieldInHierarchy(cls, "mTopPadding")
+                    ambFieldsResolved = true
+                }
+
                 fun isAmbientOnKeyguard(ambient: Any?): Boolean {
                     if (ambient == null) return false
+                    ensureAmbientFields(ambient)
+                    val state = runCatching { ambSbStateField?.getInt(ambient) }.getOrNull()
+                    if (state != null) return state == 1
                     return runCatching {
                         cachedPublicMethod(ambient.javaClass, "isOnKeyguard", 0)?.invoke(ambient) as? Boolean
                     }.getOrNull() ?: false
@@ -1022,29 +1043,24 @@ internal object ColorOs17NotificationFixes {
                     stackEnd: Float,
                     tol: Float,
                 ): Boolean {
-                    if (nssl == null) return false
+                    if (nssl == null || AospPanelsBridge.isFullQsOrEditorCoveringNotifications()) return false
                     if (ambient != null) {
-                        val expFrac = runCatching {
-                            (cachedPublicMethod(ambient.javaClass, "getExpansionFraction", 0)?.invoke(ambient) as? Number)?.toFloat()
-                                ?: (findFieldInHierarchy(ambient.javaClass, "mExpansionFraction")?.getFloat(ambient))
-                        }.getOrNull()
+                        ensureAmbientFields(ambient)
+                        val expFrac = runCatching { ambExpFracField?.getFloat(ambient) }.getOrNull()
                         if (expFrac != null && expFrac in 0.001f..0.55f) return false
-                        val qsExpFrac = runCatching {
-                            (cachedPublicMethod(ambient.javaClass, "getQsExpansionFraction", 0)?.invoke(ambient) as? Number)?.toFloat()
-                                ?: (findFieldInHierarchy(ambient.javaClass, "mQsExpansionFraction")?.getFloat(ambient))
-                        }.getOrNull()
+                        val qsExpFrac = runCatching { ambQsExpFracField?.getFloat(ambient) }.getOrNull()
                         if (qsExpFrac != null && qsExpFrac > 0.12f) return false
                     }
                     val density = nssl.resources.displayMetrics.density
                     val scrollY = runCatching {
-                        (if (ambient != null) cachedPublicMethod(ambient.javaClass, "getScrollY", 0)?.invoke(ambient) as? Number else null)?.toInt()
+                        (if (ambient != null) ambScrollYField?.getInt(ambient) else null)
                             ?: (cachedPublicMethod(nssl.javaClass, "getOwnScrollY", 0)?.invoke(nssl) as? Number)?.toInt()
                             ?: nssl.scrollY
                     }.getOrDefault(0)
                     if (scrollY > (2f * density).roundToInt()) return true
 
                     val topPad = runCatching {
-                        (if (ambient != null) cachedPublicMethod(ambient.javaClass, "getTopPadding", 0)?.invoke(ambient) as? Number else null)?.toFloat()
+                        (if (ambient != null) (ambTopPadField?.get(ambient) as? Number)?.toFloat() else null)
                     }.getOrNull() ?: 0f
 
                     val rowGap = 2f * density
@@ -1351,7 +1367,11 @@ internal object ColorOs17NotificationFixes {
                                 cachedNsslHeight = if (h > 0) h else nssl.resources.displayMetrics.heightPixels
                             }
                             val res = chain.proceed()
-                            if (AospPanelsBridge.isNotificationCardsEnabled() && !onKg && nssl is ViewGroup) {
+                            if (AospPanelsBridge.isNotificationCardsEnabled() &&
+                                !onKg &&
+                                !AospPanelsBridge.isFullQsOrEditorCoveringNotifications() &&
+                                nssl is ViewGroup
+                            ) {
                                 runCatching {
                                     val tol = 4f * cachedDensity
                                     val stackEnd = if (cachedStackEnd > 200f) cachedStackEnd else (cachedNsslHeight - 48f * cachedDensity)
@@ -2203,7 +2223,7 @@ internal object ColorOs17NotificationFixes {
                 val setAodMaskMethod = groupOverlayViewClass?.let { cachedPublicMethod(it, "setAodMaskDrawer", 1) }
 
                 fun stripGroupOverlayWhiteMask(extObj: Any?, explicitView: View? = null) {
-                    if (!AospPanelsBridge.isNotificationCardsEnabled()) return
+                    if (!AospPanelsBridge.isNotificationCardsEnabled() || AospPanelsBridge.isFullQsOrEditorCoveringNotifications()) return
                     val targets = buildList {
                         if (explicitView != null) add(explicitView)
                         val fromField = runCatching {

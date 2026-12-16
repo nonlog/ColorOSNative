@@ -70,27 +70,51 @@ internal object C16StackedSignalHooker {
     private fun suppressActivityArrowsEnabled(): Boolean =
         enabled() || ModuleRuntime.getBool(PrefKeys.AOSP_STATUS_BAR_ICONS, false)
 
+    private val signalRenderActive = ThreadLocal<Boolean>()
+
     private fun hookSuppressStackedActivityArrows(loader: ClassLoader) {
         runCatching {
-            Reflect.findClassIfExists(
+            listOf(
                 "com.oplus.systemui.statusbar.pipeline.ui.viewmodel.OplusStackedMobileIconViewModelImpl",
-                loader
-            )?.let { vmClass ->
-                vmClass.declaredMethods.firstOrNull {
-                    it.name == "getActivityContainerVisible" && it.parameterCount == 0
-                }?.let { m ->
-                    ModuleRuntime.hookFast("c16-signal:no-activity-container", m, XposedInterface.Hooker { chain ->
-                        if (suppressActivityArrowsEnabled()) false else chain.proceed()
-                    })
-                    ModuleRuntime.deoptimize(m)
+                "com.android.systemui.statusbar.pipeline.ui.viewmodel.OplusStackedMobileIconViewModel",
+            ).forEach { fqcn ->
+                Reflect.findClassIfExists(fqcn, loader)?.let { vmClass ->
+                    vmClass.declaredMethods.firstOrNull {
+                        it.name == "getActivityContainerVisible" && it.parameterCount == 0 && !java.lang.reflect.Modifier.isAbstract(it.modifiers)
+                    }?.let { m ->
+                        ModuleRuntime.hookFast("c16-signal:no-activity-container:${vmClass.simpleName}", m, XposedInterface.Hooker { chain ->
+                            if (suppressActivityArrowsEnabled()) false else chain.proceed()
+                        })
+                        ModuleRuntime.deoptimize(m)
+                    }
+                    vmClass.declaredMethods.firstOrNull {
+                        it.name == "getActivityIndicatorIconResId" && it.parameterCount == 0 && !java.lang.reflect.Modifier.isAbstract(it.modifiers)
+                    }?.let { m ->
+                        ModuleRuntime.hookFast("c16-signal:no-activity-res:${vmClass.simpleName}", m, XposedInterface.Hooker { chain ->
+                            if (suppressActivityArrowsEnabled()) 0 else chain.proceed()
+                        })
+                        ModuleRuntime.deoptimize(m)
+                    }
                 }
-                vmClass.declaredMethods.firstOrNull {
-                    it.name == "getActivityIndicatorIconResId" && it.parameterCount == 0
-                }?.let { m ->
-                    ModuleRuntime.hookFast("c16-signal:no-activity-res", m, XposedInterface.Hooker { chain ->
-                        if (suppressActivityArrowsEnabled()) 0 else chain.proceed()
-                    })
-                    ModuleRuntime.deoptimize(m)
+            }
+            Reflect.findClassIfExists(
+                "com.android.systemui.statusbar.pipeline.mobile.ui.viewmodel.MobileIconViewModel",
+                loader
+            )?.let { mobileVmClass ->
+                val flowKt = Reflect.findClassIfExists("kotlinx.coroutines.flow.FlowKt", loader)
+                val flowOfOne = flowKt?.declaredMethods?.firstOrNull {
+                    it.name == "flowOf" && it.parameterCount == 1 && it.parameterTypes[0] == Any::class.java
+                }
+                val falseFlow = runCatching { flowOfOne?.invoke(null, false) }.getOrNull()
+                if (falseFlow != null) {
+                    listOf("getActivityInVisible", "getActivityOutVisible", "getActivityContainerVisible").forEach { mName ->
+                        mobileVmClass.declaredMethods.firstOrNull { it.name == mName && it.parameterCount == 0 }?.let { m ->
+                            ModuleRuntime.hookFast("c16-signal:mobile-vm-$mName", m, XposedInterface.Hooker { chain ->
+                                if (suppressActivityArrowsEnabled()) falseFlow else chain.proceed()
+                            })
+                            ModuleRuntime.deoptimize(m)
+                        }
+                    }
                 }
             }
             Reflect.findClassIfExists(
@@ -104,6 +128,7 @@ internal object C16StackedSignalHooker {
                     ModuleRuntime.hookFast("c16-signal:no-conn-activity:${m.name}", m, XposedInterface.Hooker { chain ->
                         if (suppressActivityArrowsEnabled()) false else chain.proceed()
                     })
+                    ModuleRuntime.deoptimize(m)
                 }
             }
         }.onFailure {
@@ -187,65 +212,76 @@ internal object C16StackedSignalHooker {
 
     private fun hookStackedSignalRenderer(loader: ClassLoader) {
         runCatching {
-            val strategyClass = Reflect.findClass(PREFIX + "OplusStackedMobileIconLayoutStrategy", loader)
-            val method = strategyClass.declaredMethods.single {
-                it.name.startsWith("SignalIcon-") && it.parameterCount == 7
-            }
             var adapter: Adapter? = null
             var unavailable = false
-            ModuleRuntime.hookFast("c16-stacked-signal:render", method, XposedInterface.Hooker { chain ->
-                if (unavailable) return@Hooker chain.proceed()
-                val renderer = adapter ?: runCatching { Adapter(loader) }.getOrElse {
-                    unavailable = true
-                    HookLog.w(TAG, "Host Compose ABI unavailable; retaining stock stacked signal", it)
-                    return@Hooker chain.proceed()
-                }.also { adapter = it }
 
-                val drawingReady = renderer.readState.invoke(renderer.state) == true && renderer.prepare()
-                val args = chain.args.toTypedArray()
-                try {
-                    val composer = requireNotNull(renderer.start.invoke(args[5], 0x4f4e1637))
-                    val on = renderer.readState.invoke(renderer.state) == true
-                    if (on && drawingReady) renderer.render(args, composer)
-                    else chain.proceed()
-                    val scope = renderer.end.invoke(composer)
-                    if (scope != null) {
-                        val target = chain.thisObject
-                        val restart = Proxy.newProxyInstance(loader, arrayOf(renderer.function2)) { proxy, called, next ->
-                            when (called.name) {
-                                "invoke" -> {
-                                    val replay = args.copyOf()
-                                    replay[5] = next!![0]
-                                    replay[6] = (replay[6] as Int) or 1
-                                    try { method.invoke(target, *replay) }
-                                    catch (error: InvocationTargetException) { throw error.targetException }
-                                    renderer.unit
-                                }
-                                "equals" -> proxy === next?.getOrNull(0)
-                                "hashCode" -> System.identityHashCode(proxy)
-                                "toString" -> "C16StackedSignalRestart"
-                                else -> null
-                            }
-                        }
-                        renderer.updateScope.invoke(scope, restart)
-                    }
-                    null
-                } catch (error: InvocationTargetException) {
-                    throw error.targetException
-                }
-            })
-
-            listOf(
+            val candidateClasses = listOf(
+                "OplusStackedMobileIconLayoutStrategy",
                 "DefaultStackedMobileIconLayoutStrategy",
                 "BigTypeStackedMobileIconLayoutStrategy",
                 "TigoFiveGStackedMobileIconLayoutStrategy",
-                "OplusStackedMobileIconLayoutStrategy\$ComposeDefaultImpls",
-            ).forEach { name ->
-                Reflect.findClassIfExists(PREFIX + name, loader)?.declaredMethods
-                    ?.filter { it.name.contains("SignalIcon") }
-                    ?.forEach { ModuleRuntime.deoptimize(it) }
+            )
+            var hookedCount = 0
+            candidateClasses.forEach { simpleName ->
+                val cls = Reflect.findClassIfExists(PREFIX + simpleName, loader) ?: return@forEach
+                cls.declaredMethods.filter {
+                    it.name.startsWith("SignalIcon-") && it.parameterCount == 7 && !java.lang.reflect.Modifier.isAbstract(it.modifiers)
+                }.forEach { method ->
+                    ModuleRuntime.deoptimize(method)
+                    ModuleRuntime.hookFast("c16-stacked-signal:render:$simpleName", method, XposedInterface.Hooker { chain ->
+                        if (unavailable || signalRenderActive.get() == true) return@Hooker chain.proceed()
+                        val renderer = adapter ?: runCatching { Adapter(loader) }.getOrElse {
+                            unavailable = true
+                            HookLog.w(TAG, "Host Compose ABI unavailable; retaining stock stacked signal", it)
+                            return@Hooker chain.proceed()
+                        }.also { adapter = it }
+
+                        val drawingReady = renderer.readState.invoke(renderer.state) == true && renderer.prepare()
+                        val args = chain.args.toTypedArray()
+                        signalRenderActive.set(true)
+                        try {
+                            val composer = requireNotNull(renderer.start.invoke(args[5], 0x4f4e1637))
+                            val on = renderer.readState.invoke(renderer.state) == true
+                            if (on && drawingReady) renderer.render(args, composer)
+                            else chain.proceed()
+                            val scope = renderer.end.invoke(composer)
+                            if (scope != null) {
+                                val target = chain.thisObject
+                                val restart = Proxy.newProxyInstance(loader, arrayOf(renderer.function2)) { proxy, called, next ->
+                                    when (called.name) {
+                                        "invoke" -> {
+                                            val replay = args.copyOf()
+                                            replay[5] = next!![0]
+                                            replay[6] = (replay[6] as Int) or 1
+                                            try { method.invoke(target, *replay) }
+                                            catch (error: InvocationTargetException) { throw error.targetException }
+                                            renderer.unit
+                                        }
+                                        "equals" -> proxy === next?.getOrNull(0)
+                                        "hashCode" -> System.identityHashCode(proxy)
+                                        "toString" -> "C16StackedSignalRestart"
+                                        else -> null
+                                    }
+                                }
+                                renderer.updateScope.invoke(scope, restart)
+                            }
+                            null
+                        } catch (error: InvocationTargetException) {
+                            throw error.targetException
+                        } finally {
+                            signalRenderActive.remove()
+                        }
+                    })
+                    hookedCount++
+                }
             }
-            HookLog.i(TAG, "C16 AOSP stacked signal renderer installed")
+
+            Reflect.findClassIfExists(PREFIX + "OplusStackedMobileIconLayoutStrategy\$ComposeDefaultImpls", loader)
+                ?.declaredMethods
+                ?.filter { it.name.contains("SignalIcon") }
+                ?.forEach { ModuleRuntime.deoptimize(it) }
+
+            HookLog.i(TAG, "C16 AOSP stacked signal renderer installed across $hookedCount SignalIcon method(s)")
         }.onFailure {
             HookLog.w(TAG, "Stacked signal renderer entry unavailable", it)
         }
@@ -503,17 +539,17 @@ internal object C16StackedSignalHooker {
             val barBaseHeightSp: Float,
         )
 
-        private val fourBars = BarsSpec(totalWidthSp = 16f, horizontalPaddingSp = 2f, barBaseHeightSp = 4.5f)
-        private val fiveBars = BarsSpec(totalWidthSp = 18.5f, horizontalPaddingSp = 1.5f, barBaseHeightSp = 3.5f)
+        private val fourBars = BarsSpec(totalWidthSp = 15.5f, horizontalPaddingSp = 1.85f, barBaseHeightSp = 3.4f)
+        private val fiveBars = BarsSpec(totalWidthSp = 18.0f, horizontalPaddingSp = 1.5f, barBaseHeightSp = 2.8f)
 
         private val textUnitKt = type("androidx.compose.ui.unit.TextUnitKt")
         private val getSpFloat = textUnitKt.getMethod("getSp", Float::class.javaPrimitiveType)
         private fun sp(v: Float): Long = getSpFloat.invoke(null, v) as Long
 
         private val iconHeightSp = sp(12f)
-        private val barsVerticalPaddingSp = sp(1.5f)
-        private val barsLevelIncrementSp = sp(1f)
-        private val secondaryBarHeightSp = sp(3f)
+        private val barsVerticalPaddingSp = sp(1.4f)
+        private val barsLevelIncrementSp = sp(1.4f)
+        private val secondaryBarHeightSp = sp(2.5f)
         private val exclamationDiameterSp = sp(1.5f)
         private val exclamationHeightSp = sp(4.5f)
         private val exclamationVerticalSpacingSp = sp(1f)
@@ -617,8 +653,6 @@ internal object C16StackedSignalHooker {
             Int::class.javaPrimitiveType,
         )
         private var reported = false
-
-        init { preflight() }
 
         private fun packFloats(a: Float, b: Float): Long =
             (a.toRawBits().toLong() shl 32) or (b.toRawBits().toLong() and 0xffffffffL)
@@ -781,55 +815,6 @@ internal object C16StackedSignalHooker {
             if (!reported) {
                 reported = true
                 HookLog.i(TAG, "Pure Kotlin AOSP stacked signal active ($bars bars)")
-            }
-        }
-
-        private fun preflight() {
-            val scopeType = type("androidx.compose.ui.graphics.drawscope.CanvasDrawScope")
-            val scope = scopeType.getConstructor().newInstance()
-            val draw = scopeType.declaredMethods.single { it.name == "draw-yzxVdVo" }
-            val density = type("androidx.compose.ui.unit.DensityImpl")
-                .getConstructor(Float::class.javaPrimitiveType, Float::class.javaPrimitiveType)
-                .newInstance(3f, 1f)
-            val direction = type("androidx.compose.ui.unit.LayoutDirection").getField("Ltr").get(null)
-            val hostCanvasType = type("androidx.compose.ui.graphics.AndroidCanvas")
-            val hostCanvas = hostCanvasType.getConstructor().newInstance()
-            val bitmap = Bitmap.createBitmap(96, 96, Bitmap.Config.ARGB_8888)
-            try {
-                hostCanvasType.getDeclaredField("internalCanvas").apply { isAccessible = true }
-                    .set(hostCanvas, Canvas(bitmap))
-                val packedSize = packFloats(96f, 96f)
-                val cell = cellType.getConstructor(
-                    Int::class.javaPrimitiveType,
-                    Int::class.javaPrimitiveType,
-                    Boolean::class.javaPrimitiveType,
-                    Boolean::class.javaPrimitiveType
-                )
-                val dual = dualType.getConstructor(
-                    Int::class.javaPrimitiveType,
-                    Int::class.javaPrimitiveType,
-                    cellType,
-                    cellType
-                )
-                for (count in 4..5) for (level in 0..count) for (warning in listOf(false, true)) {
-                    val model = dual.newInstance(
-                        1,
-                        2,
-                        cell.newInstance(level, count + 1, warning, false),
-                        cell.newInstance(count - level, count + 1, warning, false)
-                    )
-                    val spec = if (count == 5) fiveBars else fourBars
-                    draw.invoke(
-                        scope,
-                        density,
-                        direction,
-                        hostCanvas,
-                        packedSize,
-                        makeDrawCallback(spec, count, model, -1L)
-                    )
-                }
-            } finally {
-                bitmap.recycle()
             }
         }
     }

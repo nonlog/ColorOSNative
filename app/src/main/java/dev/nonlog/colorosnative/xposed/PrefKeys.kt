@@ -22,6 +22,8 @@ object PrefKeys {
     const val STATUS_BAR_ICON_PACK_MODE = "systemui_status_bar_icon_pack_mode"
     const val STATUS_BAR_ICON_PACK_FILE = "systemui_status_bar_icon_pack_file"
     const val STATUS_BAR_ICON_PACK_LABEL = "systemui_status_bar_icon_pack_label"
+    const val STATUS_BAR_CLOCK_FONT = "systemui_sb_clock_font"
+    const val STATUS_BAR_CLOCK_FONT_STYLE = "systemui_sb_clock_font_style"
     const val AOSP_STATUS_BATTERY = "systemui_aosp_status_battery"
     const val AOSP_QS_PANEL = "systemui_aosp_qs_panel"
     const val AOSP_QS_DETAIL_PANELS = "systemui_aosp_qs_detail_panels"
