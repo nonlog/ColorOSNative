@@ -1397,10 +1397,10 @@ internal object ColorOs17QsFixes {
                     val staticOffset = unsafeCls.getMethod("staticFieldOffset", Field::class.java)
                     val putFloat = unsafeCls.getMethod("putFloat", Any::class.java, Long::class.javaPrimitiveType, Float::class.javaPrimitiveType)
                     defaultsClass.declaredFields.firstOrNull { it.name == "TileLabelBlurWidth" }?.let { f ->
-                        putFloat.invoke(unsafe, staticBase.invoke(unsafe, f), staticOffset.invoke(unsafe, f), 8.0f)
+                        putFloat.invoke(unsafe, staticBase.invoke(unsafe, f), staticOffset.invoke(unsafe, f), 2.0f)
                     }
                     defaultsClass.declaredFields.firstOrNull { it.name == "TileEndPadding" }?.let { f ->
-                        putFloat.invoke(unsafe, staticBase.invoke(unsafe, f), staticOffset.invoke(unsafe, f), 8.0f)
+                        putFloat.invoke(unsafe, staticBase.invoke(unsafe, f), staticOffset.invoke(unsafe, f), 6.0f)
                     }
                 }
             }
@@ -1409,7 +1409,7 @@ internal object ColorOs17QsFixes {
             }?.let { m ->
                 deoptimizeSafe(m)
                 ModuleRuntime.hookFast("panels:cos17-qs-label-blur-width", m, XposedInterface.Hooker { chain ->
-                    if (AospPanelsBridge.isCombinedQsEnabled()) 8.0f else chain.proceed()
+                    if (AospPanelsBridge.isCombinedQsEnabled()) 2.0f else chain.proceed()
                 })
             }
             defaultsClass?.declaredMethods?.firstOrNull {
@@ -1455,10 +1455,6 @@ internal object ColorOs17QsFixes {
             }
 
             val textStyleClass = Reflect.findClassIfExists("androidx.compose.ui.text.TextStyle", loader)
-            val textUnitKt = Reflect.findClassIfExists("androidx.compose.ui.unit.TextUnitKt", loader)
-            val getSpDouble = textUnitKt?.declaredMethods?.firstOrNull {
-                it.name == "getSp" && it.parameterCount == 1 && it.parameterTypes[0] == Double::class.javaPrimitiveType
-            }?.apply { isAccessible = true }
             val fontSizeField = runCatching {
                 textStyleClass?.getDeclaredField("spanStyle")?.apply { isAccessible = true }
             }.getOrNull()
@@ -1472,15 +1468,19 @@ internal object ColorOs17QsFixes {
                 paraStyleField?.type?.getDeclaredField("lineHeight")?.apply { isAccessible = true }
             }.getOrNull()
 
-            val scaledQsStyleCache = ConcurrentHashMap<Any, Any>()
+            // Pure IEEE-754 Compose TextUnit(Sp) packer: immune to R8 stripping TextUnitKt.getSp(double)!
+            fun packSp(sp: Float): Long = 4294967296L or (java.lang.Float.floatToRawIntBits(sp).toLong() and 0xFFFFFFFFL)
+
+            val scaledQsMidStyleCache = ConcurrentHashMap<Any, Any>()
+            val scaledQsLongStyleCache = ConcurrentHashMap<Any, Any>()
             val scaledEditStyleCache = ConcurrentHashMap<Any, Any>()
 
             fun cloneTextStyleWithSp(baseStyle: Any, fontSp: Double, lineSp: Double, cache: ConcurrentHashMap<Any, Any>): Any {
                 cache[baseStyle]?.let { return it }
                 val created = runCatching {
-                    if (getSpDouble == null || fontSizeField == null || spanFontSizeField == null) return@runCatching baseStyle
-                    val newFontUnit = getSpDouble.invoke(null, fontSp) as? Long ?: return@runCatching baseStyle
-                    val newLineUnit = getSpDouble.invoke(null, lineSp) as? Long ?: return@runCatching baseStyle
+                    if (fontSizeField == null || spanFontSizeField == null) return@runCatching baseStyle
+                    val newFontUnit = packSp(fontSp.toFloat())
+                    val newLineUnit = packSp(lineSp.toFloat())
                     val baseSpan = fontSizeField.get(baseStyle) ?: return@runCatching baseStyle
                     val basePara = paraStyleField?.get(baseStyle)
                     val unsafeCls = Class.forName("sun.misc.Unsafe")
@@ -1514,19 +1514,6 @@ internal object ColorOs17QsFixes {
                 return created
             }
 
-            val fn0Class = Reflect.findClassIfExists("kotlin.jvm.functions.Function0", loader)
-            val alwaysTrueFn0 = if (fn0Class != null) {
-                java.lang.reflect.Proxy.newProxyInstance(loader, arrayOf(fn0Class)) { proxy, method, args ->
-                    when (method.name) {
-                        "invoke" -> java.lang.Boolean.TRUE
-                        "hashCode" -> System.identityHashCode(proxy)
-                        "equals" -> proxy === args?.getOrNull(0)
-                        "toString" -> "AlwaysMarqueeFn0"
-                        else -> java.lang.Boolean.TRUE
-                    }
-                }
-            } else null
-
             Reflect.findClassIfExists(
                 "com.android.systemui.qs.panels.ui.compose.infinitegrid.CommonTileKt",
                 loader
@@ -1539,23 +1526,21 @@ internal object ColorOs17QsFixes {
                 }.forEach { m ->
                     deoptimizeSafe(m)
                     val styleIdx = m.parameterTypes.indexOfFirst { textStyleClass != null && it == textStyleClass }
-                    val fn0Idx = m.parameterTypes.indexOfFirst { fn0Class != null && it == fn0Class }
                     ModuleRuntime.hookFast("panels:cos17-qs-tile-label-fit:${m.parameterCount}", m, XposedInterface.Hooker { chain ->
                         if (!AospPanelsBridge.isCombinedQsEnabled()) return@Hooker chain.proceed()
                         val label = chain.args.getOrNull(0) as? String ?: return@Hooker chain.proceed()
                         val sw = AospPanelsBridge.hostApplicationContext()?.resources?.configuration?.screenWidthDp ?: 411
-                        if (sw < 385 && label.length >= 11) {
+                        if (sw < 385 && label.length >= 12 && styleIdx >= 0) {
                             val args = chain.args.toTypedArray()
-                            if (styleIdx >= 0) {
-                                val baseStyle = args[styleIdx]
-                                if (baseStyle != null) {
-                                    args[styleIdx] = cloneTextStyleWithSp(baseStyle, 12.25, 15.5, scaledQsStyleCache)
+                            val baseStyle = args[styleIdx]
+                            if (baseStyle != null) {
+                                args[styleIdx] = if (label.length >= 15) {
+                                    cloneTextStyleWithSp(baseStyle, 10.6, 13.5, scaledQsLongStyleCache)
+                                } else {
+                                    cloneTextStyleWithSp(baseStyle, 11.4, 14.5, scaledQsMidStyleCache)
                                 }
+                                return@Hooker chain.proceed(args)
                             }
-                            if (fn0Idx >= 0 && alwaysTrueFn0 != null) {
-                                args[fn0Idx] = alwaysTrueFn0
-                            }
-                            return@Hooker chain.proceed(args)
                         }
                         chain.proceed()
                     })
