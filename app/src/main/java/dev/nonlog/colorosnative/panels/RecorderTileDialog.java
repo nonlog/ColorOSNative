@@ -194,7 +194,7 @@ final class RecorderTileDialog {
         Object obj2 = this.clickSource.get();
         this.clickSource.set(obj);
         try {
-            Object objRun = work.run();
+            return work.run();
         } finally {
             if (obj2 == null) {
                 this.clickSource.remove();
@@ -202,7 +202,6 @@ final class RecorderTileDialog {
                 this.clickSource.set(obj2);
             }
         }
-        return null;
     }
 
     Object source() {

@@ -56,7 +56,7 @@ final class WifiBridge {
         Session session2 = this.carrierLookup.get();
         this.carrierLookup.set(session);
         try {
-            Object objProceed = chain.proceed();
+            return chain.proceed();
         } finally {
             if (session2 == null) {
                 this.carrierLookup.remove();
@@ -64,7 +64,6 @@ final class WifiBridge {
                 this.carrierLookup.set(session2);
             }
         }
-        return null;
     }
 
     public /* synthetic */ Object lambda$installCarrierRouting$1(XposedInterface.Chain chain) throws Throwable {

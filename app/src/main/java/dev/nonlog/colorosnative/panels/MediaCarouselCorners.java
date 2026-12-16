@@ -187,7 +187,7 @@ final class MediaCarouselCorners {
             this.composing.set(new Composition(obj, obj2, obj3));
         }
         try {
-            Object objRun = original.run();
+            return original.run();
         } finally {
             if (composition == null) {
                 this.composing.remove();
@@ -195,7 +195,6 @@ final class MediaCarouselCorners {
                 this.composing.set(composition);
             }
         }
-        return null;
     }
 
     void bind(Object obj, Object obj2, Object obj3, Object obj4) {

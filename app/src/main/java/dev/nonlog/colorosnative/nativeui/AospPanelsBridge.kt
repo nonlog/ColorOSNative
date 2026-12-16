@@ -664,6 +664,12 @@ object AospPanelsBridge {
     @Volatile private var cardsClear: Method? = null
     @Volatile private var lastStandaloneDriveUptimeMs: Long = 0L
     @Volatile private var lastShadeDecorDriveUptimeMs: Long = 0L
+    @Volatile private var shadeDecorCurrentlyOpen: Boolean = false
+    @Volatile private var shadeFullQsOrEditing: Boolean = false
+    @Volatile private var lastPaletteSeedPollMs: Long = 0L
+    @Volatile private var lastPaletteNightBits: Int = -1
+    @Volatile private var cachedInteractiveState: Boolean = true
+    @Volatile private var lastInteractiveCheckMs: Long = 0L
     @Volatile private var lastSyncedCardsEnabled: Boolean? = null
 
     @Volatile private var rowClassCache: Class<*>? = null
@@ -686,7 +692,7 @@ object AospPanelsBridge {
 
     @JvmStatic
     fun isStatusBarBatteryEnabled(): Boolean =
-        ModuleRuntime.getBool(PrefKeys.AOSP_STATUS_BATTERY, false)
+        ModuleRuntime.getBool(PrefKeys.AOSP_STATUS_BAR_ICONS, false)
 
     @JvmStatic
     fun isNotificationCardsEnabled(): Boolean =
@@ -794,13 +800,12 @@ object AospPanelsBridge {
         battery: TextView?,
         locale: Locale?,
     ) {
-        val tf = headerMediumTypeface ?: Typeface.create("sans-serif-medium", Typeface.NORMAL).also {
-            headerMediumTypeface = it
-        }
-        clock?.typeface = tf
-        expandedClock?.typeface = tf
-        date?.typeface = tf
-        battery?.typeface = tf
+        NativeStatusBarClockFontHooker.applyToShadeHeaderViews(
+            clock = clock,
+            expandedClock = expandedClock,
+            date = date,
+            battery = battery,
+        )
         if (date != null && locale != null) {
             val pattern = if (locale.language.equals("en", ignoreCase = true)) {
                 "EEE, MMM d"
@@ -987,6 +992,13 @@ object AospPanelsBridge {
 
     private fun resolvePalette(context: Context): CachedPalette {
         val nightBits = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
+        val now = SystemClock.uptimeMillis()
+        val existing = cachedPalette
+        if (existing != null && nightBits == lastPaletteNightBits && now - lastPaletteSeedPollMs < 500L) {
+            return existing
+        }
+        lastPaletteNightBits = nightBits
+        lastPaletteSeedPollMs = now
         val isDark = nightBits == Configuration.UI_MODE_NIGHT_YES
         val seedN1 = context.getColor(
             if (isDark) android.R.color.system_neutral1_900 else android.R.color.system_neutral1_50
@@ -996,7 +1008,7 @@ object AospPanelsBridge {
         // Hash all 3 dynamic Monet seeds so wallpaper/palette switches invalidate immediately
         val seedHash = ((seedN1 and 0xFFFFFF) * 31 + (seedA1 and 0xFFFFFF)) * 31 + (seedA2 and 0xFFFFFF)
         val key = (nightBits.toLong() shl 48) or (seedHash.toLong() and 0xFFFFFFFFFFFFL)
-        cachedPalette?.let { if (it.key == key) return it }
+        if (existing != null && existing.key == key) return existing
 
         // Read Android 17's live dynamic surface_effect tokens (present identically on both marble & ColorOS 17 Android 17!)
         val eff1Dark = resolveSystemColorOrZero(
@@ -2559,29 +2571,49 @@ object AospPanelsBridge {
     }
 
     @JvmStatic
+    fun updateShadeDecorState(open: Boolean, fullQsOrEditing: Boolean) {
+        shadeDecorCurrentlyOpen = open
+        shadeFullQsOrEditing = open && fullQsOrEditing
+        if (open) {
+            val now = SystemClock.uptimeMillis()
+            lastShadeDecorDriveUptimeMs = now
+            lastStandaloneDriveUptimeMs = now
+        }
+    }
+
+    @JvmStatic
+    fun isFullQsOrEditorCoveringNotifications(): Boolean =
+        shadeFullQsOrEditing && isCombinedQsEnabled()
+
+    @JvmStatic
     fun notifyCardsDrivenByShadeDecor() {
         val now = SystemClock.uptimeMillis()
+        shadeDecorCurrentlyOpen = true
         lastShadeDecorDriveUptimeMs = now
         lastStandaloneDriveUptimeMs = now
     }
 
     @JvmStatic
     fun driveLockscreenCardsWhenShadeClosed(frame: View?) {
+        shadeDecorCurrentlyOpen = false
+        shadeFullQsOrEditing = false
         if (frame == null) return
         driveNotificationCardsInternal(frame, allowWhenCombinedQsEnabled = true)
     }
 
-    /**
-     * Unlocks true 120.0 Hz rendering on `VRI-NotificationShade` (`NotificationShadeWindowView`) while
-     * interactive & visible (ColorOS 17's `FrameRateCategoryRate` caps `normal=60.0, high=90.0` unless an
-     * explicit `120.0f` `SurfaceControl` frame rate is voted), and clears the vote immediately when hidden
-     * or when non-interactive (so 15 Hz `Pixel AOD` and closed Shade use zero extra power).
-     */
     internal fun syncShadeWindowFrameRate(windowView: View, forceClear: Boolean = false) {
         ensureBlurDrawableHandles()
-        val interactive = !forceClear && runCatching {
-            windowView.context.getSystemService(PowerManager::class.java)?.isInteractive == true
-        }.getOrDefault(true)
+        val now = SystemClock.uptimeMillis()
+        val interactive = if (forceClear) {
+            false
+        } else if (now - lastInteractiveCheckMs < 500L) {
+            cachedInteractiveState
+        } else {
+            lastInteractiveCheckMs = now
+            runCatching {
+                windowView.context.getSystemService(PowerManager::class.java)?.isInteractive == true
+            }.getOrDefault(true).also { cachedInteractiveState = it }
+        }
         val want120 = !forceClear &&
             interactive &&
             (isCombinedQsEnabled() || isNotificationCardsEnabled()) &&
@@ -2639,15 +2671,13 @@ object AospPanelsBridge {
         }
     }
 
-    /**
-     * Drives `NotificationCards` during `onPreDraw` whenever `ShadeDecor` is either disabled
-     * (`!isCombinedQsEnabled()`) or closed on the raw Lockscreen (`now - lastShadeDecorDriveUptimeMs > 10L`),
-     * preventing double hierarchy traversal while guaranteeing `28dp/4dp` grouped frosted cards on Lockscreen.
-     */
     internal fun driveWindowNotificationCards(shadeWindow: View) {
         syncShadeWindowFrameRate(shadeWindow)
-        val now = SystemClock.uptimeMillis()
-        if (isCombinedQsEnabled() && now - lastShadeDecorDriveUptimeMs < 10L) return
+        if (isCombinedQsEnabled()) {
+            if (shadeDecorCurrentlyOpen || shadeFullQsOrEditing) return
+            val now = SystemClock.uptimeMillis()
+            if (now - lastShadeDecorDriveUptimeMs < 250L) return
+        }
         driveNotificationCardsInternal(shadeWindow, allowWhenCombinedQsEnabled = true)
     }
 

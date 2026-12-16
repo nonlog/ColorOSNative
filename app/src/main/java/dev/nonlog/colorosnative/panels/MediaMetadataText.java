@@ -70,7 +70,7 @@ final class MediaMetadataText {
             this.converting.remove();
         }
         try {
-            Object objRun = conversion.run();
+            return conversion.run();
         } finally {
             if (obj3 == null) {
                 this.converting.remove();
@@ -78,7 +78,6 @@ final class MediaMetadataText {
                 this.converting.set(obj3);
             }
         }
-        return null;
     }
 
     Object value(Object obj, Object obj2) {

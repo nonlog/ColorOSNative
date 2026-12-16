@@ -781,6 +781,7 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
         }
         this.lockedShade = z2;
         this.open = z;
+        AospPanelsBridge.updateShadeDecorState(z, false);
         ShadeLayout shadeLayout2 = this.layout;
         if (shadeLayout2 != null && (!z || z2)) {
             shadeLayout2.touch.cancelGestures();
@@ -883,6 +884,7 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
 
     void dispose() {
         this.disposed = true;
+        AospPanelsBridge.updateShadeDecorState(false, false);
         CombinedStatusIcons combinedStatusIcons = this.statusIcons;
         if (combinedStatusIcons != null) {
             combinedStatusIcons.dispose();
@@ -1078,6 +1080,7 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
         }
         checkOrientation();
         if (!this.open) {
+            AospPanelsBridge.updateShadeDecorState(false, false);
             AospPanelsBridge.driveLockscreenCardsWhenShadeClosed(this.frame);
             return true;
         }
@@ -1087,6 +1090,7 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
         }
         try {
             boolean zIsEditing = this.layout.isEditing();
+            AospPanelsBridge.updateShadeDecorState(true, zIsEditing || (this.fraction >= 0.98f && !splitLayout()));
             boolean z = (this.lockedShade || zIsEditing || this.preview.visible() || !splitLayout() || !this.frame.isShown()) ? false : true;
             if (z) {
                 this.sharedHeader.place(this.frame, this.header, this.headerHost, dp(16.0f));

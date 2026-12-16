@@ -213,7 +213,7 @@ internal fun SystemFontsScreen(
     val labelCustomFallback = stringResource(R.string.font_label_custom)
 
     val zhOptions = listOf(0 to optOppoDefault, 1 to optNotoCjk, 2 to optCustomImport)
-    val latinOptions = listOf(0 to optOppoDefault, 1 to "Inter", 2 to "Manrope", 4 to "Figtree", 3 to optCustomImport)
+    val latinOptions = listOf(0 to optOppoDefault, 5 to "Google Sans Flex", 1 to "Inter", 2 to "Manrope", 4 to "Figtree", 3 to optCustomImport)
     val monoOptions = listOf(-1 to optSystemDefault, 0 to "Maple Mono", 1 to "JetBrains Mono", 2 to "Fira Code", 3 to "Cascadia Code", 4 to optCustomImport)
     val emojiOptions = listOf(0 to optSystemDefault, 1 to "Apple Emoji", 2 to "Twemoji", 3 to "Noto Color Emoji", 4 to "Fluent Emoji 3D", SystemFontHooks.CUSTOM_EMOJI to optCustomImportTtf)
 

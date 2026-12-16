@@ -17,6 +17,7 @@ import dev.nonlog.colorosnative.nativeui.NativeNetworkTypeFontHooker
 import dev.nonlog.colorosnative.nativeui.NativeNotifyIconHooker
 import dev.nonlog.colorosnative.nativeui.NativePowerMenuHooker
 import dev.nonlog.colorosnative.nativeui.NativeSettingsHooker
+import dev.nonlog.colorosnative.nativeui.NativeStatusBarClockFontHooker
 import dev.nonlog.colorosnative.nativeui.NativeStatusBarIconsHooker
 import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface
@@ -64,6 +65,7 @@ class ModuleEntry : XposedModule() {
             "com.android.systemui" -> {
                 C16StackedSignalHooker.hook(loader)
                 NativeNetworkTypeFontHooker.hook(loader)
+                NativeStatusBarClockFontHooker.hook(loader)
                 NativeStatusBarIconsHooker.hook(loader)
                 AospPanelsHooker.hook(loader)
                 NativeNotifyIconHooker.hook(loader)

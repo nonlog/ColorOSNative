@@ -323,7 +323,7 @@ final class CombinedSettingsLaunch {
         Boolean bool = this.activityCollapse.get();
         this.activityCollapse.set(true);
         try {
-            Object objProceed = chain.proceed();
+            return chain.proceed();
         } finally {
             ThreadLocal<Boolean> threadLocal = this.activityCollapse;
             if (bool == null) {
@@ -332,7 +332,6 @@ final class CombinedSettingsLaunch {
                 threadLocal.set(bool);
             }
         }
-        return null;
     }
 
     public /* synthetic */ Object lambda$install$6(XposedInterface.Chain chain) throws Throwable {
@@ -452,7 +451,7 @@ final class CombinedSettingsLaunch {
         PendingIntent pendingIntent2 = (PendingIntent) threadLocal.get();
         threadLocal.set(pendingIntent);
         try {
-            Object objProceed = chain.proceed();
+            return chain.proceed();
         } finally {
             if (pendingIntent2 == null) {
                 threadLocal.remove();
@@ -460,7 +459,6 @@ final class CombinedSettingsLaunch {
                 threadLocal.set(pendingIntent2);
             }
         }
-        return null;
     }
 
     static /* synthetic */ Object lambda$installMediaDismiss$10(ThreadLocal threadLocal, XposedInterface.Chain chain) throws Throwable {

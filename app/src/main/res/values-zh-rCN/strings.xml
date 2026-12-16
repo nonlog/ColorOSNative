@@ -58,21 +58,23 @@
     <string name="pref_network_style_vector_hint">单双卡均渲染 Evolution X 17（或当前自定义图标包）的原生 5G / LTE 矢量图形</string>
     <string name="pref_network_style_font_hint">直接从 APK 内存加载独立 Google Sans Rounded Bold，彻底隔离全局字体</string>
 
-    <string name="pref_aosp_sb_icons_title">原生状态栏图标</string>
-    <string name="pref_aosp_sb_icons_summary">替换 Wi-Fi、蓝牙、耳机电量、闹钟与勿扰等矢量图标</string>
-    <string name="pref_aosp_sb_icons_live_builtin">内置 Evolution X 17 矢量 · 点击管理图标包</string>
+    <string name="pref_aosp_sb_icons_title">原生状态栏图标与电池</string>
+    <string name="pref_aosp_sb_icons_summary">统一替换 Wi-Fi、蓝牙、定位、勿扰等矢量图标与原生胶囊电池</string>
+    <string name="pref_aosp_sb_icons_live_builtin">内置 Evolution X 17 图标与胶囊电池 · 点击管理图标包</string>
     <string name="pref_aosp_sb_icons_live_custom">图标包：%1$s · 点击管理</string>
     <string name="pref_sb_pack_builtin">内置 Evolution X</string>
     <string name="pref_sb_pack_custom">自定义图标包</string>
-    <string name="pref_sb_pack_builtin_hint">内置 Redmi Note 12 Turbo (Evolution X 12.4 · Android 17) 1:1 光学等距矢量图标</string>
+    <string name="pref_sb_pack_builtin_hint">内置 Redmi Note 12 Turbo (Evolution X 12.4 · Android 17) 1:1 矢量图标与原生横向胶囊电池</string>
     <string name="pref_sb_pack_custom_active">当前生效图标包：%1$s</string>
     <string name="pref_sb_pack_custom_none">尚未导入自定义包（当前回退使用内置 Evolution X 图标）</string>
     <string name="pref_sb_pack_import_btn">导入状态栏图标包 (.apk / .zip)</string>
     <string name="snackbar_sb_pack_imported">已导入 %1$s（%2$d 项资源），状态栏已实时更新</string>
     <string name="toast_sb_pack_import_failed">图标包导入失败：%1$s</string>
 
-    <string name="pref_aosp_battery_title">原生胶囊电池图标</string>
-    <string name="pref_aosp_battery_summary">Android 17 原生横向圆角胶囊电池与嵌入式电量数字</string>
+    <string name="pref_sb_clock_font_title">状态栏时钟与日期字体</string>
+    <string name="pref_sb_clock_font_summary">为状态栏时间及控制中心顶栏时钟、日期启用 Google Sans Flex</string>
+    <string name="pref_sb_clock_font_live">%1$s · 点击切换字体</string>
+    <string name="pref_sb_clock_font_hint">当前字体：%1$s（直接从 APK 独立加载，不受全局自定义字体影响，实时生效）</string>
 
     <string name="pref_live_update_title">原生实时通知胶囊</string>
     <string name="pref_live_update_summary">Android 17 状态栏通话、录屏与实时提升通知胶囊</string>

@@ -408,7 +408,7 @@ final class ShadeLayout {
         ShadeDecor shadeDecor = this.headerBox.get();
         this.headerBox.set(isSelected(chain.getThisObject()) ? this.decor.get() : null);
         try {
-            Object objProceed = chain.proceed();
+            return chain.proceed();
         } finally {
             ThreadLocal<ShadeDecor> threadLocal = this.headerBox;
             if (shadeDecor == null) {
@@ -417,7 +417,6 @@ final class ShadeLayout {
                 threadLocal.set(shadeDecor);
             }
         }
-        return null;
     }
 
     public /* synthetic */ Object lambda$installHeaderSlot$11(Class cls, Method method, Object obj, XposedInterface.Chain chain) throws Throwable {

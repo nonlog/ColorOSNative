@@ -123,6 +123,7 @@ internal object NativeStatusBarIconsHooker {
         "headset_mic" to R.drawable.sb_evox_headset_mic,
         "ethernet" to R.drawable.sb_evox_ethernet,
         "roaming" to R.drawable.sb_evox_roaming,
+        "location" to R.drawable.sb_evox_location,
     )
 
     private val CANDIDATE_ALIASES: Map<String, List<String>> = mapOf(
@@ -166,6 +167,7 @@ internal object NativeStatusBarIconsHooker {
         "headset_mic" to listOf("headset_mic", "sb_evox_headset_mic", "stat_sys_headset_mic"),
         "ethernet" to listOf("ethernet", "sb_evox_ethernet", "stat_sys_ethernet", "stat_sys_ethernet_fully"),
         "roaming" to listOf("roaming", "sb_evox_roaming", "stat_sys_roaming"),
+        "location" to listOf("location", "sb_evox_location", "ic_statusbar_location", "ic_location", "stat_sys_location", "oplus_stat_sys_location", "stat_sys_gps_on"),
     )
 
     fun hook(loader: ClassLoader) {
@@ -804,6 +806,7 @@ internal object NativeStatusBarIconsHooker {
             slot == "cast" || entry.contains("cast") -> "cast"
             slot == "ethernet" || entry.contains("ethernet") -> "ethernet"
             slot == "roaming" || entry.contains("roaming") -> "roaming"
+            slot == "location" || entry.contains("location") || entry.contains("gps") -> "location"
             slot == "volume" || slot == "mute" || slot == "ringer" ||
                 entry.contains("ringer") || entry.contains("vibrate") || entry.contains("silent") || entry.contains("mute") -> {
                 if (entry.contains("vibrate")) "ringer_vibrate" else "ringer_silent"
