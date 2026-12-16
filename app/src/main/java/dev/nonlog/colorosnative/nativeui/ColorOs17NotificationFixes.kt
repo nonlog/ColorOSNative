@@ -5809,6 +5809,15 @@ internal object ColorOs17NotificationFixes {
                                             setVisibility2Method?.invoke(ctrl, View.VISIBLE, singlePane)
                                             setVisibility2Method?.invoke(ctrl, View.GONE, splitPane)
                                         }
+                                        runCatching {
+                                            val depExCls = Reflect.findClassIfExists("com.android.systemui.DependencyEx", loader)
+                                            val sDep = depExCls?.getField("sDependency")?.get(null)
+                                            val lsDispCls = Reflect.findClassIfExists("com.android.systemui.statusbar.LockScreenNotificationDispatcher", loader)
+                                            if (sDep != null && lsDispCls != null) {
+                                                val disp = cachedPublicMethod(sDep.javaClass, "getDependency", 1)?.invoke(sDep, lsDispCls)
+                                                disp?.let { cachedPublicMethod(it.javaClass, "updateNotificationListOnKg", 0)?.invoke(it) }
+                                            }
+                                        }
                                     } else if (!shouldShow && curVis && !AospPanelsBridge.hasActiveBridgedMedia()) {
                                         setVisibleMethod?.invoke(ctrl, false)
                                         setVisibility2Method?.invoke(ctrl, View.GONE, splitPane)
@@ -5818,6 +5827,29 @@ internal object ColorOs17NotificationFixes {
                             }
                         }
                         res
+                    })
+                }
+
+                kgMediaClass.declaredMethods.firstOrNull {
+                    it.name == "isWithinMediaViewBounds" && it.parameterCount == 2
+                }?.let { method ->
+                    deoptimizeSafe(method)
+                    ModuleRuntime.hookFast("panels:cos17-kg-media-bounds", method, XposedInterface.Hooker { chain ->
+                        val ctrl = chain.thisObject ?: return@Hooker chain.proceed()
+                        if (!AospPanelsBridge.isPanelFeatureEnabled("media")) return@Hooker chain.proceed()
+                        val vis = (cachedPublicMethod(ctrl.javaClass, "getVisible", 0)?.invoke(ctrl) as? Boolean) ?: false
+                        if (!vis) return@Hooker false
+                        val useSplit = (findFieldInHierarchy(ctrl.javaClass, "useSplitShade")?.getBoolean(ctrl)) ?: false
+                        val container = (if (useSplit) getObjectFieldInHierarchy(ctrl, "splitShadeContainer") else getObjectFieldInHierarchy(ctrl, "singlePaneContainer")) as? View
+                            ?: return@Hooker chain.proceed()
+                        if (!container.isAttachedToWindow || container.visibility != View.VISIBLE || container.width <= 0 || container.height <= 0) {
+                            return@Hooker false
+                        }
+                        val x = (chain.args.getOrNull(0) as? Number)?.toInt() ?: return@Hooker false
+                        val y = (chain.args.getOrNull(1) as? Number)?.toInt() ?: return@Hooker false
+                        val loc = IntArray(2)
+                        container.getLocationOnScreen(loc)
+                        x >= loc[0] && x <= loc[0] + container.width && y >= loc[1] && y <= loc[1] + container.height
                     })
                 }
             }
