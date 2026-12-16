@@ -1,5 +1,7 @@
 package dev.nonlog.colorosnative.panels;
 
+import dev.nonlog.colorosnative.nativeui.AospPanelsBridge;
+
 import android.content.Context;
 import android.content.res.Configuration;
 import android.content.res.Resources;
