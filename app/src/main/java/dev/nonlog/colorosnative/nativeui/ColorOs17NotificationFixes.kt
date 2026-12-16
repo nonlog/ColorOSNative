@@ -1487,23 +1487,17 @@ internal object ColorOs17NotificationFixes {
                     val adapter = runCatching {
                         cachedPublicMethod(row.javaClass, "getEntryAdapter", 0)?.invoke(row)
                     }.getOrNull()
-                    if (adapter != null) {
-                        val icons = runCatching {
-                            cachedPublicMethod(adapter.javaClass, "getIcons", 0)?.invoke(adapter)
-                        }.getOrNull()
-                        if (icons != null) {
-                            (runCatching {
-                                cachedPublicMethod(icons.javaClass, "getShelfIcon", 0)?.invoke(icons) as? View
-                            }.getOrNull())?.let { return it }
-                        }
-                    }
                     val entry = runCatching {
                         cachedPublicMethod(row.javaClass, "getEntry", 0)?.invoke(row)
                             ?: getObjectFieldInHierarchy(row, "mEntry")
-                    }.getOrNull() ?: return null
+                            ?: adapter?.let { getObjectFieldInHierarchy(it, "entry") ?: getObjectFieldInHierarchy(it, "mEntry") }
+                    }.getOrNull()
                     val iconsObj = runCatching {
-                        cachedPublicMethod(entry.javaClass, "getIcons", 0)?.invoke(entry)
-                            ?: getObjectFieldInHierarchy(entry, "mIcons")
+                        adapter?.let { cachedPublicMethod(it.javaClass, "getIcons", 0)?.invoke(it) }
+                            ?: entry?.let {
+                                cachedPublicMethod(it.javaClass, "getIcons", 0)?.invoke(it)
+                                    ?: getObjectFieldInHierarchy(it, "mIcons")
+                            }
                     }.getOrNull() ?: return null
                     val existing = restoredShelfIcons[iconsObj] ?: (runCatching {
                         cachedPublicMethod(iconsObj.javaClass, "getShelfIcon", 0)?.invoke(iconsObj) as? ImageView
@@ -1514,7 +1508,7 @@ internal object ColorOs17NotificationFixes {
                     }
                     // Primary path: use live IconManager + iconBuilder.createIconView(entry)
                     val mgr = latestNotifIconMgrRef?.get()
-                    if (mgr != null) {
+                    if (mgr != null && entry != null) {
                         val built = runCatching {
                             val builder = latestIconBuilderField?.get(mgr) ?: return@runCatching null
                             val createView = cachedPublicMethod(builder.javaClass, "createIconView", 1) ?: return@runCatching null
@@ -1542,7 +1536,8 @@ internal object ColorOs17NotificationFixes {
                     return runCatching {
                         val sbIconView = (cachedPublicMethod(iconsObj.javaClass, "getStatusBarIcon", 0)?.invoke(iconsObj) as? ImageView)
                             ?: (getObjectFieldInHierarchy(iconsObj, "mStatusBarIcon") as? ImageView)
-                        val sbn = (cachedPublicMethod(entry.javaClass, "getSbn", 0)?.invoke(entry) as? android.service.notification.StatusBarNotification)
+                        val sbn = (entry?.let { cachedPublicMethod(it.javaClass, "getSbn", 0)?.invoke(it) as? android.service.notification.StatusBarNotification })
+                            ?: (adapter?.let { cachedPublicMethod(it.javaClass, "getSbn", 0)?.invoke(it) as? android.service.notification.StatusBarNotification })
                             ?: (sbIconView?.let { findFieldInHierarchy(it.javaClass, "mNotification")?.get(it) as? android.service.notification.StatusBarNotification })
                         val sbViewCls = sbIconView?.javaClass
                             ?: Reflect.findClassIfExists("com.android.systemui.statusbar.StatusBarIconView", loader)
@@ -1666,7 +1661,7 @@ internal object ColorOs17NotificationFixes {
                                     shelf.visibility = View.INVISIBLE
                                     shelf.alpha = 0f
                                 } else {
-                                    runCatching { cachedPublicMethod(shelf.javaClass, "setHideBackground", 1)?.invoke(shelf, false) }
+                                    runCatching { findFieldInHierarchy(shelf.javaClass, "mHideBackground")?.setBoolean(shelf, false) }
                                     shelf.visibility = View.VISIBLE
                                     shelf.alpha = 1f
                                     runCatching {
@@ -1875,7 +1870,7 @@ internal object ColorOs17NotificationFixes {
                                                     vsGoneField?.setBoolean(vs, false)
                                                     vsHiddenField?.setBoolean(vs, false)
                                                     setViewStateAlpha(vs, 1f)
-                                                    runCatching { cachedPublicMethod(child.javaClass, "setHideBackground", 1)?.invoke(child, false) }
+                                                    runCatching { findFieldInHierarchy(child.javaClass, "mHideBackground")?.setBoolean(child, false) }
                                                     child.visibility = View.VISIBLE
                                                     child.alpha = 1f
                                                     runCatching {
