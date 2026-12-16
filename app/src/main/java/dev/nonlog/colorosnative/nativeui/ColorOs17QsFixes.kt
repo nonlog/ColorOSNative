@@ -58,6 +58,9 @@ internal object ColorOs17QsFixes {
         installShadeBlurSupportFix(loader)
         installOplusNotificationScrimSuppression(loader)
         installQsAndShadeMotionFix(loader)
+        installQsDetailDialogShadeHoldGuard(loader)
+        installQsTileLabelFitFix(loader)
+        installQsPagerEdgeClipFix(loader)
     }
 
     private fun deoptimizeSafe(executable: Executable) {
@@ -1251,6 +1254,394 @@ internal object ColorOs17QsFixes {
             HookLog.i(TAG, "Installed 1:1 marble Android 17 Shade & Control Center motion/fling physics (Unlocked + Lockscreen)")
         }.onFailure {
             HookLog.w(TAG, "QS & Shade motion hook skipped", it)
+        }
+    }
+
+    private fun installQsDetailDialogShadeHoldGuard(loader: ClassLoader) {
+        runCatching {
+            listOf(
+                "com.android.systemui.statusbar.phone.ActivityStarterImpl",
+                "com.android.systemui.statusbar.phone.LegacyActivityStarterImpl",
+            ).forEach { clsName ->
+                Reflect.findClassIfExists(clsName, loader)?.declaredMethods?.filter {
+                    it.name.startsWith("startActivity") ||
+                        it.name.startsWith("postStartActivity") ||
+                        it.name.startsWith("startPendingIntent")
+                }?.forEach { m ->
+                    ModuleRuntime.hookFast("panels:cos17-qs-dlg-act:${clsName.substringAfterLast('.')}:${m.name}:${m.parameterCount}", m, XposedInterface.Hooker { chain ->
+                        if (AospPanelsBridge.isCombinedQsEnabled()) {
+                            AospPanelsBridge.notifyQsDialogActivityLaunch()
+                        }
+                        chain.proceed()
+                    })
+                }
+            }
+
+            Reflect.findClassIfExists(
+                "com.android.systemui.animation.DialogTransitionAnimator",
+                loader
+            )?.declaredMethods?.filter {
+                it.name == "createActivityTransitionController"
+            }?.forEach { m ->
+                ModuleRuntime.hookFast("panels:cos17-qs-dlg-trans-act:${m.parameterCount}", m, XposedInterface.Hooker { chain ->
+                    if (AospPanelsBridge.isCombinedQsEnabled()) {
+                        AospPanelsBridge.notifyQsDialogActivityLaunch()
+                    }
+                    chain.proceed()
+                })
+            }
+
+            listOf(
+                "com.android.systemui.shade.ShadeControllerImpl",
+                "com.android.systemui.shade.BaseShadeControllerImpl",
+            ).forEach { clsName ->
+                Reflect.findClassIfExists(clsName, loader)?.declaredMethods?.filter {
+                    it.name == "animateCollapseShade" ||
+                        it.name == "collapseShade" ||
+                        it.name == "closeShadeIfOpen" ||
+                        it.name == "instantCollapseShade" ||
+                        it.name == "collapseWithDuration" ||
+                        it.name == "collapseOnMainThread"
+                }?.forEach { m ->
+                    deoptimizeSafe(m)
+                    ModuleRuntime.hookFast("panels:cos17-qs-dlg-hold-shade:${clsName.substringAfterLast('.')}:${m.name}:${m.parameterCount}", m, XposedInterface.Hooker { chain ->
+                        if (AospPanelsBridge.isCombinedQsEnabled() && AospPanelsBridge.shouldBlockShadeCollapseFromQsDialog()) {
+                            return@Hooker if (m.returnType == Boolean::class.javaPrimitiveType) false else null
+                        }
+                        chain.proceed()
+                    })
+                }
+            }
+
+            Reflect.findClassIfExists(
+                "com.android.systemui.shade.NotificationPanelViewController",
+                loader
+            )?.declaredMethods?.filter {
+                it.name == "collapse" || it.name == "instantCollapse"
+            }?.forEach { m ->
+                deoptimizeSafe(m)
+                ModuleRuntime.hookFast("panels:cos17-qs-dlg-hold-npvc:${m.name}:${m.parameterCount}", m, XposedInterface.Hooker { chain ->
+                    if (AospPanelsBridge.isCombinedQsEnabled() && AospPanelsBridge.shouldBlockShadeCollapseFromQsDialog()) {
+                        return@Hooker null
+                    }
+                    chain.proceed()
+                })
+            }
+
+            Reflect.findClassIfExists(
+                "com.android.systemui.statusbar.phone.CentralSurfacesImpl",
+                loader
+            )?.declaredMethods?.filter {
+                it.name == "animateCollapsePanels" || it.name == "collapsePanels" || it.name == "postAnimateCollapsePanels"
+            }?.forEach { m ->
+                ModuleRuntime.hookFast("panels:cos17-qs-dlg-hold-cs:${m.name}:${m.parameterCount}", m, XposedInterface.Hooker { chain ->
+                    if (AospPanelsBridge.isCombinedQsEnabled() && AospPanelsBridge.shouldBlockShadeCollapseFromQsDialog()) {
+                        return@Hooker null
+                    }
+                    chain.proceed()
+                })
+            }
+
+            listOf(
+                "com.android.systemui.shade.NotificationShadeWindowView",
+                "com.oplus.systemui.shade.OplusNotificationShadeWindowViewExImpl",
+            ).forEach { clsName ->
+                Reflect.findClassIfExists(clsName, loader)?.declaredMethods?.filter {
+                    it.name == "onCloseSystemDialogs" || it.name == "collapseShadePanel"
+                }?.forEach { m ->
+                    deoptimizeSafe(m)
+                    ModuleRuntime.hookFast("panels:cos17-qs-dlg-close-sys:${clsName.substringAfterLast('.')}:${m.name}:${m.parameterCount}", m, XposedInterface.Hooker { chain ->
+                        if (!AospPanelsBridge.isCombinedQsEnabled()) return@Hooker chain.proceed()
+                        val reason = chain.args.firstOrNull { it is String } as? String
+                        if (reason == "homekey" || reason == "recentapps" || reason == "fs_gesture" || reason == "dream" || reason == "globalactions") {
+                            AospPanelsBridge.clearQsDialogShadeHold()
+                            return@Hooker chain.proceed()
+                        }
+                        if (AospPanelsBridge.shouldBlockShadeCollapseFromQsDialog()) {
+                            return@Hooker null
+                        }
+                        chain.proceed()
+                    })
+                }
+            }
+
+            Reflect.findClassIfExists(
+                "com.oplus.systemui.statusbar.phone.OplusCentralSurfacesExImpl",
+                loader
+            )?.declaredMethods?.firstOrNull {
+                it.name == "onScreenTurnedOff"
+            }?.let { m ->
+                ModuleRuntime.hookFast("panels:cos17-qs-dlg-screen-off", m, XposedInterface.Hooker { chain ->
+                    AospPanelsBridge.clearQsDialogShadeHold()
+                    chain.proceed()
+                })
+            }
+            HookLog.i(TAG, "Installed QS detail dialog shade-collapse hold guard")
+        }.onFailure {
+            HookLog.w(TAG, "QS detail dialog shade-collapse hold guard skipped", it)
+        }
+    }
+
+    private fun installQsTileLabelFitFix(loader: ClassLoader) {
+        runCatching {
+            val defaultsClass = Reflect.findClassIfExists(
+                "com.android.systemui.qs.panels.ui.compose.infinitegrid.CommonTileDefaults",
+                loader
+            )
+            // Update both static final fields (in case of direct field reads) and getters on CommonTileDefaults
+            if (defaultsClass != null) {
+                runCatching {
+                    val unsafeCls = Class.forName("sun.misc.Unsafe")
+                    val unsafe = unsafeCls.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
+                    val staticBase = unsafeCls.getMethod("staticFieldBase", Field::class.java)
+                    val staticOffset = unsafeCls.getMethod("staticFieldOffset", Field::class.java)
+                    val putFloat = unsafeCls.getMethod("putFloat", Any::class.java, Long::class.javaPrimitiveType, Float::class.javaPrimitiveType)
+                    defaultsClass.declaredFields.firstOrNull { it.name == "TileLabelBlurWidth" }?.let { f ->
+                        putFloat.invoke(unsafe, staticBase.invoke(unsafe, f), staticOffset.invoke(unsafe, f), 8.0f)
+                    }
+                    defaultsClass.declaredFields.firstOrNull { it.name == "TileEndPadding" }?.let { f ->
+                        putFloat.invoke(unsafe, staticBase.invoke(unsafe, f), staticOffset.invoke(unsafe, f), 8.0f)
+                    }
+                }
+            }
+            defaultsClass?.declaredMethods?.firstOrNull {
+                it.name.contains("getTileLabelBlurWidth") && it.returnType == Float::class.javaPrimitiveType
+            }?.let { m ->
+                deoptimizeSafe(m)
+                ModuleRuntime.hookFast("panels:cos17-qs-label-blur-width", m, XposedInterface.Hooker { chain ->
+                    if (AospPanelsBridge.isCombinedQsEnabled()) 8.0f else chain.proceed()
+                })
+            }
+            defaultsClass?.declaredMethods?.firstOrNull {
+                it.name.contains("getTileEndPadding") && it.returnType == Float::class.javaPrimitiveType
+            }?.let { m ->
+                deoptimizeSafe(m)
+                ModuleRuntime.hookFast("panels:cos17-qs-tile-end-pad", m, XposedInterface.Hooker { chain ->
+                    if (AospPanelsBridge.isCombinedQsEnabled()) 8.0f else chain.proceed()
+                })
+            }
+            defaultsClass?.declaredMethods?.firstOrNull {
+                it.name == "getStartPadding" && it.returnType == Float::class.javaPrimitiveType
+            }?.let { m ->
+                deoptimizeSafe(m)
+                ModuleRuntime.hookFast("panels:cos17-qs-tile-start-pad", m, XposedInterface.Hooker { chain ->
+                    val orig = (chain.proceed() as? Float) ?: return@Hooker 12.0f
+                    if (!AospPanelsBridge.isCombinedQsEnabled()) return@Hooker orig
+                    val sw = AospPanelsBridge.hostApplicationContext()?.resources?.configuration?.screenWidthDp ?: 411
+                    if (sw < 385) orig.coerceAtMost(8.0f) else orig
+                })
+            }
+            defaultsClass?.declaredMethods?.firstOrNull {
+                it.name == "getDualTargetEndPadding" && it.returnType == Float::class.javaPrimitiveType
+            }?.let { m ->
+                deoptimizeSafe(m)
+                ModuleRuntime.hookFast("panels:cos17-qs-dual-end-pad", m, XposedInterface.Hooker { chain ->
+                    val orig = (chain.proceed() as? Float) ?: return@Hooker 8.0f
+                    if (!AospPanelsBridge.isCombinedQsEnabled()) return@Hooker orig
+                    val sw = AospPanelsBridge.hostApplicationContext()?.resources?.configuration?.screenWidthDp ?: 411
+                    if (sw < 385) orig.coerceAtMost(6.0f) else orig
+                })
+            }
+            defaultsClass?.declaredMethods?.firstOrNull {
+                it.name == "getToggleTargetSize" && it.returnType == Float::class.javaPrimitiveType
+            }?.let { m ->
+                deoptimizeSafe(m)
+                ModuleRuntime.hookFast("panels:cos17-qs-toggle-target-size", m, XposedInterface.Hooker { chain ->
+                    val orig = (chain.proceed() as? Float) ?: return@Hooker 56.0f
+                    if (!AospPanelsBridge.isCombinedQsEnabled()) return@Hooker orig
+                    val sw = AospPanelsBridge.hostApplicationContext()?.resources?.configuration?.screenWidthDp ?: 411
+                    if (sw < 385) orig.coerceAtMost(48.0f) else orig
+                })
+            }
+
+            val textStyleClass = Reflect.findClassIfExists("androidx.compose.ui.text.TextStyle", loader)
+            val textUnitKt = Reflect.findClassIfExists("androidx.compose.ui.unit.TextUnitKt", loader)
+            val getSpDouble = textUnitKt?.declaredMethods?.firstOrNull {
+                it.name == "getSp" && it.parameterCount == 1 && it.parameterTypes[0] == Double::class.javaPrimitiveType
+            }?.apply { isAccessible = true }
+            val fontSizeField = runCatching {
+                textStyleClass?.getDeclaredField("spanStyle")?.apply { isAccessible = true }
+            }.getOrNull()
+            val spanFontSizeField = runCatching {
+                fontSizeField?.type?.getDeclaredField("fontSize")?.apply { isAccessible = true }
+            }.getOrNull()
+            val paraStyleField = runCatching {
+                textStyleClass?.getDeclaredField("paragraphStyle")?.apply { isAccessible = true }
+            }.getOrNull()
+            val paraLineHeightField = runCatching {
+                paraStyleField?.type?.getDeclaredField("lineHeight")?.apply { isAccessible = true }
+            }.getOrNull()
+
+            val scaledQsStyleCache = ConcurrentHashMap<Any, Any>()
+            val scaledEditStyleCache = ConcurrentHashMap<Any, Any>()
+
+            fun cloneTextStyleWithSp(baseStyle: Any, fontSp: Double, lineSp: Double, cache: ConcurrentHashMap<Any, Any>): Any {
+                cache[baseStyle]?.let { return it }
+                val created = runCatching {
+                    if (getSpDouble == null || fontSizeField == null || spanFontSizeField == null) return@runCatching baseStyle
+                    val newFontUnit = getSpDouble.invoke(null, fontSp) as? Long ?: return@runCatching baseStyle
+                    val newLineUnit = getSpDouble.invoke(null, lineSp) as? Long ?: return@runCatching baseStyle
+                    val baseSpan = fontSizeField.get(baseStyle) ?: return@runCatching baseStyle
+                    val basePara = paraStyleField?.get(baseStyle)
+                    val unsafeCls = Class.forName("sun.misc.Unsafe")
+                    val unsafe = unsafeCls.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
+                    val alloc = unsafeCls.getMethod("allocateInstance", Class::class.java)
+                    fun shallowClone(src: Any): Any {
+                        val dst = alloc.invoke(unsafe, src.javaClass)
+                        var c: Class<*>? = src.javaClass
+                        while (c != null && c != Any::class.java) {
+                            for (f in c.declaredFields) {
+                                if (Modifier.isStatic(f.modifiers)) continue
+                                f.isAccessible = true
+                                f.set(dst, f.get(src))
+                            }
+                            c = c.superclass
+                        }
+                        return dst
+                    }
+                    val clonedSpan = shallowClone(baseSpan)
+                    spanFontSizeField.setLong(clonedSpan, newFontUnit)
+                    val clonedStyle = shallowClone(baseStyle)
+                    fontSizeField.set(clonedStyle, clonedSpan)
+                    if (basePara != null && paraStyleField != null && paraLineHeightField != null) {
+                        val clonedPara = shallowClone(basePara)
+                        paraLineHeightField.setLong(clonedPara, newLineUnit)
+                        paraStyleField.set(clonedStyle, clonedPara)
+                    }
+                    clonedStyle
+                }.getOrDefault(baseStyle)
+                cache[baseStyle] = created
+                return created
+            }
+
+            val fn0Class = Reflect.findClassIfExists("kotlin.jvm.functions.Function0", loader)
+            val alwaysTrueFn0 = if (fn0Class != null) {
+                java.lang.reflect.Proxy.newProxyInstance(loader, arrayOf(fn0Class)) { proxy, method, args ->
+                    when (method.name) {
+                        "invoke" -> java.lang.Boolean.TRUE
+                        "hashCode" -> System.identityHashCode(proxy)
+                        "equals" -> proxy === args?.getOrNull(0)
+                        "toString" -> "AlwaysMarqueeFn0"
+                        else -> java.lang.Boolean.TRUE
+                    }
+                }
+            } else null
+
+            Reflect.findClassIfExists(
+                "com.android.systemui.qs.panels.ui.compose.infinitegrid.CommonTileKt",
+                loader
+            )?.let { commonTileKt ->
+                commonTileKt.declaredMethods.filter {
+                    it.name == "LargeTileLabels" || it.name == "SmallTileContent"
+                }.forEach { deoptimizeSafe(it) }
+                commonTileKt.declaredMethods.filter {
+                    it.name == "TileLabel" && it.parameterCount >= 6
+                }.forEach { m ->
+                    deoptimizeSafe(m)
+                    val styleIdx = m.parameterTypes.indexOfFirst { textStyleClass != null && it == textStyleClass }
+                    val fn0Idx = m.parameterTypes.indexOfFirst { fn0Class != null && it == fn0Class }
+                    ModuleRuntime.hookFast("panels:cos17-qs-tile-label-fit:${m.parameterCount}", m, XposedInterface.Hooker { chain ->
+                        if (!AospPanelsBridge.isCombinedQsEnabled()) return@Hooker chain.proceed()
+                        val label = chain.args.getOrNull(0) as? String ?: return@Hooker chain.proceed()
+                        val sw = AospPanelsBridge.hostApplicationContext()?.resources?.configuration?.screenWidthDp ?: 411
+                        if (sw < 385 && label.length >= 11) {
+                            val args = chain.args.toTypedArray()
+                            if (styleIdx >= 0) {
+                                val baseStyle = args[styleIdx]
+                                if (baseStyle != null) {
+                                    args[styleIdx] = cloneTextStyleWithSp(baseStyle, 12.25, 15.5, scaledQsStyleCache)
+                                }
+                            }
+                            if (fn0Idx >= 0 && alwaysTrueFn0 != null) {
+                                args[fn0Idx] = alwaysTrueFn0
+                            }
+                            return@Hooker chain.proceed(args)
+                        }
+                        chain.proceed()
+                    })
+                }
+            }
+
+            val inEditTileCompose = ThreadLocal<Boolean>()
+            Reflect.findClassIfExists(
+                "com.android.systemui.qs.panels.ui.compose.infinitegrid.EditTileKt",
+                loader
+            )?.let { editTileKt ->
+                editTileKt.declaredMethods.filter {
+                    !Modifier.isSynthetic(it.modifiers) && it.parameterTypes.any { p -> p.simpleName == "Composer" }
+                }.forEach { m ->
+                    deoptimizeSafe(m)
+                    ModuleRuntime.hookFast("panels:cos17-edittile-scope:${m.name}:${m.parameterCount}", m, XposedInterface.Hooker { chain ->
+                        if (!AospPanelsBridge.isCombinedQsEnabled()) return@Hooker chain.proceed()
+                        val prev = inEditTileCompose.get() == true
+                        inEditTileCompose.set(true)
+                        try {
+                            chain.proceed()
+                        } finally {
+                            inEditTileCompose.set(prev)
+                        }
+                    })
+                }
+            }
+
+            Reflect.findClassIfExists("androidx.compose.material3.Typography", loader)?.declaredMethods?.firstOrNull {
+                it.name == "getLabelMedium" && it.parameterCount == 0
+            }?.let { m ->
+                deoptimizeSafe(m)
+                ModuleRuntime.hookFast("panels:cos17-edittile-label-medium", m, XposedInterface.Hooker { chain ->
+                    val base = chain.proceed() ?: return@Hooker null
+                    if (inEditTileCompose.get() == true && AospPanelsBridge.isCombinedQsEnabled()) {
+                        val sw = AospPanelsBridge.hostApplicationContext()?.resources?.configuration?.screenWidthDp ?: 411
+                        if (sw < 385) {
+                            return@Hooker cloneTextStyleWithSp(base, 10.5, 12.5, scaledEditStyleCache)
+                        }
+                    }
+                    base
+                })
+            }
+            HookLog.i(TAG, "Installed QS & EditTile label truncation fit hooks")
+        }.onFailure {
+            HookLog.w(TAG, "QS & EditTile label fit hook skipped", it)
+        }
+    }
+
+    private fun installQsPagerEdgeClipFix(loader: ClassLoader) {
+        runCatching {
+            val paginatedClass = Reflect.findClassIfExists(
+                "com.android.systemui.qs.panels.ui.compose.PaginatedGridLayout",
+                loader
+            ) ?: return
+            val modifierClass = Reflect.findClassIfExists("androidx.compose.ui.Modifier", loader) ?: return
+            val clipKtClass = Reflect.findClassIfExists("androidx.compose.ui.draw.ClipKt", loader) ?: return
+            val clipToBoundsMethod = clipKtClass.declaredMethods.firstOrNull {
+                it.name == "clipToBounds" && it.parameterCount == 1 && it.parameterTypes[0] == modifierClass
+            }?.apply { isAccessible = true } ?: return
+
+            // Wrap PaginatedGridLayout.TileGrid's own outer Column Modifier with ClipKt.clipToBounds(modifier)
+            // so the -InterPageSpacing HorizontalPager inside clips strictly at the 16dp-inset QS container
+            // aligned 1:1 with the Brightness slider and Media card without shifting resting tile widths!
+            paginatedClass.declaredMethods.filter {
+                it.name == "TileGrid" && it.parameterTypes.contains(modifierClass)
+            }.forEach { m ->
+                deoptimizeSafe(m)
+                val modIdx = m.parameterTypes.indexOfFirst { it == modifierClass }
+                ModuleRuntime.hookFast("panels:cos17-qs-paginated-outer-clip:${m.parameterCount}", m, XposedInterface.Hooker { chain ->
+                    if (!AospPanelsBridge.isCombinedQsEnabled() || modIdx < 0) return@Hooker chain.proceed()
+                    val args = chain.args.toTypedArray()
+                    val origMod = args[modIdx]
+                    if (origMod != null) {
+                        val clipped = runCatching { clipToBoundsMethod.invoke(null, origMod) }.getOrNull()
+                        if (clipped != null) {
+                            args[modIdx] = clipped
+                            return@Hooker chain.proceed(args)
+                        }
+                    }
+                    chain.proceed()
+                })
+            }
+            HookLog.i(TAG, "Installed Full QS PaginatedGridLayout 16dp outer clipToBounds fix")
+        }.onFailure {
+            HookLog.w(TAG, "Full QS PaginatedGridLayout edge clip fix skipped", it)
         }
     }
 

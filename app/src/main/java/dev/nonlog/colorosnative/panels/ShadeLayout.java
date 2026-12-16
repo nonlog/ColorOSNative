@@ -95,6 +95,7 @@ final class ShadeLayout {
         this.notificationScrim.release();
         this.shadeExpansion = 0.0f;
         this.qsExpansion = 0.0f;
+        AospPanelsBridge.updateCurrentQsExpansion(0.0f);
         this.headerTranslation = 0.0f;
         this.warning = "";
     }
@@ -312,6 +313,7 @@ final class ShadeLayout {
             float fFloatValue2 = ((Float) chain.getArg(1)).floatValue();
             float fPanelFraction = this.runtime.combinedQs.expansion.panelFraction(fFloatValue2);
             this.qsExpansion = this.runtime.settingsLaunch.sceneDuringExit(this.runtime.combinedQs.expansion.gridFraction(fFloatValue, fFloatValue2), fFloatValue2);
+            AospPanelsBridge.updateCurrentQsExpansion(this.qsExpansion);
             ShadeDecor shadeDecor = this.decor.get();
             float fFloatValue3 = ((Float) chain.getArg(2)).floatValue();
             this.headerTranslation = this.runtime.settingsLaunch.translationDuringExit(fFloatValue3);

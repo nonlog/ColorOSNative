@@ -1,6 +1,7 @@
 package dev.nonlog.colorosnative.nativeui
 
 import android.app.Application
+import android.app.Dialog
 import android.content.Context
 import android.content.SharedPreferences
 import android.content.res.ColorStateList
@@ -666,6 +667,12 @@ object AospPanelsBridge {
     @Volatile private var lastShadeDecorDriveUptimeMs: Long = 0L
     @Volatile private var shadeDecorCurrentlyOpen: Boolean = false
     @Volatile private var shadeFullQsOrEditing: Boolean = false
+    @Volatile private var currentQsExpansion: Float = 0f
+    @Volatile private var fullQsExitActive: Boolean = false
+    @Volatile private var fullQsCollapseSuppressUntilMs: Long = 0L
+    private val activeQsDetailDialogs = Collections.synchronizedMap(WeakHashMap<Dialog, Boolean>())
+    @Volatile private var qsDialogHoldShadeOpenUntilMs: Long = 0L
+    @Volatile private var qsDialogLaunchingActivityUntilMs: Long = 0L
     @Volatile private var lastPaletteSeedPollMs: Long = 0L
     @Volatile private var lastPaletteNightBits: Int = -1
     @Volatile private var cachedInteractiveState: Boolean = true
@@ -2574,11 +2581,94 @@ object AospPanelsBridge {
     fun updateShadeDecorState(open: Boolean, fullQsOrEditing: Boolean) {
         shadeDecorCurrentlyOpen = open
         shadeFullQsOrEditing = open && fullQsOrEditing
-        if (open) {
+        if (!open) {
+            currentQsExpansion = 0f
+            fullQsExitActive = false
+        } else {
             val now = SystemClock.uptimeMillis()
             lastShadeDecorDriveUptimeMs = now
             lastStandaloneDriveUptimeMs = now
         }
+    }
+
+    @JvmStatic
+    fun updateCurrentQsExpansion(fraction: Float) {
+        currentQsExpansion = if (fraction.isFinite()) fraction.coerceIn(0f, 1f) else 0f
+    }
+
+    @JvmStatic
+    fun currentQsExpansionFraction(): Float =
+        if (shadeDecorCurrentlyOpen && isCombinedQsEnabled()) currentQsExpansion else 0f
+
+    @JvmStatic
+    fun setFullQsExitActive(active: Boolean) {
+        fullQsExitActive = active
+        if (active) {
+            fullQsCollapseSuppressUntilMs = SystemClock.uptimeMillis() + 550L
+        }
+    }
+
+    @JvmStatic
+    fun shouldSuppressNotificationStackDraw(): Boolean {
+        if (!isCombinedQsEnabled()) return false
+        if (shadeFullQsOrEditing || currentQsExpansion >= 0.94f || fullQsExitActive) return true
+        return SystemClock.uptimeMillis() < fullQsCollapseSuppressUntilMs
+    }
+
+    @JvmStatic
+    fun onQsDetailDialogShown(dialog: Dialog?) {
+        if (dialog == null) return
+        activeQsDetailDialogs[dialog] = true
+        qsDialogHoldShadeOpenUntilMs = SystemClock.uptimeMillis() + 800L
+    }
+
+    @JvmStatic
+    fun isTrackedQsDetailDialog(dialog: Dialog?): Boolean =
+        dialog != null && activeQsDetailDialogs.containsKey(dialog)
+
+    @JvmStatic
+    fun onQsDetailDialogDismissing(dialog: Dialog?) {
+        if (dialog != null && !activeQsDetailDialogs.containsKey(dialog)) return
+        qsDialogHoldShadeOpenUntilMs = maxOf(qsDialogHoldShadeOpenUntilMs, SystemClock.uptimeMillis() + 700L)
+    }
+
+    @JvmStatic
+    fun onQsDetailDialogStopped(dialog: Dialog?) {
+        if (dialog != null) {
+            activeQsDetailDialogs.remove(dialog)
+        }
+        qsDialogHoldShadeOpenUntilMs = maxOf(qsDialogHoldShadeOpenUntilMs, SystemClock.uptimeMillis() + 450L)
+    }
+
+    @JvmStatic
+    fun notifyQsDialogActivityLaunch() {
+        qsDialogLaunchingActivityUntilMs = SystemClock.uptimeMillis() + 1600L
+        qsDialogHoldShadeOpenUntilMs = 0L
+        activeQsDetailDialogs.clear()
+    }
+
+    @JvmStatic
+    fun clearQsDialogShadeHold() {
+        qsDialogHoldShadeOpenUntilMs = 0L
+        activeQsDetailDialogs.clear()
+    }
+
+    @JvmStatic
+    fun shouldBlockShadeCollapseFromQsDialog(): Boolean {
+        if (!isCombinedQsEnabled() || !shadeDecorCurrentlyOpen) return false
+        val now = SystemClock.uptimeMillis()
+        if (now < qsDialogLaunchingActivityUntilMs) return false
+        synchronized(activeQsDetailDialogs) {
+            val it = activeQsDetailDialogs.keys.iterator()
+            while (it.hasNext()) {
+                val d = it.next()
+                if (!d.isShowing) {
+                    it.remove()
+                }
+            }
+            if (activeQsDetailDialogs.isNotEmpty()) return true
+        }
+        return now < qsDialogHoldShadeOpenUntilMs
     }
 
     @JvmStatic
@@ -2597,6 +2687,7 @@ object AospPanelsBridge {
     fun driveLockscreenCardsWhenShadeClosed(frame: View?) {
         shadeDecorCurrentlyOpen = false
         shadeFullQsOrEditing = false
+        currentQsExpansion = 0f
         if (frame == null) return
         driveNotificationCardsInternal(frame, allowWhenCombinedQsEnabled = true)
     }
@@ -2743,6 +2834,32 @@ internal object AospPanelsHooker {
 
     fun installOptionalHost(packageName: String, loader: ClassLoader) {
         // Optional host theming is handled natively by NativeSettingsHooker.
+    }
+
+    @JvmStatic
+    fun clearRowTouchAndRipple(row: View?) {
+        if (row == null) return
+        runCatching {
+            clearCardTouchState(row)
+            row.isPressed = false
+            row.isActivated = false
+            row.isHovered = false
+            row.cancelPendingInputEvents()
+            fun resetDrawable(d: Drawable?) {
+                if (d == null) return
+                if (d is RippleDrawable) {
+                    d.state = IntArray(0)
+                    d.jumpToCurrentState()
+                }
+                if (d is LayerDrawable) {
+                    for (i in 0 until d.numberOfLayers) {
+                        resetDrawable(d.getDrawable(i))
+                    }
+                }
+            }
+            resetDrawable(row.background)
+            resetDrawable(row.foreground)
+        }
     }
 
     private fun installIconManagerSafetyGuard(loader: ClassLoader) {

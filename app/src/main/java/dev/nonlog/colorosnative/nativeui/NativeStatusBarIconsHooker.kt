@@ -6,6 +6,10 @@ import android.content.res.Resources
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.drawable.BitmapDrawable
+import android.graphics.Canvas
+import android.graphics.ColorFilter
+import android.graphics.Paint
+import android.graphics.PixelFormat
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.Icon
 import android.os.Handler
@@ -201,6 +205,52 @@ internal object NativeStatusBarIconsHooker {
         prefs.registerOnSharedPreferenceChangeListener(listener)
     }
 
+    private class ScreenRecordDotDrawable(private val density: Float) : Drawable() {
+        private val sizePx = (16f * density).toInt().coerceAtLeast(16)
+        private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = (1.6f * density).coerceAtLeast(1.5f)
+            color = 0xFFD93025.toInt()
+        }
+        private val corePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = 0xFFD93025.toInt()
+        }
+        private var alphaVal = 255
+        override fun getIntrinsicWidth(): Int = sizePx
+        override fun getIntrinsicHeight(): Int = sizePx
+        override fun draw(canvas: Canvas) {
+            val b = bounds
+            if (b.isEmpty) return
+            val cx = b.exactCenterX()
+            val cy = b.exactCenterY()
+            val rOuter = (minOf(b.width(), b.height()) * 0.38f).coerceAtLeast(3f)
+            val rInner = (rOuter * 0.54f).coerceAtLeast(1.8f)
+            ringPaint.alpha = alphaVal
+            corePaint.alpha = alphaVal
+            canvas.drawCircle(cx, cy, rOuter, ringPaint)
+            canvas.drawCircle(cx, cy, rInner, corePaint)
+        }
+        override fun setAlpha(alpha: Int) { alphaVal = alpha.coerceIn(0, 255); invalidateSelf() }
+        override fun getAlpha(): Int = alphaVal
+        override fun setColorFilter(colorFilter: ColorFilter?) {}
+        override fun setTintList(tint: android.content.res.ColorStateList?) {}
+        override fun setTint(tintColor: Int) {}
+        @Deprecated("Deprecated in Java")
+        override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+    }
+
+    private fun isScreenRecorderStatusIcon(slot: String, entryName: String, sbIcon: Any?, sbnObj: Any?): Boolean {
+        if (slot.contains("screen_record") || slot == "screenrecord" || entryName.contains("screen_record") || entryName.contains("screenrecord")) {
+            return true
+        }
+        val pkg = runCatching {
+            (sbnObj?.javaClass?.methods?.firstOrNull { it.name == "getPackageName" && it.parameterCount == 0 }?.invoke(sbnObj) as? String)
+                ?: (sbIcon?.javaClass?.declaredFields?.firstOrNull { it.name == "pkg" }?.apply { isAccessible = true }?.get(sbIcon) as? String)
+        }.getOrNull()?.lowercase().orEmpty()
+        return pkg == "com.oplus.screenrecorder" || pkg == "com.coloros.screenrecorder"
+    }
+
     private fun hookStatusBarIconView(loader: ClassLoader) {
         runCatching {
             val sbivClass = Reflect.findClassIfExists(
@@ -222,7 +272,17 @@ internal object NativeStatusBarIconsHooker {
 
             ModuleRuntime.hookFast("sb-icons:status-bar-icon-view", getIconMethod, XposedInterface.Hooker { chain ->
                 val view = chain.thisObject as? ImageView ?: return@Hooker chain.proceed()
-                if (notifField.get(view) != null) {
+                val sbnObj = notifField.get(view)
+                val sbIconArg = chain.args.getOrNull(0)
+                if (iconsEnabled() && sbIconArg != null) {
+                    val slotEarly = (slotField.get(view) as? String)?.lowercase().orEmpty()
+                    val entryEarly = resolveIconEntryName(view.context, iconField.get(sbIconArg) as? Icon)
+                    if (isScreenRecorderStatusIcon(slotEarly, entryEarly, sbIconArg, sbnObj)) {
+                        trackedStatusIcons.add(view)
+                        return@Hooker ScreenRecordDotDrawable(view.resources.displayMetrics.density)
+                    }
+                }
+                if (sbnObj != null) {
                     return@Hooker chain.proceed()
                 }
                 trackedStatusIcons.add(view)

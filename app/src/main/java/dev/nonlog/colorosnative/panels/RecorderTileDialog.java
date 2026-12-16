@@ -18,7 +18,14 @@ import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.view.WindowMetrics;
+import android.content.res.Configuration;
+import android.graphics.PorterDuff;
+import android.view.ViewTreeObserver;
+import android.widget.Button;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.TextView;
+import dev.nonlog.colorosnative.nativeui.AospPanelsBridge;
 import io.github.libxposed.api.XposedInterface;
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Method;
@@ -223,7 +230,23 @@ final class RecorderTileDialog {
         if (view == null) {
             return false;
         }
+        final Context dialogThemeCtx = alertDialog.getContext();
+        applyDialogContentColors(dialogThemeCtx, frameLayout);
+        applyDialogContentColors(dialogThemeCtx, view);
         setContent(alertDialog, frameLayout, view, (CharSequence) Reflect.call(obj4, "getTitle"));
+        frameLayout.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
+            @Override
+            public boolean onPreDraw() {
+                if (!alertDialog.isShowing()) {
+                    if (frameLayout.getViewTreeObserver().isAlive()) {
+                        frameLayout.getViewTreeObserver().removeOnPreDrawListener(this);
+                    }
+                    return true;
+                }
+                applyDialogContentColors(dialogThemeCtx, frameLayout);
+                return true;
+            }
+        });
         Display display2 = new Display(obj, alertDialog);
         final Intent intent = (Intent) Reflect.call(obj4, "getSettingsIntent");
         if (intent != null) {
@@ -252,8 +275,11 @@ final class RecorderTileDialog {
             }
         });
         this.showing = display;
+        AospPanelsBridge.onQsDetailDialogShown(alertDialog);
+        PanelMotion.clearWindowFadeForMorph(alertDialog);
         try {
             Reflect.call(obj, "onShow");
+            applyDialogContentColors(dialogThemeCtx, frameLayout);
             if (this.r.motion.showWithController(alertDialog, objProvider2, objDialogController) || alertDialog.isShowing()) {
                 if (!alertDialog.isShowing()) {
                     release(display);
@@ -284,6 +310,7 @@ final class RecorderTileDialog {
     }
 
     public /* synthetic */ void lambda$present$8(Display display, final Method method, final Object obj, final Intent intent, DialogInterface dialogInterface, int i) throws Throwable {
+        AospPanelsBridge.notifyQsDialogActivityLaunch();
         display.select(new Runnable() {
             @Override // java.lang.Runnable
             public final void run() {
@@ -382,7 +409,55 @@ final class RecorderTileDialog {
                 this.r.combinedQs.layout.warn(th);
             }
         }
+        AospPanelsBridge.onQsDetailDialogDismissing(display.dialog);
         display.dialog.dismiss();
+    }
+
+    static void applyDialogContentColors(Context dialogCtx, View root) {
+        if (dialogCtx == null || root == null) {
+            return;
+        }
+        boolean isDark = (dialogCtx.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+        int onSurface = dialogCtx.getColor(isDark ? android.R.color.system_neutral1_50 : android.R.color.system_neutral1_900);
+        int onSurfaceVariant = dialogCtx.getColor(isDark ? android.R.color.system_neutral2_200 : android.R.color.system_neutral2_700);
+        int primaryAccent = dialogCtx.getColor(isDark ? android.R.color.system_accent1_200 : android.R.color.system_accent1_600);
+        tintDetailSubtree(root, onSurface, onSurfaceVariant, primaryAccent);
+    }
+
+    private static void tintDetailSubtree(View v, int onSurface, int onSurfaceVariant, int primaryAccent) {
+        if (v == null) {
+            return;
+        }
+        if (v instanceof TextView && !(v instanceof Button)) {
+            TextView tv = (TextView) v;
+            String resName = "";
+            if (tv.getId() != View.NO_ID) {
+                try {
+                    resName = tv.getResources().getResourceEntryName(tv.getId()).toLowerCase();
+                } catch (Throwable unused) {
+                }
+            }
+            boolean isSecondary = resName.contains("summary") || resName.contains("secondary") || resName.contains("sub");
+            int targetColor = (tv.isSelected() || tv.isActivated()) ? primaryAccent : (isSecondary ? onSurfaceVariant : onSurface);
+            if (tv.getCurrentTextColor() != targetColor) {
+                tv.setTextColor(targetColor);
+            }
+        } else if (v instanceof ImageView) {
+            ImageView iv = (ImageView) v;
+            int targetTint = (iv.isSelected() || iv.isActivated()) ? primaryAccent : onSurface;
+            iv.setImageTintList(ColorStateList.valueOf(targetTint));
+            iv.setColorFilter(targetTint, PorterDuff.Mode.SRC_IN);
+            if (iv.getDrawable() != null) {
+                iv.getDrawable().mutate().setTint(targetTint);
+            }
+        }
+        if (v instanceof ViewGroup) {
+            ViewGroup vg = (ViewGroup) v;
+            int count = vg.getChildCount();
+            for (int i = 0; i < count; i++) {
+                tintDetailSubtree(vg.getChildAt(i), onSurface, onSurfaceVariant, primaryAccent);
+            }
+        }
     }
 
     private void release(Display display) {
@@ -390,6 +465,7 @@ final class RecorderTileDialog {
             return;
         }
         this.showing = null;
+        AospPanelsBridge.onQsDetailDialogStopped(display.dialog);
         try {
             Reflect.call(display.detail, "onDismiss");
         } catch (Throwable th) {

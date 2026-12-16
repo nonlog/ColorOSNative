@@ -7,8 +7,11 @@ import android.content.res.Resources
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Outline
+import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.PorterDuff
 import android.graphics.Rect
+import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
@@ -875,10 +878,10 @@ internal object ColorOs17NotificationFixes {
                         it.name == "setIcon" && it.parameterCount == 3
                     }?.apply { isAccessible = true }
 
-                    notifIconMgrClass.declaredMethods.firstOrNull {
-                        it.name == "createIcons" && it.parameterCount == 1
-                    }?.let { method ->
-                        ModuleRuntime.hookFast("panels:cos17-restore-shelf-icon", method, XposedInterface.Hooker { chain ->
+                    notifIconMgrClass.declaredMethods.filter {
+                        (it.name == "createIcons" || it.name == "updateIcons") && it.parameterCount >= 1
+                    }.forEach { method ->
+                        ModuleRuntime.hookFast("panels:cos17-restore-shelf-icon:${method.name}:${method.parameterCount}", method, XposedInterface.Hooker { chain ->
                             val res = chain.proceed()
                             if (!AospPanelsBridge.isNotificationCardsEnabled()) return@Hooker res
                             val mgr = chain.thisObject ?: return@Hooker res
@@ -1142,9 +1145,37 @@ internal object ColorOs17NotificationFixes {
                         cachedPublicMethod(entry.javaClass, "getIcons", 0)?.invoke(entry)
                             ?: getObjectFieldInHierarchy(entry, "mIcons")
                     }.getOrNull() ?: return null
-                    return (runCatching {
+                    val existing = (runCatching {
                         cachedPublicMethod(iconsObj.javaClass, "getShelfIcon", 0)?.invoke(iconsObj) as? View
-                    }.getOrNull()) ?: (getObjectFieldInHierarchy(iconsObj, "shelfIcon") as? View)
+                    }.getOrNull()) ?: (getObjectFieldInHierarchy(iconsObj, "mShelfIcon") as? View) ?: (getObjectFieldInHierarchy(iconsObj, "shelfIcon") as? View)
+                    if (existing != null) return existing
+                    return runCatching {
+                        val sbIconView = (cachedPublicMethod(iconsObj.javaClass, "getStatusBarIcon", 0)?.invoke(iconsObj) as? ImageView)
+                            ?: (getObjectFieldInHierarchy(iconsObj, "mStatusBarIcon") as? ImageView)
+                            ?: return@runCatching null
+                        val curSbIcon = cachedPublicMethod(sbIconView.javaClass, "getStatusBarIcon", 0)?.invoke(sbIconView) ?: return@runCatching null
+                        val clonedSbIcon = cachedPublicMethod(curSbIcon.javaClass, "clone", 0)?.invoke(curSbIcon) ?: curSbIcon
+                        val slot = (findFieldInHierarchy(sbIconView.javaClass, "mSlot")?.get(sbIconView) as? String) ?: "notif"
+                        val sbn = findFieldInHierarchy(sbIconView.javaClass, "mNotification")?.get(sbIconView)
+                        val ctor = sbIconView.javaClass.constructors.firstOrNull { it.parameterCount == 3 } ?: return@runCatching null
+                        val created = ctor.newInstance(row.context, slot, sbn) as? ImageView ?: return@runCatching null
+                        created.scaleType = ImageView.ScaleType.CENTER_INSIDE
+                        cachedPublicMethod(created.javaClass, "set", 1)?.invoke(created, clonedSbIcon)
+                        findFieldInHierarchy(iconsObj.javaClass, "mShelfIcon")?.set(iconsObj, created)
+                        created
+                    }.getOrNull()
+                }
+
+                fun countRenderableShelfIcons(shelf: View): Int {
+                    val iconsGroup = runCatching { shelfIconsField?.get(shelf) as? ViewGroup }.getOrNull() ?: return 0
+                    var count = 0
+                    for (idx in 0 until iconsGroup.childCount) {
+                        val ic = iconsGroup.getChildAt(idx) ?: continue
+                        if (ic.visibility == View.VISIBLE && (ic as? ImageView)?.drawable != null) {
+                            count++
+                        }
+                    }
+                    return count
                 }
 
                 fun syncVisibleRowShelfIcons(shelf: View) {
@@ -1203,8 +1234,13 @@ internal object ColorOs17NotificationFixes {
                                 !isShelfOnKeyguard(shelf)
                             ) {
                                 val shelfVs = runCatching { getViewStateMethod?.invoke(shelf) }.getOrNull()
-                                val shelfHidden = (shelfVs?.let { runCatching { vsHiddenField?.getBoolean(it) }.getOrNull() }) ?: false
+                                val forceHide = countRenderableShelfIcons(shelf) == 0 || AospPanelsBridge.isFullQsOrEditorCoveringNotifications() || AospPanelsBridge.currentQsExpansionFraction() > 0.06f
+                                val shelfHidden = forceHide || ((shelfVs?.let { runCatching { vsHiddenField?.getBoolean(it) }.getOrNull() }) ?: false)
                                 if (shelfHidden) {
+                                    if (shelfVs != null) {
+                                        runCatching { vsHiddenField?.setBoolean(shelfVs, true) }
+                                        setViewStateAlpha(shelfVs, 0f)
+                                    }
                                     shelf.visibility = View.INVISIBLE
                                     shelf.alpha = 0f
                                 }
@@ -1369,13 +1405,13 @@ internal object ColorOs17NotificationFixes {
                             val res = chain.proceed()
                             if (AospPanelsBridge.isNotificationCardsEnabled() &&
                                 !onKg &&
-                                !AospPanelsBridge.isFullQsOrEditorCoveringNotifications() &&
                                 nssl is ViewGroup
                             ) {
                                 runCatching {
                                     val tol = 4f * cachedDensity
                                     val stackEnd = if (cachedStackEnd > 200f) cachedStackEnd else (cachedNsslHeight - 48f * cachedDensity)
-                                    val isOverflowing = doesUnlockedStackOverflow(nssl, ambient, stackEnd, tol)
+                                    val qsCovering = AospPanelsBridge.isFullQsOrEditorCoveringNotifications() || AospPanelsBridge.currentQsExpansionFraction() > 0.06f
+                                    val isOverflowing = !qsCovering && doesUnlockedStackOverflow(nssl, ambient, stackEnd, tol)
                                     for (i in 0 until nssl.childCount) {
                                         val child = nssl.getChildAt(i) ?: continue
                                         val simple = child.javaClass.simpleName
@@ -1385,7 +1421,8 @@ internal object ColorOs17NotificationFixes {
                                             if (vs != null) {
                                                 val targetShelfH = dp(child, 48f)
                                                 vsHeightField?.setInt(vs, targetShelfH)
-                                                if (!isOverflowing) {
+                                                syncVisibleRowShelfIcons(child)
+                                                if (!isOverflowing || countRenderableShelfIcons(child) == 0) {
                                                     vsHiddenField?.setBoolean(vs, true)
                                                     setViewStateAlpha(vs, 0f)
                                                     if (child.visibility == View.VISIBLE) {
@@ -2920,6 +2957,31 @@ internal object ColorOs17NotificationFixes {
                                     if (isSetExpanded && AospPanelsBridge.isNotificationCardsEnabled()) {
                                         val expanded = (chain.args.getOrNull(0) as? Boolean) ?: false
                                         val summaryRow = getObjectFieldInHierarchy(container, "mContainingNotification") as? View
+                                        fun clearSingleRowPress(v: View?) {
+                                            if (v == null) return
+                                            AospPanelsBridge.clearRowTouchAndRipple(v)
+                                            runCatching {
+                                                val bgNorm = getObjectFieldInHierarchy(v, "mBackgroundNormal") as? View
+                                                if (bgNorm != null) {
+                                                    AospPanelsBridge.clearRowTouchAndRipple(bgNorm)
+                                                    val customBg = getObjectFieldInHierarchy(bgNorm, "mBackground") as? Drawable
+                                                    if (customBg is RippleDrawable) {
+                                                        customBg.state = IntArray(0)
+                                                        customBg.jumpToCurrentState()
+                                                    }
+                                                    cachedPublicMethod(bgNorm.javaClass, "setPressedAllowed", 1)?.invoke(bgNorm, false)
+                                                }
+                                                cachedPublicMethod(v.javaClass, "setOverrideTintColor", 2)?.invoke(v, 0, 0f)
+                                            }
+                                        }
+                                        fun clearGroupPressedAndRippleState() {
+                                            clearSingleRowPress(summaryRow)
+                                            clearSingleRowPress(getObjectFieldInHierarchy(container, "mGroupHeader") as? View)
+                                            val attachedList = getObjectFieldInHierarchy(container, "mAttachedChildren") as? List<*>
+                                            attachedList?.forEach { c -> clearSingleRowPress(c as? View) }
+                                        }
+                                        clearGroupPressedAndRippleState()
+                                        container.postOnAnimation { clearGroupPressedAndRippleState() }
                                         if (!expanded) {
                                             runCatching {
                                                 if (summaryRow != null) {
@@ -2927,14 +2989,22 @@ internal object ColorOs17NotificationFixes {
                                                     if (ext != null) {
                                                         cachedPublicMethod(ext.javaClass, "setChildrenExpandedAnimating", 1)?.invoke(ext, false)
                                                     }
-                                                    findFieldInHierarchy(summaryRow.javaClass, "mShowNoBackground")?.setBoolean(summaryRow, false)
+                                                    findFieldInHierarchy(summaryRow.javaClass, "mExpandAnimationRunning")?.setBoolean(summaryRow, false)
                                                     cachedPublicMethod(summaryRow.javaClass, "updateBackgroundForGroupState", 0)?.invoke(summaryRow)
+                                                    findFieldInHierarchy(summaryRow.javaClass, "mShowNoBackground")?.setBoolean(summaryRow, false)
+                                                    (getObjectFieldInHierarchy(summaryRow, "mBackgroundNormal") as? View)?.let { bg ->
+                                                        bg.visibility = View.VISIBLE
+                                                        bg.alpha = 1f
+                                                    }
                                                 }
                                                 val attached = getObjectFieldInHierarchy(container, "mAttachedChildren") as? List<*>
                                                 attached?.forEach { c ->
                                                     val childRow = c as? View ?: return@forEach
-                                                    findFieldInHierarchy(childRow.javaClass, "mShowNoBackground")?.setBoolean(childRow, true)
                                                     cachedPublicMethod(childRow.javaClass, "updateBackgroundForGroupState", 0)?.invoke(childRow)
+                                                    findFieldInHierarchy(childRow.javaClass, "mShowNoBackground")?.setBoolean(childRow, true)
+                                                    (getObjectFieldInHierarchy(childRow, "mBackgroundNormal") as? View)?.let { bg ->
+                                                        bg.visibility = View.INVISIBLE
+                                                    }
                                                     listOf("mPrivateLayout", "mPublicLayout").forEach { lf ->
                                                         val layout = getObjectFieldInHierarchy(childRow, lf)
                                                         if (layout != null) {
@@ -2946,6 +3016,7 @@ internal object ColorOs17NotificationFixes {
                                         }
                                         if (summaryRow != null) {
                                             AospPanelsBridge.onRowGeometryChanged(summaryRow)
+                                            summaryRow.invalidate()
                                         }
                                     }
                                 }
@@ -4783,9 +4854,12 @@ internal object ColorOs17NotificationFixes {
                         val rawNumberVal = runCatching { numberField?.getInt(expandBtnHost) }.getOrNull() ?: 0
                         val groupContainer = containerAnc
                         val effectiveNumberVal = if (groupContainer != null) {
-                            val isGroupExpanded = ancRow?.let { r ->
-                                (runCatching { cachedPublicMethod(r.javaClass, "isGroupExpanded", 0)?.invoke(r) as? Boolean }.getOrNull()) == true
-                            } ?: false
+                            val isGroupExpanded = (ancRow?.let { r ->
+                                (runCatching { cachedPublicMethod(r.javaClass, "areChildrenExpanded", 0)?.invoke(r) as? Boolean }.getOrNull()) == true ||
+                                    (runCatching { cachedPublicMethod(r.javaClass, "isGroupExpanded", 0)?.invoke(r) as? Boolean }.getOrNull()) == true
+                            } ?: false) ||
+                                (runCatching { findFieldInHierarchy(groupContainer.javaClass, "mChildrenExpanded")?.getBoolean(groupContainer) }.getOrNull() == true) ||
+                                (runCatching { findFieldInHierarchy(expandBtnHost.javaClass, "mExpanded")?.getBoolean(expandBtnHost) }.getOrNull() == true)
                             if (isGroupExpanded) {
                                 0
                             } else {
@@ -4820,8 +4894,9 @@ internal object ColorOs17NotificationFixes {
                                     numTv.layoutParams = nlp
                                 }
                             }
-                        } else if (numTv.visibility != View.GONE) {
-                            numTv.visibility = View.GONE
+                        } else {
+                            if (!numTv.text.isNullOrEmpty()) numTv.text = ""
+                            if (numTv.visibility != View.GONE) numTv.visibility = View.GONE
                         }
                     }
                     val hasNumberBadge = numTv != null && numTv.visibility == View.VISIBLE && !numTv.text.isNullOrBlank()
@@ -5888,6 +5963,406 @@ internal object ColorOs17NotificationFixes {
                             chain.proceed()
                         }
                     })
+                }
+            }
+
+            // Enforce atomic group summary/child background ownership across framework updateBackgroundForGroupState calls
+            Reflect.findClassIfExists(
+                "com.android.systemui.statusbar.notification.row.ExpandableNotificationRow",
+                loader
+            )?.declaredMethods?.firstOrNull {
+                it.name == "updateBackgroundForGroupState" && it.parameterCount == 0
+            }?.let { method ->
+                deoptimizeSafe(method)
+                ModuleRuntime.hookFast("panels:cos17-row-group-bg-state", method, XposedInterface.Hooker { chain ->
+                    val res = chain.proceed()
+                    if (!AospPanelsBridge.isNotificationCardsEnabled()) return@Hooker res
+                    val row = chain.thisObject as? View ?: return@Hooker res
+                    runCatching {
+                        val isSummary = (cachedPublicMethod(row.javaClass, "isSummaryWithChildren", 0)?.invoke(row) as? Boolean) ?: false
+                        val isChild = (cachedPublicMethod(row.javaClass, "isChildInGroup", 0)?.invoke(row) as? Boolean) ?: false
+                        if (isSummary) {
+                            val childrenExp = (cachedPublicMethod(row.javaClass, "areChildrenExpanded", 0)?.invoke(row) as? Boolean) ?: false
+                            val userExp = (findFieldInHierarchy(row.javaClass, "mUserExpanding")?.getBoolean(row)) ?: false
+                            if (!childrenExp && !userExp) {
+                                findFieldInHierarchy(row.javaClass, "mShowNoBackground")?.setBoolean(row, false)
+                                (getObjectFieldInHierarchy(row, "mBackgroundNormal") as? View)?.let { bg ->
+                                    if (bg.visibility != View.VISIBLE) bg.visibility = View.VISIBLE
+                                    if (bg.alpha < 1f) bg.alpha = 1f
+                                }
+                            }
+                        } else if (isChild) {
+                            val parentRow = cachedPublicMethod(row.javaClass, "getNotificationParent", 0)?.invoke(row) as? View
+                            val parentExp = if (parentRow != null) {
+                                (cachedPublicMethod(parentRow.javaClass, "areChildrenExpanded", 0)?.invoke(parentRow) as? Boolean) ?: false
+                            } else false
+                            if (!parentExp) {
+                                findFieldInHierarchy(row.javaClass, "mShowNoBackground")?.setBoolean(row, true)
+                                (getObjectFieldInHierarchy(row, "mBackgroundNormal") as? View)?.let { bg ->
+                                    if (bg.visibility == View.VISIBLE) bg.visibility = View.INVISIBLE
+                                }
+                            }
+                        }
+                    }
+                    res
+                })
+            }
+
+            // Item 11: OplusCustomRow (Recording... ongoing live card) clipTopAmount/clipBottomAmount rounded clip + Light-Mode M3 surface
+            Reflect.findClassIfExists(
+                "com.oplus.systemui.statusbar.notification.customcard.OplusCustomRow",
+                loader
+            )?.let { customRowClass ->
+                val clipPath = Path()
+                val clipRect = RectF()
+                val lightBgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+                fun adaptCustomRowLightModeTree(root: View, isDark: Boolean) {
+                    if (isDark) return
+                    fun walk(v: View, depth: Int) {
+                        val bg = v.background
+                        if (bg != null) {
+                            val solidColor = when (bg) {
+                                is android.graphics.drawable.ColorDrawable -> bg.color
+                                is GradientDrawable -> bg.color?.defaultColor
+                                else -> null
+                            }
+                            if (solidColor != null && Color.alpha(solidColor) > 140) {
+                                val r = Color.red(solidColor)
+                                val g = Color.green(solidColor)
+                                val b = Color.blue(solidColor)
+                                val isRedAccent = (r - g) > 55 && (r - b) > 55
+                                val lum = (0.2126f * r + 0.7152f * g + 0.0722f * b) / 255f
+                                if (!isRedAccent && lum < 0.22f) {
+                                    if (depth <= 2) {
+                                        v.background = null
+                                    } else if (bg is GradientDrawable) {
+                                        (bg.mutate() as? GradientDrawable)?.setColor(0x14000000)
+                                    }
+                                }
+                            }
+                        }
+                        if (v is TextView) {
+                            val tc = v.currentTextColor
+                            val r = Color.red(tc)
+                            val g = Color.green(tc)
+                            val b = Color.blue(tc)
+                            val isRedAccent = (r - g) > 55 && (r - b) > 55
+                            val lum = (0.2126f * r + 0.7152f * g + 0.0722f * b) / 255f
+                            if (!isRedAccent && lum > 0.75f) {
+                                v.setTextColor(if (Color.alpha(tc) < 210) 0xFF40484C.toInt() else 0xFF191C1D.toInt())
+                            }
+                        } else if (v is ImageView && v.id != android.R.id.icon) {
+                            val tint = v.imageTintList?.defaultColor
+                            if (tint != null) {
+                                val r = Color.red(tint)
+                                val g = Color.green(tint)
+                                val b = Color.blue(tint)
+                                val isRedAccent = (r - g) > 55 && (r - b) > 55
+                                val lum = (0.2126f * r + 0.7152f * g + 0.0722f * b) / 255f
+                                if (!isRedAccent && lum > 0.78f) {
+                                    v.imageTintList = ColorStateList.valueOf(0xFF191C1D.toInt())
+                                }
+                            }
+                        }
+                        if (v is ViewGroup) {
+                            for (i in 0 until v.childCount) {
+                                v.getChildAt(i)?.let { walk(it, depth + 1) }
+                            }
+                        }
+                    }
+                    walk(root, 0)
+                }
+
+                customRowClass.declaredMethods.filter {
+                    it.name == "setEntry" || it.name == "setNewSeedlingView" || it.name == "updateResource" || it.name == "onLayout"
+                }.forEach { m ->
+                    ModuleRuntime.hookFast("panels:cos17-custom-row-theme:${m.name}:${m.parameterCount}", m, XposedInterface.Hooker { chain ->
+                        val res = chain.proceed()
+                        val row = chain.thisObject as? View ?: return@Hooker res
+                        if (AospPanelsBridge.isNotificationCardsEnabled() && !row.javaClass.simpleName.contains("Media", ignoreCase = true)) {
+                            val isDark = (row.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+                            if (!isDark) {
+                                runCatching { adaptCustomRowLightModeTree(row, isDark = false) }
+                            }
+                        }
+                        res
+                    })
+                }
+
+                customRowClass.declaredMethods.firstOrNull {
+                    it.name == "dispatchDraw" && it.parameterCount == 1 && it.parameterTypes[0] == Canvas::class.java
+                }?.let { m ->
+                    deoptimizeSafe(m)
+                    ModuleRuntime.hookFast("panels:cos17-custom-row-clip-draw", m, XposedInterface.Hooker { chain ->
+                        val row = chain.thisObject as? View ?: return@Hooker chain.proceed()
+                        val canvas = chain.args.getOrNull(0) as? Canvas ?: return@Hooker chain.proceed()
+                        if (!AospPanelsBridge.isNotificationCardsEnabled()) return@Hooker chain.proceed()
+                        val clipTop = (runCatching { cachedPublicMethod(row.javaClass, "getClipTopAmount", 0)?.invoke(row) as? Number }.getOrNull())?.toInt() ?: 0
+                        val clipBot = (runCatching { cachedPublicMethod(row.javaClass, "getClipBottomAmount", 0)?.invoke(row) as? Number }.getOrNull())?.toInt() ?: 0
+                        val actualH = ((runCatching { cachedPublicMethod(row.javaClass, "getActualHeight", 0)?.invoke(row) as? Number }.getOrNull())?.toInt()?.takeIf { it > 0 }) ?: row.height
+                        val topF = clipTop.coerceAtLeast(0).toFloat()
+                        val botF = (actualH - clipBot.coerceAtLeast(0)).coerceAtLeast(clipTop).toFloat()
+                        if (botF <= topF + 1f || row.width <= 0) return@Hooker null
+                        val isMedia = row.javaClass.simpleName.contains("Media", ignoreCase = true)
+                        val isDark = (row.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+                        val cornerPx = dp(row, 28f).toFloat()
+                        val saveCount = canvas.save()
+                        try {
+                            clipRect.set(0f, topF, row.width.toFloat(), botF)
+                            clipPath.reset()
+                            clipPath.addRoundRect(clipRect, cornerPx, cornerPx, Path.Direction.CW)
+                            canvas.clipPath(clipPath)
+                            if (!isDark && !isMedia) {
+                                val lightToken = row.resources.getIdentifier("system_surface_container_light", "color", "android")
+                                lightBgPaint.color = AospPanelsBridge.resolveNotificationCardColor(row.context, lightToken)
+                                canvas.drawRoundRect(clipRect, cornerPx, cornerPx, lightBgPaint)
+                            }
+                            chain.proceed()
+                        } finally {
+                            canvas.restoreToCount(saveCount)
+                        }
+                    })
+                }
+            }
+
+            // Item 16: Evolution X (marble) WaveformSeekBar filled wave crest + 16dp circular thumb on Compose MediaKt
+            runCatching {
+                val installEvoXWaveformAndCustomRowFixes = true
+                val mediaKtClass = Reflect.findClassIfExists(
+                    "com.android.systemui.media.remedia.ui.compose.MediaKt",
+                    loader
+                )
+                val sliderColorsClass = Reflect.findClassIfExists("androidx.compose.material3.SliderColors", loader)
+                val sliderStateClass = Reflect.findClassIfExists("androidx.compose.material3.SliderState", loader)
+                val colorKtClass = Reflect.findClassIfExists("androidx.compose.ui.graphics.ColorKt", loader)
+                val toArgbMethod = colorKtClass?.declaredMethods?.firstOrNull {
+                    it.name.startsWith("toArgb") && it.parameterCount == 1 && it.parameterTypes[0] == Long::class.javaPrimitiveType
+                }?.apply { isAccessible = true }
+                val thumbColorField = runCatching {
+                    sliderColorsClass?.getDeclaredField("thumbColor")?.apply { isAccessible = true }
+                }.getOrNull()
+                val activeTrackField = runCatching {
+                    sliderColorsClass?.getDeclaredField("activeTrackColor")?.apply { isAccessible = true }
+                }.getOrNull()
+                val inactiveTrackField = runCatching {
+                    sliderColorsClass?.getDeclaredField("inactiveTrackColor")?.apply { isAccessible = true }
+                }.getOrNull()
+
+                // Hide default 4dp x 16dp vertical stick thumb when EvoX waveform is active
+                val transparentThumbCache = ConcurrentHashMap<Any, Any>()
+                mediaKtClass?.declaredMethods?.filter {
+                    it.name.startsWith("SeekBarThumb") && sliderColorsClass != null && it.parameterTypes.contains(sliderColorsClass)
+                }?.forEach { m ->
+                    deoptimizeSafe(m)
+                    val colorsIdx = m.parameterTypes.indexOfFirst { it == sliderColorsClass }
+                    ModuleRuntime.hookFast("panels:cos17-evox-hide-stick-thumb:${m.parameterCount}", m, XposedInterface.Hooker { chain ->
+                        if (!AospPanelsBridge.isMediaWaveformEnabled() || colorsIdx < 0 || thumbColorField == null) {
+                            return@Hooker chain.proceed()
+                        }
+                        val origColors = chain.args.getOrNull(colorsIdx) ?: return@Hooker chain.proceed()
+                        val clonedColors = transparentThumbCache.getOrPut(origColors) {
+                            runCatching {
+                                val unsafeCls = Class.forName("sun.misc.Unsafe")
+                                val unsafe = unsafeCls.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
+                                val dst = unsafeCls.getMethod("allocateInstance", Class::class.java).invoke(unsafe, origColors.javaClass)
+                                for (f in origColors.javaClass.declaredFields) {
+                                    if (Modifier.isStatic(f.modifiers)) continue
+                                    f.isAccessible = true
+                                    f.set(dst, f.get(origColors))
+                                }
+                                thumbColorField.setLong(dst, 0L)
+                                dst
+                            }.getOrDefault(origColors)
+                        }
+                        val args = chain.args.toTypedArray()
+                        args[colorsIdx] = clonedColors
+                        chain.proceed(args)
+                    })
+                }
+
+                Reflect.findClassIfExists("androidx.compose.foundation.CanvasKt", loader)?.declaredMethods?.filter {
+                    it.name == "Canvas"
+                }?.forEach { deoptimizeSafe(it) }
+
+                if (sliderStateClass != null && sliderColorsClass != null && toArgbMethod != null) {
+                    val wavePath = Path()
+                    val trackRect = RectF()
+                    val bgTrackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+                    val waveFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+                    val thumbShadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        style = Paint.Style.FILL
+                        color = 0x3C000000
+                    }
+                    val thumbPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+                    val xsBuf = FloatArray(512)
+                    val ysBuf = FloatArray(512)
+
+                    for (idx in 0..90) {
+                        val lamCls = Reflect.findClassIfExists(
+                            "com.android.systemui.media.remedia.ui.compose.MediaKt\$\$ExternalSyntheticLambda$idx",
+                            loader
+                        ) ?: continue
+                        val stateF = lamCls.declaredFields.firstOrNull { sliderStateClass.isAssignableFrom(it.type) }?.apply { isAccessible = true } ?: continue
+                        val colorsF = lamCls.declaredFields.firstOrNull { sliderColorsClass.isAssignableFrom(it.type) }?.apply { isAccessible = true } ?: continue
+                        val allFields = lamCls.declaredFields.map { it.apply { isAccessible = true } }
+                        val invokeM = lamCls.declaredMethods.firstOrNull { it.name == "invoke" && it.parameterCount == 1 } ?: continue
+                        deoptimizeSafe(invokeM)
+                        ModuleRuntime.hookFast("panels:cos17-evox-waveform-draw:$idx", invokeM, XposedInterface.Hooker { chain ->
+                            if (!AospPanelsBridge.isMediaWaveformEnabled()) return@Hooker chain.proceed()
+                            val self = chain.thisObject ?: return@Hooker chain.proceed()
+                            val drawScope = chain.args.getOrNull(0) ?: return@Hooker chain.proceed()
+                            val drew = runCatching {
+                                // Read captured Animatable & State<Dp> values so Compose keeps recomposing smoothly at 60/120fps while playing!
+                                var ampDp = 3f
+                                for (f in allFields) {
+                                    val fv = f.get(self) ?: continue
+                                    val fName = fv.javaClass.name
+                                    if (fName.contains("Animatable") || fName.contains("State")) {
+                                        val gv = fv.javaClass.methods.firstOrNull { it.name == "getValue" && it.parameterCount == 0 }?.invoke(fv)
+                                        if (gv != null && gv.javaClass.simpleName == "Dp") {
+                                            val dpVal = gv.javaClass.declaredFields.firstOrNull { it.type == Float::class.javaPrimitiveType }?.apply { isAccessible = true }?.getFloat(gv)
+                                            if (dpVal != null) ampDp = dpVal
+                                        } else if (gv is Number && fName.contains("State") && !fName.contains("SliderState")) {
+                                            val fl = gv.toFloat()
+                                            if (fl in 0f..8f) ampDp = fl
+                                        }
+                                    }
+                                }
+                                val density = (drawScope.javaClass.methods.firstOrNull { it.name == "getDensity" && it.parameterCount == 0 }?.invoke(drawScope) as? Number)?.toFloat()
+                                    ?: (AospPanelsBridge.hostApplicationContext()?.resources?.displayMetrics?.density ?: 4f)
+                                val drawCtx = drawScope.javaClass.methods.firstOrNull { it.name == "getDrawContext" && it.parameterCount == 0 }?.invoke(drawScope) ?: return@runCatching false
+                                val composeCanvas = drawCtx.javaClass.methods.firstOrNull { it.name == "getCanvas" && it.parameterCount == 0 }?.invoke(drawCtx) ?: return@runCatching false
+                                val nativeCanvas = (findFieldInHierarchy(composeCanvas.javaClass, "internalCanvas")?.get(composeCanvas) as? Canvas)
+                                    ?: (composeCanvas.javaClass.methods.firstOrNull { it.name == "getNativeCanvas" && it.parameterCount == 0 }?.invoke(composeCanvas) as? Canvas)
+                                    ?: return@runCatching false
+                                val sizePacked = (drawScope.javaClass.methods.firstOrNull { it.name.startsWith("getSize") && it.parameterCount == 0 }?.invoke(drawScope) as? Long)
+                                    ?: (drawCtx.javaClass.methods.firstOrNull { it.name.startsWith("getSize") && it.parameterCount == 0 }?.invoke(drawCtx) as? Long)
+                                val w = (sizePacked?.let { java.lang.Float.intBitsToFloat((it ushr 32).toInt()) }?.takeIf { it > 10f })
+                                    ?: nativeCanvas.clipBounds.width().toFloat()
+                                val h = (sizePacked?.let { java.lang.Float.intBitsToFloat((it and 0xFFFFFFFFL).toInt()) }?.takeIf { it in 4f..240f })
+                                    ?: nativeCanvas.clipBounds.height().toFloat().takeIf { it in 4f..240f }
+                                    ?: (24f * density)
+                                if (w <= 4f) return@runCatching false
+
+                                val sliderState = stateF.get(self) ?: return@runCatching false
+                                val rawVal = (sliderState.javaClass.methods.firstOrNull { it.name == "getValue" && it.parameterCount == 0 }?.invoke(sliderState) as? Number)?.toFloat() ?: 0f
+                                val rangeObj = sliderState.javaClass.methods.firstOrNull { it.name == "getValueRange" && it.parameterCount == 0 }?.invoke(sliderState)
+                                val minVal = (rangeObj?.javaClass?.methods?.firstOrNull { it.name == "getStart" && it.parameterCount == 0 }?.invoke(rangeObj) as? Number)?.toFloat() ?: 0f
+                                val maxVal = (rangeObj?.javaClass?.methods?.firstOrNull { it.name == "getEndInclusive" && it.parameterCount == 0 }?.invoke(rangeObj) as? Number)?.toFloat() ?: 1f
+                                val frac = if (maxVal > minVal) ((rawVal - minVal) / (maxVal - minVal)).coerceIn(0f, 1f) else 0f
+
+                                val colorsObj = colorsF.get(self) ?: return@runCatching false
+                                val activeColor = (activeTrackField?.getLong(colorsObj)?.let { toArgbMethod.invoke(null, it) as? Int }) ?: Color.WHITE
+                                val inactiveColor = (inactiveTrackField?.getLong(colorsObj)?.let { toArgbMethod.invoke(null, it) as? Int }) ?: 0x4DFFFFFF
+                                val thumbColor = (thumbColorField?.getLong(colorsObj)?.let { toArgbMethod.invoke(null, it) as? Int })?.takeIf { Color.alpha(it) > 20 } ?: activeColor
+
+                                // Exact 1:1 marble WaveformSeekBar geometry (trackHeight=6dp, cornerRadius=8dp, thumbRadius=8dp, waveHeight=12dp, waveLength=80dp)
+                                val trackH = 6f * density
+                                val cornerR = 8f * density
+                                val thumbR = 8f * density
+                                val waveH = 12f * density
+                                val waveLen = 80f * density
+                                val centerY = h * 0.5f
+                                val f5 = centerY - trackH * 0.5f
+                                val f6 = centerY + trackH * 0.5f
+                                val progress = (w * frac).coerceIn(0f, w)
+
+                                bgTrackPaint.color = Color.argb(77, Color.red(inactiveColor), Color.green(inactiveColor), Color.blue(inactiveColor))
+                                trackRect.set(0f, f5, w, f6)
+                                nativeCanvas.drawRoundRect(trackRect, cornerR, cornerR, bgTrackPaint)
+
+                                waveFillPaint.color = Color.argb(255, Color.red(activeColor), Color.green(activeColor), Color.blue(activeColor))
+                                val waveAmpMul = (ampDp / 3f).coerceIn(0f, 1f)
+                                val wavePhase = ((android.os.SystemClock.uptimeMillis() % 3500L).toFloat() / 3500f) * 6.2831855f
+
+                                fun calcMarbleWaveY(px: Float, startX: Float, endX: Float, topY: Float, scale: Float): Float {
+                                    val span = endX - startX
+                                    if (span <= 0f) return topY
+                                    val dx = px - startX
+                                    val fSin = (kotlin.math.sin(((dx / waveLen) * 6.2831855f + wavePhase).toDouble()).toFloat() + 1f) * 0.5f
+                                    val rem = endX - px
+                                    val edge = waveLen * 0.4f
+                                    val env = if (span < edge * 2f) {
+                                        val t = dx / span
+                                        (1f - t) * 4f * t
+                                    } else if (dx < edge) {
+                                        val t = dx / edge
+                                        t * t * (3f - 2f * t)
+                                    } else if (rem < edge) {
+                                        val t = rem / edge
+                                        t * t * (3f - 2f * t)
+                                    } else {
+                                        1f
+                                    }
+                                    return topY - (fSin * waveH * env.coerceIn(0f, 1f) * waveAmpMul * scale)
+                                }
+
+                                if (progress > 0.5f) {
+                                    if (waveAmpMul > 0.01f) {
+                                        wavePath.reset()
+                                        val fCoerce = ((kotlin.math.sqrt((progress / (waveLen * 0.8f)).coerceIn(0f, 1f).toDouble()).toFloat() * 0.7f) + 0.3f).coerceIn(0.3f, 1f)
+                                        val f10 = minOf(trackH * 0.5f, cornerR)
+                                        val startArcX = f10
+                                        wavePath.moveTo(startArcX, f6)
+                                        trackRect.set(0f, f5, f10 * 2f, f6)
+                                        wavePath.arcTo(trackRect, 90f, 90f, false)
+                                        wavePath.quadTo(0f, f5, startArcX, calcMarbleWaveY(startArcX, startArcX, progress, f5, fCoerce))
+                                        if (progress > startArcX) {
+                                            val step = (2f * density).coerceAtLeast((progress - startArcX) / 240f)
+                                            var count = 0
+                                            var curX = startArcX
+                                            while (curX <= progress && count < xsBuf.size - 1) {
+                                                xsBuf[count] = curX
+                                                ysBuf[count] = calcMarbleWaveY(curX, startArcX, progress, f5, fCoerce)
+                                                count++
+                                                curX += step
+                                            }
+                                            if (count == 0 || xsBuf[count - 1] < progress) {
+                                                xsBuf[count] = progress
+                                                ysBuf[count] = calcMarbleWaveY(progress, startArcX, progress, f5, fCoerce)
+                                                count++
+                                            }
+                                            if (count < 2) {
+                                                wavePath.lineTo(progress, f5)
+                                            } else {
+                                                for (i in 0 until count - 1) {
+                                                    val p0x = xsBuf[if (i > 0) i - 1 else i]
+                                                    val p0y = ysBuf[if (i > 0) i - 1 else i]
+                                                    val p1x = xsBuf[i]
+                                                    val p1y = ysBuf[i]
+                                                    val p2x = xsBuf[i + 1]
+                                                    val p2y = ysBuf[i + 1]
+                                                    val i3 = if (i + 2 < count) i + 2 else i + 1
+                                                    val p3x = xsBuf[i3]
+                                                    val p3y = ysBuf[i3]
+                                                    val c1x = p1x + ((p2x - p0x) * 0.5f) / 3f
+                                                    val c1y = p1y + ((p2y - p0y) * 0.5f) / 3f
+                                                    val c2x = p2x - ((p3x - p1x) * 0.5f) / 3f
+                                                    val c2y = p2y - ((p3y - p1y) * 0.5f) / 3f
+                                                    wavePath.cubicTo(c1x, c1y, c2x, c2y, p2x, p2y)
+                                                }
+                                            }
+                                        }
+                                        wavePath.lineTo(progress, f5)
+                                        wavePath.lineTo(progress, f6)
+                                        wavePath.close()
+                                        nativeCanvas.drawPath(wavePath, waveFillPaint)
+                                    } else {
+                                        trackRect.set(0f, f5, progress, f6)
+                                        nativeCanvas.drawRoundRect(trackRect, cornerR, cornerR, waveFillPaint)
+                                    }
+                                }
+
+                                val thumbCx = progress.coerceIn(thumbR, (w - thumbR).coerceAtLeast(thumbR))
+                                nativeCanvas.drawCircle(thumbCx, centerY + 1.5f * density, thumbR + 0.5f * density, thumbShadowPaint)
+                                thumbPaint.color = Color.argb(255, Color.red(thumbColor), Color.green(thumbColor), Color.blue(thumbColor))
+                                nativeCanvas.drawCircle(thumbCx, centerY, thumbR, thumbPaint)
+                                true
+                            }.getOrDefault(false)
+                            if (drew) Unit else chain.proceed()
+                        })
+                    }
                 }
             }
 

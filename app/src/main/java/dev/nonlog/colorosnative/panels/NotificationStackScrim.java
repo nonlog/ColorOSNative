@@ -53,9 +53,11 @@ final class NotificationStackScrim {
     private Class<?> windowType;
     private final Paint paint = new Paint(1);
     private final Path shape = new Path();
+    private final Path nsslClipShape = new Path();
     private final Rect bounds = new Rect();
     private final int[] hostPos = new int[2];
     private final int[] scrimPos = new int[2];
+    private final int[] nsslPos = new int[2];
     private final float[] radii = new float[8];
     private String lastColumn = "none";
     private String firstHost = "none";
@@ -126,17 +128,40 @@ final class NotificationStackScrim {
     public /* synthetic */ Object lambda$install$1(XposedInterface.Chain chain) throws Throwable {
         View view = (View) chain.getThisObject();
         SplitShadeChrome.Surface surface = this.splitLayer;
-        if (surface == null || !surface.forList(view)) {
-            return chain.proceed();
+        if (surface != null && surface.forList(view)) {
+            Canvas canvas = (Canvas) chain.getArg(0);
+            int iSave = canvas.save();
+            try {
+                this.splitLayer.clipRows(canvas);
+                return chain.proceed();
+            } finally {
+                canvas.restoreToCount(iSave);
+            }
         }
-        Canvas canvas = (Canvas) chain.getArg(0);
-        int iSave = canvas.save();
-        try {
-            this.splitLayer.clipRows(canvas);
-            return chain.proceed();
-        } finally {
-            canvas.restoreToCount(iSave);
+        if (!this.effectiveSplit && AospPanelsBridge.isCombinedQsEnabled()) {
+            if (AospPanelsBridge.shouldSuppressNotificationStackDraw()) {
+                return null;
+            }
+            if (this.panel != null && view.getRootView() == this.panel.getRootView() && (this.visible || this.paintedTop > 0)) {
+                Canvas canvas2 = (Canvas) chain.getArg(0);
+                view.getLocationInWindow(this.nsslPos);
+                int iSave2 = canvas2.save();
+                try {
+                    if (this.visible && !this.shape.isEmpty()) {
+                        this.nsslClipShape.set(this.shape);
+                        this.nsslClipShape.offset(this.hostPos[0] - this.nsslPos[0], this.hostPos[1] - this.nsslPos[1]);
+                        canvas2.clipPath(this.nsslClipShape);
+                    } else {
+                        int localTop = Math.max(0, this.paintedTop - this.nsslPos[1]);
+                        canvas2.clipRect(0, localTop, view.getWidth(), view.getHeight());
+                    }
+                    return chain.proceed();
+                } finally {
+                    canvas2.restoreToCount(iSave2);
+                }
+            }
         }
+        return chain.proceed();
     }
 
     public /* synthetic */ Object lambda$install$2(XposedInterface.Chain chain) throws Throwable {
@@ -406,13 +431,18 @@ final class NotificationStackScrim {
                 width = rect.right + i3;
                 height = (rect.bottom + this.scrimPos[1]) - this.hostPos[1];
                 iRound = Math.max(0, rect.top + this.scrimPos[1]);
-            } else {
-                if (i2 > 0 && view7.getWidth() > 0 && rootView.getHeight() > 0) {
-                    width = view7.getWidth();
-                    height = rootView.getHeight() - this.hostPos[1];
-                    iRound = Math.round(ShadePullMotion.revealEdge(i2, i2, f));
-                    i = 0;
+                if (i2 > 0) {
+                    float qqsShiftY = (view != null && view instanceof ViewGroup && ((ViewGroup) view).getChildCount() > 0) ? Math.min(0.0f, ((ViewGroup) view).getChildAt(0).getTranslationY()) : 0.0f;
+                    int qqsMinTop = Math.max(0, i2 + Math.round(qqsShiftY));
+                    iRound = Math.max(iRound, qqsMinTop);
                 }
+            } else if (i2 > 0 && view7.getWidth() > 0 && rootView.getHeight() > 0) {
+                width = view7.getWidth();
+                height = rootView.getHeight() - this.hostPos[1];
+                float qqsShiftY2 = (view != null && view instanceof ViewGroup && ((ViewGroup) view).getChildCount() > 0) ? Math.min(0.0f, ((ViewGroup) view).getChildAt(0).getTranslationY()) : 0.0f;
+                iRound = Math.max(0, i2 + Math.round(qqsShiftY2));
+                i = 0;
+            } else {
                 hide();
                 this.problem = "waiting for shade geometry";
                 return;
@@ -494,7 +524,9 @@ final class NotificationStackScrim {
 
     static float fraction(float f, float f2) {
         if (Float.isFinite(f) && Float.isFinite(f2)) {
-            return Math.max(0.0f, Math.min(1.0f, f / 0.3f)) * (1.0f - Math.max(0.0f, Math.min(1.0f, f2)));
+            float shadeVis = Math.max(0.0f, Math.min(1.0f, (f - 0.35f) / 0.50f));
+            float qsFade = 1.0f - Math.max(0.0f, Math.min(1.0f, f2 / 0.68f));
+            return shadeVis * qsFade;
         }
         return 0.0f;
     }

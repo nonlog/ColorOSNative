@@ -736,7 +736,11 @@ final class NotificationCards {
             return view2 == null || restrictedSurface(view2) || this.groupHidesBackground.getBoolean(view) || !((Boolean) this.childrenExpanded.invoke(view2, new Object[0])).booleanValue() || ((Boolean) this.expansionChanging.invoke(view2, new Object[0])).booleanValue() || groupAnimationRunning(view2) || ((Boolean) this.gutsExposed.invoke(view2, new Object[0])).booleanValue() || ((Boolean) this.launchRunning.invoke(view2, new Object[0])).booleanValue();
         }
         if (((Boolean) this.groupSummary.invoke(view, new Object[0])).booleanValue()) {
-            return groupAnimationRunning(view) || !ownsCollapsedGroup(((Boolean) this.childrenExpanded.invoke(view, new Object[0])).booleanValue(), ((Boolean) this.expansionChanging.invoke(view, new Object[0])).booleanValue(), this.userExpanding.getBoolean(view), this.groupHidesBackground.getBoolean(view));
+            boolean isSummaryExpanded = ((Boolean) this.childrenExpanded.invoke(view, new Object[0])).booleanValue();
+            if (!isSummaryExpanded && !this.userExpanding.getBoolean(view)) {
+                return this.groupHidesBackground.getBoolean(view);
+            }
+            return groupAnimationRunning(view) || !ownsCollapsedGroup(isSummaryExpanded, ((Boolean) this.expansionChanging.invoke(view, new Object[0])).booleanValue(), this.userExpanding.getBoolean(view), this.groupHidesBackground.getBoolean(view));
         }
         return false;
     }
@@ -783,7 +787,7 @@ final class NotificationCards {
         }
         Method method = this.notificationParent;
         View view2 = method == null ? null : (View) method.invoke(view, new Object[0]);
-        return view2 != null && safeNativeBackground(view2);
+        return view2 != null && safeNativeBackground(view2) && ((Boolean) this.childrenExpanded.invoke(view2, new Object[0])).booleanValue();
     }
 
     private boolean safeNativeBackground(View view) throws ReflectiveOperationException {
