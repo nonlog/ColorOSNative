@@ -5959,6 +5959,10 @@ internal object ColorOs17NotificationFixes {
                             val args = chain.args.toTypedArray()
                             args[boolIdx] = false
                             chain.proceed(args)
+                        } else if ((chain.args.getOrNull(boolIdx) as? Boolean) != true && AospPanelsBridge.isAnyMediaCurrentlyPlaying()) {
+                            val args = chain.args.toTypedArray()
+                            args[boolIdx] = true
+                            chain.proceed(args)
                         } else {
                             chain.proceed()
                         }
@@ -6212,37 +6216,44 @@ internal object ColorOs17NotificationFixes {
                             if (!AospPanelsBridge.isMediaWaveformEnabled()) return@Hooker chain.proceed()
                             val self = chain.thisObject ?: return@Hooker chain.proceed()
                             val drawScope = chain.args.getOrNull(0) ?: return@Hooker chain.proceed()
+                            val composeStateGetValue = Reflect.findClassIfExists("androidx.compose.runtime.State", loader)
+                                ?.declaredMethods?.firstOrNull { it.name == "getValue" && it.parameterCount == 0 }?.apply { isAccessible = true }
                             val drew = runCatching {
-                                // Read captured Animatable & State<Dp> values so Compose keeps recomposing smoothly at 60/120fps while playing!
-                                var ampDp = 3f
+                                // Read captured Animatable & State<Dp> values so Compose registers snapshot reads while playing
+                                var ampDp = -1f
                                 for (f in allFields) {
                                     val fv = f.get(self) ?: continue
                                     val fName = fv.javaClass.name
-                                    if (fName.contains("Animatable") || fName.contains("State")) {
-                                        val gv = fv.javaClass.methods.firstOrNull { it.name == "getValue" && it.parameterCount == 0 }?.invoke(fv)
+                                    if (fName.contains("Animatable")) {
+                                        runCatching { fv.javaClass.methods.firstOrNull { it.name == "getValue" && it.parameterCount == 0 }?.apply { isAccessible = true }?.invoke(fv) }
+                                    } else if (!fName.contains("SliderState") && composeStateGetValue != null && composeStateGetValue.declaringClass.isInstance(fv)) {
+                                        val gv = runCatching { composeStateGetValue.invoke(fv) }.getOrNull()
                                         if (gv != null && gv.javaClass.simpleName == "Dp") {
                                             val dpVal = gv.javaClass.declaredFields.firstOrNull { it.type == Float::class.javaPrimitiveType }?.apply { isAccessible = true }?.getFloat(gv)
                                             if (dpVal != null) ampDp = dpVal
-                                        } else if (gv is Number && fName.contains("State") && !fName.contains("SliderState")) {
-                                            val fl = gv.toFloat()
-                                            if (fl in 0f..8f) ampDp = fl
+                                        } else if (gv is Number) {
+                                            ampDp = gv.toFloat()
                                         }
                                     }
                                 }
-                                val density = (drawScope.javaClass.methods.firstOrNull { it.name == "getDensity" && it.parameterCount == 0 }?.invoke(drawScope) as? Number)?.toFloat()
+                                if (ampDp <= 0.05f && AospPanelsBridge.isAnyMediaCurrentlyPlaying()) {
+                                    ampDp = 3.0f
+                                } else if (ampDp < 0f) {
+                                    ampDp = 0f
+                                }
+                                val density = (drawScope.javaClass.methods.firstOrNull { it.name == "getDensity" && it.parameterCount == 0 }?.apply { isAccessible = true }?.invoke(drawScope) as? Number)?.toFloat()
                                     ?: (AospPanelsBridge.hostApplicationContext()?.resources?.displayMetrics?.density ?: 4f)
-                                val drawCtx = drawScope.javaClass.methods.firstOrNull { it.name == "getDrawContext" && it.parameterCount == 0 }?.invoke(drawScope) ?: return@runCatching false
-                                val composeCanvas = drawCtx.javaClass.methods.firstOrNull { it.name == "getCanvas" && it.parameterCount == 0 }?.invoke(drawCtx) ?: return@runCatching false
+                                val drawCtx = drawScope.javaClass.methods.firstOrNull { it.name == "getDrawContext" && it.parameterCount == 0 }?.apply { isAccessible = true }?.invoke(drawScope) ?: return@runCatching false
+                                val composeCanvas = drawCtx.javaClass.methods.firstOrNull { it.name == "getCanvas" && it.parameterCount == 0 }?.apply { isAccessible = true }?.invoke(drawCtx) ?: return@runCatching false
                                 val nativeCanvas = (findFieldInHierarchy(composeCanvas.javaClass, "internalCanvas")?.get(composeCanvas) as? Canvas)
-                                    ?: (composeCanvas.javaClass.methods.firstOrNull { it.name == "getNativeCanvas" && it.parameterCount == 0 }?.invoke(composeCanvas) as? Canvas)
+                                    ?: (composeCanvas.javaClass.methods.firstOrNull { it.name == "getNativeCanvas" && it.parameterCount == 0 }?.apply { isAccessible = true }?.invoke(composeCanvas) as? Canvas)
                                     ?: return@runCatching false
-                                val sizePacked = (drawScope.javaClass.methods.firstOrNull { it.name.startsWith("getSize") && it.parameterCount == 0 }?.invoke(drawScope) as? Long)
-                                    ?: (drawCtx.javaClass.methods.firstOrNull { it.name.startsWith("getSize") && it.parameterCount == 0 }?.invoke(drawCtx) as? Long)
+                                val sizePacked = (drawScope.javaClass.methods.firstOrNull { it.name.startsWith("getSize") && it.parameterCount == 0 }?.apply { isAccessible = true }?.invoke(drawScope) as? Long)
+                                    ?: (drawCtx.javaClass.methods.firstOrNull { it.name.startsWith("getSize") && it.parameterCount == 0 }?.apply { isAccessible = true }?.invoke(drawCtx) as? Long)
                                 val w = (sizePacked?.let { java.lang.Float.intBitsToFloat((it ushr 32).toInt()) }?.takeIf { it > 10f })
                                     ?: nativeCanvas.clipBounds.width().toFloat()
-                                val h = (sizePacked?.let { java.lang.Float.intBitsToFloat((it and 0xFFFFFFFFL).toInt()) }?.takeIf { it in 4f..240f })
-                                    ?: nativeCanvas.clipBounds.height().toFloat().takeIf { it in 4f..240f }
-                                    ?: (24f * density)
+                                // In MediaKt.SeekBarTrack, Canvas height is 0.0f and AOSP draws centered around y = 0.0f (rawH * 0.5f)!
+                                val h = sizePacked?.let { java.lang.Float.intBitsToFloat((it and 0xFFFFFFFFL).toInt()) }?.takeIf { it in 0f..240f } ?: 0f
                                 if (w <= 4f) return@runCatching false
 
                                 val sliderState = stateF.get(self) ?: return@runCatching false

@@ -2810,6 +2810,28 @@ object AospPanelsBridge {
         }
     }
 
+    @Volatile private var lastMediaPlayCheckMs: Long = 0L
+    @Volatile private var cachedMediaPlaying: Boolean = false
+
+    @JvmStatic
+    fun isAnyMediaCurrentlyPlaying(): Boolean {
+        val now = SystemClock.uptimeMillis()
+        if (now - lastMediaPlayCheckMs < 180L) {
+            return cachedMediaPlaying
+        }
+        lastMediaPlayCheckMs = now
+        val ctx = hostApplicationContext() ?: return cachedMediaPlaying
+        val playing = runCatching {
+            val am = ctx.getSystemService(android.media.AudioManager::class.java)
+            if (am != null && am.isMusicActive) return@runCatching true
+            val msm = ctx.getSystemService(android.media.session.MediaSessionManager::class.java)
+            val controllers = msm?.getActiveSessions(null)
+            controllers?.any { c -> c.playbackState?.state == android.media.session.PlaybackState.STATE_PLAYING } == true
+        }.getOrDefault(false)
+        cachedMediaPlaying = playing
+        return playing
+    }
+
     @JvmStatic
     fun clearRowTouchAndRipple(row: View?) {
         if (row == null) return

@@ -74,10 +74,19 @@ final class CombinedEditorTiles {
     private Field stateSpec;
     private Method stateCopy;
     private volatile Catalog warmCatalog;
+    private volatile Session warmFallbackSession;
     private volatile int warmUser = -1;
     private volatile Configuration warmConfig;
     private volatile boolean warming;
+    private volatile boolean tilesFlowPrewarmed;
     private volatile WeakReference<Object> lastEditVmRef;
+    private Field vmTilesField;
+    private Field vmAppScopeField;
+    private Constructor<?> vmFlatMapCtor;
+    private Method stateFlowMutableOf;
+    private Method flowTransformLatest;
+    private Method flowStateIn;
+    private Object sharingEagerly;
     private volatile String status = "not installed";
     private Method tileDestroyed;
     private Method tileMappers;
@@ -91,6 +100,20 @@ final class CombinedEditorTiles {
     void install() throws ReflectiveOperationException {
         Class<?> clsType = this.runtime.type("com.android.systemui.qs.panels.ui.viewmodel.EditModeViewModel");
         this.editingState = clsType.getMethod("isEditing", new Class[0]);
+        try {
+            this.vmTilesField = Reflect.field(clsType, "tiles");
+            this.vmAppScopeField = Reflect.field(clsType, "applicationScope");
+            Class<?> flatMapCls = this.runtime.type("com.android.systemui.qs.panels.ui.viewmodel.EditModeViewModel$special$$inlined$flatMapLatest$1");
+            this.vmFlatMapCtor = flatMapCls.getDeclaredConstructor(clsType, this.runtime.type("kotlin.coroutines.Continuation"));
+            this.vmFlatMapCtor.setAccessible(true);
+            this.stateFlowMutableOf = this.runtime.type("kotlinx.coroutines.flow.StateFlowKt").getMethod("MutableStateFlow", Object.class);
+            Class<?> flowCls = this.runtime.type("kotlinx.coroutines.flow.Flow");
+            this.flowTransformLatest = this.runtime.type("kotlinx.coroutines.flow.FlowKt").getMethod("transformLatest", flowCls, this.runtime.type("kotlin.jvm.functions.Function3"));
+            Object sharingComp = this.runtime.type("kotlinx.coroutines.flow.SharingStarted").getField("Companion").get(null);
+            this.sharingEagerly = sharingComp.getClass().getMethod("getEagerly", new Class[0]).invoke(sharingComp, new Object[0]);
+            this.flowStateIn = this.runtime.type("kotlinx.coroutines.flow.FlowKt").getMethod("stateIn", flowCls, this.runtime.type("kotlinx.coroutines.CoroutineScope"), this.runtime.type("kotlinx.coroutines.flow.SharingStarted"), Object.class);
+        } catch (Throwable ignored) {
+        }
         Field field = Reflect.field(clsType, "currentTilesInteractor");
         this.currentTiles = field;
         Class<?> type = field.getType();
@@ -253,7 +276,12 @@ final class CombinedEditorTiles {
     public /* synthetic */ Object lambda$install$2(XposedInterface.Chain chain) throws Throwable {
         Object[] objArr;
         Session session = this.session;
-        if (session == null || session.catalog == null || !session.current()) {
+        boolean usingWarmFallback = false;
+        if (session == null || session.catalog == null) {
+            session = this.warmFallbackSession;
+            usingWarmFallback = true;
+        }
+        if (session == null || session.catalog == null || (!usingWarmFallback && !session.current())) {
             return chain.proceed();
         }
         try {
@@ -574,8 +602,39 @@ final class CombinedEditorTiles {
         }, delayMs);
     }
 
+    public void ensureWarm() {
+        if (this.warmCatalog == null && !this.warming && this.session == null) {
+            warmAsync();
+        }
+    }
+
+    private void installEagerTilesFlowIfNeeded(Object vm, Session readyWarmSession) {
+        if (vm == null || this.tilesFlowPrewarmed || this.vmTilesField == null || this.vmAppScopeField == null || this.vmFlatMapCtor == null || this.flowStateIn == null || this.sharingEagerly == null) {
+            return;
+        }
+        try {
+            this.warmFallbackSession = readyWarmSession;
+            Object alwaysTrue = this.stateFlowMutableOf.invoke(null, Boolean.TRUE);
+            Object fn3 = this.vmFlatMapCtor.newInstance(vm, null);
+            Object transformed = this.flowTransformLatest.invoke(null, alwaysTrue, fn3);
+            Object appScope = this.vmAppScopeField.get(vm);
+            Object eagerFlow = this.flowStateIn.invoke(null, transformed, appScope, this.sharingEagerly, Collections.emptyList());
+            if (eagerFlow != null) {
+                this.vmTilesField.set(vm, eagerFlow);
+                this.tilesFlowPrewarmed = true;
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
     void warmAsync() {
-        if (this.session != null || this.warming || this.runtime.locked() || !this.runtime.combinedQs.layout.hasCombinedGrid()) {
+        if (this.session != null || this.warming) {
+            return;
+        }
+        if (!this.runtime.combinedQs.layout.hasCombinedGrid() || this.runtime.graph == null) {
+            if (this.warmCatalog == null) {
+                scheduleWarm(2000L);
+            }
             return;
         }
         Object vm = this.lastEditVmRef != null ? this.lastEditVmRef.get() : null;
@@ -588,23 +647,35 @@ final class CombinedEditorTiles {
             } catch (Throwable ignored) {
             }
         }
-        if (vm == null || this.runtime.graph == null) {
+        if (vm == null) {
+            if (this.warmCatalog == null) {
+                scheduleWarm(2000L);
+            }
             return;
         }
+        final Object targetVm = vm;
         try {
-            Object source = this.currentTiles.get(vm);
+            final Object source = this.currentTiles.get(targetVm);
             final int userId = ((Integer) this.flowValue.invoke(this.currentUser.invoke(source, new Object[0]), new Object[0])).intValue();
             final Context context = (Context) this.flowValue.invoke(this.userContext.invoke(source, new Object[0]), new Object[0]);
             Object factory = Reflect.method(this.runtime.graph.getClass(), "oplusTileQueryHelperFactory", new Class[0]).invoke(this.runtime.graph, new Object[0]);
             final Object helper = factory.getClass().getMethod("create", new Class[0]).invoke(factory, new Object[0]);
             final Handler bgHandler = (Handler) this.queryHandler.get(helper);
-            final Session warmSession = new Session(vm, source, context, userId, helper);
+            final Session warmSession = new Session(targetVm, source, context, userId, helper);
             this.warming = true;
             final Runnable finishWarm = new Runnable() {
                 @Override
                 public void run() {
                     warming = false;
                     warmSession.cleanup();
+                    Catalog cat = warmCatalog;
+                    if (cat != null) {
+                        Session fb = new Session(targetVm, source, context, userId, null);
+                        fb.catalog = cat;
+                        fb.opened = true;
+                        warmFallbackSession = fb;
+                        installEagerTilesFlowIfNeeded(targetVm, fb);
+                    }
                 }
             };
             this.listen.invoke(helper, Proxy.newProxyInstance(this.runtime.loader, new Class[]{this.listenerType}, new InvocationHandler() {
@@ -824,6 +895,11 @@ final class CombinedEditorTiles {
             CombinedEditorTiles.this.warmCatalog = catalog;
             CombinedEditorTiles.this.warmUser = this.user;
             CombinedEditorTiles.this.warmConfig = new Configuration(this.configuration);
+            Session fb = new Session(this.owner.get(), this.source, this.context, this.user, null);
+            fb.catalog = catalog;
+            fb.opened = true;
+            CombinedEditorTiles.this.warmFallbackSession = fb;
+            CombinedEditorTiles.this.installEagerTilesFlowIfNeeded(this.owner.get(), fb);
             CombinedEditorTiles.this.completed++;
             CombinedEditorTiles.this.status = "ready";
             open();
