@@ -6,6 +6,7 @@ import android.graphics.drawable.Icon;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
+import dev.nonlog.colorosnative.nativeui.AospPanelsBridge;
 import io.github.libxposed.api.XposedInterface;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
@@ -163,7 +164,7 @@ final class CombinedMedia {
         final Method declaredMethod = clsType5.getDeclaredMethod("Media", clsType6, clsType7, clsType8, clsType4, clsType3, clsType4, clsType4, clsType9, clsType4, cls, Integer.TYPE, Integer.TYPE);
         Method declaredMethod2 = clsType2.getDeclaredMethod("MediaObject", this.runtime.type("com.android.compose.animation.scene.ContentScope"), this.runtime.type("com.android.systemui.media.controls.ui.view.MediaHost"), clsType3, clsType6, clsType7, clsType4, clsType8, clsType4, clsType9, clsType4, cls, Integer.TYPE, Integer.TYPE);
         final Object obj = clsType3.getField("Companion").get(null);
-        this.published = this.runtime.type("androidx.compose.runtime.SnapshotStateKt").getMethod("mutableStateOf$default", Object.class).invoke(null, null);
+        this.published = this.runtime.type("androidx.compose.runtime.SnapshotStateKt").getMethod("mutableStateOf$default", Object.class).invoke(null, new Object[]{null});
         this.getState = this.runtime.type("androidx.compose.runtime.State").getMethod("getValue", new Class[0]);
         this.setState = this.runtime.type("androidx.compose.runtime.MutableState").getMethod("setValue", Object.class);
         this.getValue = this.runtime.type("kotlinx.coroutines.flow.StateFlow").getMethod("getValue", new Class[0]);
@@ -436,10 +437,10 @@ final class CombinedMedia {
             return chain.proceed();
         }
         ShadeDecor shadeDecorCompositionOwner = this.layout.compositionOwner(chain.getArg(6));
-        if (shadeDecorCompositionOwner == null) {
+        Context context = shadeDecorCompositionOwner != null ? shadeDecorCompositionOwner.frame.getContext() : (AospPanelsBridge.isPanelFeatureEnabled("media") ? AospPanelsBridge.hostApplicationContext() : null);
+        if (context == null) {
             return chain.proceed();
         }
-        Context context = shadeDecorCompositionOwner.frame.getContext();
         String packageName = context.getPackageName();
         if (!packageName.equals(icon.getResPackage())) {
             return chain.proceed();
@@ -486,13 +487,21 @@ final class CombinedMedia {
     }
 
     void bind(Object obj) {
-        stop();
+        if (obj == null && !AospPanelsBridge.isPanelFeatureEnabled("media")) {
+            stop();
+        }
         this.model = obj;
         this.rendered = false;
+        if (obj != null && !this.listening) {
+            Context ctx = AospPanelsBridge.hostApplicationContext();
+            if (ctx != null) {
+                start(ctx);
+            }
+        }
     }
 
     void start(Context context) {
-        if (!this.installed || this.model == null) {
+        if (!this.installed || this.runtime.graph == null) {
             return;
         }
         if (this.listening) {
@@ -574,13 +583,14 @@ final class CombinedMedia {
         }
         try {
             this.entries.refresh(this.store);
+            AospPanelsBridge.onBridgedMediaUpdated(this.entries.size() > 0);
         } catch (Exception e) {
             this.layout.warn(e);
         }
     }
 
     public Object playerEventOwner() {
-        if (this.installed && this.playerEvents != null && this.runtime.combinedQs.status == PanelIds.string.combined_selected) {
+        if (this.installed && this.playerEvents != null && (this.runtime.combinedQs.status == PanelIds.string.combined_selected || AospPanelsBridge.isPanelFeatureEnabled("media"))) {
             try {
                 return this.playerEvents.playerManager(this.runtime.provider("providesMediaDataManagerProvider"));
             } catch (Throwable th) {
@@ -633,7 +643,7 @@ final class CombinedMedia {
         Object obj3 = this.published;
         if (obj3 != null) {
             try {
-                this.setState.invoke(obj3, null);
+                this.setState.invoke(obj3, new Object[]{null});
             } catch (Exception e2) {
                 this.layout.warn(e2);
             }
@@ -644,6 +654,7 @@ final class CombinedMedia {
             this.layout.warn(e3);
         }
         this.repository = null;
+        AospPanelsBridge.onBridgedMediaUpdated(false);
     }
 
     String report() {

@@ -210,18 +210,24 @@ final class NotificationCards {
         Class<?> clsType = panelRuntime.type("com.android.systemui.statusbar.notification.row.ExpandableNotificationRow");
         this.rowType = clsType;
         this.groupChild = clsType.getMethod("isChildInGroup", new Class[0]);
+        this.groupChild.setAccessible(true);
         this.groupSummary = this.rowType.getMethod("isSummaryWithChildren", new Class[0]);
+        this.groupSummary.setAccessible(true);
         Method method = this.rowType.getMethod("getChildrenContainer", new Class[0]);
+        method.setAccessible(true);
         this.childrenContainer = method;
         this.attachedGroupChildren = optional(method.getReturnType(), "getAttachedChildren");
         this.childrenExpanded = this.rowType.getMethod("areChildrenExpanded", new Class[0]);
+        this.childrenExpanded.setAccessible(true);
         this.expansionChanging = this.rowType.getMethod("isGroupExpansionChanging", new Class[0]);
+        this.expansionChanging.setAccessible(true);
         this.notificationParent = optional(this.rowType, "getNotificationParent");
         this.childrenAnimating = optional(this.rowType, "isChildrenExpandedAnimating");
         this.rowExtension = Reflect.optionalField(this.rowType, "mRowEx");
         this.groupHidesBackground = Reflect.field(this.rowType, "mShowNoBackground");
         this.userExpanding = Reflect.field(this.rowType, "mIsUserSwipingToExpandRow");
         this.headsUp = this.rowType.getMethod("isHeadsUpState", new Class[0]);
+        this.headsUp.setAccessible(true);
         Method methodOptional = optional(this.rowType, "getEntryAdapter");
         this.entryAdapter = methodOptional;
         if (methodOptional != null) {
@@ -246,9 +252,12 @@ final class NotificationCards {
             this.contentTint = optional(methodOptional3.getReturnType(), "getBackgroundColorForExpansionState");
         }
         Method method2 = this.rowType.getMethod("getPrivateLayout", new Class[0]);
+        method2.setAccessible(true);
         this.privateLayout = method2;
         this.contracted = method2.getReturnType().getMethod("getContractedChild", new Class[0]);
+        this.contracted.setAccessible(true);
         this.expanded = this.privateLayout.getReturnType().getMethod("getExpandedChild", new Class[0]);
+        this.expanded.setAccessible(true);
         this.showingPublic = Reflect.field(this.rowType, "mShowingPublic");
         this.onKeyguard = Reflect.field(this.rowType, "mOnKeyguard");
         Field field = Reflect.field(this.rowType, "mBackgroundNormal");
@@ -257,25 +266,34 @@ final class NotificationCards {
         this.corners = Reflect.field(type, "mCornerRadii");
         this.drawableAlpha = Reflect.field(type, "mDrawableAlpha");
         this.actualHeight = this.rowType.getMethod("getActualHeight", new Class[0]);
+        this.actualHeight.setAccessible(true);
         this.rowTranslation = optional(this.rowType, "getTranslation");
         installStackMotion(panelRuntime);
         this.inShelf = Reflect.optionalField(this.rowType, "mInShelf");
         this.removing = Reflect.optionalField(this.rowType, "mInRemovalAnimation");
         this.clipTop = this.rowType.getMethod("getClipTopAmount", new Class[0]);
+        this.clipTop.setAccessible(true);
         this.clipBottom = this.rowType.getMethod("getClipBottomAmount", new Class[0]);
+        this.clipBottom.setAccessible(true);
         this.bgWidth = type.getMethod("getActualWidth", new Class[0]);
+        this.bgWidth.setAccessible(true);
         this.bgHeight = type.getMethod("getActualHeight", new Class[0]);
+        this.bgHeight.setAccessible(true);
         this.alignRight = Reflect.method(type, "isAlignedToRight", new Class[0]);
         this.topOverlap = Reflect.optionalField(type, "mTopOverlap");
         this.bottomOverlap = Reflect.optionalField(type, "mBottomOverlap");
         this.bottomRounded = Reflect.optionalField(type, "mBottomIsRounded");
         this.bottomClips = Reflect.optionalField(type, "mBottomAmountClips");
         this.topRadius = this.rowType.getMethod("getTopCornerRadius", new Class[0]);
+        this.topRadius.setAccessible(true);
         this.bottomRadius = this.rowType.getMethod("getBottomCornerRadius", new Class[0]);
+        this.bottomRadius.setAccessible(true);
         installNativeCorners(panelRuntime, type);
         installNativeClip(panelRuntime);
         this.gutsExposed = this.rowType.getMethod("areGutsExposed", new Class[0]);
+        this.gutsExposed.setAccessible(true);
         this.launchRunning = this.rowType.getMethod("isExpandAnimationRunning", new Class[0]);
+        this.launchRunning.setAccessible(true);
         this.userLocked = optional(this.rowType, "isUserLocked");
         this.appearing = null;
         panelRuntime.module.hook(Reflect.method(panelRuntime.type("com.android.systemui.statusbar.notification.row.ExpandableOutlineView"), "drawChild", Canvas.class, View.class, Long.TYPE)).setId("native-panels:notification-background-child").setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(new XposedInterface.Hooker() {
@@ -658,10 +676,14 @@ final class NotificationCards {
             Class<?> clsType = panelRuntime.type("com.android.systemui.statusbar.notification.stack.ViewState");
             Class<?> clsType2 = panelRuntime.type("com.android.systemui.statusbar.notification.PhysicsProperty");
             this.rowViewState = this.rowType.getMethod("getViewState", new Class[0]);
+            this.rowViewState.setAccessible(true);
             this.stateTranslationY = clsType.getMethod("getYTranslation", new Class[0]);
+            this.stateTranslationY.setAccessible(true);
             this.stateHeight = Reflect.field(this.rowViewState.getReturnType(), "height");
             this.animatingY = clsType.getMethod("isAnimatingY", View.class);
+            this.animatingY.setAccessible(true);
             this.animatingHeight = clsType.getMethod("isAnimating", View.class, clsType2);
+            this.animatingHeight.setAccessible(true);
             this.heightProperty = Reflect.field(panelRuntime.type("com.android.systemui.statusbar.notification.row.ExpandableView"), "HEIGHT_PROPERTY").get(null);
         } catch (Exception unused) {
             this.animatingHeight = null;
@@ -778,7 +800,9 @@ final class NotificationCards {
 
     private static Method optional(Class<?> cls, String str) {
         try {
-            return cls.getMethod(str, new Class[0]);
+            Method m = cls.getMethod(str, new Class[0]);
+            m.setAccessible(true);
+            return m;
         } catch (NoSuchMethodException unused) {
             return null;
         }

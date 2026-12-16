@@ -708,6 +708,30 @@ object AospPanelsBridge {
     fun isMediaWaveformEnabled(): Boolean =
         ModuleRuntime.getBool(PrefKeys.AOSP_MEDIA_WAVEFORM, true)
 
+    @Volatile private var bridgedMediaActive: Boolean = false
+    @Volatile private var lockscreenMediaRefreshCallback: (() -> Unit)? = null
+
+    @JvmStatic
+    fun hasActiveBridgedMedia(): Boolean = bridgedMediaActive
+
+    internal fun setLockscreenMediaRefreshCallback(cb: (() -> Unit)?) {
+        lockscreenMediaRefreshCallback = cb
+    }
+
+    @JvmStatic
+    fun onBridgedMediaUpdated(hasActive: Boolean) {
+        val changed = bridgedMediaActive != hasActive
+        bridgedMediaActive = hasActive
+        if (changed || hasActive) {
+            val cb = lockscreenMediaRefreshCallback ?: return
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                runCatching { cb() }
+            } else {
+                Handler(Looper.getMainLooper()).post { runCatching { cb() } }
+            }
+        }
+    }
+
     const val GROUP_JOIN_TOP = 1
     const val GROUP_JOIN_BOTTOM = 2
     private val groupSummaryJoinFlags = Collections.synchronizedMap(WeakHashMap<View, Int>())
@@ -867,7 +891,8 @@ object AospPanelsBridge {
         }
     }
 
-    internal fun hostApplicationContext(): Context? = hostAppRef?.get()?.applicationContext
+    @JvmStatic
+    fun hostApplicationContext(): Context? = hostAppRef?.get()?.applicationContext
 
     @JvmStatic
     fun onPanelWarning(feature: String?, error: Throwable?) {
@@ -1244,7 +1269,7 @@ object AospPanelsBridge {
         resolveCardColorForSurface(context, onKeyguard = false, colorResId = colorResId)
 
     private fun shadeBackdropBlurRadiusPx(context: Context): Int =
-        (65f * context.resources.displayMetrics.density).roundToInt().coerceIn(100, 260)
+        (55f * context.resources.displayMetrics.density).roundToInt().coerceIn(100, 220)
 
     private fun cardBlurRadiusPx(context: Context): Int =
         (65f * context.resources.displayMetrics.density).roundToInt().coerceIn(96, 260)
@@ -1519,7 +1544,6 @@ object AospPanelsBridge {
             return
         }
         runCatching {
-            applySrcOverAndOplusKawaseMode(drawable)
             blurSetAlphaMethod?.invoke(drawable, blurAlpha.coerceIn(0, 255))
             blurSetRadiusMethod?.invoke(drawable, radiusPx)
             blurSetColorMethod?.invoke(drawable, Color.TRANSPARENT)
@@ -1597,7 +1621,12 @@ object AospPanelsBridge {
                 }
                 if (entry != null) {
                     val maxTintAlpha = Color.alpha(resolveShadeBackdropColor(ctx, true)).coerceAtLeast(1)
-                    val blurAlpha = ((paintAlpha.toFloat() / maxTintAlpha.toFloat()) * 255f).roundToInt().coerceIn(0, 255)
+                    val rawBlurAlpha = ((paintAlpha.toFloat() / maxTintAlpha.toFloat()) * 255f).roundToInt().coerceIn(0, 255)
+                    val blurAlpha = when {
+                        rawBlurAlpha >= 251 -> 255
+                        rawBlurAlpha <= 4 -> rawBlurAlpha
+                        else -> (rawBlurAlpha / 4) * 4
+                    }
                     val radiusPx = shadeBackdropBlurRadiusPx(ctx)
                     if (blurAlpha > 2) {
                         if (!entry.blurActive ||

@@ -202,7 +202,8 @@ final class ShadeBackdrop implements View.OnAttachStateChangeListener {
         if (view != chain.getThisObject()) {
             return chain.proceed();
         }
-        AospPanelsBridge.drawShadeBackdrop(view, (Canvas) chain.getArg(0), this.paintedColor, this.paletteHasBlur);
+        boolean editing = this.runtime.combinedQs.layout.isEditing();
+        AospPanelsBridge.drawShadeBackdrop(view, (Canvas) chain.getArg(0), this.paintedColor, this.paletteHasBlur && !editing);
         return null;
     }
 

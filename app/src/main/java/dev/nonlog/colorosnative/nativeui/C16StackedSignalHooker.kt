@@ -64,6 +64,51 @@ internal object C16StackedSignalHooker {
         hookStackableModeGate(loader)
         hookStackedSignalRenderer(loader)
         hookSignalTypeLeftOrder(loader)
+        hookSuppressStackedActivityArrows(loader)
+    }
+
+    private fun suppressActivityArrowsEnabled(): Boolean =
+        enabled() || ModuleRuntime.getBool(PrefKeys.AOSP_STATUS_BAR_ICONS, false)
+
+    private fun hookSuppressStackedActivityArrows(loader: ClassLoader) {
+        runCatching {
+            Reflect.findClassIfExists(
+                "com.oplus.systemui.statusbar.pipeline.ui.viewmodel.OplusStackedMobileIconViewModelImpl",
+                loader
+            )?.let { vmClass ->
+                vmClass.declaredMethods.firstOrNull {
+                    it.name == "getActivityContainerVisible" && it.parameterCount == 0
+                }?.let { m ->
+                    ModuleRuntime.hookFast("c16-signal:no-activity-container", m, XposedInterface.Hooker { chain ->
+                        if (suppressActivityArrowsEnabled()) false else chain.proceed()
+                    })
+                    ModuleRuntime.deoptimize(m)
+                }
+                vmClass.declaredMethods.firstOrNull {
+                    it.name == "getActivityIndicatorIconResId" && it.parameterCount == 0
+                }?.let { m ->
+                    ModuleRuntime.hookFast("c16-signal:no-activity-res", m, XposedInterface.Hooker { chain ->
+                        if (suppressActivityArrowsEnabled()) 0 else chain.proceed()
+                    })
+                    ModuleRuntime.deoptimize(m)
+                }
+            }
+            Reflect.findClassIfExists(
+                "com.android.systemui.statusbar.pipeline.shared.ConnectivityConstants",
+                loader
+            )?.let { ccClass ->
+                ccClass.declaredMethods.filter {
+                    it.name.contains("ShouldShowActivityConfig", ignoreCase = true) &&
+                        it.returnType == Boolean::class.javaPrimitiveType
+                }.forEach { m ->
+                    ModuleRuntime.hookFast("c16-signal:no-conn-activity:${m.name}", m, XposedInterface.Hooker { chain ->
+                        if (suppressActivityArrowsEnabled()) false else chain.proceed()
+                    })
+                }
+            }
+        }.onFailure {
+            HookLog.w(TAG, "Stacked mobile activity arrow suppression skipped", it)
+        }
     }
 
     private fun hookStackableModeGate(loader: ClassLoader) {
