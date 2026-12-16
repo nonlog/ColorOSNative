@@ -1719,8 +1719,6 @@ object AospPanelsBridge {
         if (bw <= 2 || bh <= 2) return
         if (!hostView.isAttachedToWindow || !hostView.isShown || hostView.alpha <= 0.01f) return
         val rectF = runCatching { blurRectField?.get(blurDrawable) as? RectF }.getOrNull() ?: return
-        val forceResync = SystemClock.uptimeMillis() < forceBlurRectSyncUntilMs
-        if (!rectF.isEmpty && !forceResync) return
         runCatching {
             synchronized(tmpSeedLoc) {
                 hostView.getLocationInWindow(tmpSeedLoc)

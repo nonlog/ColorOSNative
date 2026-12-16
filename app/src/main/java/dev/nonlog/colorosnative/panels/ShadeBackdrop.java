@@ -305,6 +305,16 @@ final class ShadeBackdrop implements View.OnAttachStateChangeListener {
         }
         this.releasing = true;
         Object obj = this.viewExtension;
+        Object scrimRef = this.scrim;
+        float restoreAmount = 0.0f;
+        try {
+            if (scrimRef != null) {
+                String stName = ((Enum<?>) this.state.get(scrimRef)).name();
+                if ("BOUNCER".equals(stName) || "BOUNCER_SCRIMMED".equals(stName)) {
+                    restoreAmount = this.lastVendorAmount;
+                }
+            }
+        } catch (Throwable ignored) {}
         try {
             this.updateSpring.invoke(this.depth, 0, Float.valueOf(0.0f), Float.valueOf(0.0f), false);
             Object obj2 = this.windowBlur.get(this.depth);
@@ -314,46 +324,20 @@ final class ShadeBackdrop implements View.OnAttachStateChangeListener {
                 this.setValue.invoke(this.scaleRequest.invoke(obj3, new Object[0]), Float.valueOf(1.0f));
             }
             this.onBlurApplied.invoke(null, this.depth, 0, Float.valueOf(0.0f));
-            this.behind = null;
-            this.depth = null;
-            this.scrim = null;
-            this.viewExtension = null;
-            this.paletteUiMode = -1;
-            this.paletteDensityDpi = -1;
-            this.paintedColor = 0;
-            view.removeOnAttachStateChangeListener(this);
-            try {
-                this.setAmount.invoke(obj, Float.valueOf(this.lastVendorAmount), "Restore shade background");
-            } catch (Exception e) {
-                e = e;
-                this.runtime.combinedQs.layout.warn(e);
-            }
         } catch (Exception e2) {
             this.runtime.combinedQs.layout.warn(e2);
-            this.behind = null;
-            this.depth = null;
-            this.scrim = null;
-            this.viewExtension = null;
-            this.paletteUiMode = -1;
-            this.paletteDensityDpi = -1;
-            this.paintedColor = 0;
-            view.removeOnAttachStateChangeListener(this);
-            try {
-                this.setAmount.invoke(obj, Float.valueOf(this.lastVendorAmount), "Restore shade background");
-            } catch (Exception e3) {
-                this.runtime.combinedQs.layout.warn(e3);
-            }
         } finally {
             this.behind = null;
             this.depth = null;
             this.scrim = null;
             this.viewExtension = null;
+            this.lastVendorAmount = 0.0f;
             this.paletteUiMode = -1;
             this.paletteDensityDpi = -1;
             this.paintedColor = 0;
             view.removeOnAttachStateChangeListener(this);
             try {
-                this.setAmount.invoke(obj, Float.valueOf(this.lastVendorAmount), "Restore shade background");
+                this.setAmount.invoke(obj, Float.valueOf(restoreAmount), "Restore shade background");
             } catch (Exception e4) {
                 this.runtime.combinedQs.layout.warn(e4);
             }
