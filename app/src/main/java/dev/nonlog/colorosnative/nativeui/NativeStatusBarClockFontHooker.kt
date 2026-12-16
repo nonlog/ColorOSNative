@@ -23,38 +23,39 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.zip.ZipFile
 
 /**
- * Applies Google Sans Flex (or user-selected Inter / Manrope / Figtree) directly from module APK
- * DirectByteBuffer to:
- * 1. Status Bar top-left `com.android.systemui.statusbar.policy.Clock` (Home, Shade & Lockscreen status bar)
- * 2. Quick Settings & Shade header clocks (`clock`, `expandedClock`), `date` (`TextClock`), and `battery` text.
+ * Applies authentic Android 17 Evolution X (`marble`) rounded Google Sans Flex typography
+ * directly from module APK `DirectByteBuffer` to:
+ * 1. Status Bar top-left `com.android.systemui.statusbar.policy.Clock` (`wght=600, ROND=100, opsz=14`)
+ * 2. Quick Settings & Shade header small `clock` (`wght=600, ROND=100, opsz=14`),
+ *    expanded `expandedClock` (`wght=600, ROND=100, opsz=36`), and `date` / `battery` (`wght=500, ROND=100, opsz=14`).
  *
- * Uses `Typeface.CustomFallbackBuilder` so it remains 100% immune to ColorOS `OplusFontUtils`
- * and custom global fonts, and updates all live views immediately on preference change.
+ * Strips ColorOS `"tnum"` tabular numerals and positive `letterSpacing` so digit kerning,
+ * weight, and rounded stroke terminals match `marble` 1:1.
  */
 internal object NativeStatusBarClockFontHooker {
     private const val TAG = "ColorOSNative-ClockFont"
+    private const val GOOGLE_SANS_FLEX_ASSET = "assets/clock_fonts/GoogleSansFlex.ttf"
 
-    const val STYLE_GOOGLE_SANS_FLEX = 1
-    const val STYLE_INTER = 2
-    const val STYLE_MANROPE = 3
-    const val STYLE_FIGTREE = 4
+    private data class OrigClockStyle(
+        val typeface: Typeface?,
+        val fontFeatures: String?,
+        val letterSpacing: Float,
+    )
 
     private val typefaceCache = ConcurrentHashMap<String, Typeface>()
     private val trackedStatusBarClocks = Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap<TextView, Boolean>()))
-    private val trackedHeaderViews = Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap<TextView, Boolean>()))
+    private val trackedSmallHeaderClocks = Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap<TextView, Boolean>()))
+    private val trackedHeaderMetaViews = Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap<TextView, Boolean>()))
     private val trackedExpandedClocks = Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap<TextView, Boolean>()))
-    private val originalClockTypefaces = Collections.synchronizedMap(WeakHashMap<TextView, Typeface>())
+    private val originalClockStyles = Collections.synchronizedMap(WeakHashMap<TextView, OrigClockStyle>())
     private val internalApplying = ThreadLocal<Boolean>()
 
+    @Volatile private var cachedFontBytes: ByteArray? = null
     @Volatile private var prefListenerRegistered = false
     @Volatile private var defaultSansMedium: Typeface? = null
 
     fun isEnabled(): Boolean =
         ModuleRuntime.getBool(PrefKeys.STATUS_BAR_CLOCK_FONT, true)
-
-    fun currentStyle(): Int =
-        ModuleRuntime.getInt(PrefKeys.STATUS_BAR_CLOCK_FONT_STYLE, STYLE_GOOGLE_SANS_FLEX)
-            .coerceIn(STYLE_GOOGLE_SANS_FLEX, STYLE_FIGTREE)
 
     fun hook(loader: ClassLoader) {
         ensurePrefListener()
@@ -74,8 +75,7 @@ internal object NativeStatusBarClockFontHooker {
         val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
             when (key) {
                 null,
-                PrefKeys.STATUS_BAR_CLOCK_FONT,
-                PrefKeys.STATUS_BAR_CLOCK_FONT_STYLE -> {
+                PrefKeys.STATUS_BAR_CLOCK_FONT -> {
                     main.post { refreshAllTrackedViews() }
                 }
             }
@@ -83,67 +83,86 @@ internal object NativeStatusBarClockFontHooker {
         prefs.registerOnSharedPreferenceChangeListener(listener)
     }
 
-    private fun assetForStyle(style: Int): String = when (style) {
-        STYLE_INTER -> "assets/clock_fonts/Inter.ttf"
-        STYLE_MANROPE -> "assets/clock_fonts/Manrope.ttf"
-        STYLE_FIGTREE -> "assets/clock_fonts/Figtree.ttf"
-        else -> "assets/clock_fonts/GoogleSansFlex.ttf"
+    private fun readGoogleSansFlexBytes(): ByteArray? {
+        cachedFontBytes?.let { return it }
+        return synchronized(this) {
+            cachedFontBytes?.let { return@synchronized it }
+            runCatching {
+                ZipFile(ModuleRuntime.moduleSourceDir()).use { zip ->
+                    val entry = zip.getEntry(GOOGLE_SANS_FLEX_ASSET) ?: return@use null
+                    zip.getInputStream(entry).use { it.readBytes() }
+                }
+            }.getOrNull()?.also { cachedFontBytes = it }
+        }
     }
 
-    private fun loadClockTypeface(style: Int, weight: Int): Typeface? {
-        val cacheKey = "$style:$weight"
+    private fun loadGoogleSansFlex(weight: Int, opsz: Float, rond: Float = 100f): Typeface? {
+        val cacheKey = "$weight:$opsz:$rond"
         typefaceCache[cacheKey]?.let { return it }
-        val assetPath = assetForStyle(style)
+        val bytes = readGoogleSansFlexBytes() ?: return null
         return runCatching {
-            ZipFile(ModuleRuntime.moduleSourceDir()).use { zip ->
-                val entry = zip.getEntry(assetPath) ?: return null
-                val bytes = zip.getInputStream(entry).use { it.readBytes() }
-                val direct = ByteBuffer.allocateDirect(bytes.size)
-                direct.put(bytes)
-                direct.flip()
-                val axes = if (style == STYLE_GOOGLE_SANS_FLEX) {
-                    arrayOf(
-                        FontVariationAxis("wght", weight.toFloat()),
-                        FontVariationAxis("ROND", 0f),
-                    )
-                } else {
-                    arrayOf(FontVariationAxis("wght", weight.toFloat()))
-                }
-                val font = runCatching {
-                    Font.Builder(direct)
-                        .setWeight(weight)
-                        .setFontVariationSettings(axes)
-                        .build()
-                }.getOrElse {
-                    direct.rewind()
-                    Font.Builder(direct).setWeight(weight).build()
-                }
-                val family = FontFamily.Builder(font).build()
-                Typeface.CustomFallbackBuilder(family)
-                    .setStyle(font.style)
-                    .setSystemFallback("sans-serif")
+            val direct = ByteBuffer.allocateDirect(bytes.size)
+            direct.put(bytes)
+            direct.flip()
+            val axes = arrayOf(
+                FontVariationAxis("wght", weight.toFloat()),
+                FontVariationAxis("ROND", rond),
+                FontVariationAxis("opsz", opsz),
+                FontVariationAxis("wdth", 100f),
+                FontVariationAxis("GRAD", 0f),
+            )
+            val font = runCatching {
+                Font.Builder(direct)
+                    .setWeight(weight)
+                    .setFontVariationSettings(axes)
                     .build()
-                    .also { typefaceCache[cacheKey] = it }
+            }.getOrElse {
+                direct.rewind()
+                Font.Builder(direct)
+                    .setWeight(weight)
+                    .setFontVariationSettings(
+                        arrayOf(
+                            FontVariationAxis("wght", weight.toFloat()),
+                            FontVariationAxis("ROND", rond),
+                        )
+                    )
+                    .build()
             }
+            val family = FontFamily.Builder(font).build()
+            Typeface.CustomFallbackBuilder(family)
+                .setStyle(font.style)
+                .setSystemFallback("sans-serif")
+                .build()
+                .also { typefaceCache[cacheKey] = it }
         }.onFailure {
-            HookLog.w(TAG, "Failed loading clock typeface ($assetPath wght=$weight)", it)
+            HookLog.w(TAG, "Failed loading Google Sans Flex (wght=$weight opsz=$opsz ROND=$rond)", it)
         }.getOrNull()
+    }
+
+    private fun fallbackMedium(): Typeface =
+        defaultSansMedium ?: Typeface.create("sans-serif-medium", Typeface.NORMAL).also {
+            defaultSansMedium = it
+        }
+
+    fun resolveStatusBarClockTypeface(): Typeface {
+        if (isEnabled()) {
+            loadGoogleSansFlex(weight = 600, opsz = 14f, rond = 100f)?.let { return it }
+        }
+        return fallbackMedium()
     }
 
     fun resolveMediumTypeface(): Typeface {
         if (isEnabled()) {
-            loadClockTypeface(currentStyle(), 500)?.let { return it }
+            loadGoogleSansFlex(weight = 500, opsz = 14f, rond = 100f)?.let { return it }
         }
-        return defaultSansMedium ?: Typeface.create("sans-serif-medium", Typeface.NORMAL).also {
-            defaultSansMedium = it
-        }
+        return fallbackMedium()
     }
 
     fun resolveExpandedClockTypeface(): Typeface {
         if (isEnabled()) {
-            loadClockTypeface(currentStyle(), 500)?.let { return it }
+            loadGoogleSansFlex(weight = 600, opsz = 36f, rond = 100f)?.let { return it }
         }
-        return resolveMediumTypeface()
+        return fallbackMedium()
     }
 
     fun applyToShadeHeaderViews(
@@ -153,28 +172,36 @@ internal object NativeStatusBarClockFontHooker {
         battery: TextView?,
     ) {
         ensurePrefListener()
-        val medTf = resolveMediumTypeface()
-        val bigTf = resolveExpandedClockTypeface()
-        listOfNotNull(clock, date, battery).forEach { tv ->
-            trackedHeaderViews.add(tv)
-            applyTypefaceInternal(tv, medTf, tabular = tv === clock || tv === battery)
+        val smallClockTf = resolveStatusBarClockTypeface()
+        val metaTf = resolveMediumTypeface()
+        val bigClockTf = resolveExpandedClockTypeface()
+        clock?.let { tv ->
+            trackedSmallHeaderClocks.add(tv)
+            applyClockTypography(tv, smallClockTf)
+        }
+        listOfNotNull(date, battery).forEach { tv ->
+            trackedHeaderMetaViews.add(tv)
+            applyClockTypography(tv, metaTf, targetLetterSpacing = if (tv === date) 0.01f else 0f)
         }
         expandedClock?.let { tv ->
             trackedExpandedClocks.add(tv)
-            applyTypefaceInternal(tv, bigTf, tabular = true)
+            applyClockTypography(tv, bigClockTf)
         }
     }
 
-    private fun applyTypefaceInternal(tv: TextView, tf: Typeface, tabular: Boolean) {
+    private fun applyClockTypography(tv: TextView, tf: Typeface, targetLetterSpacing: Float = 0f) {
         internalApplying.set(true)
         try {
             if (tv.typeface !== tf) {
                 tv.typeface = tf
             }
-            if (tabular && isEnabled()) {
-                val desiredFeatures = "tnum"
-                if (tv.fontFeatureSettings != desiredFeatures) {
-                    tv.fontFeatureSettings = desiredFeatures
+            if (isEnabled()) {
+                // Proportional kerning (no "tnum" monospaced digit box) matches marble 1:1
+                if (!tv.fontFeatureSettings.isNullOrEmpty()) {
+                    tv.fontFeatureSettings = ""
+                }
+                if (tv.letterSpacing != targetLetterSpacing) {
+                    tv.letterSpacing = targetLetterSpacing
                 }
             }
         } finally {
@@ -184,22 +211,36 @@ internal object NativeStatusBarClockFontHooker {
 
     private fun syncStatusBarClock(tv: TextView) {
         trackedStatusBarClocks.add(tv)
-        if (!originalClockTypefaces.containsKey(tv) && tv.typeface != null) {
-            originalClockTypefaces[tv] = tv.typeface
+        if (!originalClockStyles.containsKey(tv)) {
+            originalClockStyles[tv] = OrigClockStyle(
+                typeface = tv.typeface,
+                fontFeatures = tv.fontFeatureSettings,
+                letterSpacing = tv.letterSpacing,
+            )
         }
         if (isEnabled()) {
-            val tf = loadClockTypeface(currentStyle(), 500) ?: return
-            applyTypefaceInternal(tv, tf, tabular = true)
+            val tf = loadGoogleSansFlex(weight = 600, opsz = 14f, rond = 100f) ?: return
+            applyClockTypography(tv, tf, targetLetterSpacing = 0f)
         } else {
-            val orig = originalClockTypefaces[tv] ?: defaultSansMedium
-                ?: Typeface.create("sans-serif-medium", Typeface.NORMAL)
-            applyTypefaceInternal(tv, orig, tabular = false)
+            val orig = originalClockStyles[tv]
+            internalApplying.set(true)
+            try {
+                tv.typeface = orig?.typeface ?: fallbackMedium()
+                tv.fontFeatureSettings = orig?.fontFeatures
+                if (orig != null && tv.letterSpacing != orig.letterSpacing) {
+                    tv.letterSpacing = orig.letterSpacing
+                }
+            } finally {
+                internalApplying.remove()
+            }
         }
     }
 
     private fun refreshAllTrackedViews() {
-        val medTf = resolveMediumTypeface()
-        val bigTf = resolveExpandedClockTypeface()
+        val smallClockTf = resolveStatusBarClockTypeface()
+        val metaTf = resolveMediumTypeface()
+        val bigClockTf = resolveExpandedClockTypeface()
+
         val sbSnapshot = synchronized(trackedStatusBarClocks) { trackedStatusBarClocks.toList() }
         sbSnapshot.forEach { tv ->
             runCatching {
@@ -208,10 +249,18 @@ internal object NativeStatusBarClockFontHooker {
                 tv.invalidate()
             }
         }
-        val hdrSnapshot = synchronized(trackedHeaderViews) { trackedHeaderViews.toList() }
-        hdrSnapshot.forEach { tv ->
+        val hdrClockSnapshot = synchronized(trackedSmallHeaderClocks) { trackedSmallHeaderClocks.toList() }
+        hdrClockSnapshot.forEach { tv ->
             runCatching {
-                applyTypefaceInternal(tv, medTf, tabular = tv !is TextClock)
+                applyClockTypography(tv, smallClockTf, targetLetterSpacing = 0f)
+                tv.requestLayout()
+                tv.invalidate()
+            }
+        }
+        val hdrMetaSnapshot = synchronized(trackedHeaderMetaViews) { trackedHeaderMetaViews.toList() }
+        hdrMetaSnapshot.forEach { tv ->
+            runCatching {
+                applyClockTypography(tv, metaTf, targetLetterSpacing = if (tv is TextClock) 0.01f else 0f)
                 tv.requestLayout()
                 tv.invalidate()
             }
@@ -219,7 +268,7 @@ internal object NativeStatusBarClockFontHooker {
         val bigSnapshot = synchronized(trackedExpandedClocks) { trackedExpandedClocks.toList() }
         bigSnapshot.forEach { tv ->
             runCatching {
-                applyTypefaceInternal(tv, bigTf, tabular = true)
+                applyClockTypography(tv, bigClockTf, targetLetterSpacing = 0f)
                 tv.requestLayout()
                 tv.invalidate()
             }
@@ -233,7 +282,13 @@ internal object NativeStatusBarClockFontHooker {
                 loader,
             ) ?: return
 
-            listOf("onAttachedToWindow", "updateClock", "reloadDimens").forEach { mName ->
+            listOf(
+                "onAttachedToWindow",
+                "updateClock",
+                "reloadDimens",
+                "onConfigurationChanged",
+                "onDensityOrFontScaleChanged",
+            ).forEach { mName ->
                 clockClass.declaredMethods.filter { it.name == mName }.forEach { method ->
                     deoptimizeSafe(method)
                     ModuleRuntime.hookFast("clock-font:$mName:${method.parameterCount}", method, XposedInterface.Hooker { chain ->
@@ -258,22 +313,27 @@ internal object NativeStatusBarClockFontHooker {
                     val tv = chain.thisObject as? TextView ?: return@Hooker chain.proceed()
                     trackedStatusBarClocks.add(tv)
                     val incoming = chain.args.firstOrNull() as? Typeface
-                    if (incoming != null) {
-                        originalClockTypefaces[tv] = incoming
+                    if (incoming != null && !originalClockStyles.containsKey(tv)) {
+                        originalClockStyles[tv] = OrigClockStyle(incoming, tv.fontFeatureSettings, tv.letterSpacing)
                     }
                     if (!isEnabled()) {
                         return@Hooker chain.proceed()
                     }
-                    val tf = loadClockTypeface(currentStyle(), 500) ?: return@Hooker chain.proceed()
+                    val tf = loadGoogleSansFlex(weight = 600, opsz = 14f, rond = 100f) ?: return@Hooker chain.proceed()
                     val args = chain.args.toTypedArray()
                     if (args.isNotEmpty() && (args[0] == null || args[0] is Typeface)) {
                         args[0] = tf
                     }
-                    chain.proceed(args)
+                    val res = chain.proceed(args)
+                    runCatching {
+                        if (!tv.fontFeatureSettings.isNullOrEmpty()) tv.fontFeatureSettings = ""
+                        if (tv.letterSpacing != 0f) tv.letterSpacing = 0f
+                    }
+                    res
                 })
             }
 
-            HookLog.i(TAG, "Installed Status Bar & Header Google Sans Flex clock/date font hooker")
+            HookLog.i(TAG, "Installed marble Google Sans Flex (wght=600, ROND=100, proportional) clock/date hooker")
         }.onFailure {
             HookLog.w(TAG, "Status Bar clock font hook skipped", it)
         }

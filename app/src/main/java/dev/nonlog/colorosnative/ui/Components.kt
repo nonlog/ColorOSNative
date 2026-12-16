@@ -202,7 +202,7 @@ internal fun RuntimeStatusHeroCard(
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = titleColor,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
                     Spacer(Modifier.height(2.dp))
@@ -210,7 +210,7 @@ internal fun RuntimeStatusHeroCard(
                         text = stringResource(R.string.status_active_subtitle, enabledCount, totalCount),
                         style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                         color = subColor,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
@@ -243,7 +243,7 @@ private fun QuickActionPillRow(
         FilledTonalButton(
             onClick = onRestartSystemUi,
             shape = CircleShape,
-            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 9.dp),
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 9.dp),
             colors = ButtonDefaults.filledTonalButtonColors(
                 containerColor = btnBg,
                 contentColor = MaterialTheme.colorScheme.primary,
@@ -262,14 +262,14 @@ private fun QuickActionPillRow(
                 text = stringResource(R.string.action_restart_systemui_short),
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                softWrap = false,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
             )
         }
         FilledTonalButton(
             onClick = onSoftReboot,
             shape = CircleShape,
-            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 9.dp),
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 9.dp),
             colors = ButtonDefaults.filledTonalButtonColors(
                 containerColor = btnBg,
                 contentColor = MaterialTheme.colorScheme.onSurface,
@@ -288,8 +288,8 @@ private fun QuickActionPillRow(
                 text = stringResource(R.string.action_soft_reboot_short),
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                softWrap = false,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
             )
         }
     }
@@ -440,7 +440,7 @@ internal fun SettingSwitchRow(
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
             Spacer(Modifier.height(2.dp))
@@ -448,8 +448,6 @@ internal fun SettingSwitchRow(
                 text = summary,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
             )
         }
         if (trailingAction != null) {
@@ -498,7 +496,7 @@ internal fun SettingTwoTargetRow(
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Spacer(Modifier.height(2.dp))
@@ -510,8 +508,6 @@ internal fun SettingTwoTargetRow(
                     } else {
                         MaterialTheme.colorScheme.onSurfaceVariant
                     },
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
                 )
             }
             Spacer(Modifier.width(4.dp))
@@ -667,7 +663,7 @@ internal fun FontSlotTile(
         shape = RoundedCornerShape(UiTokens.BentoCardRadius),
         color = container,
         modifier = modifier
-            .defaultMinSize(minHeight = 124.dp)
+            .defaultMinSize(minHeight = 132.dp)
             .clip(RoundedCornerShape(UiTokens.BentoCardRadius))
             .clickable(role = Role.Button, onClick = onClick),
     ) {
@@ -723,7 +719,7 @@ internal fun FontSlotTile(
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Spacer(Modifier.height(2.dp))
@@ -732,7 +728,7 @@ internal fun FontSlotTile(
                     style = MaterialTheme.typography.bodySmall,
                     fontWeight = if (isCustom) FontWeight.Medium else FontWeight.Normal,
                     color = if (isCustom) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
             }

@@ -144,6 +144,9 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
         }
     };
     private int styledNightMode = -1;
+    private boolean wasEditing = false;
+    private long editExitStartMs = 0L;
+    private float editExitAlpha = 1.0f;
 
     boolean splitLayout() {
         ShadeLayout shadeLayout = this.layout;
@@ -549,7 +552,6 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
 
     void positionHeader(float f, float f2) {
         float f3;
-        this.header.setVisibility(0);
         boolean zIsFinite = Float.isFinite(f);
         if (zIsFinite) {
             f3 = 1.0f;
@@ -557,27 +559,40 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
             f3 = splitLayout() ? 0.0f : this.fraction;
         }
         int iExpandedHeight = expandedHeight() - headerHeight();
-        float fChromeAlpha = LockscreenQsMotion.chromeAlpha(f);
+        float fChromeAlpha = LockscreenQsMotion.chromeAlpha(f) * this.editExitAlpha;
+        if (fChromeAlpha <= 0.005f) {
+            this.header.setVisibility(4);
+            this.expandedClock.setVisibility(4);
+            return;
+        }
+        this.header.setVisibility(0);
         PanelRuntime panelRuntime = this.runtime;
         if (panelRuntime != null && this.clockGraph != panelRuntime.graph) {
             bindClockAction();
         }
         boolean z = this.open && fChromeAlpha > 0.0f && !this.preview.visible();
-        clockTarget(this.clock, z && f3 < 0.5f);
-        clockTarget(this.expandedClock, z && f3 >= 0.5f);
+        clockTarget(this.clock, z && f3 < 0.20f);
+        clockTarget(this.expandedClock, z && f3 >= 0.20f);
         if (!this.sharedHeader.placed()) {
             this.header.setAlpha(fChromeAlpha);
         }
-        this.header.setTranslationY((iExpandedHeight * f3) + (zIsFinite ? LockscreenQsMotion.offset(f, dp(72.0f), f2) : 0.0f));
-        this.clock.setAlpha(1.0f - f3);
-        this.clock.setImportantForAccessibility(f3 < 0.5f ? 1 : 2);
-        this.date.setAlpha(f3 < 0.14f ? 1.0f - (f3 / 0.14f) : Math.max(0.0f, (f3 - 0.58f) / 0.42f));
-        this.date.setTranslationX((this.header.getLayoutDirection() == 1 ? 1 : -1) * (this.clock.getWidth() + dp(10.0f)) * f3);
-        this.expandedClock.setVisibility(f3 <= 0.0f ? 4 : 0);
-        this.expandedClock.setImportantForAccessibility(f3 >= 0.5f ? 1 : 2);
-        this.expandedClock.setAlpha(fChromeAlpha * f3);
+        float hdrShiftY = iExpandedHeight * f3;
+        this.header.setTranslationY(hdrShiftY + (zIsFinite ? LockscreenQsMotion.offset(f, dp(72.0f), f2) : 0.0f));
+        float smallClockAlpha = Math.max(0.0f, 1.0f - (f3 / 0.16f));
+        this.clock.setAlpha(smallClockAlpha);
+        this.clock.setVisibility(smallClockAlpha <= 0.005f ? 4 : 0);
+        this.clock.setTranslationY(-hdrShiftY);
+        this.clock.setImportantForAccessibility(f3 < 0.20f ? 1 : 2);
+        float dateAlpha = f3 < 0.14f ? (1.0f - (f3 / 0.14f)) : Math.max(0.0f, (f3 - 0.68f) / 0.32f);
+        this.date.setAlpha(dateAlpha);
+        this.date.setVisibility(dateAlpha <= 0.005f ? 4 : 0);
+        this.date.setTranslationX((this.header.getLayoutDirection() == 1 ? 1 : -1) * (this.clock.getWidth() + dp(10.0f)) * Math.min(1.0f, Math.max(0.0f, (f3 - 0.55f) / 0.45f) > 0.0f ? 1.0f : f3));
+        float bigClockProgress = Math.min(1.0f, Math.max(0.0f, (f3 - 0.20f) / 0.65f));
+        this.expandedClock.setVisibility(bigClockProgress <= 0.005f ? 4 : 0);
+        this.expandedClock.setImportantForAccessibility(f3 >= 0.20f ? 1 : 2);
+        this.expandedClock.setAlpha(fChromeAlpha * bigClockProgress);
         float f4 = this.clockScale;
-        float f5 = (((f4 - 1.0f) * f3) + 1.0f) / f4;
+        float f5 = (((f4 - 1.0f) * (0.35f + 0.65f * bigClockProgress)) + 1.0f) / f4;
         this.expandedClock.setPivotX(this.frame.getLayoutDirection() == 1 ? this.expandedClock.getWidth() : 0.0f);
         TextClock textClock = this.expandedClock;
         textClock.setPivotY(textClock.getHeight() / 2.0f);
@@ -1119,10 +1134,32 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
                 this.layout.cards.update(this.frame);
             }
             if (zIsEditing) {
+                this.wasEditing = true;
+                this.editExitStartMs = 0L;
+                this.editExitAlpha = 0.0f;
                 resetContentMotion();
                 this.header.setVisibility(4);
                 this.expandedClock.setVisibility(4);
                 return true;
+            }
+            if (this.wasEditing) {
+                this.wasEditing = false;
+                this.editExitStartMs = SystemClock.uptimeMillis();
+            }
+            if (this.editExitStartMs > 0L) {
+                long editElapsed = SystemClock.uptimeMillis() - this.editExitStartMs;
+                if (editElapsed < 220L) {
+                    this.editExitAlpha = 0.0f;
+                    this.frame.postInvalidateOnAnimation();
+                } else if (editElapsed < 360L) {
+                    this.editExitAlpha = (editElapsed - 220L) / 140.0f;
+                    this.frame.postInvalidateOnAnimation();
+                } else {
+                    this.editExitStartMs = 0L;
+                    this.editExitAlpha = 1.0f;
+                }
+            } else {
+                this.editExitAlpha = 1.0f;
             }
         } catch (Exception e) {
             this.layout.warn(e);

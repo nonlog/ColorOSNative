@@ -5,6 +5,7 @@ import android.content.Intent;
 import android.graphics.Canvas;
 import android.os.SystemClock;
 import android.view.View;
+import dev.nonlog.colorosnative.nativeui.AospPanelsBridge;
 import io.github.libxposed.api.XposedInterface;
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Field;
@@ -143,6 +144,7 @@ final class CombinedSettingsLaunch {
         this.panel = null;
         this.exitController = null;
         this.exitScene = Float.NaN;
+        AospPanelsBridge.setFullQsExitActive(false);
         if (view != null) {
             view.invalidate();
         }
@@ -254,6 +256,10 @@ final class CombinedSettingsLaunch {
 
     public /* synthetic */ Object lambda$install$0(Field field, XposedInterface.Chain chain) throws Throwable {
         if (this.r.combinedQs.layout.active() && !this.r.locked()) {
+            if (this.r.combinedQs.layout.sceneFraction() >= 0.80f) {
+                AospPanelsBridge.setFullQsExitActive(true);
+            }
+            AospPanelsBridge.notifyQsDialogActivityLaunch();
             this.presses++;
             this.pending = new Request(new WeakReference(chain.getArg(0)), new WeakReference(field.get(chain.getThisObject())), SystemClock.uptimeMillis() + 2500);
             try {
@@ -309,6 +315,10 @@ final class CombinedSettingsLaunch {
             Reflect.invoke(method, obj, intent, 0);
             return null;
         }
+        if (this.r.combinedQs.layout.sceneFraction() >= 0.80f) {
+            AospPanelsBridge.setFullQsExitActive(true);
+        }
+        AospPanelsBridge.notifyQsDialogActivityLaunch();
         Reflect.invoke(method2, this.r.provider("shadeControllerImplProvider"), Float.valueOf(1.0f), 2, true, false);
         Reflect.invoke(method3, obj, intent, false);
         this.launches++;
@@ -367,6 +377,9 @@ final class CombinedSettingsLaunch {
     }
 
     public /* synthetic */ Object lambda$installDismiss$7(Field field, Field field2, Method method, Method method2, XposedInterface.Chain chain) throws Throwable {
+        if (AospPanelsBridge.shouldBlockShadeCollapseFromQsDialog()) {
+            return null;
+        }
         ShadeLayout shadeLayout = this.r.combinedQs.layout;
         Object thisObject = chain.getThisObject();
         float fSceneFraction = shadeLayout.sceneFraction();
@@ -384,6 +397,7 @@ final class CombinedSettingsLaunch {
         this.exitController = obj;
         this.exitScene = fSceneFraction;
         this.exitTranslation = shadeLayout.contentOffset();
+        AospPanelsBridge.setFullQsExitActive(true);
         this.programmaticCloses++;
         this.enteringCollapse = true;
         try {

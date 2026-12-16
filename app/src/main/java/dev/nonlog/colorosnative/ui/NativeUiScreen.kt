@@ -83,7 +83,6 @@ import kotlin.math.roundToInt
 
 private enum class NativeUiSubSheet {
     StatusBarIcons,
-    ClockFont,
     LiveUpdate,
     QuickSettings,
     NotificationCards,
@@ -111,7 +110,6 @@ internal fun NativeUiScreen(
     var sbPackMode by remember { mutableIntStateOf(StatusBarIconPackStore.currentMode(context)) }
     var sbPackLabel by remember { mutableStateOf(StatusBarIconPackStore.currentCustomLabel(context)) }
     var sbClockFont by remember { mutableStateOf(AppPrefStore.getBool(context, PrefKeys.STATUS_BAR_CLOCK_FONT, true)) }
-    var sbClockFontStyle by remember { mutableIntStateOf(AppPrefStore.getInt(context, PrefKeys.STATUS_BAR_CLOCK_FONT_STYLE, 1).coerceIn(1, 4)) }
     var liveUpdate by remember { mutableStateOf(AppPrefStore.getBool(context, PrefKeys.NATIVE_LIVE_UPDATE)) }
     var liveUpdateCosFallback by remember { mutableStateOf(AppPrefStore.getBool(context, PrefKeys.NATIVE_LIVE_UPDATE_COS_FALLBACK, true)) }
     var notifyIcon by remember { mutableStateOf(AppPrefStore.getBool(context, PrefKeys.NATIVE_NOTIFY_ICON)) }
@@ -231,17 +229,7 @@ internal fun NativeUiScreen(
         stringResource(R.string.pref_aosp_sb_icons_live_builtin)
     }
 
-    val clockFontStyleLabel = when (sbClockFontStyle) {
-        2 -> "Inter"
-        3 -> "Manrope"
-        4 -> "Figtree"
-        else -> "Google Sans Flex"
-    }
-    val clockFontLiveSummary = if (!sbClockFont) {
-        stringResource(R.string.pref_sb_clock_font_summary)
-    } else {
-        stringResource(R.string.pref_sb_clock_font_live, clockFontStyleLabel)
-    }
+    val clockFontLiveSummary = stringResource(R.string.pref_sb_clock_font_summary)
 
     val liveUpdateSummary = if (!liveUpdate) {
         stringResource(R.string.pref_live_update_summary)
@@ -367,14 +355,13 @@ internal fun NativeUiScreen(
                 )
             }
         }
-        item(key = "sb_clock_font", contentType = "two_target_row") {
+        item(key = "sb_clock_font", contentType = "switch_row") {
             SegmentedItem(SegmentPosition.Middle) {
-                SettingTwoTargetRow(
+                SettingSwitchRow(
                     icon = Icons.Outlined.TextFormat,
                     title = stringResource(R.string.pref_sb_clock_font_title),
                     summary = clockFontLiveSummary,
                     checked = sbClockFont,
-                    onOpenDetails = { activeSheet = NativeUiSubSheet.ClockFont },
                     onCheckedChange = {
                         sbClockFont = it
                         AppPrefStore.setBool(context, PrefKeys.STATUS_BAR_CLOCK_FONT, it)
@@ -674,7 +661,7 @@ internal fun NativeUiScreen(
                             ) {
                                 Text(
                                     text = stringResource(R.string.pref_sb_pack_builtin),
-                                    maxLines = 1,
+                                    maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             }
@@ -694,7 +681,7 @@ internal fun NativeUiScreen(
                             ) {
                                 Text(
                                     text = stringResource(R.string.pref_sb_pack_custom),
-                                    maxLines = 1,
+                                    maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             }
@@ -735,54 +722,8 @@ internal fun NativeUiScreen(
                             Text(
                                 text = stringResource(R.string.pref_sb_pack_import_btn),
                                 fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-
-                    NativeUiSubSheet.ClockFont -> {
-                        SheetHeaderBlock(
-                            icon = Icons.Outlined.TextFormat,
-                            title = stringResource(R.string.pref_sb_clock_font_title),
-                            subtitle = stringResource(R.string.pref_sb_clock_font_summary),
-                        )
-                        val fontOptions = listOf(
-                            1 to "Google Sans Flex",
-                            2 to "Inter",
-                            3 to "Manrope",
-                            4 to "Figtree",
-                        )
-                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                            fontOptions.forEachIndexed { idx, (styleId, label) ->
-                                SegmentedButton(
-                                    selected = sbClockFont && sbClockFontStyle == styleId,
-                                    onClick = {
-                                        sbClockFont = true
-                                        sbClockFontStyle = styleId
-                                        AppPrefStore.setBool(context, PrefKeys.STATUS_BAR_CLOCK_FONT, true)
-                                        AppPrefStore.setInt(context, PrefKeys.STATUS_BAR_CLOCK_FONT_STYLE, styleId)
-                                    },
-                                    shape = SegmentedButtonDefaults.itemShape(index = idx, count = fontOptions.size),
-                                ) {
-                                    Text(
-                                        text = if (styleId == 1) "Sans Flex" else label,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                            }
-                        }
-                        Surface(
-                            shape = RoundedCornerShape(18.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerLow,
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Text(
-                                text = stringResource(R.string.pref_sb_clock_font_hint, clockFontStyleLabel),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(14.dp),
                             )
                         }
                     }
@@ -806,7 +747,7 @@ internal fun NativeUiScreen(
                             ) {
                                 Text(
                                     text = stringResource(R.string.pref_live_update_mode_hybrid),
-                                    maxLines = 1,
+                                    maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             }
@@ -822,7 +763,7 @@ internal fun NativeUiScreen(
                             ) {
                                 Text(
                                     text = stringResource(R.string.pref_live_update_mode_pure),
-                                    maxLines = 1,
+                                    maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             }

@@ -95,6 +95,7 @@ final class PanelRuntime {
                 if (AospPanelsBridge.isPanelFeatureEnabled("media")) {
                     PanelRuntime.this.combinedQs.layout.media.start(application);
                 }
+                PanelRuntime.this.combinedQs.editor.scheduleWarm(1800L);
             }
         });
     }

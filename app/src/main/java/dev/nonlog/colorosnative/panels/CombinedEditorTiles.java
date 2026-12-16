@@ -70,6 +70,14 @@ final class CombinedEditorTiles {
     private Method specName;
     private XposedInterface.Invoker<?, Method> startOriginal;
     private Field stateLabel;
+    private Field stateValue;
+    private Field stateSpec;
+    private Method stateCopy;
+    private volatile Catalog warmCatalog;
+    private volatile int warmUser = -1;
+    private volatile Configuration warmConfig;
+    private volatile boolean warming;
+    private volatile WeakReference<Object> lastEditVmRef;
     private volatile String status = "not installed";
     private Method tileDestroyed;
     private Method tileMappers;
@@ -114,6 +122,9 @@ final class CombinedEditorTiles {
         this.infoVisible = clsType6.getMethod("getVisible", new Class[0]);
         Class<?> clsType7 = this.runtime.type("com.android.systemui.plugins.qs.QSTile$State");
         this.stateLabel = clsType7.getField("label");
+        this.stateValue = clsType7.getField("state");
+        this.stateSpec = clsType7.getField("spec");
+        this.stateCopy = clsType7.getMethod("copy", new Class[0]);
         this.iconProvider = this.runtime.type("com.android.systemui.qs.panels.ui.viewmodel.TileUiStateKt").getMethod("toIconProvider", clsType7);
         this.providerIcon = this.runtime.type("com.android.systemui.qs.panels.ui.viewmodel.IconProvider").getMethod("getIcon", new Class[0]);
         this.iconDrawable = this.runtime.type("com.android.systemui.plugins.qs.QSTile$Icon").getMethod("getDrawable", Context.class);
@@ -158,6 +169,19 @@ final class CombinedEditorTiles {
                 return lambda$install$2(chain);
             }
         });
+        for (Constructor<?> vmCtor : clsType.getDeclaredConstructors()) {
+            this.runtime.module.hook(vmCtor).setId("native-panels:edit-vm-warm").intercept(new XposedInterface.Hooker() {
+                public final Object intercept(XposedInterface.Chain chain) throws Throwable {
+                    Object r = chain.proceed();
+                    Object self = chain.getThisObject();
+                    if (self != null) {
+                        lastEditVmRef = new WeakReference<>(self);
+                        scheduleWarm(280L);
+                    }
+                    return r;
+                }
+            });
+        }
         deoptimize("com.android.systemui.qs.panels.domain.interactor.EditTilesListInteractor", "getTilesToEdit");
         deoptimize("com.android.systemui.qs.panels.domain.interactor.EditTilesListInteractor$getTilesToEdit$1", "invokeSuspend");
         deoptimize("com.android.systemui.qs.panels.ui.viewmodel.toolbar.EditModeButtonViewModel", "onButtonClick");
@@ -174,12 +198,38 @@ final class CombinedEditorTiles {
             return chain.proceed();
         }
         Object thisObject = chain.getThisObject();
+        this.lastEditVmRef = new WeakReference<>(thisObject);
         try {
             if (!Boolean.TRUE.equals(this.flowValue.invoke(this.editingState.invoke(thisObject, new Object[0]), new Object[0]))) {
                 if (this.session != null && this.session.owner.get() == thisObject && this.session.gate.pending() && this.session.current()) {
                     return null;
                 }
                 cancel();
+                Object source = this.currentTiles.get(thisObject);
+                int userId = ((Integer) this.flowValue.invoke(this.currentUser.invoke(source, new Object[0]), new Object[0])).intValue();
+                Context ctx = (Context) this.flowValue.invoke(this.userContext.invoke(source, new Object[0]), new Object[0]);
+                Configuration curCfg = ctx.getResources().getConfiguration();
+                Catalog cached = this.warmCatalog;
+                if (cached != null && this.warmUser == userId && this.warmConfig != null && this.warmConfig.equals(curCfg)) {
+                    LinkedHashSet<String> freshSelected = new LinkedHashSet<>();
+                    for (Object specObj : (List<?>) this.currentSpecs.invoke(source, new Object[0])) {
+                        freshSelected.add((String) this.specName.invoke(specObj, new Object[0]));
+                    }
+                    Catalog instantCatalog = new Catalog(cached.available(), Collections.unmodifiableSet(freshSelected), cached.presentation(), cached.aliases());
+                    Session instantSession = new Session(thisObject, source, ctx, userId, null);
+                    instantSession.catalog = instantCatalog;
+                    instantSession.opened = true;
+                    this.session = instantSession;
+                    this.completed++;
+                    this.status = "ready";
+                    try {
+                        this.startOriginal.invoke(thisObject, new Object[0]);
+                    } catch (Throwable th) {
+                        this.status = "could not open warm editor: " + th;
+                    }
+                    scheduleWarm(800L);
+                    return null;
+                }
                 begin(thisObject);
                 return null;
             }
@@ -195,7 +245,9 @@ final class CombinedEditorTiles {
         if (this.session != null && this.session.owner.get() == chain.getThisObject()) {
             cancel();
         }
-        return chain.proceed();
+        Object res = chain.proceed();
+        scheduleWarm(450L);
+        return res;
     }
 
     public /* synthetic */ Object lambda$install$2(XposedInterface.Chain chain) throws Throwable {
@@ -347,7 +399,20 @@ final class CombinedEditorTiles {
                     if (charSequence != null && charSequence.length() != 0) {
                         String string = charSequence.toString();
                         try {
-                            Object objInvoke2 = this.providerIcon.invoke(this.iconProvider.invoke(null, objInvoke), new Object[0]);
+                            Object stateForIcon = objInvoke;
+                            if (objInvoke != null && this.stateCopy != null) {
+                                Object copiedState = this.stateCopy.invoke(objInvoke, new Object[0]);
+                                if (copiedState != null) {
+                                    if (this.stateSpec != null) {
+                                        this.stateSpec.set(copiedState, str);
+                                    }
+                                    if (this.stateValue != null) {
+                                        this.stateValue.setInt(copiedState, 2);
+                                    }
+                                    stateForIcon = copiedState;
+                                }
+                            }
+                            Object objInvoke2 = this.providerIcon.invoke(this.iconProvider.invoke(null, stateForIcon), new Object[0]);
                             Drawable drawableIndependentIcon = independentIcon(objInvoke2 == null ? null : (Drawable) this.iconDrawable.invoke(objInvoke2, session.context), session.context.getResources());
                             if (drawableIndependentIcon != null) {
                                 objNewInstance = this.loadedIcon.newInstance(drawableIndependentIcon, this.loadedDescription.newInstance(string));
@@ -497,6 +562,85 @@ final class CombinedEditorTiles {
         }
         if (obj2 instanceof RuntimeException) {
             throw ((RuntimeException) obj2);
+        }
+    }
+
+    void scheduleWarm(long delayMs) {
+        this.runtime.main.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                warmAsync();
+            }
+        }, delayMs);
+    }
+
+    void warmAsync() {
+        if (this.session != null || this.warming || this.runtime.locked() || !this.runtime.combinedQs.layout.hasCombinedGrid()) {
+            return;
+        }
+        Object vm = this.lastEditVmRef != null ? this.lastEditVmRef.get() : null;
+        if (vm == null) {
+            try {
+                vm = this.runtime.provider("editModeViewModelProvider");
+                if (vm != null) {
+                    this.lastEditVmRef = new WeakReference<>(vm);
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        if (vm == null || this.runtime.graph == null) {
+            return;
+        }
+        try {
+            Object source = this.currentTiles.get(vm);
+            final int userId = ((Integer) this.flowValue.invoke(this.currentUser.invoke(source, new Object[0]), new Object[0])).intValue();
+            final Context context = (Context) this.flowValue.invoke(this.userContext.invoke(source, new Object[0]), new Object[0]);
+            Object factory = Reflect.method(this.runtime.graph.getClass(), "oplusTileQueryHelperFactory", new Class[0]).invoke(this.runtime.graph, new Object[0]);
+            final Object helper = factory.getClass().getMethod("create", new Class[0]).invoke(factory, new Object[0]);
+            final Handler bgHandler = (Handler) this.queryHandler.get(helper);
+            final Session warmSession = new Session(vm, source, context, userId, helper);
+            this.warming = true;
+            final Runnable finishWarm = new Runnable() {
+                @Override
+                public void run() {
+                    warming = false;
+                    warmSession.cleanup();
+                }
+            };
+            this.listen.invoke(helper, Proxy.newProxyInstance(this.runtime.loader, new Class[]{this.listenerType}, new InvocationHandler() {
+                @Override
+                public Object invoke(Object proxy, Method m, Object[] args) throws Throwable {
+                    String mn = m.getName();
+                    if ("onStockTilesChanged".equals(mn)) {
+                        try {
+                            Catalog cat = snapshot(warmSession);
+                            warmCatalog = cat;
+                            warmUser = userId;
+                            warmConfig = new Configuration(context.getResources().getConfiguration());
+                        } catch (Throwable ignored) {
+                        } finally {
+                            runtime.main.post(finishWarm);
+                        }
+                        return null;
+                    }
+                    if ("hashCode".equals(mn)) return Integer.valueOf(System.identityHashCode(proxy));
+                    if ("equals".equals(mn)) return Boolean.valueOf(proxy == args[0]);
+                    if ("toString".equals(mn)) return "NativePanelsWarmQuery";
+                    return null;
+                }
+            }));
+            this.runtime.main.postDelayed(finishWarm, QUERY_TIMEOUT_MS);
+            this.query.invoke(helper, new Object[0]);
+            if (bgHandler != null) {
+                bgHandler.postDelayed(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (warming) runtime.main.post(finishWarm);
+                    }
+                }, QUERY_TIMEOUT_MS);
+            }
+        } catch (Throwable ignored) {
+            this.warming = false;
         }
     }
 
@@ -677,6 +821,9 @@ final class CombinedEditorTiles {
 
         public /* synthetic */ void lambda$new$0(Catalog catalog) throws Throwable {
             this.catalog = catalog;
+            CombinedEditorTiles.this.warmCatalog = catalog;
+            CombinedEditorTiles.this.warmUser = this.user;
+            CombinedEditorTiles.this.warmConfig = new Configuration(this.configuration);
             CombinedEditorTiles.this.completed++;
             CombinedEditorTiles.this.status = "ready";
             open();
