@@ -942,11 +942,15 @@ final class NotificationCards {
                     }
                     i5++;
                     try {
-                        if (restricted(next) && !canTintBackground(next)) {
+                        Card existing = this.rows.get(next);
+                        boolean isRestr = restricted(next);
+                        if (isRestr && !canTintBackground(next)) {
+                            if (existing != null) {
+                                existing.wasRestricted = true;
+                            }
                             i6++;
                             continue;
                         }
-                        Card existing = this.rows.get(next);
                         Surface surfaceForRow = surfaceForRow(next, existing);
                         this.seenSurfaces.add(surfaceForRow);
                         int rowTint = this.color;
@@ -988,7 +992,15 @@ final class NotificationCards {
                             existing = new Card(next, bgView);
                             this.rows.put(next, existing);
                             next.invalidate();
+                        } else if (existing.wasRestricted && !isRestr) {
+                            existing.wasRestricted = false;
+                            if (next.willNotDraw()) {
+                                next.setWillNotDraw(false);
+                            }
+                            next.invalidate();
+                            bgView.invalidate();
                         }
+                        existing.wasRestricted = isRestr;
                         existing.present = true;
                         existing.update(surfaceForRow, smallTpl, largeTpl, rowTint);
                         if (smallTpl != null || largeTpl != null) {
@@ -1340,6 +1352,7 @@ final class NotificationCards {
         boolean joinSeeded;
         boolean measuredThisPass;
         boolean shapePrepared;
+        boolean wasRestricted;
         View small;
         float stackBottom;
         float stackTop;
@@ -1415,6 +1428,9 @@ final class NotificationCards {
                     view2.removeCallbacks(runnable);
                 }
             };
+            if (view.willNotDraw()) {
+                view.setWillNotDraw(false);
+            }
             this.callback = callback;
             rippleDrawable.setCallback(callback);
             resources.getIdentifier("notification_corner_radius_small", "dimen", view.getContext().getPackageName());
@@ -1490,7 +1506,8 @@ final class NotificationCards {
             prepare(zBooleanValue2, zBooleanValue);
             int iSave = canvas.save();
             try {
-                canvas.translate(AospPanelsBridge.resolveCardCanvasLeft(this.row, view2), view2.getTop());
+                float fCanvasLeft = AospPanelsBridge.resolveCardCanvasLeft(this.row, view2);
+                canvas.translate(fCanvasLeft, view2.getTop());
                 canvas.concat(view2.getMatrix());
                 int iMax5 = Math.max(0, iMax);
                 int i = iIntValue2 + width;
@@ -1499,7 +1516,7 @@ final class NotificationCards {
                     return false;
                 }
                 this.ripple.setBounds(width, 0, i, iIntValue3);
-                AospPanelsBridge.applyCardClipBounds(this.row, width, iMax5, i, iMin);
+                AospPanelsBridge.applyCardClipBounds(this.row, width, iMax5, i, iMin, fCanvasLeft, view2.getTop() + view2.getTranslationY());
                 this.ripple.draw(canvas);
                 return true;
             } finally {
@@ -1613,7 +1630,7 @@ final class NotificationCards {
         }
 
         void prepareNativeBlur() {
-            if (NotificationCards.this.nativeBackgroundExtension == null || NotificationCards.this.nativeBlurProxy == null) {
+            if (NotificationCards.this.enabled || NotificationCards.this.nativeBackgroundExtension == null || NotificationCards.this.nativeBlurProxy == null) {
                 return;
             }
             try {

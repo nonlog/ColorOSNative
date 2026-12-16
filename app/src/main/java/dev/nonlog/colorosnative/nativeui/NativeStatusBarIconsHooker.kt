@@ -322,6 +322,7 @@ internal object NativeStatusBarIconsHooker {
                     res
                 })
             }
+            val getLevelCache = java.util.concurrent.ConcurrentHashMap<Class<*>, java.lang.reflect.Method>()
             wifiExClass?.declaredMethods?.firstOrNull {
                 it.name == "wifiSignalResId" && it.parameterCount == 1
             }?.let { method ->
@@ -331,9 +332,9 @@ internal object NativeStatusBarIconsHooker {
                     val activeModel = chain.args.getOrNull(0)
                     if (resId != 0 && activeModel != null) {
                         runCatching {
-                            val getLevel = activeModel.javaClass.methods.firstOrNull {
+                            val getLevel = getLevelCache[activeModel.javaClass] ?: activeModel.javaClass.methods.firstOrNull {
                                 it.name == "getLevel" && it.parameterCount == 0
-                            }
+                            }?.also { getLevelCache[activeModel.javaClass] = it }
                             val level = (getLevel?.invoke(activeModel) as? Number)?.toInt()
                             if (level != null) {
                                 dynamicWifiLevels[resId] = level
@@ -415,18 +416,22 @@ internal object NativeStatusBarIconsHooker {
                 }
             }
 
+            val modelResMethodCache = java.util.concurrent.ConcurrentHashMap<Class<*>, java.lang.reflect.Method>()
+            val modelResFieldCache = java.util.concurrent.ConcurrentHashMap<Class<*>, java.lang.reflect.Field>()
+
             fun extractModelIconResId(modelIcon: Any): Int {
+                val cls = modelIcon.javaClass
                 runCatching {
-                    val m = modelIcon.javaClass.methods.firstOrNull {
+                    val m = modelResMethodCache[cls] ?: cls.methods.firstOrNull {
                         (it.name == "getResId" || it.name == "getRes") && it.parameterCount == 0
-                    }
+                    }?.also { modelResMethodCache[cls] = it }
                     val v = (m?.invoke(modelIcon) as? Number)?.toInt() ?: 0
                     if (v != 0) return v
                 }
                 runCatching {
-                    val f = modelIcon.javaClass.declaredFields.firstOrNull {
+                    val f = modelResFieldCache[cls] ?: cls.declaredFields.firstOrNull {
                         it.type == Int::class.javaPrimitiveType || it.type == Integer::class.java
-                    }?.apply { isAccessible = true }
+                    }?.apply { isAccessible = true }?.also { modelResFieldCache[cls] = it }
                     val v = (f?.get(modelIcon) as? Number)?.toInt() ?: 0
                     if (v != 0) return v
                 }
