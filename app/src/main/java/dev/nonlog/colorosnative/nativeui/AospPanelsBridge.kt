@@ -2809,32 +2809,6 @@ object AospPanelsBridge {
             }
         }
     }
-}
-
-internal object AospPanelsHooker {
-    private const val TAG = "ColorOSNative-Panels"
-    @Volatile private var entryInstance: Any? = null
-
-    private fun ensureEntryInstance(): Any {
-        entryInstance?.let { return it }
-        synchronized(this) {
-            entryInstance?.let { return it }
-            return dev.nonlog.colorosnative.panels.ModuleEntry(ModuleRuntime.requireModule())
-                .also { entryInstance = it }
-        }
-    }
-
-    fun hook(loader: ClassLoader) {
-        installIconManagerSafetyGuard(loader)
-        ColorOs17NotificationFixes.install(loader)
-        ColorOs17QsFixes.install(loader)
-        installDonorPanels(loader)
-        installStandaloneNotificationCardsDriver(loader)
-    }
-
-    fun installOptionalHost(packageName: String, loader: ClassLoader) {
-        // Optional host theming is handled natively by NativeSettingsHooker.
-    }
 
     @JvmStatic
     fun clearRowTouchAndRipple(row: View?) {
@@ -2860,6 +2834,32 @@ internal object AospPanelsHooker {
             resetDrawable(row.background)
             resetDrawable(row.foreground)
         }
+    }
+}
+
+internal object AospPanelsHooker {
+    private const val TAG = "ColorOSNative-Panels"
+    @Volatile private var entryInstance: Any? = null
+
+    private fun ensureEntryInstance(): Any {
+        entryInstance?.let { return it }
+        synchronized(this) {
+            entryInstance?.let { return it }
+            return dev.nonlog.colorosnative.panels.ModuleEntry(ModuleRuntime.requireModule())
+                .also { entryInstance = it }
+        }
+    }
+
+    fun hook(loader: ClassLoader) {
+        installIconManagerSafetyGuard(loader)
+        ColorOs17NotificationFixes.install(loader)
+        ColorOs17QsFixes.install(loader)
+        installDonorPanels(loader)
+        installStandaloneNotificationCardsDriver(loader)
+    }
+
+    fun installOptionalHost(packageName: String, loader: ClassLoader) {
+        // Optional host theming is handled natively by NativeSettingsHooker.
     }
 
     private fun installIconManagerSafetyGuard(loader: ClassLoader) {
