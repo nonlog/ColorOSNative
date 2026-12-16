@@ -2961,6 +2961,18 @@ object AospPanelsBridge {
         return now < qsDialogHoldShadeOpenUntilMs
     }
 
+    @Volatile
+    private var currentShadeExpansionFraction: Float = 0f
+
+    @JvmStatic
+    fun reportShadeExpansionFraction(fraction: Float) {
+        currentShadeExpansionFraction = fraction.coerceIn(0f, 1f)
+    }
+
+    @JvmStatic
+    fun isShadePullingDown(): Boolean =
+        currentShadeExpansionFraction > 0.001f && currentShadeExpansionFraction < 0.995f
+
     @JvmStatic
     fun isShadeDecorOpen(): Boolean = shadeDecorCurrentlyOpen
 
