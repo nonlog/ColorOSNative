@@ -1497,11 +1497,7 @@ final class NotificationCards {
                 NotificationCards.this.lastPaint = "empty bounds";
                 return false;
             }
-            if (iMax2 <= 0) {
-                iIntValue3 = iMin;
-            } else if (NotificationCards.this.bottomClips != null && NotificationCards.this.bottomRounded != null && NotificationCards.this.bottomClips.getBoolean(this.bg) && NotificationCards.this.bottomRounded.getBoolean(this.bg)) {
-                iIntValue3 = iMin;
-            }
+            iIntValue3 = iMin;
             int width = ((Boolean) NotificationCards.this.alignRight.invoke(this.bg, new Object[0])).booleanValue() ? view2.getWidth() - iIntValue2 : 0;
             prepare(zBooleanValue2, zBooleanValue);
             int iSave = canvas.save();
@@ -1671,6 +1667,11 @@ final class NotificationCards {
             float fBottom = this.nativeCornerTransition.bottom(j);
             float pVar2 = pVar + ((this.innerRadius - pVar) * this.cornerTransition.top(j));
             float fBottom2 = fBottom + ((this.innerRadius - fBottom) * this.cornerTransition.bottom(j));
+            int iShelfClipBottom = ((Integer) NotificationCards.this.clipBottom.invoke(this.row, new Object[0])).intValue();
+            if (iShelfClipBottom > 0) {
+                float fShelfRound = Math.min(1.0f, iShelfClipBottom / (float) Math.max(1, dp(28)));
+                fBottom2 += (fBottom - fBottom2) * fShelfRound;
+            }
             boolean z2 = !this.shapePrepared;
             int i = 0;
             while (true) {

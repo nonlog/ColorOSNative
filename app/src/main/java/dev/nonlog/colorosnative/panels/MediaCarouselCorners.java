@@ -202,6 +202,9 @@ final class MediaCarouselCorners {
     }
 
     boolean rectangular(Object obj, CardCount cardCount, Scrolling scrolling) throws ReflectiveOperationException {
+        if (dev.nonlog.colorosnative.nativeui.AospPanelsBridge.isPanelFeatureEnabled("media")) {
+            return false;
+        }
         Composition composition = this.composing.get();
         if (composition != null) {
             bind(obj, composition.owner, composition.model, composition.behavior);

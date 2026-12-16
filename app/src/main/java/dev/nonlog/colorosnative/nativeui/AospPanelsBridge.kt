@@ -995,6 +995,20 @@ object AospPanelsBridge {
         }.getOrDefault(true)
     }
 
+    private fun ensureMinDarkLuma(rgb: Int, minLuma: Int): Int {
+        val r = Color.red(rgb)
+        val g = Color.green(rgb)
+        val b = Color.blue(rgb)
+        val luma = (0.2126f * r + 0.7152f * g + 0.0722f * b).roundToInt()
+        if (luma >= minLuma) return Color.rgb(r, g, b)
+        val lift = (minLuma - luma).coerceIn(1, 64)
+        return Color.rgb(
+            (r + lift).coerceIn(0, 255),
+            (g + lift).coerceIn(0, 255),
+            (b + lift).coerceIn(0, 255),
+        )
+    }
+
     private fun blendRgb(c1: Int, c2: Int, ratioC1: Float): Int {
         val r1 = ratioC1.coerceIn(0f, 1f)
         val r2 = 1f - r1
@@ -1126,11 +1140,14 @@ object AospPanelsBridge {
             { cachedEffect2LightId = it },
         ).takeIf { it != 0 } ?: FALLBACK_SURFACE_EFFECT_2_LIGHT
 
-        // 1. ShadeBackdrop (`behindScrim`): matches live marble ShadeColors.shadePanel (`#B9153938` Dark / `#B997B8B6` Light)
+        // 1. ShadeBackdrop (`behindScrim`): matches live marble ShadeColors.shadePanel (`#B91E3433` Dark -> `#162625` over `#000000`, `#B9A3C4C6` Light)
+        //    with a minimum dark luma floor (`>= 38`, `>= #1B1E1F` over `#000`) so monochrome/dark wallpapers never collapse to `#030909`.
         val backdropRgb = if (isDark) {
-            val a1_800 = context.getColor(android.R.color.system_accent1_800)
             val a2_800 = context.getColor(android.R.color.system_accent2_800)
-            blendRgb(blendRgb(a1_800, a2_800, 0.42f), Color.BLACK, 0.22f)
+            val n1_800 = context.getColor(android.R.color.system_neutral1_800)
+            val a1_700 = context.getColor(android.R.color.system_accent1_700)
+            val raw = blendRgb(blendRgb(a2_800, a1_700, 0.84f), n1_800, 0.86f)
+            ensureMinDarkLuma(raw, 42)
         } else {
             val a2_300 = context.getColor(android.R.color.system_accent2_300)
             val a1_300 = context.getColor(android.R.color.system_accent1_300)
@@ -1145,11 +1162,12 @@ object AospPanelsBridge {
         val shadeBackdropOpaque = backdropRgb or -0x1000000
 
         // 2. NotificationStackScrim (`notificationsScrim`, drawn at surfaceAlpha = 128 = 50%):
-        //    matches live marble ScrimController (`0x7f326765` premultiplied Dark -> `#1A3434`, `0x7f8cd3d0` Light -> `#9CCFD0`)
+        //    matches live marble over `#000` (`#1C3230` Dark = 50% `#223E3C` over `#162625`; `#9CCFD0` Light)
         val scrimBase = if (isDark) {
-            val a1_600 = context.getColor(android.R.color.system_accent1_600)
             val a2_800 = context.getColor(android.R.color.system_accent2_800)
-            blendRgb(blendRgb(a1_600, Color.BLACK, 0.50f), a2_800, 0.55f)
+            val a1_600 = context.getColor(android.R.color.system_accent1_600)
+            val rawScrim = blendRgb(a2_800, a1_600, 0.70f)
+            ensureMinDarkLuma(rawScrim, 54)
         } else {
             val a1_200 = context.getColor(android.R.color.system_accent1_200)
             val a2_200 = context.getColor(android.R.color.system_accent2_200)
@@ -1212,10 +1230,14 @@ object AospPanelsBridge {
         val qsEffect1 = if (isDark) eff1Dark else eff1Light
         val qsEffect2 = if (isDark) eff2Dark else eff2Light
 
-        // 5. Unlocked Shade notification cards: pre-composite marble dynamic system_surface_effect_1 over
-        //    (notifScrim @ 50% over shadeBackdropOpaque) into an opaque 0xFF Monet RGB (`#1F2C2B` Dark / `#D4E5E5` Light).
-        //    Eliminates double-alpha darkening on overlapping group views and +-3 RGB shifts during expand/collapse.
-        val shadeTrayBase = blendRgb(notifScrim, shadeBackdropOpaque, 0.50f)
+        // 5. Unlocked Shade notification cards & NotificationShelf: pre-composite marble dynamic system_surface_effect_1
+        //    over (notifScrim @ 50% over dark-composited shadeBackdrop) into `#142222` Dark / `#D4E5E5` Light (1:1 marble).
+        val effectiveBackdropForTray = if (isDark) {
+            blendRgb(shadeBackdropOpaque, Color.BLACK, 0.76f)
+        } else {
+            shadeBackdropOpaque
+        }
+        val shadeTrayBase = blendRgb(notifScrim, effectiveBackdropForTray, 0.50f)
         val eff1ShadeSrc = if (isDark) {
             eff1Dark
         } else {
@@ -2109,10 +2131,8 @@ object AospPanelsBridge {
 
         val ctx = row.context
         val palette = resolvePalette(ctx)
-        val isDark = (ctx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
-            Configuration.UI_MODE_NIGHT_YES
-        val borderWidthPx = (0.85f * ctx.resources.displayMetrics.density).roundToInt().coerceAtLeast(1)
-        val borderColor = if (isDark) 0x2EFFFFFF else 0x20000000
+        val borderWidthPx = 0
+        val borderColor = Color.TRANSPARENT
         val wantBlur = isShadeCardTransparencyEnabled() && isCrossWindowBlurActive(ctx) && row.isAttachedToWindow
         val w = (if (bgView.width > 0) bgView.width else row.width).coerceAtLeast(2)
         val h = (if (bgView.height > 0) bgView.height else row.height).coerceAtLeast(2)
@@ -3256,6 +3276,7 @@ internal object AospPanelsHooker {
     fun hook(loader: ClassLoader) {
         installIconManagerSafetyGuard(loader)
         ColorOs17NotificationFixes.install(loader)
+        MediaFullCardPagerHooker.install(loader)
         ColorOs17QsFixes.install(loader)
         installDonorPanels(loader)
         installStandaloneNotificationCardsDriver(loader)

@@ -55,6 +55,7 @@ internal object NativeStatusBarIconsHooker {
     private val trackedWifiSignals = Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap<ImageView, Boolean>()))
     private val trackedMobileTypes = Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap<ImageView, Boolean>()))
     private val trackedMobileContainers = Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap<ViewGroup, Boolean>()))
+    private val trackedBtPolicies = Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap<Any, Boolean>()))
 
     @Volatile private var prefListenerRegistered = false
     @Volatile private var moduleResCache: Resources? = null
@@ -180,6 +181,7 @@ internal object NativeStatusBarIconsHooker {
         hookImageViewResourceDirect(loader)
         hookWifiAndMobileBinders(loader)
         hookModernMobileViewLayout(loader)
+        hookBluetoothDisconnectedHidePolicy(loader)
     }
 
     private fun ensurePrefListener(loader: ClassLoader) {
@@ -837,6 +839,90 @@ internal object NativeStatusBarIconsHooker {
                         setMethod.invoke(view, cloned)
                     }
                 }
+            }
+        }
+        synchronized(trackedBtPolicies) {
+            trackedBtPolicies.forEach { policy ->
+                runCatching {
+                    val m = policy.javaClass.declaredMethods.firstOrNull {
+                        (it.name == "updateBluetooth\$1" || it.name == "updateBluetooth") && it.parameterCount == 0
+                    }?.apply { isAccessible = true }
+                    m?.invoke(policy)
+                }
+            }
+        }
+    }
+
+    private fun enforceBluetoothConnectedOnlyVisibility(policy: Any) {
+        if (!iconsEnabled()) return
+        runCatching {
+            val cls = policy.javaClass
+            val connected = runCatching {
+                cls.getDeclaredField("bluetoothConnected").apply { isAccessible = true }.getBoolean(policy)
+            }.getOrElse {
+                runCatching {
+                    cls.getDeclaredField("mBluetoothConnected").apply { isAccessible = true }.getBoolean(policy)
+                }.getOrElse {
+                    val btCtrl = runCatching {
+                        cls.getDeclaredField("bluetoothController").apply { isAccessible = true }.get(policy)
+                    }.getOrNull() ?: runCatching {
+                        cls.getDeclaredField("mBluetooth").apply { isAccessible = true }.get(policy)
+                    }.getOrNull()
+                    if (btCtrl != null) {
+                        runCatching {
+                            (btCtrl.javaClass.getMethod("isBluetoothConnected").invoke(btCtrl) as? Boolean) ?: false
+                        }.getOrElse {
+                            runCatching {
+                                btCtrl.javaClass.getDeclaredField("mConnectionState").apply { isAccessible = true }.getInt(btCtrl) == 2
+                            }.getOrDefault(false)
+                        }
+                    } else {
+                        false
+                    }
+                }
+            }
+            if (!connected) {
+                val iconCtrl = runCatching {
+                    cls.getDeclaredField("statusBarIconController").apply { isAccessible = true }.get(policy)
+                }.getOrNull() ?: runCatching {
+                    cls.getDeclaredField("mIconController").apply { isAccessible = true }.get(policy)
+                }.getOrNull() ?: return@runCatching
+                val slotBt = (runCatching {
+                    cls.getDeclaredField("slotBluetooth").apply { isAccessible = true }.get(policy) as? String
+                }.getOrNull()) ?: (runCatching {
+                    cls.getDeclaredField("mSlotBluetooth").apply { isAccessible = true }.get(policy) as? String
+                }.getOrNull()) ?: "bluetooth"
+                val setVis = iconCtrl.javaClass.methods.firstOrNull {
+                    it.name == "setIconVisibility" && it.parameterCount == 2
+                }
+                setVis?.invoke(iconCtrl, slotBt, false)
+            }
+        }
+    }
+
+    private fun hookBluetoothDisconnectedHidePolicy(loader: ClassLoader) {
+        listOf(
+            "com.oplus.systemui.statusbar.phone.OplusPhoneStatusBarPolicyExImpl",
+            "com.android.systemui.statusbar.phone.PhoneStatusBarPolicy",
+        ).forEach { fqcn ->
+            val cls = Reflect.findClassIfExists(fqcn, loader) ?: return@forEach
+            cls.declaredConstructors.forEach { ctor ->
+                ModuleRuntime.hookFast("sysui:sb-bt-policy-ctor:${cls.simpleName}:${ctor.parameterCount}", ctor, XposedInterface.Hooker { chain ->
+                    val res = chain.proceed()
+                    chain.thisObject?.let { trackedBtPolicies.add(it) }
+                    res
+                })
+            }
+            cls.declaredMethods.filter {
+                (it.name == "updateBluetooth\$1" || it.name == "updateBluetooth") && it.parameterCount == 0
+            }.forEach { method ->
+                ModuleRuntime.hookFast("sysui:sb-bt-connected-only:${cls.simpleName}:${method.name}", method, XposedInterface.Hooker { chain ->
+                    val self = chain.thisObject
+                    if (self != null) trackedBtPolicies.add(self)
+                    val res = chain.proceed()
+                    if (self != null) enforceBluetoothConnectedOnlyVisibility(self)
+                    res
+                })
             }
         }
     }

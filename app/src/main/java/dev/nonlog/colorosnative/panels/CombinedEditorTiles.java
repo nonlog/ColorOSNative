@@ -250,7 +250,6 @@ final class CombinedEditorTiles {
                     } catch (Throwable th) {
                         this.status = "could not open warm editor: " + th;
                     }
-                    scheduleWarm(800L);
                     return null;
                 }
                 begin(thisObject);
@@ -269,7 +268,7 @@ final class CombinedEditorTiles {
             cancel();
         }
         Object res = chain.proceed();
-        scheduleWarm(450L);
+        scheduleWarm(1800L);
         return res;
     }
 
@@ -619,7 +618,12 @@ final class CombinedEditorTiles {
     }
 
     void warmAsync() {
-        if (this.session != null || this.warming) {
+        if (this.session != null || this.warming || this.runtime.combinedQs.layout.isEditing()) {
+            return;
+        }
+        float curQsExp = AospPanelsBridge.currentQsExpansionFraction();
+        if (curQsExp > 0.02f && curQsExp < 0.98f) {
+            scheduleWarm(1500L);
             return;
         }
         if (!this.runtime.combinedQs.layout.hasCombinedGrid() || this.runtime.graph == null) {
