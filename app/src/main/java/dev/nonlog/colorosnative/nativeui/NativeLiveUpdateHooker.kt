@@ -88,8 +88,9 @@ internal object NativeLiveUpdateHooker {
         }
 
         private fun active() = ready && ModuleRuntime.getBool(PrefKeys.NATIVE_LIVE_UPDATE, false)
-        private fun cosFallback() = ModuleRuntime.getBool(PrefKeys.NATIVE_LIVE_UPDATE_COS_FALLBACK, true)
-        private fun suppressCosContainer() = active() && !cosFallback()
+        // Always suppress ColorOS punch-hole Fluid Cloud capsule when Native Live Updates is enabled
+        private fun cosFallback() = false
+        private fun suppressCosContainer() = active()
 
         private fun schedule() {
             main.removeCallbacks(refresh)
@@ -114,23 +115,39 @@ internal object NativeLiveUpdateHooker {
                 !notifs.isNullOrEmpty()
         }.getOrDefault(false)
 
-        private fun shouldInterceptEntry(entry: Any?): Boolean {
-            if (!active()) return false
-            if (!cosFallback()) return true
-            if (entry == null) return false
-            return runCatching {
-                val sbn = Reflect.callMethod(entry, "getSbn") as? StatusBarNotification ?: return@runCatching false
-                val notif = sbn.notification ?: return@runCatching false
-                val template = notif.extras?.getString(Notification.EXTRA_TEMPLATE)
-                if (notif.category == Notification.CATEGORY_TRANSPORT || template == Notification.MediaStyle::class.java.name) {
-                    return@runCatching false
+        private fun isEligibleNativeLiveUpdateNotification(notif: Notification): Boolean {
+            if ((notif.flags and Notification.FLAG_GROUP_SUMMARY) != 0) return false
+            val isOngoing = (notif.flags and (Notification.FLAG_ONGOING_EVENT or Notification.FLAG_FOREGROUND_SERVICE)) != 0
+            if (!isOngoing) return false
+            val template = notif.extras?.getString(Notification.EXTRA_TEMPLATE).orEmpty()
+            // Android 17 (marble) never renders a media player capsule in the status bar
+            if (notif.category == Notification.CATEGORY_TRANSPORT ||
+                template == Notification.MediaStyle::class.java.name ||
+                template.contains("MediaStyle")
+            ) {
+                return false
+            }
+            if (notif.category == Notification.CATEGORY_CALL || template == Notification.CallStyle::class.java.name) {
+                return true
+            }
+            if (notif.showsChronometer()) return true
+            if (template.contains("ProgressStyle")) return true
+            val extras = notif.extras
+            if (extras != null) {
+                val pMax = extras.getInt(Notification.EXTRA_PROGRESS_MAX, 0)
+                val pInd = extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE, false)
+                if (pMax > 0 || pInd) return true
+                for (k in extras.keySet()) {
+                    if (k != null && (k.contains("live_alert", ignoreCase = true) || k.contains("liveAlert", ignoreCase = true) || k.contains("fluid", ignoreCase = true))) {
+                        return true
+                    }
                 }
-                val promoted = runCatching {
-                    Reflect.callMethod(notif, "isPromotedOngoing") as? Boolean == true
-                }.getOrDefault(false)
-                if (promoted) return@runCatching true
-                notif.category == Notification.CATEGORY_CALL || template == Notification.CallStyle::class.java.name
-            }.getOrDefault(false)
+            }
+            return false
+        }
+
+        private fun shouldInterceptEntry(entry: Any?): Boolean {
+            return active()
         }
 
         fun install() {
@@ -246,6 +263,56 @@ internal object NativeLiveUpdateHooker {
                     if (suppressCosContainer()) param.args[0] = false
                 }
             })
+
+            // Suppress ColorOS MediaSeedling / MediaLiveAlertController / OplusLiveAlertViewModel punch-hole capsules
+            runCatching {
+                Reflect.findClassIfExists("com.oplus.media.MediaSeedlingControlExImpl", loader)?.let { msCls ->
+                    msCls.declaredMethods.filter {
+                        (it.name == "isSupportMediaSeedlingByFeature" || it.name == "isSupportMediaSeedlingOnNotification" || it.name == "hasVisibleOplusSeedlingCard") &&
+                            it.returnType == Boolean::class.javaPrimitiveType
+                    }.forEach { m ->
+                        ModuleRuntime.hookMethod(m, object : MethodHook() {
+                            override fun before(param: Param) {
+                                if (active()) param.result = false
+                            }
+                        })
+                    }
+                }
+                listOf(
+                    "com.oplus.systemui.media.seedling.OplusMediaSeedlingController",
+                    "com.oplus.systemui.media.seedling.livealert.MediaLiveAlertController",
+                ).forEach { fqcn ->
+                    Reflect.findClassIfExists(fqcn, loader)?.declaredMethods?.filter {
+                        it.returnType == Void.TYPE && (
+                            it.name.contains("update", ignoreCase = true) ||
+                                it.name.contains("send", ignoreCase = true) ||
+                                it.name.contains("notify", ignoreCase = true) ||
+                                it.name.contains("show", ignoreCase = true)
+                            )
+                    }?.forEach { m ->
+                        ModuleRuntime.hookMethod(m, object : MethodHook() {
+                            override fun before(param: Param) {
+                                if (active()) param.result = null
+                            }
+                        })
+                    }
+                }
+                // Promote eligible ongoing Live Alert / Timer / Progress notifications to Android 17 native OngoingActivityChipsViewModel
+                Notification::class.java.declaredMethods.firstOrNull {
+                    it.name == "isPromotedOngoing" && it.parameterCount == 0
+                }?.let { m ->
+                    ModuleRuntime.hookMethod(m, object : MethodHook() {
+                        override fun after(param: Param) {
+                            if (!active() || param.result == true) return
+                            val notif = param.thisObject as? Notification ?: return
+                            if (isEligibleNativeLiveUpdateNotification(notif)) {
+                                param.result = true
+                            }
+                        }
+                    })
+                }
+            }
+
             ready = true
             ModuleRuntime.nativePrefs()?.registerOnSharedPreferenceChangeListener(listener)
             schedule()

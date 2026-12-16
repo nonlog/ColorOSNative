@@ -537,22 +537,21 @@ internal object C16StackedSignalHooker {
             val barBaseHeightSp: Float,
         )
 
-        private val fourBars = BarsSpec(totalWidthSp = 15.5f, horizontalPaddingSp = 1.85f, barBaseHeightSp = 3.4f)
-        private val fiveBars = BarsSpec(totalWidthSp = 18.0f, horizontalPaddingSp = 1.5f, barBaseHeightSp = 2.8f)
+        // Exact 1:1 Evolution X 12.4 (marble) StackedMobileIconDimensions:
+        // IconHeight=12, FourBars(width=16, padH=2, baseH=4.5), FiveBars(width=18.5, padH=1.5, baseH=3.5),
+        // BarsVerticalPadding=1.5, BarsLevelIncrement=1.0, SecondaryBarHeight=3.0
+        private val fourBars = BarsSpec(totalWidthSp = 16.0f, horizontalPaddingSp = 2.0f, barBaseHeightSp = 4.5f)
+        private val fiveBars = BarsSpec(totalWidthSp = 18.5f, horizontalPaddingSp = 1.5f, barBaseHeightSp = 3.5f)
 
-        private val textUnitKt = type("androidx.compose.ui.unit.TextUnitKt")
-        private val getSpDouble = textUnitKt.getMethod("getSp", Double::class.javaPrimitiveType)
-        private fun sp(v: Float): Long = getSpDouble.invoke(null, v.toDouble()) as Long
-
-        private val iconHeightSp = sp(12f)
-        private val barsVerticalPaddingSp = sp(1.4f)
-        private val barsLevelIncrementSp = sp(1.4f)
-        private val secondaryBarHeightSp = sp(2.5f)
-        private val exclamationDiameterSp = sp(1.5f)
-        private val exclamationHeightSp = sp(4.5f)
-        private val exclamationVerticalSpacingSp = sp(1f)
-        private val exclamationHorizontalOffsetSp = sp(1f)
-        private val exclamationCutoutRadiusSp = sp(5f)
+        private val iconHeightDp = 12f
+        private val barsVerticalPaddingDp = 1.5f
+        private val barsLevelIncrementDp = 1.0f
+        private val secondaryBarHeightDp = 3.0f
+        private val exclamationDiameterDp = 1.5f
+        private val exclamationHeightDp = 4.5f
+        private val exclamationVerticalSpacingDp = 1.0f
+        private val exclamationHorizontalOffsetDp = 1.0f
+        private val exclamationCutoutRadiusDp = 5.0f
 
         private val dualType = type("com.android.systemui.statusbar.pipeline.mobile.ui.model.DualSim")
         private val primary = dualType.getMethod("getPrimary")
@@ -570,8 +569,7 @@ internal object C16StackedSignalHooker {
             type("androidx.compose.ui.platform.AndroidCompositionLocals_androidKt")
                 .getMethod("getLocalView").invoke(null)
         }.getOrNull()
-        private val toDp = type("androidx.compose.ui.unit.FontScaling")
-            .getMethod("toDp-GaN1DYA", Long::class.javaPrimitiveType)
+        private val getDensityMethod = type("androidx.compose.ui.unit.Density").getMethod("getDensity")
         private val modifierType = type("androidx.compose.ui.Modifier")
         private val rowScope = type("androidx.compose.foundation.layout.RowScopeInstance")
             .getField("INSTANCE").get(null)
@@ -606,8 +604,6 @@ internal object C16StackedSignalHooker {
 
         private val drawScopeType = type("androidx.compose.ui.graphics.drawscope.DrawScope")
         private val getSizeMethod = drawScopeType.getMethod("getSize-NH-jbRc")
-        private val toPxMethod = type("androidx.compose.ui.unit.Density").getMethod("toPx--R2X_6o", Long::class.javaPrimitiveType)
-        private val roundToPxMethod = type("androidx.compose.ui.unit.Density").getMethod("roundToPx--R2X_6o", Long::class.javaPrimitiveType)
         private val fillInstance = type("androidx.compose.ui.graphics.drawscope.Fill").getField("INSTANCE").get(null)
         private val drawStyleType = type("androidx.compose.ui.graphics.drawscope.DrawStyle")
         private val colorFilterType = type("androidx.compose.ui.graphics.ColorFilter")
@@ -669,15 +665,16 @@ internal object C16StackedSignalHooker {
         }
 
         private fun drawStacked(drawScope: Any, spec: BarsSpec, numberOfBars: Int, dual: Any, activeColor: Long) {
-            val verticalPad = (roundToPxMethod.invoke(drawScope, barsVerticalPaddingSp) as Int).toFloat()
-            val horizontalPad = (roundToPxMethod.invoke(drawScope, sp(spec.horizontalPaddingSp)) as Int).toFloat()
+            val densityScale = (getDensityMethod.invoke(drawScope) as Number).toFloat().coerceAtLeast(1f)
+            val verticalPad = (barsVerticalPaddingDp * densityScale).roundToInt().toFloat()
+            val horizontalPad = (spec.horizontalPaddingSp * densityScale).roundToInt().toFloat()
             val packedSize = getSizeMethod.invoke(drawScope) as Long
             val totalW = Float.fromBits((packedSize ushr 32).toInt())
             val totalH = Float.fromBits((packedSize and 0xffffffffL).toInt())
             val barWidth = (totalW - (numberOfBars - 1) * horizontalPad) / numberOfBars
-            val secHeight = toPxMethod.invoke(drawScope, secondaryBarHeightSp) as Float
-            val baseHeight = toPxMethod.invoke(drawScope, sp(spec.barBaseHeightSp)) as Float
-            val levelInc = toPxMethod.invoke(drawScope, barsLevelIncrementSp) as Float
+            val secHeight = secondaryBarHeightDp * densityScale
+            val baseHeight = spec.barBaseHeightSp * densityScale
+            val levelInc = barsLevelIncrementDp * densityScale
 
             val priCell = primary.invoke(dual)!!
             val secCell = secondary.invoke(dual)!!
@@ -701,14 +698,14 @@ internal object C16StackedSignalHooker {
             }
 
             if (getShowExclamationMark.invoke(priCell) as Boolean) {
-                val diam = toPxMethod.invoke(drawScope, exclamationDiameterSp) as Float
+                val diam = exclamationDiameterDp * densityScale
                 val rad = diam / 2f
-                val stemH = toPxMethod.invoke(drawScope, exclamationHeightSp) as Float
-                val vSpace = toPxMethod.invoke(drawScope, exclamationVerticalSpacingSp) as Float
+                val stemH = exclamationHeightDp * densityScale
+                val vSpace = exclamationVerticalSpacingDp * densityScale
                 val totalExclH = vSpace + stemH + diam
-                val centerX = totalW - (toPxMethod.invoke(drawScope, exclamationHorizontalOffsetSp) as Float)
+                val centerX = totalW - (exclamationHorizontalOffsetDp * densityScale)
                 val dotCenterY = totalH - rad
-                val cutoutRadius = toPxMethod.invoke(drawScope, exclamationCutoutRadiusSp) as Float
+                val cutoutRadius = exclamationCutoutRadiusDp * densityScale
                 drawCircleMethod.invoke(
                     drawScope,
                     transparentColor,
@@ -778,15 +775,14 @@ internal object C16StackedSignalHooker {
                     }
                 }
             }
-            val density = consume.invoke(composer, densityLocal)
             val aligned = alignInRow.invoke(rowScope, args[4], centerVertically)
             val spaced = if (padding4 != null) {
-                padding4.invoke(null, aligned, 0.5f, 0f, 2.25f, 0f)
+                padding4.invoke(null, aligned, 0.75f, 0f, 2.0f, 0f)
             } else {
-                horizontalPadding.invoke(null, aligned, 1.8f, 0f)
+                horizontalPadding.invoke(null, aligned, 1.5f, 0f)
             }
-            val compactW = (toDp.invoke(density, sp(spec.totalWidthSp)) as Number).toFloat()
-            val compactH = (toDp.invoke(density, iconHeightSp) as Number).toFloat()
+            val compactW = spec.totalWidthSp
+            val compactH = iconHeightDp
             val modifier = size.invoke(null, spaced, compactW, compactH)
             val colorLong = (args[2] as Number).toLong()
             canvas.invoke(null, modifier, makeDrawCallback(spec, bars, dual, colorLong), composer, 0)

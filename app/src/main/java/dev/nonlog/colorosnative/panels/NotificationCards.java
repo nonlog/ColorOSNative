@@ -1047,6 +1047,7 @@ final class NotificationCards {
         this.rowParents.clear();
         for (Card card : this.rows.values()) {
             card.nextJoined = 0;
+            card.measuredThisPass = false;
             ViewParent parent = card.row.getParent();
             if (parent instanceof ViewGroup) {
                 this.rowParents.add((ViewGroup) parent);
@@ -1068,6 +1069,7 @@ final class NotificationCards {
                     if (card3 == null || !card3.measureStackPosition()) {
                         card2 = null;
                     } else {
+                        card3.measuredThisPass = true;
                         if (card2 != null && sameSeam(card2.stackBottom, card3.stackTop, card2.stackX, card3.stackX, card2.row.getWidth(), view.getWidth(), card3.joinGap, card3.alignmentTolerance) && card2.bottomClip <= (i = card3.joinGap) && card3.topClip <= i) {
                             card2.nextJoined |= JOIN_BOTTOM;
                             card3.nextJoined |= JOIN_TOP;
@@ -1101,7 +1103,11 @@ final class NotificationCards {
         boolean zAreAnimatorsEnabled = ValueAnimator.areAnimatorsEnabled();
         for (Card card4 : this.rows.values()) {
             card4.joined = card4.nextJoined;
-            card4.cornerTransition.target(card4.joined, jUptimeMillis, zAreAnimatorsEnabled);
+            boolean animateJoin = zAreAnimatorsEnabled && card4.joinSeeded;
+            if (card4.measuredThisPass) {
+                card4.joinSeeded = true;
+            }
+            card4.cornerTransition.target(card4.joined, jUptimeMillis, animateJoin);
             try {
                 card4.updateCorners(jUptimeMillis);
             } catch (Exception e) {
@@ -1159,6 +1165,7 @@ final class NotificationCards {
                         if (view2.getVisibility() == 0 && view2.getAlpha() > 0.0f && view2.getHeight() != 0) {
                             Card card2 = this.rows.get(view2);
                             if (card2 != null && card2.hasVisibleGroupBackground() && card2.measureStackPosition(true)) {
+                                card2.measuredThisPass = true;
                                 if (card != null) {
                                     int gap = card2.joinGap;
                                     if (sameSeam(card.stackBottom, card2.stackTop, card.stackX, card2.stackX, card.row.getWidth(), view2.getWidth(), gap, card2.alignmentTolerance)
@@ -1196,6 +1203,9 @@ final class NotificationCards {
     }
 
     void beginPull() {
+        for (Card c : this.rows.values()) {
+            c.joinSeeded = false;
+        }
         this.peakSeams = 0;
         this.tintedThisPull = 0;
         this.replacedThisPull = 0;
@@ -1313,6 +1323,8 @@ final class NotificationCards {
         final float[] radii;
         final RippleDrawable ripple;
         final View row;
+        boolean joinSeeded;
+        boolean measuredThisPass;
         boolean shapePrepared;
         View small;
         float stackBottom;
