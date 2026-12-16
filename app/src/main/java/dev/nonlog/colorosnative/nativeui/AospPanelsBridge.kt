@@ -1348,7 +1348,8 @@ object AospPanelsBridge {
         return Color.argb(fallbackAlpha, Color.red(raw), Color.green(raw), Color.blue(raw))
     }
 
-    internal fun isRowOnKeyguard(row: View): Boolean {
+    @JvmStatic
+    fun isRowOnKeyguard(row: View): Boolean {
         ensureRowHandles(row)
         if (runCatching { onKeyguardField?.getBoolean(row) == true }.getOrDefault(false)) {
             return true
