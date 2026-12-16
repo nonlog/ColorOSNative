@@ -21,6 +21,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.WeakHashMap;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 
@@ -73,6 +74,7 @@ final class CombinedEditorTiles {
     private Method tileDestroyed;
     private Method tileMappers;
     private Method userContext;
+    private final Map<Object, String> dataSpecCache = Collections.synchronizedMap(new WeakHashMap<>());
 
     CombinedEditorTiles(PanelRuntime panelRuntime) {
         this.runtime = panelRuntime;
@@ -130,6 +132,14 @@ final class CombinedEditorTiles {
         this.dataAppName = clsType11.getMethod("getAppName", new Class[0]);
         this.dataAppIcon = clsType11.getMethod("getAppIcon", new Class[0]);
         this.dataCategory = clsType11.getMethod("getCategory", new Class[0]);
+        this.specName.setAccessible(true);
+        this.dataConstructor.setAccessible(true);
+        this.dataSpec.setAccessible(true);
+        this.dataIcon.setAccessible(true);
+        this.dataLabel.setAccessible(true);
+        this.dataAppName.setAccessible(true);
+        this.dataAppIcon.setAccessible(true);
+        this.dataCategory.setAccessible(true);
         Constructor<?> constructor = this.runtime.type("com.android.systemui.qs.panels.domain.model.EditTilesModel").getConstructor(List.class, List.class);
         Method method = clsType.getMethod("startEditing", new Class[0]);
         this.startOriginal = this.runtime.module.getInvoker(method).setType(XposedInterface.Invoker.Type.ORIGIN);
@@ -195,7 +205,7 @@ final class CombinedEditorTiles {
             return chain.proceed();
         }
         try {
-            List<?> listPresentPlatform = presentPlatform((List) chain.getArg(0), session.catalog);
+            List<?> listPresentPlatform = presentPlatform((List) chain.getArg(0), session);
             objArr = new Object[]{listPresentPlatform, presentCustom((List) chain.getArg(1), listPresentPlatform, session.catalog)};
         } catch (Exception e) {
             this.status = "metadata unavailable: " + e;
@@ -384,18 +394,44 @@ final class CombinedEditorTiles {
         return false;
     }
 
-    List<?> presentPlatform(List<?> list, Catalog catalog) throws ReflectiveOperationException {
-        ArrayList arrayList = new ArrayList();
+    private String resolveEditDataSpec(Object obj) throws ReflectiveOperationException {
+        if (obj == null) {
+            return null;
+        }
+        String cached = this.dataSpecCache.get(obj);
+        if (cached != null) {
+            return cached;
+        }
+        Object specObj = this.dataSpec.invoke(obj, new Object[0]);
+        String str = specObj == null ? null : (String) this.specName.invoke(specObj, new Object[0]);
+        if (str != null) {
+            this.dataSpecCache.put(obj, str);
+        }
+        return str;
+    }
+
+    List<?> presentPlatform(List<?> list, Session session) throws ReflectiveOperationException {
+        Catalog catalog = session.catalog;
+        ArrayList arrayList = new ArrayList(list.size());
         for (Object obj : list) {
-            String str = (String) this.specName.invoke(this.dataSpec.invoke(obj, new Object[0]), new Object[0]);
+            String str = resolveEditDataSpec(obj);
             if (!keepPlatform(str, catalog.available, catalog.selected)) {
                 this.filtered++;
             } else {
-                Presentation presentation = (Presentation) catalog.presentation.get(str);
-                if (presentation == null || str.startsWith("custom(")) {
-                    arrayList.add(obj);
+                Object cachedOut = session.presentedPlatformCache.get(obj);
+                if (cachedOut != null) {
+                    arrayList.add(cachedOut);
                 } else {
-                    arrayList.add(this.dataConstructor.newInstance(this.dataSpec.invoke(obj, new Object[0]), presentation.icon != null ? presentation.icon : this.dataIcon.invoke(obj, new Object[0]), presentation.label != null ? presentation.label : this.dataLabel.invoke(obj, new Object[0]), this.dataAppName.invoke(obj, new Object[0]), this.dataAppIcon.invoke(obj, new Object[0]), this.dataCategory.invoke(obj, new Object[0])));
+                    Presentation presentation = (Presentation) catalog.presentation.get(str);
+                    Object outObj;
+                    if (presentation == null || str.startsWith("custom(")) {
+                        outObj = obj;
+                    } else {
+                        outObj = this.dataConstructor.newInstance(this.dataSpec.invoke(obj, new Object[0]), presentation.icon != null ? presentation.icon : this.dataIcon.invoke(obj, new Object[0]), presentation.label != null ? presentation.label : this.dataLabel.invoke(obj, new Object[0]), this.dataAppName.invoke(obj, new Object[0]), this.dataAppIcon.invoke(obj, new Object[0]), this.dataCategory.invoke(obj, new Object[0]));
+                        this.dataSpecCache.put(outObj, str);
+                    }
+                    session.presentedPlatformCache.put(obj, outObj);
+                    arrayList.add(outObj);
                 }
             }
         }
@@ -406,15 +442,17 @@ final class CombinedEditorTiles {
         LinkedHashSet linkedHashSet = new LinkedHashSet(catalog.selected);
         Iterator<?> it = list2.iterator();
         while (it.hasNext()) {
-            linkedHashSet.add((String) this.specName.invoke(this.dataSpec.invoke(it.next(), new Object[0]), new Object[0]));
+            String s = resolveEditDataSpec(it.next());
+            if (s != null) linkedHashSet.add(s);
         }
         Iterator<?> it2 = list.iterator();
         while (it2.hasNext()) {
-            linkedHashSet.add((String) this.specName.invoke(this.dataSpec.invoke(it2.next(), new Object[0]), new Object[0]));
+            String s = resolveEditDataSpec(it2.next());
+            if (s != null) linkedHashSet.add(s);
         }
-        ArrayList arrayList = new ArrayList();
+        ArrayList arrayList = new ArrayList(list.size());
         for (Object obj : list) {
-            String str = (String) this.specName.invoke(this.dataSpec.invoke(obj, new Object[0]), new Object[0]);
+            String str = resolveEditDataSpec(obj);
             List<String> list3 = (List) catalog.aliases.get(str);
             boolean z = list3 == null || catalog.selected.contains(str) || list3.contains(str);
             if (!z) {
@@ -597,6 +635,7 @@ final class CombinedEditorTiles {
         final Object source;
         final Runnable timeout;
         final int user;
+        final Map<Object, Object> presentedPlatformCache = Collections.synchronizedMap(new WeakHashMap<>());
 
         Session(Object obj, Object obj2, Context context, int i, Object obj3) {
             this.owner = new WeakReference<>(obj);

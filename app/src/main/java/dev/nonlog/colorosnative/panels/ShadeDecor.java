@@ -870,7 +870,9 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
                 this.layout.cards.clear();
             }
             this.layout.notificationScrim.release();
-            this.layout.media.stop();
+            if (!AospPanelsBridge.isPanelFeatureEnabled("media")) {
+                this.layout.media.stop();
+            }
         }
         this.preview.reset();
         if (this.frame.getViewTreeObserver().isAlive()) {
@@ -1079,6 +1081,7 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
             AospPanelsBridge.driveLockscreenCardsWhenShadeClosed(this.frame);
             return true;
         }
+        AospPanelsBridge.notifyCardsDrivenByShadeDecor();
         if ((this.context.getResources().getConfiguration().uiMode & 48) != this.styledNightMode) {
             style();
         }
@@ -1108,9 +1111,8 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
             this.layout.cards.setEnabled(zEnabled);
             if (((this.lockedShade || zIsEditing) && !AospPanelsBridge.isLockscreenNotificationCardsEnabled()) || this.preview.visible() || !zEnabled) {
                 this.layout.cards.clear();
-            } else if (this.fraction < 0.99f || splitLayout()) {
+            } else if (!zIsEditing && (this.fraction < 0.98f || splitLayout())) {
                 this.layout.cards.update(this.frame);
-                AospPanelsBridge.notifyCardsDrivenByShadeDecor();
             }
             if (zIsEditing) {
                 resetContentMotion();

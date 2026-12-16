@@ -1121,7 +1121,10 @@ internal object NativeStatusBarIconsHooker {
 
     private fun wifiExtraIds(res: Resources): IntArray {
         cachedWifiExtraIds?.let { return it }
-        val names = arrayOf("wifi_activity", "wifi_left", "wifi_left_tv", "wifi_inout", "inout_container")
+        val names = arrayOf(
+            "wifi_activity", "wifi_left", "wifi_left_tv", "wifi_inout", "inout_container",
+            "mobile_in", "mobile_out", "mobile_inout", "mobile_activity",
+        )
         return IntArray(names.size) { idx ->
             res.getIdentifier(names[idx], "id", "com.android.systemui")
         }.also { cachedWifiExtraIds = it }

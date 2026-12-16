@@ -146,7 +146,7 @@ final class LockscreenQsMotion {
         if (((Boolean) method4.invoke(objInvoke2, new Object[0])).booleanValue()) {
             method5.invoke(objInvoke2, new Object[0]);
         }
-        method6.invoke(thisObject, null);
+        method6.invoke(thisObject, new Object[]{null});
         method7.invoke(obj, Float.valueOf(fFloatValue));
         method8.invoke(objInvoke2, method9.invoke(obj, new Object[0]));
         return null;

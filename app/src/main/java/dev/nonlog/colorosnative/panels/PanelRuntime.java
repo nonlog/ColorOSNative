@@ -89,6 +89,14 @@ final class PanelRuntime {
         this.registered = true;
         ShadeLayout shadeLayout = this.combinedQs.layout;
         AospPanelsBridge.onRuntimeAttached(this, shadeLayout, shadeLayout.cards, application);
+        this.main.post(new Runnable() {
+            @Override
+            public void run() {
+                if (AospPanelsBridge.isPanelFeatureEnabled("media")) {
+                    PanelRuntime.this.combinedQs.layout.media.start(application);
+                }
+            }
+        });
     }
 
     void failure(final String str, Throwable th) {

@@ -58,7 +58,7 @@ final class SafeScope {
         Object objCall = Reflect.call(obj, "getCoroutineContext");
         Class<?> clsType6 = panelRuntime.type("kotlinx.coroutines.Job");
         Object objInvoke = Reflect.invoke(Reflect.method(clsType, "minusKey", clsType3), objCall, clsType6.getField("Key").get(null));
-        Object objInvoke2 = Reflect.invoke(Reflect.method(panelRuntime.type("kotlinx.coroutines.SupervisorKt"), "SupervisorJob", clsType6), null, null);
+        Object objInvoke2 = Reflect.invoke(Reflect.method(panelRuntime.type("kotlinx.coroutines.SupervisorKt"), "SupervisorJob", clsType6), null, new Object[]{null});
         Method method = Reflect.method(clsType, "plus", clsType);
         return Reflect.invoke(Reflect.method(panelRuntime.type("kotlinx.coroutines.CoroutineScopeKt"), "CoroutineScope", clsType), null, Reflect.invoke(method, Reflect.invoke(method, objInvoke, objInvoke2), objNewProxyInstance));
     }
