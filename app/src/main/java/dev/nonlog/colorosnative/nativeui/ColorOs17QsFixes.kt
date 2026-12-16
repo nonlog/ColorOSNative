@@ -631,6 +631,40 @@ internal object ColorOs17QsFixes {
                         if (ctx != null) AospPanelsBridge.isCrossWindowBlurActive(ctx) else AospPanelsBridge.isOplusHardwareBlurSupported()
                     })
                 }
+
+                // Prevent double full-screen 1440x3168 Kawase blur on VRI-NotificationShade during Control Center
+                // expand/collapse: ShadeBackdrop already renders a 202px KawaseDualFilterV2 BackgroundBlurDrawable
+                // on mScrimBehind; zeroing duplicate whole-window backgroundBlurRadius on NotificationShadeWindowView
+                // cuts GPU Kawase fillrate by 50% and avoids competing RenderThread SyncTransactions while keeping
+                // BlurUtils.applyBlur active on separate dialog windows (Bouncer, GlobalActions).
+                var vriGetViewMethod: Method? = null
+                blurUtilsClass.declaredMethods.filter {
+                    it.name == "applyBlur" &&
+                        it.parameterCount >= 2 &&
+                        it.parameterTypes[1] == Int::class.javaPrimitiveType
+                }.forEach { applyMethod ->
+                    deoptimizeSafe(applyMethod)
+                    ModuleRuntime.hookFast("panels:cos17-dedupe-shade-window-blur:${applyMethod.parameterCount}", applyMethod, XposedInterface.Hooker { chain ->
+                        val radius = (chain.args.getOrNull(1) as? Number)?.toInt() ?: 0
+                        if (radius > 0 && AospPanelsBridge.isCombinedQsEnabled() && AospPanelsBridge.isShadeBackdropBlurActive()) {
+                            val vri = chain.args.getOrNull(0)
+                            val rootView = runCatching {
+                                if (vri != null) {
+                                    val gm = vriGetViewMethod ?: vri.javaClass.getMethod("getView").apply {
+                                        isAccessible = true
+                                    }.also { vriGetViewMethod = it }
+                                    gm.invoke(vri) as? View
+                                } else null
+                            }.getOrNull()
+                            if (rootView != null && rootView.javaClass.name.endsWith("NotificationShadeWindowView")) {
+                                val modified = chain.args.toTypedArray()
+                                modified[1] = 0
+                                return@Hooker chain.proceed(modified)
+                            }
+                        }
+                        chain.proceed()
+                    })
+                }
             }
 
             // Coalesce duplicate per-frame window blur emissions in DefaultBlurChoreographer without Log.w spam

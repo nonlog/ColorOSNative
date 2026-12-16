@@ -434,12 +434,27 @@ internal object ColorOs17NotificationFixes {
                         .firstOrNull()?.apply { isAccessible = true }
                 }.getOrNull()
 
+                var cachedFlowGetVal: Method? = null
+                var cachedFlowSetVal: Method? = null
+
                 fun forceUnstacked(ruler: Any?) {
                     if (ruler == null || AospPanelsBridge.isFullQsOrEditorCoveringNotifications()) return
-                    runCatching { curStackedField?.setBoolean(ruler, false) }
+                    runCatching {
+                        if (curStackedField != null && curStackedField.getBoolean(ruler)) {
+                            curStackedField.setBoolean(ruler, false)
+                        }
+                    }
                     runCatching {
                         val flow = flowField?.get(ruler) ?: return@runCatching
-                        val setVal = flow.javaClass.methods.firstOrNull { it.name == "setValue" && it.parameterCount == 1 }
+                        val getVal = cachedFlowGetVal ?: cachedPublicMethod(flow.javaClass, "getValue", 0)?.also {
+                            cachedFlowGetVal = it
+                        }
+                        if (getVal != null && getVal.invoke(flow) == false) {
+                            return@runCatching
+                        }
+                        val setVal = cachedFlowSetVal ?: cachedPublicMethod(flow.javaClass, "setValue", 1)?.also {
+                            cachedFlowSetVal = it
+                        }
                         setVal?.invoke(flow, false)
                     }
                 }
@@ -1999,12 +2014,12 @@ internal object ColorOs17NotificationFixes {
                     val innerR = dp(groupHeader, 4f).toFloat()
                     val joinFlags = AospPanelsBridge.getGroupSummaryJoinFlags(summaryRow)
                     val topR = if ((joinFlags and AospPanelsBridge.GROUP_JOIN_TOP) != 0) innerR else outerR
-                    val cardColor = AospPanelsBridge.resolveCardColorForRow(summaryRow)
-                    val hdrCard = GradientDrawable().apply {
-                        shape = GradientDrawable.RECTANGLE
-                        cornerRadii = floatArrayOf(topR, topR, topR, topR, innerR, innerR, innerR, innerR)
-                        setColor(cardColor)
-                    }
+                    val hdrCard = AospPanelsBridge.obtainExpandedGroupHeaderSurface(
+                        groupHeader,
+                        summaryRow,
+                        topR,
+                        innerR,
+                    )
                     if (setHdrBg != null) {
                         runCatching { setHdrBg.invoke(groupHeader, hdrCard) }
                     } else {
@@ -2014,6 +2029,7 @@ internal object ColorOs17NotificationFixes {
                         runCatching { it.invoke(groupHeader, true) }
                     }
                 } else {
+                    AospPanelsBridge.releaseExpandedGroupHeaderSurface(groupHeader)
                     if (setHdrBg != null) {
                         val nullDrawableArg = arrayOf<Any?>(null)
                         runCatching { setHdrBg.invoke(groupHeader, *nullDrawableArg) }
@@ -2923,7 +2939,7 @@ internal object ColorOs17NotificationFixes {
                             findFieldInHierarchy(android.app.Notification::class.java, "mSmallIcon")?.set(summaryNotif, childSmallIcon)
                             summaryNotif.extras?.putCharSequence("android.substName", "Gemini")
                             val clickL = getObjectFieldInHierarchy(container, "mHeaderClickListener")
-                            val recM = container.javaClass.methods.firstOrNull { it.name == "recreateNotificationHeader" && it.parameterCount == 2 }
+                            val recM = cachedPublicMethod(container.javaClass, "recreateNotificationHeader", 2)
                             if (recM != null) {
                                 recM.invoke(container, clickL, true)
                             }
@@ -6487,6 +6503,24 @@ internal object ColorOs17NotificationFixes {
                 }?.forEach { deoptimizeSafe(it) }
 
                 if (sliderStateClass != null && sliderColorsClass != null && toArgbMethod != null) {
+                    val composeStateGetValue = Reflect.findClassIfExists("androidx.compose.runtime.State", loader)
+                        ?.declaredMethods?.firstOrNull { it.name == "getValue" && it.parameterCount == 0 }
+                        ?.apply { isAccessible = true }
+                    val dpFloatFields = ConcurrentHashMap<Class<*>, Field>()
+                    val getSizeMethods = ConcurrentHashMap<Class<*>, Method>()
+                    fun resolveGetSizeMethod(cls: Class<*>): Method? {
+                        val existing = getSizeMethods[cls]
+                        if (existing != null) return if (existing === NO_METHOD_SENTINEL) null else existing
+                        val found = runCatching {
+                            cls.methods.firstOrNull { it.name.startsWith("getSize") && it.parameterCount == 0 }
+                                ?.apply { isAccessible = true }
+                        }.getOrNull()
+                        getSizeMethods[cls] = found ?: NO_METHOD_SENTINEL
+                        return found
+                    }
+                    val sliderGetValueMethod = cachedPublicMethod(sliderStateClass, "getValue", 0)
+                    val sliderGetRangeMethod = cachedPublicMethod(sliderStateClass, "getValueRange", 0)
+
                     val wavePath = Path()
                     val trackRect = RectF()
                     val bgTrackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
@@ -6513,8 +6547,6 @@ internal object ColorOs17NotificationFixes {
                             if (!AospPanelsBridge.isMediaWaveformEnabled()) return@Hooker chain.proceed()
                             val self = chain.thisObject ?: return@Hooker chain.proceed()
                             val drawScope = chain.args.getOrNull(0) ?: return@Hooker chain.proceed()
-                            val composeStateGetValue = Reflect.findClassIfExists("androidx.compose.runtime.State", loader)
-                                ?.declaredMethods?.firstOrNull { it.name == "getValue" && it.parameterCount == 0 }?.apply { isAccessible = true }
                             val drew = runCatching {
                                 // Read captured Animatable & State<Dp> values so Compose registers snapshot reads while playing
                                 var ampDp = -1f
@@ -6522,12 +6554,15 @@ internal object ColorOs17NotificationFixes {
                                     val fv = f.get(self) ?: continue
                                     val fName = fv.javaClass.name
                                     if (fName.contains("Animatable")) {
-                                        runCatching { fv.javaClass.methods.firstOrNull { it.name == "getValue" && it.parameterCount == 0 }?.apply { isAccessible = true }?.invoke(fv) }
+                                        runCatching { cachedPublicMethod(fv.javaClass, "getValue", 0)?.invoke(fv) }
                                     } else if (!fName.contains("SliderState") && composeStateGetValue != null && composeStateGetValue.declaringClass.isInstance(fv)) {
                                         val gv = runCatching { composeStateGetValue.invoke(fv) }.getOrNull()
                                         if (gv != null && gv.javaClass.simpleName == "Dp") {
-                                            val dpVal = gv.javaClass.declaredFields.firstOrNull { it.type == Float::class.javaPrimitiveType }?.apply { isAccessible = true }?.getFloat(gv)
-                                            if (dpVal != null) ampDp = dpVal
+                                            val dpField = dpFloatFields.getOrPut(gv.javaClass) {
+                                                gv.javaClass.declaredFields.first { it.type == Float::class.javaPrimitiveType }
+                                                    .apply { isAccessible = true }
+                                            }
+                                            ampDp = dpField.getFloat(gv)
                                         } else if (gv is Number) {
                                             ampDp = gv.toFloat()
                                         }
@@ -6538,15 +6573,17 @@ internal object ColorOs17NotificationFixes {
                                 } else if (ampDp < 0f) {
                                     ampDp = 0f
                                 }
-                                val density = (drawScope.javaClass.methods.firstOrNull { it.name == "getDensity" && it.parameterCount == 0 }?.apply { isAccessible = true }?.invoke(drawScope) as? Number)?.toFloat()
+                                val dsCls = drawScope.javaClass
+                                val density = (cachedPublicMethod(dsCls, "getDensity", 0)?.invoke(drawScope) as? Number)?.toFloat()
                                     ?: (AospPanelsBridge.hostApplicationContext()?.resources?.displayMetrics?.density ?: 4f)
-                                val drawCtx = drawScope.javaClass.methods.firstOrNull { it.name == "getDrawContext" && it.parameterCount == 0 }?.apply { isAccessible = true }?.invoke(drawScope) ?: return@runCatching false
-                                val composeCanvas = drawCtx.javaClass.methods.firstOrNull { it.name == "getCanvas" && it.parameterCount == 0 }?.apply { isAccessible = true }?.invoke(drawCtx) ?: return@runCatching false
+                                val drawCtx = cachedPublicMethod(dsCls, "getDrawContext", 0)?.invoke(drawScope) ?: return@runCatching false
+                                val dcCls = drawCtx.javaClass
+                                val composeCanvas = cachedPublicMethod(dcCls, "getCanvas", 0)?.invoke(drawCtx) ?: return@runCatching false
                                 val nativeCanvas = (findFieldInHierarchy(composeCanvas.javaClass, "internalCanvas")?.get(composeCanvas) as? Canvas)
-                                    ?: (composeCanvas.javaClass.methods.firstOrNull { it.name == "getNativeCanvas" && it.parameterCount == 0 }?.apply { isAccessible = true }?.invoke(composeCanvas) as? Canvas)
+                                    ?: (cachedPublicMethod(composeCanvas.javaClass, "getNativeCanvas", 0)?.invoke(composeCanvas) as? Canvas)
                                     ?: return@runCatching false
-                                val sizePacked = (drawScope.javaClass.methods.firstOrNull { it.name.startsWith("getSize") && it.parameterCount == 0 }?.apply { isAccessible = true }?.invoke(drawScope) as? Long)
-                                    ?: (drawCtx.javaClass.methods.firstOrNull { it.name.startsWith("getSize") && it.parameterCount == 0 }?.apply { isAccessible = true }?.invoke(drawCtx) as? Long)
+                                val sizePacked = (resolveGetSizeMethod(dsCls)?.invoke(drawScope) as? Long)
+                                    ?: (resolveGetSizeMethod(dcCls)?.invoke(drawCtx) as? Long)
                                 val w = (sizePacked?.let { java.lang.Float.intBitsToFloat((it ushr 32).toInt()) }?.takeIf { it > 10f })
                                     ?: nativeCanvas.clipBounds.width().toFloat()
                                 // In MediaKt.SeekBarTrack, Canvas height is 0.0f and AOSP draws centered around y = 0.0f (rawH * 0.5f)!
@@ -6554,10 +6591,10 @@ internal object ColorOs17NotificationFixes {
                                 if (w <= 4f) return@runCatching false
 
                                 val sliderState = stateF.get(self) ?: return@runCatching false
-                                val rawVal = (sliderState.javaClass.methods.firstOrNull { it.name == "getValue" && it.parameterCount == 0 }?.invoke(sliderState) as? Number)?.toFloat() ?: 0f
-                                val rangeObj = sliderState.javaClass.methods.firstOrNull { it.name == "getValueRange" && it.parameterCount == 0 }?.invoke(sliderState)
-                                val minVal = (rangeObj?.javaClass?.methods?.firstOrNull { it.name == "getStart" && it.parameterCount == 0 }?.invoke(rangeObj) as? Number)?.toFloat() ?: 0f
-                                val maxVal = (rangeObj?.javaClass?.methods?.firstOrNull { it.name == "getEndInclusive" && it.parameterCount == 0 }?.invoke(rangeObj) as? Number)?.toFloat() ?: 1f
+                                val rawVal = ((sliderGetValueMethod ?: cachedPublicMethod(sliderState.javaClass, "getValue", 0))?.invoke(sliderState) as? Number)?.toFloat() ?: 0f
+                                val rangeObj = (sliderGetRangeMethod ?: cachedPublicMethod(sliderState.javaClass, "getValueRange", 0))?.invoke(sliderState)
+                                val minVal = (if (rangeObj != null) cachedPublicMethod(rangeObj.javaClass, "getStart", 0)?.invoke(rangeObj) as? Number else null)?.toFloat() ?: 0f
+                                val maxVal = (if (rangeObj != null) cachedPublicMethod(rangeObj.javaClass, "getEndInclusive", 0)?.invoke(rangeObj) as? Number else null)?.toFloat() ?: 1f
                                 val frac = if (maxVal > minVal) ((rawVal - minVal) / (maxVal - minVal)).coerceIn(0f, 1f) else 0f
 
                                 val colorsObj = colorsF.get(self) ?: return@runCatching false

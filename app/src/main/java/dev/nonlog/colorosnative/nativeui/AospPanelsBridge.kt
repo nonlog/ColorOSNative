@@ -2,7 +2,10 @@ package dev.nonlog.colorosnative.nativeui
 
 import android.app.Application
 import android.app.Dialog
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.SharedPreferences
 import android.content.res.ColorStateList
 import android.content.res.Configuration
@@ -12,6 +15,7 @@ import android.graphics.ColorFilter
 import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.Rect
+import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.Xfermode
 import android.graphics.drawable.Drawable
@@ -106,6 +110,9 @@ object AospPanelsBridge {
         var base: GradientDrawable,
         val attachListener: View.OnAttachStateChangeListener,
     ) : GradientDrawable() {
+        var hostViewRef: WeakReference<View>? = null
+        var canvasOffsetLeft: Float = 0f
+        var canvasOffsetTop: Float = 0f
         private var targetRadiusPx: Int = 0
         private var fillTintColor: Int = Color.TRANSPARENT
         private var blurOpacityScale: Float = 1f
@@ -274,6 +281,19 @@ object AospPanelsBridge {
                 lastBr = effBr
                 blurActive = true
             }
+            hostViewRef?.get()?.let { hv ->
+                seedBlurDrawableWindowRectIfNeeded(
+                    blurDrawable = blurDrawable,
+                    isOplusPostEffect = isOplusPostEffect,
+                    hostView = hv,
+                    offsetX = canvasOffsetLeft,
+                    offsetY = canvasOffsetTop,
+                    bl = bl,
+                    bt = bt,
+                    br = br,
+                    bbot = bbot,
+                )
+            }
         }
 
         fun release() {
@@ -288,6 +308,19 @@ object AospPanelsBridge {
                 syncGeometry()
             }
             if (blurActive) {
+                hostViewRef?.get()?.let { hv ->
+                    seedBlurDrawableWindowRectIfNeeded(
+                        blurDrawable = blurDrawable,
+                        isOplusPostEffect = isOplusPostEffect,
+                        hostView = hv,
+                        offsetX = canvasOffsetLeft,
+                        offsetY = canvasOffsetTop,
+                        bl = lastLeft,
+                        bt = lastTop,
+                        br = lastRight,
+                        bbot = lastBottom,
+                    )
+                }
                 blurDrawable.draw(canvas)
             }
             base.draw(canvas)
@@ -327,6 +360,7 @@ object AospPanelsBridge {
         val originalBase: GradientDrawable,
         val attachListener: View.OnAttachStateChangeListener,
     ) : GradientDrawable() {
+        var hostViewRef: WeakReference<View>? = null
         private var targetBlurRadiusPx: Int = 0
         private var managedFillColor: Int = Color.TRANSPARENT
         private var blurOpacityScale: Float = 1f
@@ -526,6 +560,19 @@ object AospPanelsBridge {
                 lastBr = effBr
                 blurActive = true
             }
+            hostViewRef?.get()?.let { hv ->
+                seedBlurDrawableWindowRectIfNeeded(
+                    blurDrawable = blurDrawable,
+                    isOplusPostEffect = isOplusPostEffect,
+                    hostView = hv,
+                    offsetX = 0f,
+                    offsetY = 0f,
+                    bl = bl,
+                    bt = bt,
+                    br = br,
+                    bbot = bbot,
+                )
+            }
         }
 
         override fun draw(canvas: Canvas) {
@@ -533,6 +580,19 @@ object AospPanelsBridge {
                 syncBlurGeometry()
             }
             if (blurActive) {
+                hostViewRef?.get()?.let { hv ->
+                    seedBlurDrawableWindowRectIfNeeded(
+                        blurDrawable = blurDrawable,
+                        isOplusPostEffect = isOplusPostEffect,
+                        hostView = hv,
+                        offsetX = 0f,
+                        offsetY = 0f,
+                        bl = lastLeft,
+                        bt = lastTop,
+                        br = lastRight,
+                        bbot = lastBottom,
+                    )
+                }
                 blurDrawable.draw(canvas)
             }
             super.draw(canvas)
@@ -595,12 +655,16 @@ object AospPanelsBridge {
     private val configuredRipples = Collections.synchronizedMap(WeakHashMap<RippleDrawable, Int>())
     private val blurCardEntries = Collections.synchronizedMap(WeakHashMap<View, CardBlurCompositeDrawable>())
     private val shelfBlurEntries = Collections.synchronizedMap(WeakHashMap<View, FrostedBlurGradientDrawable>())
+    private val expandedHeaderBlurEntries = Collections.synchronizedMap(WeakHashMap<View, FrostedBlurGradientDrawable>())
     private val hunBlurEntries = Collections.synchronizedMap(WeakHashMap<View, FrostedBlurGradientDrawable>())
     private val backdropBlurEntries = Collections.synchronizedMap(WeakHashMap<View, ShadeBackdropBlurEntry>())
     private val shadeWindow120State = Collections.synchronizedMap(WeakHashMap<View, Boolean>())
     private val trackedCardRows = Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap<View, Boolean>()))
     private val trackedShelves = Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap<View, Boolean>()))
+    private val lastRowKeyguardStates = Collections.synchronizedMap(WeakHashMap<View, Boolean>())
     private val pendingBatteryRelayout = Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap<View, Boolean>()))
+    @Volatile private var forceBlurRectSyncUntilMs: Long = 0L
+    @Volatile private var screenWakeReceiverRegistered: Boolean = false
 
     @Volatile private var blurHandlesResolved = false
     @Volatile private var getViewRootImplMethod: Method? = null
@@ -616,7 +680,11 @@ object AospPanelsBridge {
     @Volatile private var blurSetCornerRadiusMethod: Method? = null
     @Volatile private var blurSetXfermodeMethod: Method? = null
     @Volatile private var blurPaintField: Field? = null
+    @Volatile private var blurRectField: Field? = null
+    @Volatile private var blurAggregatorField: Field? = null
+    @Volatile private var blurAggregatorOnUpdatedMethod: Method? = null
     @Volatile private var blurExtField: Field? = null
+    @Volatile private var shadeBackdropBlurCurrentlyActive: Boolean = false
     @Volatile private var blurGetWrapperMethod: Method? = null
     @Volatile private var blurWrapperGetExtMethod: Method? = null
     @Volatile private var blurExtSetParamsMethod: Method? = null
@@ -768,6 +836,7 @@ object AospPanelsBridge {
     @JvmStatic
     fun onRowGeometryChanged(row: View?) {
         if (row == null || !isNotificationCardsEnabled()) return
+        forceBlurRectSyncUntilMs = SystemClock.uptimeMillis() + 650L
         val root = row.rootView ?: row
         if (!root.isAttachedToWindow) return
         if (!pendingRowGeometrySync.add(root)) return
@@ -1346,6 +1415,16 @@ object AospPanelsBridge {
                 blurPaintField = runCatching {
                     blurClass.getDeclaredField("mPaint").apply { isAccessible = true }
                 }.getOrNull()
+                blurRectField = runCatching {
+                    blurClass.getDeclaredField("mRect").apply { isAccessible = true }
+                }.getOrNull()
+                blurAggregatorField = runCatching {
+                    blurClass.getDeclaredField("mAggregator").apply { isAccessible = true }
+                }.getOrNull()
+                blurAggregatorOnUpdatedMethod = runCatching {
+                    val aggClass = Class.forName("com.android.internal.graphics.drawable.BackgroundBlurDrawable\$Aggregator")
+                    aggClass.getDeclaredMethod("onBlurDrawableUpdated", blurClass).apply { isAccessible = true }
+                }.getOrNull()
                 blurExtField = runCatching {
                     blurClass.getDeclaredField("mBackgroundBlurDrawableExtImpl").apply { isAccessible = true }
                 }.getOrNull()
@@ -1589,12 +1668,80 @@ object AospPanelsBridge {
         }
     }
 
+    private val tmpSeedLoc = IntArray(2)
+
+    /**
+     * ColorOS 17 / AOSP `BackgroundBlurDrawable$Aggregator.getBlurRegionsForFrameLocked()` clears
+     * `mFrameRtUpdates` whenever `!forceUpdate` (`mHasUiUpdates == false`) and `keyAt(0) > frameNumber`,
+     * leaving `BackgroundBlurDrawable.mRect` permanently empty after `positionLost` (Sleep -> Wake,
+     * Unlock -> Lock, or Lockscreen cards returning from shelf overflow after collapsing a group).
+     * When `mRect.isEmpty()` on a visible attached view, seed its window bounds immediately and mark
+     * `Aggregator.onBlurDrawableUpdated` (`mHasUiUpdates = true`) so SurfaceFlinger receives the blur
+     * region on Frame 1 while RenderThread takes over sub-pixel tracking on subsequent frames.
+     */
+    private fun seedBlurDrawableWindowRectIfNeeded(
+        blurDrawable: Drawable,
+        isOplusPostEffect: Boolean,
+        hostView: View,
+        offsetX: Float,
+        offsetY: Float,
+        bl: Int,
+        bt: Int,
+        br: Int,
+        bbot: Int,
+    ) {
+        if (isOplusPostEffect) return
+        val bw = br - bl
+        val bh = bbot - bt
+        if (bw <= 2 || bh <= 2) return
+        if (!hostView.isAttachedToWindow || !hostView.isShown || hostView.alpha <= 0.01f) return
+        val rectF = runCatching { blurRectField?.get(blurDrawable) as? RectF }.getOrNull() ?: return
+        val forceResync = SystemClock.uptimeMillis() < forceBlurRectSyncUntilMs
+        if (!rectF.isEmpty && !forceResync) return
+        runCatching {
+            synchronized(tmpSeedLoc) {
+                hostView.getLocationInWindow(tmpSeedLoc)
+                val winL = tmpSeedLoc[0].toFloat() + offsetX + bl.toFloat()
+                val winT = tmpSeedLoc[1].toFloat() + offsetY + bt.toFloat()
+                val winR = winL + bw.toFloat()
+                val winB = winT + bh.toFloat()
+                if (winR > winL + 2f && winB > winT + 2f && winB > 0f && winT < 5000f) {
+                    val wasEmpty = rectF.isEmpty
+                    val drifted = wasEmpty ||
+                        abs(rectF.left - winL) > 3f ||
+                        abs(rectF.top - winT) > 3f ||
+                        abs(rectF.right - winR) > 3f ||
+                        abs(rectF.bottom - winB) > 3f
+                    if (drifted) {
+                        rectF.set(winL, winT, winR, winB)
+                        val agg = blurAggregatorField?.get(blurDrawable)
+                        if (agg != null) {
+                            blurAggregatorOnUpdatedMethod?.invoke(agg, blurDrawable)
+                        }
+                        if (hostView.willNotDraw()) {
+                            hostView.setWillNotDraw(false)
+                        }
+                        if (wasEmpty) {
+                            hostView.postInvalidateOnAnimation()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @JvmStatic
+    fun isShadeBackdropBlurActive(): Boolean = shadeBackdropBlurCurrentlyActive
+
     @JvmStatic
     fun releaseShadeBackdropBlur(behind: View?) {
         if (behind == null) return
         backdropBlurEntries.remove(behind)?.let { entry ->
             runCatching { behind.removeOnAttachStateChangeListener(entry.attachListener) }
             runCatching { entry.release() }
+        }
+        if (backdropBlurEntries.isEmpty()) {
+            shadeBackdropBlurCurrentlyActive = false
         }
     }
 
@@ -1642,18 +1789,17 @@ object AospPanelsBridge {
                     val maxTintAlpha = Color.alpha(resolveShadeBackdropColor(ctx, true)).coerceAtLeast(1)
                     val rawBlurAlpha = ((paintAlpha.toFloat() / maxTintAlpha.toFloat()) * 255f).roundToInt().coerceIn(0, 255)
                     val blurAlpha = when {
-                        rawBlurAlpha >= 251 -> 255
-                        rawBlurAlpha <= 4 -> rawBlurAlpha
-                        else -> (rawBlurAlpha / 4) * 4
+                        rawBlurAlpha >= 250 -> 255
+                        rawBlurAlpha <= 5 -> rawBlurAlpha
+                        else -> (rawBlurAlpha / 6) * 6
                     }
                     val radiusPx = shadeBackdropBlurRadiusPx(ctx)
                     if (blurAlpha > 2) {
-                        if (!entry.blurActive ||
+                        val geomOrRadiusChanged = !entry.blurActive ||
                             entry.lastW != w ||
                             entry.lastH != h ||
-                            entry.lastRadius != radiusPx ||
-                            entry.lastAlpha != blurAlpha
-                        ) {
+                            entry.lastRadius != radiusPx
+                        if (geomOrRadiusChanged) {
                             configureFourCornerBlur(
                                 entry.blurDrawable,
                                 entry.isOplusPostEffect,
@@ -1673,10 +1819,35 @@ object AospPanelsBridge {
                             entry.lastRadius = radiusPx
                             entry.lastAlpha = blurAlpha
                             entry.blurActive = true
+                        } else if (entry.lastAlpha != blurAlpha) {
+                            // Fast path during 120Hz expand/collapse: update ONLY alpha without rebuilding path/bounds
+                            runCatching {
+                                if (entry.isOplusPostEffect) {
+                                    oplusBlurSetAlphaMethod?.invoke(entry.blurDrawable, blurAlpha)
+                                } else {
+                                    blurSetAlphaMethod?.invoke(entry.blurDrawable, blurAlpha)
+                                }
+                            }
+                            entry.lastAlpha = blurAlpha
                         }
+                        shadeBackdropBlurCurrentlyActive = true
+                        seedBlurDrawableWindowRectIfNeeded(
+                            blurDrawable = entry.blurDrawable,
+                            isOplusPostEffect = entry.isOplusPostEffect,
+                            hostView = behind,
+                            offsetX = 0f,
+                            offsetY = 0f,
+                            bl = 0,
+                            bt = 0,
+                            br = w,
+                            bbot = h,
+                        )
                         entry.blurDrawable.draw(canvas)
                     } else if (entry.blurActive) {
                         entry.release()
+                        if (backdropBlurEntries.values.none { it.blurActive }) {
+                            shadeBackdropBlurCurrentlyActive = false
+                        }
                     }
                 }
             }
@@ -1729,6 +1900,7 @@ object AospPanelsBridge {
             entry = CardBlurCompositeDrawable(vri, created.first, created.second, base, listener)
             blurCardEntries[row] = entry
         }
+        entry.hostViewRef = WeakReference(row)
 
         val radiusPx = cardBlurRadiusPx(ctx)
         val tintColor = resolveFrostedCardTintColor(ctx, onKeyguard)
@@ -1744,7 +1916,16 @@ object AospPanelsBridge {
     }
 
     @JvmStatic
-    fun applyCardClipBounds(row: View?, left: Int, top: Int, right: Int, bottom: Int) {
+    @JvmOverloads
+    fun applyCardClipBounds(
+        row: View?,
+        left: Int,
+        top: Int,
+        right: Int,
+        bottom: Int,
+        offsetLeft: Float = 0f,
+        offsetTop: Float = 0f,
+    ) {
         if (row == null) return
         val shape = ownedCardShapes.getOrPut(row) { OwnedCardShape() }
         shape.left = left
@@ -1752,7 +1933,12 @@ object AospPanelsBridge {
         shape.right = right
         shape.bottom = bottom
         shape.updatedAtMs = SystemClock.uptimeMillis()
-        blurCardEntries[row]?.updateClipBounds(left, top, right, bottom)
+        blurCardEntries[row]?.let { entry ->
+            entry.hostViewRef = WeakReference(row)
+            entry.canvasOffsetLeft = offsetLeft
+            entry.canvasOffsetTop = offsetTop
+            entry.updateClipBounds(left, top, right, bottom)
+        }
     }
 
     internal fun getOwnedCardRadii(row: View): Pair<Float, Float>? {
@@ -1887,6 +2073,7 @@ object AospPanelsBridge {
 
         val activeEntry = entry
         if (activeEntry != null) {
+            activeEntry.hostViewRef = WeakReference(bgNormal)
             val radiusPx = cardBlurRadiusPx(ctx)
             val fillColor = resolveFrostedCardTintColor(ctx, onKeyguard = onKg)
             activeEntry.applyManagedStyle(
@@ -2034,12 +2221,23 @@ object AospPanelsBridge {
         radii: FloatArray?,
     ) {
         if (ripple == null || row == null) return
+        // CRITICAL: ExpandableNotificationRow extends FrameLayout which defaults to PFLAG_WILL_NOT_DRAW.
+        // Without setWillNotDraw(false), row.invalidate() is a hardware-accelerated no-op and never
+        // re-records ExpandableNotificationRow.dispatchDraw (Card.drawInRow -> BackgroundBlurDrawable)
+        // on SHADE <-> KEYGUARD transitions until a child view expands & collapses!
+        if (row.willNotDraw()) {
+            row.setWillNotDraw(false)
+        }
         ensureRowHandles(row)
         trackedCardRows.add(row)
         val ctx = row.context
         val isDark = (ctx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
             Configuration.UI_MODE_NIGHT_YES
         val onKeyguard = isRowOnKeyguard(row)
+        val prevKg = lastRowKeyguardStates.put(row, onKeyguard)
+        if (prevKg != onKeyguard && onKeyguard) {
+            forceBlurRectSyncUntilMs = SystemClock.uptimeMillis() + 750L
+        }
         val wantTranslucent = if (onKeyguard) {
             isLockscreenCardTransparencyEnabled()
         } else {
@@ -2077,14 +2275,25 @@ object AospPanelsBridge {
                 blurComposite.callback = art
                 swappedToBlur = true
             }
-            if (blurComposite.bounds != art.bounds) {
-                blurComposite.bounds = art.bounds
+            val targetBounds = if (art.bounds.width() > 2 && art.bounds.height() > 2) {
+                art.bounds
+            } else if (row.width > 2 && row.height > 2) {
+                Rect(0, 0, row.width, row.height)
+            } else {
+                art.bounds
+            }
+            if (blurComposite.bounds != targetBounds && targetBounds.width() > 2 && targetBounds.height() > 2) {
+                blurComposite.bounds = targetBounds
+                swappedToBlur = true
+            }
+            if (prevKg != true) {
                 swappedToBlur = true
             }
             if (swappedToBlur) {
                 art.invalidateSelf()
                 ripple.invalidateSelf()
                 row.invalidate()
+                (row.parent as? View)?.invalidate()
             }
         } else {
             if (art != null && base != null && art.numberOfLayers > 0 && art.getDrawable(0) !== base) {
@@ -2582,6 +2791,46 @@ object AospPanelsBridge {
                     prefs.registerOnSharedPreferenceChangeListener(l)
                 }
             }
+            if (!screenWakeReceiverRegistered) {
+                screenWakeReceiverRegistered = true
+                runCatching {
+                    val filter = IntentFilter().apply {
+                        addAction(Intent.ACTION_SCREEN_OFF)
+                        addAction(Intent.ACTION_SCREEN_ON)
+                    }
+                    val mainHandler = Handler(Looper.getMainLooper())
+                    val wakeRefreshTask = Runnable {
+                        val anyAnchor = synchronized(trackedCardRows) {
+                            trackedCardRows.firstOrNull { it.isAttachedToWindow }
+                        } ?: cachedNsslRef?.get()
+                        if (anyAnchor != null) {
+                            refreshLockscreenBlurSurfacesOnWake(anyAnchor.rootView ?: anyAnchor)
+                        }
+                    }
+                    app.registerReceiver(
+                        object : BroadcastReceiver() {
+                            override fun onReceive(context: Context?, intent: Intent?) {
+                                when (intent?.action) {
+                                    Intent.ACTION_SCREEN_OFF -> {
+                                        cachedInteractiveState = false
+                                        lastInteractiveCheckMs = SystemClock.uptimeMillis()
+                                    }
+                                    Intent.ACTION_SCREEN_ON -> {
+                                        cachedInteractiveState = true
+                                        lastInteractiveCheckMs = SystemClock.uptimeMillis()
+                                        forceBlurRectSyncUntilMs = SystemClock.uptimeMillis() + 1200L
+                                        mainHandler.removeCallbacks(wakeRefreshTask)
+                                        wakeRefreshTask.run()
+                                        mainHandler.postDelayed(wakeRefreshTask, 90L)
+                                        mainHandler.postDelayed(wakeRefreshTask, 240L)
+                                    }
+                                }
+                            }
+                        },
+                        filter,
+                    )
+                }
+            }
             HookLog.i(TAG, "AOSP Panels runtime attached to ${app.packageName}")
         }.onFailure {
             HookLog.w(TAG, "Failed to bind NotificationCards reflection handles", it)
@@ -2711,15 +2960,19 @@ object AospPanelsBridge {
     internal fun syncShadeWindowFrameRate(windowView: View, forceClear: Boolean = false) {
         ensureBlurDrawableHandles()
         val now = SystemClock.uptimeMillis()
+        val prevInteractive = cachedInteractiveState
         val interactive = if (forceClear) {
             false
-        } else if (now - lastInteractiveCheckMs < 500L) {
+        } else if (now - lastInteractiveCheckMs < 250L) {
             cachedInteractiveState
         } else {
             lastInteractiveCheckMs = now
             runCatching {
                 windowView.context.getSystemService(PowerManager::class.java)?.isInteractive == true
             }.getOrDefault(true).also { cachedInteractiveState = it }
+        }
+        if (!prevInteractive && interactive && isNotificationCardsEnabled()) {
+            refreshLockscreenBlurSurfacesOnWake(windowView)
         }
         val want120 = !forceClear &&
             interactive &&
@@ -2786,6 +3039,118 @@ object AospPanelsBridge {
             if (now - lastShadeDecorDriveUptimeMs < 250L) return
         }
         driveNotificationCardsInternal(shadeWindow, allowWhenCombinedQsEnabled = true)
+    }
+
+    @JvmStatic
+    fun obtainExpandedGroupHeaderSurface(
+        groupHeader: View,
+        summaryRow: View,
+        topRadiusPx: Float,
+        innerRadiusPx: Float,
+    ): Drawable {
+        val ctx = groupHeader.context
+        val onKg = isRowOnKeyguard(summaryRow)
+        val wantBlur = onKg &&
+            isLockscreenCardTransparencyEnabled() &&
+            isCrossWindowBlurActive(ctx) &&
+            groupHeader.isAttachedToWindow
+        val radii = floatArrayOf(
+            topRadiusPx, topRadiusPx,
+            topRadiusPx, topRadiusPx,
+            innerRadiusPx, innerRadiusPx,
+            innerRadiusPx, innerRadiusPx,
+        )
+        if (!wantBlur) {
+            expandedHeaderBlurEntries.remove(groupHeader)?.let { old ->
+                runCatching { groupHeader.removeOnAttachStateChangeListener(old.attachListener) }
+                old.release()
+            }
+            return GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadii = radii
+                setColor(resolveCardColorForSurface(ctx, onKg))
+            }
+        }
+
+        ensureBlurDrawableHandles()
+        val vri = runCatching { getViewRootImplMethod?.invoke(groupHeader) }.getOrNull()
+        if (vri == null) {
+            return GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadii = radii
+                setColor(resolveCardColorForSurface(ctx, onKg))
+            }
+        }
+        var entry = expandedHeaderBlurEntries[groupHeader]
+        if (entry != null && entry.viewRoot !== vri) {
+            runCatching { groupHeader.removeOnAttachStateChangeListener(entry.attachListener) }
+            entry.release()
+            expandedHeaderBlurEntries.remove(groupHeader)
+            entry = null
+        }
+        if (entry == null) {
+            val created = createManagedBlurDrawable(groupHeader, vri, preferAospBlur = true)
+            if (created != null) {
+                val l = object : View.OnAttachStateChangeListener {
+                    override fun onViewAttachedToWindow(v: View) {}
+                    override fun onViewDetachedFromWindow(v: View) {
+                        expandedHeaderBlurEntries.remove(v)?.release()
+                    }
+                }
+                groupHeader.addOnAttachStateChangeListener(l)
+                entry = FrostedBlurGradientDrawable(vri, created.first, created.second, GradientDrawable(), l)
+                expandedHeaderBlurEntries[groupHeader] = entry
+            }
+        }
+        val active = entry ?: return GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadii = radii
+            setColor(resolveCardColorForSurface(ctx, onKg))
+        }
+        active.hostViewRef = WeakReference(groupHeader)
+        active.applyManagedStyle(
+            blurRadiusPx = cardBlurRadiusPx(ctx),
+            fillColor = resolveFrostedCardTintColor(ctx, onKeyguard = true),
+            radiusPx = topRadiusPx,
+            blurLayerOpacity = 1.0f,
+        )
+        active.cornerRadii = radii
+        if (groupHeader.width > 2 && groupHeader.height > 2) {
+            active.setBounds(0, 0, groupHeader.width, groupHeader.height)
+        }
+        return active
+    }
+
+    @JvmStatic
+    fun releaseExpandedGroupHeaderSurface(groupHeader: View?) {
+        if (groupHeader == null) return
+        expandedHeaderBlurEntries.remove(groupHeader)?.let { old ->
+            runCatching { groupHeader.removeOnAttachStateChangeListener(old.attachListener) }
+            old.release()
+        }
+    }
+
+    private fun refreshLockscreenBlurSurfacesOnWake(windowView: View) {
+        forceBlurRectSyncUntilMs = maxOf(forceBlurRectSyncUntilMs, SystemClock.uptimeMillis() + 900L)
+        lastStandaloneDriveUptimeMs = 0L
+        windowView.postOnAnimation {
+            val rowsSnapshot = synchronized(trackedCardRows) { trackedCardRows.toList() }
+            for (r in rowsSnapshot) {
+                if (!r.isAttachedToWindow) continue
+                if (r.willNotDraw()) r.setWillNotDraw(false)
+                r.invalidate()
+            }
+            val shelvesSnapshot = synchronized(trackedShelves) { trackedShelves.toList() }
+            for (s in shelvesSnapshot) {
+                if (s.isAttachedToWindow) s.invalidate()
+            }
+            val headersSnapshot = synchronized(expandedHeaderBlurEntries) { expandedHeaderBlurEntries.keys.toList() }
+            for (h in headersSnapshot) {
+                if (h.isAttachedToWindow) h.invalidate()
+            }
+            driveNotificationCardsInternal(windowView, allowWhenCombinedQsEnabled = true)
+            windowView.postInvalidateOnAnimation()
+        }
     }
 
     private fun resolveNsslInWindow(root: View): View? {

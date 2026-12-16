@@ -4,12 +4,14 @@ import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.AnimatorSet
 import android.animation.ValueAnimator
+import android.app.RemoteAction
 import android.content.Context
 import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ColorFilter
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PixelFormat
@@ -32,9 +34,8 @@ import dev.nonlog.colorosnative.xposed.Reflect
 import io.github.libxposed.api.XposedInterface
 import java.lang.reflect.Executable
 import java.lang.reflect.Field
+import java.lang.reflect.Method
 import java.lang.reflect.Modifier
-import java.util.Collections
-import java.util.WeakHashMap
 import kotlin.math.roundToInt
 
 /**
@@ -47,21 +48,28 @@ import kotlin.math.roundToInt
  *    (which ColorOS deleted from bytecode).
  * 3. Suppresses ColorOS `ClipboardOverlayControllerExImpl.showTooltip` (`COUIToolTips`) and Chinese text
  *    labels in `initOverlayActionChips`.
- * 4. Transforms ColorOS's vertical stacked layout (`OPlusSans 3.0` + vertical text chips below preview)
+ * 4. Transforms ColorOS's vertical stacked layout (`OPlusSans 3.0` + text-only `#3E3E3E` `OplusOverlayActionChip`s)
  *    into `marble`'s exact Android 17 M3 Expressive horizontal layout:
  *    - Left `80dp` (`12dp` inner radius) `materialColorSecondary` (`system_secondary_*` dark teal) preview
  *      square inside an `88dp` (`16dp` outer radius, `4dp` stroke inset) `materialColorSurfaceBright` border
  *      at `7dp` elevation.
- *    - Overlapping horizontal `materialColorSurfaceBright` stadium pill (`10000dp` radius, `4dp` elevation)
- *      extending from behind `preview_border` to the right, holding `44dp` circular `materialColorSecondary`
- *      icon-only action buttons (`Share`, `Remote copy`) + M3 tonal `RemoteAction` chips.
+ *    - Direct `materialColorSurfaceBright` horizontal stadium pill (`999dp` radius, `4dp` elevation) on
+ *      `actionsScrollHost` anchored `startToStart = preview_border` & `bottomToBottom = preview_border`,
+ *      tucked seamlessly underneath `preview_border` and holding `48dp` circular `materialColorSecondary`
+ *      icon-only action buttons (`Share` `ic_screenshot_share`, `Remote copy` `ic_baseline_devices_24`)
+ *      + M3 tonal `RemoteAction` chips.
  */
 internal object NativeClipboardHooker {
     private const val TAG = "ColorOSNative-Clipboard"
-    private const val PILL_BG_TAG = "colorosnative_clipboard_pill_bg"
+    private const val CHIP_ICON_TAG = "colorosnative_chip_icon"
 
     private val inClipboardDispatch = ThreadLocal<Boolean>()
-    private val pillBgMap = Collections.synchronizedMap(WeakHashMap<View, View>())
+
+    private enum class ChipKind {
+        SHARE,
+        REMOTE_COPY,
+        REMOTE_ACTION,
+    }
 
     private fun enabled(): Boolean = ModuleRuntime.getBool(PrefKeys.FORCE_NATIVE_CLIPBOARD, false)
 
@@ -117,46 +125,126 @@ internal object NativeClipboardHooker {
         return M3ClipboardPalette(secondary, onSecondary, surfaceBright, ripple)
     }
 
-    /** Crisp Material 3 Share icon vector (24x24 viewport) fallback if host chip ImageView lacks drawable. */
-    private class ShareVectorDrawable(color: Int) : Drawable() {
-        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    @Volatile private var pathCreateMethod: Method? = null
+    @Volatile private var pathMethodResolved = false
+
+    private fun parseFrameworkVectorPath(pathData: String): Path? {
+        if (!pathMethodResolved) {
+            synchronized(this) {
+                if (!pathMethodResolved) {
+                    pathCreateMethod = runCatching {
+                        Class.forName("android.util.PathParser")
+                            .getMethod("createPathFromPathData", String::class.java)
+                            .apply { isAccessible = true }
+                    }.getOrNull()
+                    pathMethodResolved = true
+                }
+            }
+        }
+        return runCatching { pathCreateMethod?.invoke(null, pathData) as? Path }.getOrNull()
+    }
+
+    /**
+     * Exact 1:1 `marble` `res/drawable/ic_screenshot_share.xml` (`48x48` viewport) vector drawable,
+     * with clean geometric fallback if `android.util.PathParser` is unavailable.
+     */
+    private class MarbleShareVectorDrawable(color: Int) : Drawable() {
+        private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.FILL
             this.color = color
         }
-        private val path = Path().apply {
-            // Material Symbols Outlined 'share' (24x24)
-            // Three nodes at (18,5), (6,12), (18,19) radius 2.6 + connecting bars
-            addCircle(18f, 5f, 2.6f, Path.Direction.CW)
-            addCircle(6f, 12f, 2.6f, Path.Direction.CW)
-            addCircle(18f, 19f, 2.6f, Path.Direction.CW)
-        }
         private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = 2.0f
+            strokeWidth = 3.6f
             strokeCap = Paint.Cap.ROUND
             this.color = color
         }
+        private val rawPath: Path? = parseFrameworkVectorPath(
+            "M36,32.17c-1.52,0 -2.89,0.59 -3.93,1.54L17.82,25.4c0.11,-0.45 0.18,-0.92 0.18,-1.4s-0.07,-0.95 -0.18,-1.4l14.1,-8.23c1.07,1 2.5,1.62 4.08,1.62 3.31,0 6,-2.69 6,-6s-2.69,-6 -6,-6 -6,2.69 -6,6c0,0.48 0.07,0.95 0.18,1.4l-14.1,8.23c-1.07,-1 -2.5,-1.62 -4.08,-1.62 -3.31,0 -6,2.69 -6,6s2.69,6 6,6c1.58,0 3.01,-0.62 4.08,-1.62l14.25,8.31c-0.1,0.42 -0.16,0.86 -0.16,1.31 0,3.22 2.61,5.83 5.83,5.83s5.83,-2.61 5.83,-5.83 -2.61,-5.83 -5.83,-5.83z"
+        )
+        private val scaledPath = Path()
+        private val scaleMatrix = Matrix()
 
         override fun draw(canvas: Canvas) {
             val b = bounds
             if (b.width() <= 0 || b.height() <= 0) return
-            val save = canvas.save()
-            canvas.translate(b.left.toFloat(), b.top.toFloat())
-            canvas.scale(b.width() / 24f, b.height() / 24f)
-            canvas.drawLine(8.2f, 10.7f, 15.8f, 6.3f, linePaint)
-            canvas.drawLine(8.2f, 13.3f, 15.8f, 17.7f, linePaint)
-            canvas.drawPath(path, paint)
-            canvas.restoreToCount(save)
+            val src = rawPath
+            if (src != null) {
+                scaleMatrix.reset()
+                scaleMatrix.setScale(b.width() / 48f, b.height() / 48f)
+                scaleMatrix.postTranslate(b.left.toFloat(), b.top.toFloat())
+                src.transform(scaleMatrix, scaledPath)
+                canvas.drawPath(scaledPath, fillPaint)
+            } else {
+                val save = canvas.save()
+                canvas.translate(b.left.toFloat(), b.top.toFloat())
+                canvas.scale(b.width() / 48f, b.height() / 48f)
+                canvas.drawLine(12f, 24f, 36f, 10f, linePaint)
+                canvas.drawLine(12f, 24f, 36f, 38f, linePaint)
+                canvas.drawCircle(36f, 10f, 6f, fillPaint)
+                canvas.drawCircle(12f, 24f, 6f, fillPaint)
+                canvas.drawCircle(36f, 38f, 5.83f, fillPaint)
+                canvas.restoreToCount(save)
+            }
         }
 
         override fun setAlpha(alpha: Int) {
-            paint.alpha = alpha
+            fillPaint.alpha = alpha
             linePaint.alpha = alpha
         }
 
         override fun setColorFilter(colorFilter: ColorFilter?) {
-            paint.colorFilter = colorFilter
+            fillPaint.colorFilter = colorFilter
             linePaint.colorFilter = colorFilter
+        }
+
+        @Deprecated("Deprecated in Java")
+        override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+    }
+
+    /**
+     * Exact 1:1 `marble` `res/drawable/ic_baseline_devices_24.xml` (`24x24` viewport) vector drawable
+     * used for `mRemoteCopyChip` (`2131232154`).
+     */
+    private class MarbleDevicesVectorDrawable(color: Int) : Drawable() {
+        private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            this.color = color
+        }
+        private val rawPath: Path? = parseFrameworkVectorPath(
+            "M4,6h18L22,4L4,4c-1.1,0 -2,0.9 -2,2v11L0,17v3h14v-3L4,17L4,6zM23,8h-6c-0.55,0 -1,0.45 -1,1v10c0,0.55 0.45,1 1,1h6c0.55,0 1,-0.45 1,-1L24,9c0,-0.55 -0.45,-1 -1,-1zM22,17h-4v-7h4v7z"
+        )
+        private val scaledPath = Path()
+        private val scaleMatrix = Matrix()
+
+        override fun draw(canvas: Canvas) {
+            val b = bounds
+            if (b.width() <= 0 || b.height() <= 0) return
+            val src = rawPath
+            if (src != null) {
+                scaleMatrix.reset()
+                scaleMatrix.setScale(b.width() / 24f, b.height() / 24f)
+                scaleMatrix.postTranslate(b.left.toFloat(), b.top.toFloat())
+                src.transform(scaleMatrix, scaledPath)
+                canvas.drawPath(scaledPath, fillPaint)
+            } else {
+                val save = canvas.save()
+                canvas.translate(b.left.toFloat(), b.top.toFloat())
+                canvas.scale(b.width() / 24f, b.height() / 24f)
+                canvas.drawRect(2f, 4f, 22f, 6f, fillPaint)
+                canvas.drawRect(2f, 6f, 4f, 17f, fillPaint)
+                canvas.drawRect(0f, 17f, 14f, 20f, fillPaint)
+                canvas.drawRect(16f, 8f, 24f, 20f, fillPaint)
+                canvas.restoreToCount(save)
+            }
+        }
+
+        override fun setAlpha(alpha: Int) {
+            fillPaint.alpha = alpha
+        }
+
+        override fun setColorFilter(colorFilter: ColorFilter?) {
+            fillPaint.colorFilter = colorFilter
         }
 
         @Deprecated("Deprecated in Java")
@@ -239,7 +327,9 @@ internal object NativeClipboardHooker {
         val fBottomToBottom = runCatching { clpClass?.getField("bottomToBottom") }.getOrNull()
         val fBottomToTop = runCatching { clpClass?.getField("bottomToTop") }.getOrNull()
         val fHorizontalBias = runCatching { clpClass?.getField("horizontalBias") }.getOrNull()
-        val clpCtor = runCatching { clpClass?.getConstructor(Int::class.javaPrimitiveType, Int::class.javaPrimitiveType) }.getOrNull()
+        val fMatchConstraintMaxWidth = runCatching { clpClass?.getField("matchConstraintMaxWidth") }.getOrNull()
+        val fMatchConstraintPercentWidth = runCatching { clpClass?.getField("matchConstraintPercentWidth") }.getOrNull()
+        val mValidate = runCatching { clpClass?.getMethod("validate")?.apply { isAccessible = true } }.getOrNull()
         val unset = -1
         val parentId = 0
 
@@ -267,7 +357,9 @@ internal object NativeClipboardHooker {
                 ModuleRuntime.hookFast("clipboard:cos17-style-remote-action-chip", m, XposedInterface.Hooker { chain ->
                     val chip = chain.proceed() as? View ?: return@Hooker null
                     if (enabled()) {
-                        styleActionChip(chip, iconOnly = false, isShare = false)
+                        val action = chain.args.getOrNull(1) as? RemoteAction
+                        val actionIcon = runCatching { action?.icon?.loadDrawable(chip.context)?.mutate() }.getOrNull()
+                        styleActionChip(chip, ChipKind.REMOTE_ACTION, actionIcon)
                     }
                     chip
                 })
@@ -303,7 +395,7 @@ internal object NativeClipboardHooker {
                     val borderInsetPx = dp(overlayView, 4f)
                     val borderTotalPx = previewSizePx + borderInsetPx * 2 // 88dp
                     val edgeStartPx = dp(overlayView, 12f)
-                    val edgeBottomPx = dp(overlayView, 10f)
+                    val edgeBottomPx = dp(overlayView, 12f)
 
                     // 1) Style preview_border (88dp x 88dp, 16dp radius, surfaceBright fill, 7dp elevation)
                     previewBorder.background = GradientDrawable().apply {
@@ -316,9 +408,8 @@ internal object NativeClipboardHooker {
                         if (clpClass?.isInstance(lp) == true) {
                             lp.width = borderTotalPx
                             lp.height = borderTotalPx
+                            lp.setMargins(edgeStartPx, 0, 0, edgeBottomPx)
                             lp.marginStart = edgeStartPx
-                            lp.bottomMargin = edgeBottomPx
-                            lp.topMargin = 0
                             lp.marginEnd = 0
                             fStartToStart?.setInt(lp, parentId)
                             fStartToEnd?.setInt(lp, unset)
@@ -328,6 +419,7 @@ internal object NativeClipboardHooker {
                             fBottomToTop?.setInt(lp, unset)
                             fTopToTop?.setInt(lp, unset)
                             fTopToBottom?.setInt(lp, unset)
+                            runCatching { mValidate?.invoke(lp) }
                             previewBorder.layoutParams = lp
                         }
                     }
@@ -351,6 +443,7 @@ internal object NativeClipboardHooker {
                             fEndToEnd?.setInt(lp, previewBorder.id)
                             fTopToTop?.setInt(lp, previewBorder.id)
                             fBottomToBottom?.setInt(lp, previewBorder.id)
+                            runCatching { mValidate?.invoke(lp) }
                             clipboardPreview.layoutParams = lp
                         }
                     }
@@ -372,19 +465,33 @@ internal object NativeClipboardHooker {
                     }
                     imagePreview?.setBackgroundColor(palette.secondary)
 
-                    // 3) Convert vertical ScrollView + vertical LinearLayout into marble horizontal action bar to the RIGHT of preview_border
+                    // 3) Style actionsScrollHost directly as marble's surfaceBright stadium container pill (4dp elevation,
+                    //    tucked underneath 7dp preview_border from startToStart=preview_border, bottomToBottom=preview_border).
                     val actionsScrollHost = (actionContainer.parent as? View)?.takeIf { it !== overlayView } ?: actionContainer
                     actionContainer.orientation = LinearLayout.HORIZONTAL
                     actionContainer.gravity = Gravity.CENTER_VERTICAL
-                    actionContainer.setPaddingRelative(dp(overlayView, 10f), dp(overlayView, 8f), dp(overlayView, 10f), dp(overlayView, 8f))
+                    actionContainer.background = null
                     actionContainer.dividerDrawable = WidthSpacerDrawable(dp(overlayView, 8f))
                     actionContainer.showDividers = LinearLayout.SHOW_DIVIDER_MIDDLE
-                    actionContainer.elevation = dp(overlayView, 4.2f).toFloat()
-                    actionsScrollHost.elevation = dp(overlayView, 4.2f).toFloat()
 
-                    if (actionsScrollHost.id == View.NO_ID) {
-                        actionsScrollHost.id = View.generateViewId()
+                    val leadUnderPreviewPx = borderTotalPx + dp(overlayView, 8f) // 88dp under preview_border + 8dp gap
+                    val pillPadEndPx = dp(overlayView, 8f)
+                    val pillPadVertPx = dp(overlayView, 8f)
+                    if (actionsScrollHost !== actionContainer) {
+                        actionsScrollHost.setPaddingRelative(0, 0, 0, 0)
+                        actionContainer.setPaddingRelative(leadUnderPreviewPx, pillPadVertPx, pillPadEndPx, pillPadVertPx)
+                    } else {
+                        actionContainer.setPaddingRelative(leadUnderPreviewPx, pillPadVertPx, pillPadEndPx, pillPadVertPx)
                     }
+
+                    actionsScrollHost.background = GradientDrawable().apply {
+                        shape = GradientDrawable.RECTANGLE
+                        cornerRadius = dp(overlayView, 999f).toFloat()
+                        setColor(palette.surfaceBright)
+                    }
+                    actionsScrollHost.clipToOutline = true
+                    actionsScrollHost.elevation = dp(overlayView, 4f).toFloat()
+                    actionContainer.elevation = 0f
 
                     (actionsScrollHost.layoutParams as? ViewGroup.MarginLayoutParams)?.let { lp ->
                         if (clpClass?.isInstance(lp) == true && previewBorder.id != View.NO_ID) {
@@ -393,9 +500,8 @@ internal object NativeClipboardHooker {
                             lp.setMargins(0, 0, dp(overlayView, 12f), 0)
                             lp.marginStart = 0
                             lp.marginEnd = dp(overlayView, 12f)
-                            actionsScrollHost.setPadding(0, 0, 0, 0)
-                            fStartToStart?.setInt(lp, unset)
-                            fStartToEnd?.setInt(lp, previewBorder.id)
+                            fStartToStart?.setInt(lp, previewBorder.id)
+                            fStartToEnd?.setInt(lp, unset)
                             fEndToEnd?.setInt(lp, unset)
                             fEndToStart?.setInt(lp, unset)
                             fTopToBottom?.setInt(lp, unset)
@@ -403,57 +509,24 @@ internal object NativeClipboardHooker {
                             fBottomToBottom?.setInt(lp, previewBorder.id)
                             fBottomToTop?.setInt(lp, unset)
                             fHorizontalBias?.setFloat(lp, 0f)
+                            fMatchConstraintMaxWidth?.setInt(lp, 0)
+                            fMatchConstraintPercentWidth?.setFloat(lp, 1f)
+                            runCatching { mValidate?.invoke(lp) }
                             actionsScrollHost.layoutParams = lp
                         }
                     }
 
-                    // 4) Create or update the stadium pill background (actionsPillBg) tucked behind preview_border -> actionsScrollHost
-                    var pillBg = pillBgMap[overlayView] ?: overlayView.findViewWithTag(PILL_BG_TAG)
-                    if (pillBg == null && clpCtor != null && previewBorder.id != View.NO_ID) {
-                        pillBg = View(overlayView.context).apply {
-                            id = View.generateViewId()
-                            tag = PILL_BG_TAG
-                            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                        }
-                        val pillLp = clpCtor.newInstance(0, 0) as ViewGroup.MarginLayoutParams
-                        fStartToStart?.setInt(pillLp, previewBorder.id)
-                        fEndToEnd?.setInt(pillLp, actionsScrollHost.id)
-                        fTopToTop?.setInt(pillLp, actionsScrollHost.id)
-                        fBottomToBottom?.setInt(pillLp, actionsScrollHost.id)
-                        overlayView.addView(pillBg, 0, pillLp)
-                        pillBgMap[overlayView] = pillBg
-                    }
-                    if (pillBg != null) {
-                        pillBg.background = GradientDrawable().apply {
-                            shape = GradientDrawable.RECTANGLE
-                            cornerRadius = dp(overlayView, 999f).toFloat()
-                            setColor(palette.surfaceBright)
-                        }
-                        pillBg.elevation = dp(overlayView, 4f).toFloat()
-                        (pillBg.layoutParams as? ViewGroup.MarginLayoutParams)?.let { pillLp ->
-                            if (clpClass?.isInstance(pillLp) == true && previewBorder.id != View.NO_ID) {
-                                pillLp.width = 0
-                                pillLp.height = 0
-                                fStartToStart?.setInt(pillLp, previewBorder.id)
-                                fEndToEnd?.setInt(pillLp, actionsScrollHost.id)
-                                fTopToTop?.setInt(pillLp, actionsScrollHost.id)
-                                fBottomToBottom?.setInt(pillLp, actionsScrollHost.id)
-                                pillBg.layoutParams = pillLp
-                            }
-                        }
-                    }
-
-                    // 5) Style mShareChip & mRemoteCopyChip as 44dp circular icon-only dark-teal M3 buttons
+                    // 4) Style mShareChip & mRemoteCopyChip as 48dp circular icon-only dark-teal M3 buttons
                     if (shareChip != null) {
-                        styleActionChip(shareChip, iconOnly = true, isShare = true)
+                        styleActionChip(shareChip, ChipKind.SHARE, null)
                     }
                     if (remoteCopyChip != null) {
-                        styleActionChip(remoteCopyChip, iconOnly = true, isShare = false)
+                        styleActionChip(remoteCopyChip, ChipKind.REMOTE_COPY, null)
                     }
                     for (idx in 0 until actionContainer.childCount) {
                         val ch = actionContainer.getChildAt(idx) ?: continue
                         if (ch !== shareChip && ch !== remoteCopyChip) {
-                            styleActionChip(ch, iconOnly = false, isShare = false)
+                            styleActionChip(ch, ChipKind.REMOTE_ACTION, null)
                         }
                     }
                     syncActionPillVisibility(overlayView, actionContainer)
@@ -479,9 +552,10 @@ internal object NativeClipboardHooker {
                     val v = chain.thisObject as? ViewGroup
                     val min = chain.args.getOrNull(0) as? Boolean ?: false
                     if (v != null && enabled()) {
-                        val pill = pillBgMap[v] ?: v.findViewWithTag(PILL_BG_TAG)
+                        val actionContainer = runCatching { fActionContainer?.get(v) as? LinearLayout }.getOrNull()
+                        val scrollHost = (actionContainer?.parent as? View)?.takeIf { it !== v }
                         if (min) {
-                            pill?.visibility = View.GONE
+                            scrollHost?.visibility = View.GONE
                         } else {
                             applyMarbleOverlayLayoutAndTheme(v)
                         }
@@ -491,7 +565,23 @@ internal object NativeClipboardHooker {
                 count++
             }
 
-            // Keep actionsPillBg alpha synchronized with mActionContainer during enter/exit animations
+            overlayViewCls.declaredMethods.firstOrNull { it.name == "setRemoteCopyVisibility" && it.parameterCount == 1 }?.let { m ->
+                deoptimizeSafe(m)
+                ModuleRuntime.hookFast("clipboard:cos17-remote-copy-vis", m, XposedInterface.Hooker { chain ->
+                    val res = chain.proceed()
+                    val v = chain.thisObject as? ViewGroup
+                    if (v != null && enabled()) {
+                        val actionContainer = runCatching { fActionContainer?.get(v) as? LinearLayout }.getOrNull()
+                        if (actionContainer != null) {
+                            syncActionPillVisibility(v, actionContainer)
+                        }
+                    }
+                    res
+                })
+                count++
+            }
+
+            // Keep actionsScrollHost stadium pill alpha synchronized with mActionContainer during enter/exit animations
             listOf("getEnterAnimation", "getExitAnimation").forEach { animMethodName ->
                 overlayViewCls.declaredMethods.firstOrNull { it.name == animMethodName && it.parameterCount == 0 }?.let { m ->
                     deoptimizeSafe(m)
@@ -500,20 +590,20 @@ internal object NativeClipboardHooker {
                         val v = chain.thisObject as? ViewGroup ?: return@Hooker anim
                         if (!enabled()) return@Hooker anim
                         val actionContainer = runCatching { fActionContainer?.get(v) as? LinearLayout }.getOrNull()
-                        val pill = pillBgMap[v] ?: v.findViewWithTag(PILL_BG_TAG)
-                        if (pill != null && actionContainer != null) {
+                        val scrollHost = (actionContainer?.parent as? View)?.takeIf { it !== v }
+                        if (scrollHost != null && actionContainer != null) {
                             if (animMethodName == "getEnterAnimation") {
-                                pill.alpha = 0f
+                                scrollHost.alpha = 0f
                             }
                             val syncer = ValueAnimator.ofFloat(0f, 1f).apply {
                                 duration = anim.totalDuration.coerceIn(250L, 600L)
                                 addUpdateListener {
-                                    pill.alpha = actionContainer.alpha
+                                    scrollHost.alpha = actionContainer.alpha
                                 }
                             }
                             anim.addListener(object : AnimatorListenerAdapter() {
                                 override fun onAnimationEnd(animation: Animator) {
-                                    pill.alpha = actionContainer.alpha
+                                    scrollHost.alpha = actionContainer.alpha
                                 }
                             })
                             return@Hooker AnimatorSet().apply {
@@ -530,33 +620,35 @@ internal object NativeClipboardHooker {
             Reflect.findClassIfExists("com.android.systemui.clipboardoverlay.ClipboardOverlayController", loader)?.let { ctrlCls ->
                 val fView = runCatching { ctrlCls.getDeclaredField("mView").apply { isAccessible = true } }.getOrNull()
                 val fModel = runCatching { ctrlCls.getDeclaredField("mClipboardModel").apply { isAccessible = true } }.getOrNull()
+                var getTypeMethod: Method? = null
                 ctrlCls.declaredMethods.firstOrNull { it.name == "setExpandedView" && it.parameterCount == 1 }?.let { m ->
                     deoptimizeSafe(m)
                     ModuleRuntime.hookFast("clipboard:cos17-ctrl-expanded-view", m, XposedInterface.Hooker { chain ->
                         val ctrl = chain.thisObject
                         val view = runCatching { fView?.get(ctrl) as? ViewGroup }.getOrNull()
-                        if (view != null && enabled()) {
-                            // Ensure mShareChip becomes visible BEFORE runnable.run() starts animateIn()!
+                        fun ensureShareVisibleAndStyled() {
+                            if (view == null || !enabled()) return
                             val model = runCatching { fModel?.get(ctrl) }.getOrNull()
                             val typeEnum = runCatching {
-                                model?.javaClass?.methods?.firstOrNull { it.name == "getType" && it.parameterCount == 0 }?.invoke(model) as? Enum<*>
+                                if (model != null) {
+                                    val gm = getTypeMethod ?: model.javaClass.methods.firstOrNull {
+                                        it.name == "getType" && it.parameterCount == 0
+                                    }?.also { getTypeMethod = it }
+                                    gm?.invoke(model) as? Enum<*>
+                                } else null
                             }.getOrNull()
                             if (typeEnum == null || typeEnum.name != "OTHER") {
-                                (runCatching { fShareChip?.get(view) as? View }.getOrNull())?.visibility = View.VISIBLE
+                                (runCatching { fShareChip?.get(view) as? View }.getOrNull())?.let { sc ->
+                                    sc.visibility = View.VISIBLE
+                                    sc.alpha = 1f
+                                }
                             }
                             applyMarbleOverlayLayoutAndTheme(view)
                         }
+                        // Ensure mShareChip becomes visible BEFORE runnable.run() starts animateIn()!
+                        ensureShareVisibleAndStyled()
                         val res = chain.proceed()
-                        if (view != null && enabled()) {
-                            val model = runCatching { fModel?.get(ctrl) }.getOrNull()
-                            val typeEnum = runCatching {
-                                model?.javaClass?.methods?.firstOrNull { it.name == "getType" && it.parameterCount == 0 }?.invoke(model) as? Enum<*>
-                            }.getOrNull()
-                            if (typeEnum == null || typeEnum.name != "OTHER") {
-                                (runCatching { fShareChip?.get(view) as? View }.getOrNull())?.visibility = View.VISIBLE
-                            }
-                            applyMarbleOverlayLayoutAndTheme(view)
-                        }
+                        ensureShareVisibleAndStyled()
                         res
                     })
                     count++
@@ -567,7 +659,6 @@ internal object NativeClipboardHooker {
     }
 
     private fun syncActionPillVisibility(overlayView: ViewGroup, actionContainer: LinearLayout) {
-        val pill = pillBgMap[overlayView] ?: overlayView.findViewWithTag(PILL_BG_TAG) ?: return
         var anyVisible = false
         for (i in 0 until actionContainer.childCount) {
             val ch = actionContainer.getChildAt(i)
@@ -579,23 +670,71 @@ internal object NativeClipboardHooker {
         val scrollHost = (actionContainer.parent as? View)?.takeIf { it !== overlayView } ?: actionContainer
         if (anyVisible && actionContainer.visibility == View.VISIBLE) {
             if (scrollHost.visibility != View.VISIBLE) scrollHost.visibility = View.VISIBLE
-            if (pill.visibility != View.VISIBLE) pill.visibility = View.VISIBLE
         } else {
-            pill.visibility = View.GONE
+            scrollHost.visibility = View.GONE
         }
     }
 
-    private fun styleActionChip(chip: View, iconOnly: Boolean, isShare: Boolean) {
+    /**
+     * Strips ColorOS's inner `#3E3E3E` capsule `LinearLayout` inside `OplusOverlayActionChip`,
+     * injects a dedicated `ImageView` (since `oplus_overlay_action_chip.xml` has NO `<ImageView>`),
+     * and styles the chip 1:1 with `marble`'s `48dp` circular (`Share` / `Remote copy`) or tonal pill
+     * (`RemoteAction`) M3 button.
+     */
+    private fun styleActionChip(chip: View, kind: ChipKind, explicitIcon: Drawable?) {
         runCatching {
             val palette = resolvePalette(chip.context)
             val res = chip.resources
             val pkg = chip.context.packageName
             val iconId = res.getIdentifier("overlay_action_chip_icon", "id", pkg)
             val textId = res.getIdentifier("overlay_action_chip_text", "id", pkg)
-            val iv = (if (iconId != 0) chip.findViewById<ImageView>(iconId) else null) ?: findFirstImageView(chip)
-            val tv = (if (textId != 0) chip.findViewById<TextView>(textId) else null) ?: findFirstTextView(chip)
 
-            val chipHeightPx = dp(chip, 44f)
+            // Locate or neutralize inner LinearLayout inside OplusOverlayActionChip (FrameLayout)
+            val innerLinear: LinearLayout? = when {
+                chip is LinearLayout -> chip
+                chip is ViewGroup && chip.childCount > 0 && chip.getChildAt(0) is LinearLayout ->
+                    chip.getChildAt(0) as LinearLayout
+                else -> null
+            }
+
+            if (innerLinear != null && innerLinear !== chip) {
+                innerLinear.background = null
+                innerLinear.minimumWidth = 0
+                innerLinear.minimumHeight = 0
+                innerLinear.setPadding(0, 0, 0, 0)
+                innerLinear.gravity = Gravity.CENTER
+                innerLinear.orientation = LinearLayout.HORIZONTAL
+                val flp = (innerLinear.layoutParams as? FrameLayout.LayoutParams)
+                    ?: FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+                flp.width = ViewGroup.LayoutParams.MATCH_PARENT
+                flp.height = ViewGroup.LayoutParams.MATCH_PARENT
+                flp.gravity = Gravity.CENTER
+                flp.setMargins(0, 0, 0, 0)
+                innerLinear.layoutParams = flp
+            }
+
+            val tv = (if (textId != 0) chip.findViewById<TextView>(textId) else null) ?: findFirstTextView(chip)
+            var iv = (if (iconId != 0) chip.findViewById<ImageView>(iconId) else null)
+                ?: (chip.findViewWithTag(CHIP_ICON_TAG) as? ImageView)
+                ?: findFirstImageView(chip)
+
+            if (iv == null && chip is ViewGroup) {
+                val hostGroup = innerLinear ?: chip
+                iv = ImageView(chip.context).apply {
+                    tag = CHIP_ICON_TAG
+                    scaleType = ImageView.ScaleType.FIT_CENTER
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                }
+                val iconPx = dp(chip, 22f)
+                val initLp = if (hostGroup is LinearLayout) {
+                    LinearLayout.LayoutParams(iconPx, iconPx).apply { gravity = Gravity.CENTER }
+                } else {
+                    FrameLayout.LayoutParams(iconPx, iconPx, Gravity.CENTER)
+                }
+                hostGroup.addView(iv, 0, initLp)
+            }
+
+            val chipSizePx = dp(chip, 48f) // marble: 12dp + 24dp + 12dp = 48dp circle
             val bgShape = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = dp(chip, 999f).toFloat()
@@ -607,66 +746,119 @@ internal object NativeClipboardHooker {
                 setColor(Color.WHITE)
             }
             chip.background = RippleDrawable(ColorStateList.valueOf(palette.ripple), bgShape, maskShape)
-            chip.minimumWidth = chipHeightPx
-            chip.minimumHeight = chipHeightPx
+            chip.minimumWidth = chipSizePx
+            chip.minimumHeight = chipSizePx
 
-            if (chip is LinearLayout) {
+            if (chip is FrameLayout) {
+                // Ensure FrameLayout centers children
+                chip.foregroundGravity = Gravity.CENTER
+            } else if (chip is LinearLayout) {
                 chip.gravity = Gravity.CENTER
                 chip.orientation = LinearLayout.HORIZONTAL
             }
 
+            val iconOnly = (kind == ChipKind.SHARE || kind == ChipKind.REMOTE_COPY)
             if (iconOnly) {
                 tv?.visibility = View.GONE
                 chip.setPadding(0, 0, 0, 0)
-                val lp = (chip.layoutParams as? LinearLayout.LayoutParams) ?: LinearLayout.LayoutParams(chipHeightPx, chipHeightPx)
-                lp.width = chipHeightPx
-                lp.height = chipHeightPx
+                val lp = (chip.layoutParams as? LinearLayout.LayoutParams)
+                    ?: LinearLayout.LayoutParams(chipSizePx, chipSizePx)
+                lp.width = chipSizePx
+                lp.height = chipSizePx
+                lp.gravity = Gravity.CENTER_VERTICAL
                 lp.setMargins(0, 0, 0, 0)
+                lp.marginStart = 0
+                lp.marginEnd = 0
                 chip.layoutParams = lp
+
                 if (iv != null) {
-                    val iconPx = dp(chip, 20f)
-                    if (isShare && iv.drawable == null) {
-                        val sysShareId = res.getIdentifier("ic_screenshot_share", "drawable", pkg)
-                            .takeIf { it != 0 }
-                            ?: android.R.drawable.ic_menu_share
-                        val loaded = runCatching { chip.context.getDrawable(sysShareId)?.mutate() }.getOrNull()
-                        iv.setImageDrawable(loaded ?: ShareVectorDrawable(palette.onSecondary))
-                    } else if (isShare) {
-                        // Replace any non-standard ColorOS share glyph with clean M3 share vector if needed
-                        val sysShareId = res.getIdentifier("ic_screenshot_share", "drawable", pkg)
-                        if (sysShareId != 0) {
-                            runCatching { chip.context.getDrawable(sysShareId)?.mutate() }?.getOrNull()?.let { iv.setImageDrawable(it) }
-                        }
+                    val iconPx = dp(chip, 22f)
+                    val vectorDrawable: Drawable = when (kind) {
+                        ChipKind.SHARE -> MarbleShareVectorDrawable(palette.onSecondary)
+                        else -> MarbleDevicesVectorDrawable(palette.onSecondary)
                     }
+                    iv.setImageDrawable(vectorDrawable)
+                    iv.imageTintList = null
+                    iv.clearColorFilter()
                     iv.visibility = View.VISIBLE
+                    iv.alpha = 1f
                     iv.scaleType = ImageView.ScaleType.FIT_CENTER
-                    iv.imageTintList = ColorStateList.valueOf(palette.onSecondary)
-                    iv.setColorFilter(palette.onSecondary, PorterDuff.Mode.SRC_IN)
-                    (iv.layoutParams as? ViewGroup.MarginLayoutParams)?.let { ilp ->
-                        ilp.width = iconPx
-                        ilp.height = iconPx
-                        ilp.setMargins(0, 0, 0, 0)
-                        ilp.marginStart = 0
-                        ilp.marginEnd = 0
-                        iv.layoutParams = ilp
+                    when (val ilp = iv.layoutParams) {
+                        is LinearLayout.LayoutParams -> {
+                            ilp.width = iconPx
+                            ilp.height = iconPx
+                            ilp.gravity = Gravity.CENTER
+                            ilp.setMargins(0, 0, 0, 0)
+                            ilp.marginStart = 0
+                            ilp.marginEnd = 0
+                            iv.layoutParams = ilp
+                        }
+                        is FrameLayout.LayoutParams -> {
+                            ilp.width = iconPx
+                            ilp.height = iconPx
+                            ilp.gravity = Gravity.CENTER
+                            ilp.setMargins(0, 0, 0, 0)
+                            ilp.marginStart = 0
+                            ilp.marginEnd = 0
+                            iv.layoutParams = ilp
+                        }
+                        is ViewGroup.MarginLayoutParams -> {
+                            ilp.width = iconPx
+                            ilp.height = iconPx
+                            ilp.setMargins(0, 0, 0, 0)
+                            ilp.marginStart = 0
+                            ilp.marginEnd = 0
+                            iv.layoutParams = ilp
+                        }
                     }
                 }
             } else {
                 val padH = dp(chip, 14f)
                 chip.setPaddingRelative(padH, 0, padH, 0)
                 val lp = (chip.layoutParams as? LinearLayout.LayoutParams)
-                    ?: LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, chipHeightPx)
+                    ?: LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, chipSizePx)
                 lp.width = ViewGroup.LayoutParams.WRAP_CONTENT
-                lp.height = chipHeightPx
+                lp.height = chipSizePx
+                lp.gravity = Gravity.CENTER_VERTICAL
                 lp.setMargins(0, 0, 0, 0)
+                lp.marginStart = 0
+                lp.marginEnd = 0
                 chip.layoutParams = lp
-                iv?.let {
-                    it.imageTintList = ColorStateList.valueOf(palette.onSecondary)
-                    it.setColorFilter(palette.onSecondary, PorterDuff.Mode.SRC_IN)
+
+                if (iv != null) {
+                    if (explicitIcon != null) {
+                        iv.setImageDrawable(explicitIcon)
+                    }
+                    if (iv.drawable != null) {
+                        val iconPx = dp(chip, 20f)
+                        val gapPx = dp(chip, 8f)
+                        iv.visibility = View.VISIBLE
+                        iv.alpha = 1f
+                        iv.imageTintList = ColorStateList.valueOf(palette.onSecondary)
+                        iv.setColorFilter(palette.onSecondary, PorterDuff.Mode.SRC_IN)
+                        (iv.layoutParams as? ViewGroup.MarginLayoutParams)?.let { ilp ->
+                            ilp.width = iconPx
+                            ilp.height = iconPx
+                            ilp.setMargins(0, 0, gapPx, 0)
+                            ilp.marginStart = 0
+                            ilp.marginEnd = gapPx
+                            iv.layoutParams = ilp
+                        }
+                    } else {
+                        iv.visibility = View.GONE
+                    }
                 }
                 tv?.let {
+                    it.visibility = View.VISIBLE
+                    it.maxLines = 1
                     it.setTextColor(palette.onSecondary)
                     it.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                    (it.layoutParams as? ViewGroup.MarginLayoutParams)?.let { tlp ->
+                        tlp.setMargins(0, 0, 0, 0)
+                        tlp.marginStart = 0
+                        tlp.marginEnd = 0
+                        it.layoutParams = tlp
+                    }
                 }
             }
         }
