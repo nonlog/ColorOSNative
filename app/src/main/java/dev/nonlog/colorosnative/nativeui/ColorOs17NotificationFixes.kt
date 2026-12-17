@@ -2852,11 +2852,11 @@ internal object ColorOs17NotificationFixes {
                 val expanded = runCatching { nccExpandedField?.getBoolean(container) }.getOrNull() ?: false
                 val summaryRow = (runCatching { nccContainingField?.get(container) as? View }.getOrNull())
                     ?: (getObjectFieldInHierarchy(container, "mContainingNotification") as? View)
-                var visibleChildRows = 0
+                var activeChildRows = 0
                 if (container is ViewGroup) {
                     for (ci in 0 until container.childCount) {
                         val ch = container.getChildAt(ci) ?: continue
-                        if (ch.visibility == View.VISIBLE && ch.alpha > 0.05f && ch.javaClass.simpleName.endsWith("ExpandableNotificationRow")) {
+                        if (ch.javaClass.simpleName.endsWith("ExpandableNotificationRow")) {
                             val dismissed = runCatching {
                                 findFieldInHierarchy(ch.javaClass, "mDismissed")?.getBoolean(ch)
                             }.getOrNull() ?: false
@@ -2865,12 +2865,12 @@ internal object ColorOs17NotificationFixes {
                             }.getOrNull() ?: false
                             val swipingOut = ch.width > 0 && abs(ch.translationX) > ch.width * 0.30f
                             if (!dismissed && !removed && !swipingOut) {
-                                visibleChildRows++
+                                activeChildRows++
                             }
                         }
                     }
                 }
-                val effectiveExpanded = expanded && visibleChildRows >= 2
+                val effectiveExpanded = expanded && activeChildRows >= 2
                 if (effectiveExpanded) {
                     if (groupHeader.visibility != View.VISIBLE) groupHeader.visibility = View.VISIBLE
                     if (groupHeader.alpha < 1f) groupHeader.alpha = 1f
@@ -2914,7 +2914,7 @@ internal object ColorOs17NotificationFixes {
                     if (groupHeader.background != null) {
                         groupHeader.background = null
                     }
-                    if (expanded && visibleChildRows < 2) {
+                    if (expanded && activeChildRows < 2) {
                         groupHeader.alpha = 0f
                         groupHeader.visibility = View.INVISIBLE
                     }
