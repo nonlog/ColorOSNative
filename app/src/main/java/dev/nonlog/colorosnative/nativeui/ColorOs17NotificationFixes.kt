@@ -1677,7 +1677,9 @@ internal object ColorOs17NotificationFixes {
                                 !isShelfOnKeyguard(shelf)
                             ) {
                                 val shelfVs = runCatching { getViewStateMethod?.invoke(shelf) }.getOrNull()
+                                val shadeExp = AospPanelsBridge.currentShadeExpansionFraction()
                                 val forceHide = countRenderableShelfIcons(shelf) == 0 ||
+                                    shadeExp < 0.85f ||
                                     AospPanelsBridge.isFullQsOrEditorCoveringNotifications() ||
                                     AospPanelsBridge.shouldSuppressNotificationStackDraw() ||
                                     AospPanelsBridge.currentQsExpansionFraction() > 0.15f
@@ -1692,13 +1694,32 @@ internal object ColorOs17NotificationFixes {
                                     shelf.visibility = View.INVISIBLE
                                     shelf.alpha = 0f
                                 } else {
+                                    val shelfFade = ((shadeExp - 0.85f) / 0.15f).coerceIn(0f, 1f)
                                     runCatching { findFieldInHierarchy(shelf.javaClass, "mHideBackground")?.setBoolean(shelf, false) }
                                     shelf.visibility = View.VISIBLE
-                                    shelf.alpha = 1f
+                                    shelf.alpha = shelfFade
                                     runCatching {
                                         (shelfIconsField?.get(shelf) as? View)?.let {
                                             it.visibility = View.VISIBLE
-                                            it.alpha = 1f
+                                            it.alpha = shelfFade
+                                        }
+                                    }
+                                    // Suppress tiny (<28dp) clipped card slivers peeking directly above NotificationShelf
+                                    val nsslParent = shelf.parent as? ViewGroup
+                                    if (nsslParent != null && getClipBottomMethod != null) {
+                                        val minVisiblePx = dp(shelf, 28f)
+                                        for (i in 0 until nsslParent.childCount) {
+                                            val row = nsslParent.getChildAt(i) ?: continue
+                                            if (row.visibility != View.VISIBLE || row === shelf) continue
+                                            if (!row.javaClass.simpleName.endsWith("ExpandableNotificationRow")) continue
+                                            val clipB = (runCatching { getClipBottomMethod.invoke(row) as? Number }.getOrNull())?.toInt() ?: 0
+                                            if (clipB > 0) {
+                                                val actH = (runCatching { cachedPublicMethod(row.javaClass, "getActualHeight", 0)?.invoke(row) as? Number }.getOrNull())?.toInt() ?: row.height
+                                                val visH = (actH - clipB).coerceAtLeast(0)
+                                                if (visH < minVisiblePx) {
+                                                    row.alpha = (visH.toFloat() / minVisiblePx.toFloat()).coerceIn(0f, 1f)
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -1821,7 +1842,8 @@ internal object ColorOs17NotificationFixes {
                             ModuleRuntime.hookFast("panels:cos17-shelf-qs-draw-guard:$drawName", m, XposedInterface.Hooker { chain ->
                                 val shelf = chain.thisObject as? View
                                 if (shelf != null && AospPanelsBridge.isNotificationCardsEnabled() && !isShelfOnKeyguard(shelf)) {
-                                    if (AospPanelsBridge.isFullQsOrEditorCoveringNotifications() ||
+                                    if (AospPanelsBridge.currentShadeExpansionFraction() < 0.85f ||
+                                        AospPanelsBridge.isFullQsOrEditorCoveringNotifications() ||
                                         AospPanelsBridge.shouldSuppressNotificationStackDraw() ||
                                         AospPanelsBridge.currentQsExpansionFraction() > 0.15f
                                     ) {
@@ -1897,7 +1919,7 @@ internal object ColorOs17NotificationFixes {
                                 runCatching {
                                     val tol = 4f * cachedDensity
                                     val stackEnd = if (cachedStackEnd > 200f) cachedStackEnd else (cachedNsslHeight - 48f * cachedDensity)
-                                    val qsCovering = AospPanelsBridge.isFullQsOrEditorCoveringNotifications() || AospPanelsBridge.shouldSuppressNotificationStackDraw() || AospPanelsBridge.currentQsExpansionFraction() > 0.15f
+                                    val qsCovering = AospPanelsBridge.currentShadeExpansionFraction() < 0.85f || AospPanelsBridge.isFullQsOrEditorCoveringNotifications() || AospPanelsBridge.shouldSuppressNotificationStackDraw() || AospPanelsBridge.currentQsExpansionFraction() > 0.15f
                                     val isOverflowing = !qsCovering && doesUnlockedStackOverflow(nssl, ambient, stackEnd, cachedMarginBottom, tol)
                                     for (i in 0 until nssl.childCount) {
                                         val child = nssl.getChildAt(i) ?: continue
