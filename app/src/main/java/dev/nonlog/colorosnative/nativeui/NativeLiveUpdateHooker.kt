@@ -292,6 +292,7 @@ internal object NativeLiveUpdateHooker {
                 // required by Compose `OngoingActivityChipKt.ChipIcon` -> `StatusBarNotificationIconViewStore.iconView(key)`
                 // for BOTH Ongoing Call Chips (`CallChipViewModel`) and genuine Live Update Notification Chips (`NotifChipsViewModel`).
                 installStatusBarChipIconPackRestore(loader)
+                installOngoingCallChipRestore(loader)
             }
 
             ready = true
@@ -485,6 +486,52 @@ internal object NativeLiveUpdateHooker {
                 HookLog.i(TAG, "Installed ColorOS 17 IconPack.getStatusBarChipIcon restore for Ongoing Call & Live Update chips")
             }.onFailure {
                 HookLog.w(TAG, "IconPack.getStatusBarChipIcon restore skipped", it)
+            }
+        }
+
+        private fun installOngoingCallChipRestore(loader: ClassLoader) {
+            runCatching {
+                // On ColorOS 17, Android 16/17 Dialer sets requestPromotedOngoing(true) on CallStyle
+                // notifications, causing CallChipInteractor$special$$inlined$map$1$2.emit() to drop
+                // OngoingCallModel.InCall -> NoCall assuming NotifChipsViewModel will render it,
+                // even when ColorOS did not populate promotedContent (promotedContent == null).
+                // Force getRequestedPromotion() -> false whenever promotedContent == null so
+                // CallChipViewModel always emits the native Android 17 [phone 00:24] chronometer chip.
+                val inCallClass = Reflect.findClassIfExists(
+                    "com.android.systemui.statusbar.phone.ongoingcall.shared.model.OngoingCallModel$InCall",
+                    loader
+                ) ?: return
+                val getPromoContent = inCallClass.declaredMethods.firstOrNull {
+                    it.name == "getPromotedContent" && it.parameterCount == 0
+                }?.apply { isAccessible = true }
+                val getReqPromo = inCallClass.declaredMethods.firstOrNull {
+                    it.name == "getRequestedPromotion" && it.parameterCount == 0
+                }?.apply { isAccessible = true }
+
+                Reflect.findClassIfExists(
+                    "com.android.systemui.statusbar.chips.call.domain.interactor.CallChipInteractor$special$$inlined$map$1$2",
+                    loader
+                )?.declaredMethods?.firstOrNull { it.name == "emit" && it.parameterCount == 2 }?.let { emitM ->
+                    runCatching { ModuleRuntime.requireModule().deoptimize(emitM) }
+                }
+
+                if (getReqPromo != null) {
+                    runCatching { ModuleRuntime.requireModule().deoptimize(getReqPromo) }
+                    ModuleRuntime.hookMethod(getReqPromo, object : MethodHook() {
+                        override fun after(param: Param) {
+                            if (!active() || param.throwable != null) return
+                            if (param.result != true) return
+                            val self = param.thisObject ?: return
+                            val promoted = runCatching { getPromoContent?.invoke(self) }.getOrNull()
+                            if (promoted == null) {
+                                param.result = false
+                            }
+                        }
+                    })
+                    HookLog.i(TAG, "Installed OngoingCallModel.InCall unpromoted CallChip restore hook")
+                }
+            }.onFailure {
+                HookLog.w(TAG, "OngoingCallModel.InCall CallChip restore skipped", it)
             }
         }
 
