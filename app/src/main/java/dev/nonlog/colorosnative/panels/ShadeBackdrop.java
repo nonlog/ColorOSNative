@@ -59,7 +59,7 @@ final class ShadeBackdrop implements View.OnAttachStateChangeListener {
     private Field depthExt;
     private Field qsExpansion;
     private float activeExpansion;
-    private volatile long suppressUnlockedTailUntilMs;
+    private Method setBlurAndScale;
     private WeakReference<Object> releasedScrimRef;
     private WeakReference<Object> releasedDepthRef;
     private WeakReference<Object> releasedViewExtRef;
@@ -110,6 +110,7 @@ final class ShadeBackdrop implements View.OnAttachStateChangeListener {
         this.color = Reflect.method(this.runtime.type("com.android.systemui.shade.ui.ShadeColors"), "shadePanel", Context.class, Boolean.TYPE, Boolean.TYPE);
         this.blurSupported = Reflect.method(clsType3, "isBlurCurrentlySupported", new Class[0]);
         this.setAmount = Reflect.method(clsType6, "setBlurAmount", Float.TYPE, String.class);
+        this.setBlurAndScale = Reflect.optionalMethod(clsType6, "setBlurAndScaleAmount", Float.TYPE, String.class);
         this.setScaleAmount = Reflect.optionalMethod(clsType6, "setScaleAmount", Float.TYPE, String.class);
         this.schedule = Reflect.method(clsType, "scheduleUpdate", new Class[0]);
         this.updateSpring = Reflect.method(clsType, "updateShadeAnimationBlur", Integer.TYPE, Float.TYPE, Float.TYPE, Boolean.TYPE);
@@ -142,22 +143,35 @@ final class ShadeBackdrop implements View.OnAttachStateChangeListener {
         });
         this.runtime.module.hook(this.setAmount).setId("native-panels:shade-single-blur").intercept(new XposedInterface.Hooker() {
             public final Object intercept(XposedInterface.Chain chain) throws Throwable {
-                return onHookInstall4(chain);
+                return onHookBlurOrScale(chain, true);
             }
         });
+        if (this.setBlurAndScale != null) {
+            this.runtime.module.hook(this.setBlurAndScale).setId("native-panels:shade-single-blur-scale").intercept(new XposedInterface.Hooker() {
+                public final Object intercept(XposedInterface.Chain chain) throws Throwable {
+                    return onHookBlurOrScale(chain, true);
+                }
+            });
+        }
+        if (this.setScaleAmount != null) {
+            this.runtime.module.hook(this.setScaleAmount).setId("native-panels:shade-single-scale").intercept(new XposedInterface.Hooker() {
+                public final Object intercept(XposedInterface.Chain chain) throws Throwable {
+                    return onHookBlurOrScale(chain, false);
+                }
+            });
+        }
         this.runtime.module.hook(method4).setId("native-panels:shade-material-tint").intercept(new XposedInterface.Hooker() {
             public final Object intercept(XposedInterface.Chain chain) throws Throwable {
                 return onHookInstall5(chain);
             }
         });
         // CRITICAL: Never pass an already-hooked Method to module.deoptimize() (corrupts LSPlant hook trampoline).
-        // Only deoptimize unhooked callers so their inner calls to setBlurAmount dispatch cleanly.
+        // Only deoptimize unhooked callers so their inner calls to setBlurAmount / setBlurAndScaleAmount dispatch cleanly.
         Method[] methodArr = {
             this.schedule,
             this.updateSpring,
             this.onBlurApplied,
-            method6,
-            Reflect.method(clsType6, "setBlurAndScaleAmount", Float.TYPE, String.class)
+            method6
         };
         for (int i = 0; i < methodArr.length; i++) {
             this.runtime.module.deoptimize(methodArr[i]);
@@ -165,8 +179,8 @@ final class ShadeBackdrop implements View.OnAttachStateChangeListener {
         this.ready = true;
     }
 
-    private boolean isSuppressingUnlockedTail() {
-        if (SystemClock.uptimeMillis() >= this.suppressUnlockedTailUntilMs) {
+    private boolean isUnlockedCollapsedTail(Object extTarget, Object depthTarget) {
+        if (this.behind != null || this.releasing) {
             return false;
         }
         try {
@@ -174,16 +188,24 @@ final class ShadeBackdrop implements View.OnAttachStateChangeListener {
             if (scrimObj == null) {
                 return false;
             }
+            if (extTarget != null && (this.releasedViewExtRef == null || this.releasedViewExtRef.get() != extTarget)) {
+                return false;
+            }
+            if (depthTarget != null && (this.releasedDepthRef == null || this.releasedDepthRef.get() != depthTarget)) {
+                return false;
+            }
             String stateName = ((Enum<?>) this.state.get(scrimObj)).name();
             if (!"UNLOCKED".equals(stateName)) {
                 return false;
             }
-            if (this.bouncerTransition.getBoolean(scrimObj) || this.occluding.getBoolean(scrimObj)) {
+            if (this.bouncerTransition.getBoolean(scrimObj)
+                    || this.occluding.getBoolean(scrimObj)
+                    || this.unlocking.getBoolean(scrimObj)) {
                 return false;
             }
             float panelExp = this.expansion.getFloat(scrimObj);
             float qsExp = this.qsExpansion != null ? this.qsExpansion.getFloat(scrimObj) : 0.0f;
-            return panelExp <= 0.02f && qsExp <= 0.02f;
+            return panelExp <= 0.002f && qsExp <= 0.002f;
         } catch (Throwable ignored) {
             return false;
         }
@@ -205,7 +227,7 @@ final class ShadeBackdrop implements View.OnAttachStateChangeListener {
         if (obj != null && obj != this.depth) {
             remember(obj, (View) this.root.get(obj));
         }
-        if (obj != null && (obj == this.depth || (this.depth == null && this.releasedDepthRef != null && obj == this.releasedDepthRef.get() && isSuppressingUnlockedTail()))) {
+        if (obj != null && (obj == this.depth || isUnlockedCollapsedTail(null, obj))) {
             return false;
         }
         return chain.proceed();
@@ -221,22 +243,32 @@ final class ShadeBackdrop implements View.OnAttachStateChangeListener {
     }
 
     Object onHookInstall3(XposedInterface.Chain chain) throws Throwable {
+        Object extSelf = chain.getThisObject();
+        if (this.scrim == null && isUnlockedCollapsedTail(null, null)) {
+            Object releasedScrim = this.releasedScrimRef != null ? this.releasedScrimRef.get() : null;
+            if (releasedScrim != null && this.vendor.get(releasedScrim) == extSelf) {
+                this.behindAlpha.setFloat(releasedScrim, 0.0f);
+                return null;
+            }
+        }
         Object objProceed = chain.proceed();
         Object obj = this.scrim;
-        if (obj != null && this.vendor.get(obj) == chain.getThisObject()) {
+        if (obj != null && this.vendor.get(obj) == extSelf) {
             applyTint();
         }
         return objProceed;
     }
 
-    Object onHookInstall4(XposedInterface.Chain chain) throws Throwable {
+    Object onHookBlurOrScale(XposedInterface.Chain chain, boolean isBlurCall) throws Throwable {
         Object extThis = chain.getThisObject();
         float reqVal = ((Float) chain.getArg(0)).floatValue();
         if (this.viewExtension == extThis) {
-            this.lastVendorAmount = reqVal;
+            if (isBlurCall) {
+                this.lastVendorAmount = reqVal;
+            }
             return null;
         }
-        if (!this.releasing && reqVal > 0.001f && this.releasedViewExtRef != null && this.releasedViewExtRef.get() == extThis && isSuppressingUnlockedTail()) {
+        if (reqVal > 0.001f && isUnlockedCollapsedTail(extThis, null)) {
             return null;
         }
         return chain.proceed();
@@ -295,7 +327,6 @@ final class ShadeBackdrop implements View.OnAttachStateChangeListener {
         float prevExp = this.activeExpansion;
         this.activeExpansion = "KEYGUARD".equals(stateName) ? qsExp : ("SHADE_LOCKED".equals(stateName) ? Math.max(panelExp, qsExp) : panelExp);
         if ("UNLOCKED".equals(stateName) && prevExp > 0.002f && this.activeExpansion <= 0.002f) {
-            this.suppressUnlockedTailUntilMs = SystemClock.uptimeMillis() + 450L;
             this.releasedScrimRef = new WeakReference<>(obj);
             if (obj2 != null) {
                 this.releasedDepthRef = new WeakReference<>(obj2);
@@ -369,7 +400,6 @@ final class ShadeBackdrop implements View.OnAttachStateChangeListener {
                 if ("BOUNCER".equals(stName) || "BOUNCER_SCRIMMED".equals(stName)) {
                     restoreAmount = this.lastVendorAmount;
                 } else if ("UNLOCKED".equals(stName)) {
-                    this.suppressUnlockedTailUntilMs = SystemClock.uptimeMillis() + 450L;
                     this.releasedScrimRef = new WeakReference<>(scrimRef);
                     this.releasedDepthRef = depthRef != null ? new WeakReference<>(depthRef) : null;
                     this.releasedViewExtRef = obj != null ? new WeakReference<>(obj) : null;

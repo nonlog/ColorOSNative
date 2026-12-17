@@ -1087,7 +1087,6 @@ final class NotificationCards {
                 continue;
             }
             List<View> listSortedVisibleStackChildren = AospPanelsBridge.sortedVisibleStackChildren(viewGroup);
-            boolean pullingDown = AospPanelsBridge.isShadePullingDown();
             Card card2 = null;
             for (int i3 = 0; i3 < listSortedVisibleStackChildren.size(); i3++) {
                 View view = listSortedVisibleStackChildren.get(i3);
@@ -1099,9 +1098,9 @@ final class NotificationCards {
                         card2 = null;
                     } else {
                         card3.measuredThisPass = true;
-                        int effGap = pullingDown ? Math.max(card3.joinGap, Math.round(view.getResources().getDisplayMetrics().density * 10f)) : card3.joinGap;
-                        int effTol = pullingDown ? Math.max(card3.alignmentTolerance, Math.round(view.getResources().getDisplayMetrics().density * 12f)) : card3.alignmentTolerance;
-                        int clipLimit = pullingDown ? Math.max(card3.joinGap, Math.round(view.getResources().getDisplayMetrics().density * 16f)) : card3.joinGap;
+                        int effGap = card3.joinGap;
+                        int effTol = card3.alignmentTolerance;
+                        int clipLimit = card3.joinGap;
                         if (card2 != null
                                 && AospPanelsBridge.sameNotificationSection(card2.row, view)
                                 && sameSeam(card2.stackBottom, card3.stackTop, card2.stackX, card3.stackX, card2.row.getWidth(), view.getWidth(), effGap, effTol)
@@ -1235,7 +1234,7 @@ final class NotificationCards {
 
     static boolean sameSeam(float f, float f2, float f3, float f4, int i, int i2, int i3, int i4) {
         float f5 = f2 - f;
-        return f5 >= ((float) (-i4)) && f5 <= ((float) (i3 + JOIN_TOP)) && Math.abs(f3 - f4) <= ((float) i4) && i > 0 && Math.abs(i - i2) <= i4;
+        return f5 >= ((float) (-Math.min(i4, 4))) && f5 <= ((float) (i3 + JOIN_TOP)) && Math.abs(f3 - f4) <= ((float) i4) && i > 0 && Math.abs(i - i2) <= i4;
     }
 
     void beginPull() {
@@ -1445,7 +1444,7 @@ final class NotificationCards {
             rippleDrawable.setCallback(callback);
             resources.getIdentifier("notification_corner_radius_small", "dimen", view.getContext().getPackageName());
             this.innerRadius = dp(4);
-            this.joinGap = dp(12);
+            this.joinGap = dp(6);
             this.alignmentTolerance = Math.max(NotificationCards.JOIN_TOP, dp(NotificationCards.JOIN_TOP));
             // Aligned with marble Android 17: 24dp outer corners keep single-line collapsed cards
             // as crisp rounded rectangles (straight vertical sides) instead of half-circle pills.

@@ -467,6 +467,12 @@ final class NotificationStackScrim {
                 return;
             }
             this.rawTop = iRound;
+            if (this.stack instanceof ViewGroup && f >= 0.50f) {
+                int clampedStackTop = resolveFirstStackItemScrimTop((ViewGroup) this.stack, iRound);
+                if (clampedStackTop > iRound) {
+                    iRound = clampedStackTop;
+                }
+            }
             this.shadeFraction = f;
             this.paintedTop = iRound;
             int i4 = iRound - this.hostPos[1];
@@ -523,6 +529,40 @@ final class NotificationStackScrim {
             hide();
             this.problem = e.toString();
         }
+    }
+
+    private int resolveFirstStackItemScrimTop(ViewGroup stackGroup, int currentTop) {
+        try {
+            float density = stackGroup.getResources().getDisplayMetrics().density;
+            stackGroup.getLocationInWindow(this.scrimPos);
+            int stackWinTop = this.scrimPos[1];
+            int bestDesiredTop = Integer.MAX_VALUE;
+            int count = stackGroup.getChildCount();
+            for (int idx = 0; idx < count; idx++) {
+                View child = stackGroup.getChildAt(idx);
+                if (child == null || child.getVisibility() != View.VISIBLE || child.getAlpha() <= 0.05f || child.getHeight() <= 0) {
+                    continue;
+                }
+                String simple = child.getClass().getSimpleName();
+                boolean isHeader = simple.contains("SectionHeader");
+                boolean isRow = simple.endsWith("ExpandableNotificationRow");
+                if (!isHeader && !isRow) {
+                    continue;
+                }
+                int childScreenTop = stackWinTop + Math.round(child.getY());
+                int desired = isHeader
+                        ? (childScreenTop + Math.round(density * 2.0f))
+                        : (childScreenTop - Math.round(density * 16.0f));
+                if (desired < bestDesiredTop) {
+                    bestDesiredTop = desired;
+                }
+            }
+            if (bestDesiredTop != Integer.MAX_VALUE && bestDesiredTop > currentTop) {
+                return bestDesiredTop;
+            }
+        } catch (Throwable ignored) {
+        }
+        return currentTop;
     }
 
     private static float topRadius(WindowInsets windowInsets, boolean z, float f) {

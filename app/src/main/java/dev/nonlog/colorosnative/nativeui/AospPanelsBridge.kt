@@ -366,6 +366,13 @@ object AospPanelsBridge {
         private val viewRootRef = WeakReference(viewRootObj)
         val viewRoot: Any? get() = viewRootRef.get()
         var hostViewRef: WeakReference<View>? = null
+        var capsuleShape: Boolean = false
+        private val capsulePath = Path()
+        private val capsuleStartOval = RectF()
+        private val capsuleEndOval = RectF()
+        private val capsuleFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+        }
         private var targetBlurRadiusPx: Int = 0
         private var managedFillColor: Int = Color.TRANSPARENT
         private var blurOpacityScale: Float = 1f
@@ -583,6 +590,61 @@ object AospPanelsBridge {
         override fun draw(canvas: Canvas) {
             if (!blurActive && targetBlurRadiusPx > 0 && drawableAlpha > 2) {
                 syncBlurGeometry()
+            }
+            if (capsuleShape) {
+                val b = bounds
+                val bw = b.width().toFloat()
+                val bh = b.height().toFloat()
+                if (bw <= 1f || bh <= 1f) return
+                val l = b.left.toFloat()
+                val t = b.top.toFloat()
+                val r = b.right.toFloat()
+                val bot = b.bottom.toFloat()
+                capsulePath.reset()
+                if (bw >= bh) {
+                    val d = bh
+                    capsuleStartOval.set(l, t, l + d, bot)
+                    capsuleEndOval.set(r - d, t, r, bot)
+                    capsulePath.arcTo(capsuleStartOval, 90f, 180f, true)
+                    capsulePath.arcTo(capsuleEndOval, 270f, 180f, false)
+                    capsulePath.close()
+                } else {
+                    val d = bw
+                    capsuleStartOval.set(l, t, r, t + d)
+                    capsuleEndOval.set(l, bot - d, r, bot)
+                    capsulePath.arcTo(capsuleStartOval, 180f, 180f, true)
+                    capsulePath.arcTo(capsuleEndOval, 0f, 180f, false)
+                    capsulePath.close()
+                }
+                val saveCount = canvas.save()
+                try {
+                    canvas.clipPath(capsulePath)
+                    if (blurActive) {
+                        hostViewRef?.get()?.let { hv ->
+                            seedBlurDrawableWindowRectIfNeeded(
+                                blurDrawable = blurDrawable,
+                                isOplusPostEffect = isOplusPostEffect,
+                                hostView = hv,
+                                offsetX = 0f,
+                                offsetY = 0f,
+                                bl = lastLeft,
+                                bt = lastTop,
+                                br = lastRight,
+                                bbot = lastBottom,
+                            )
+                        }
+                        blurDrawable.draw(canvas)
+                    }
+                    val baseAlpha = Color.alpha(managedFillColor)
+                    val effAlpha = ((baseAlpha * drawableAlpha) / 255).coerceIn(0, 255)
+                    if (effAlpha > 0) {
+                        capsuleFillPaint.color = (managedFillColor and 0x00FFFFFF) or (effAlpha shl 24)
+                        canvas.drawPath(capsulePath, capsuleFillPaint)
+                    }
+                } finally {
+                    canvas.restoreToCount(saveCount)
+                }
+                return
             }
             if (blurActive) {
                 hostViewRef?.get()?.let { hv ->
@@ -897,12 +959,16 @@ object AospPanelsBridge {
             val cat = notif?.category.orEmpty()
             val isOngoing = notif != null && (notif.flags and android.app.Notification.FLAG_ONGOING_EVENT) != 0
 
-            // Bucket 0: TopOngoing / Ongoing Call / Colorized FGS (always separate from regular cards)
+            // Bucket -1: Standalone Ongoing Call (always detached by 10dp/14dp gap, never joined to FGS or regular cards)
             if (cat == android.app.Notification.CATEGORY_CALL ||
                 template.contains("CallStyle") ||
-                (isOngoing && (pkg == "com.android.incallui" || pkg == "com.google.android.dialer" || pkg == "com.android.dialer" || pkg == "com.android.server.telecom")) ||
-                (notif?.extras?.getBoolean(android.app.Notification.EXTRA_COLORIZED) == true)
+                (isOngoing && (pkg == "com.android.incallui" || pkg == "com.google.android.dialer" || pkg == "com.android.dialer" || pkg == "com.android.server.telecom"))
             ) {
+                return@runCatching -1
+            }
+
+            // Bucket 0: TopOngoing / Colorized FGS (always separate from regular cards)
+            if (notif?.extras?.getBoolean(android.app.Notification.EXTRA_COLORIZED) == true) {
                 return@runCatching 0
             }
 
@@ -940,7 +1006,9 @@ object AospPanelsBridge {
     @JvmStatic
     fun sameNotificationSection(rowA: View?, rowB: View?): Boolean {
         if (rowA == null || rowB == null) return false
-        return notificationSectionBucket(rowA) == notificationSectionBucket(rowB)
+        val bucketA = notificationSectionBucket(rowA)
+        if (bucketA < 0) return false
+        return bucketA == notificationSectionBucket(rowB)
     }
 
     @JvmStatic
@@ -1339,24 +1407,14 @@ object AospPanelsBridge {
         val qsEffect1 = if (isDark) eff1Dark else eff1Light
         val qsEffect2 = if (isDark) eff2Dark else eff2Light
 
-        // 5. Unlocked Shade notification cards & NotificationShelf: pre-composite marble dynamic system_surface_effect_1
-        //    over (notifScrim @ 50% over dark-composited shadeBackdrop) into `#142222` Dark / `#D4E5E5` Light (1:1 marble).
-        val effectiveBackdropForTray = if (isDark) {
-            blendRgb(shadeBackdropOpaque, Color.BLACK, 0.76f)
-        } else {
-            shadeBackdropOpaque
-        }
-        val shadeTrayBase = blendRgb(notifScrim, effectiveBackdropForTray, 0.50f)
-        val eff1ShadeSrc = if (isDark) {
+        // 5. Unlocked Shade notification cards, NotificationShelf & FooterView pills:
+        //    1:1 marble AndroidColorScheme.surfaceEffect1 translucent tonal fill drawn SRC_OVER
+        //    on top of the already-blurred ShadeBackdrop + NotificationStackScrim (zero per-card BlurDrawable).
+        val frostedShade = if (isDark) {
             eff1Dark
         } else {
             Color.argb(0x96, Color.red(eff1Light), Color.green(eff1Light), Color.blue(eff1Light))
         }
-        val frostedShade = blendRgb(
-            eff1ShadeSrc,
-            shadeTrayBase,
-            (Color.alpha(eff1ShadeSrc) / 255f).coerceIn(0f, 1f),
-        ) or -0x1000000
 
         // 6. Lockscreen notification cards over 260px hardware BlurDrawable:
         //    Exact algebraic equivalence to marble's 24% Dark Lockscreen wallpaper dim + 0x8A system_surface_effect_1_dark:
@@ -2241,23 +2299,74 @@ object AospPanelsBridge {
         if (bgNormal.clipToOutline) bgNormal.clipToOutline = false
 
         val ctx = shelf.context
+        val onKg = isRowOnKeyguard(shelf)
         val density = ctx.resources.displayMetrics.density
         val targetH = (48f * density).roundToInt().coerceAtLeast(2)
         val h = targetH
         val w = (if (bgNormal.width > 0) bgNormal.width else shelf.width).coerceAtLeast(2)
         val pillR = minOf(w, h) / 2f
         val targetRadii = floatArrayOf(pillR, pillR, pillR, pillR, pillR, pillR, pillR, pillR)
+        val targetSurface = resolveCardColorForSurface(ctx, onKg)
 
-        shelfBlurEntries.remove(shelf)?.let { old ->
-            runCatching { shelf.removeOnAttachStateChangeListener(old.attachListener) }
-            old.release()
+        val wantKgBlur = onKg &&
+            isLockscreenCardTransparencyEnabled() &&
+            isCrossWindowBlurActive(ctx) &&
+            shelf.isAttachedToWindow
+
+        val activeLayerZero: GradientDrawable = if (wantKgBlur) {
+            ensureBlurDrawableHandles()
+            val vri = runCatching { getViewRootImplMethod?.invoke(shelf) }.getOrNull()
+            var entry = shelfBlurEntries[shelf]
+            if (entry != null && entry.viewRoot !== vri) {
+                runCatching { shelf.removeOnAttachStateChangeListener(entry.attachListener) }
+                entry.release()
+                shelfBlurEntries.remove(shelf)
+                entry = null
+            }
+            if (entry == null && vri != null) {
+                val created = createManagedBlurDrawable(shelf, vri, preferAospBlur = true)
+                if (created != null) {
+                    val l = object : View.OnAttachStateChangeListener {
+                        override fun onViewAttachedToWindow(v: View) {}
+                        override fun onViewDetachedFromWindow(v: View) {
+                            shelfBlurEntries.remove(v)?.release()
+                        }
+                    }
+                    shelf.addOnAttachStateChangeListener(l)
+                    entry = FrostedBlurGradientDrawable(vri, created.first, created.second, baseGrad, l)
+                    shelfBlurEntries[shelf] = entry
+                }
+            }
+            if (entry != null) {
+                entry.capsuleShape = true
+                entry.hostViewRef = WeakReference(bgNormal)
+                entry.applyManagedStyle(
+                    blurRadiusPx = cardBlurRadiusPx(ctx),
+                    fillColor = resolveFrostedCardTintColor(ctx, onKeyguard = true),
+                    radiusPx = pillR,
+                    blurLayerOpacity = 1.0f,
+                )
+                entry.cornerRadii = targetRadii
+                entry
+            } else {
+                val cap = extractExistingCapsuleDrawable(rawDrawable) ?: TrueCapsuleGradientDrawable(baseGrad)
+                cap.cornerRadii = targetRadii
+                cap.setColor(targetSurface)
+                cap
+            }
+        } else {
+            shelfBlurEntries.remove(shelf)?.let { old ->
+                runCatching { shelf.removeOnAttachStateChangeListener(old.attachListener) }
+                old.release()
+            }
+            val cap = extractExistingCapsuleDrawable(rawDrawable) ?: TrueCapsuleGradientDrawable(baseGrad)
+            cap.cornerRadii = targetRadii
+            cap.setColor(targetSurface)
+            cap
         }
-        val opaqueSurface = (resolveCardColorForSurface(ctx, onKeyguard = false) and 0x00FFFFFF) or -0x1000000
+
         baseGrad.cornerRadii = targetRadii
-        baseGrad.setColor(opaqueSurface)
-        val capsuleDrawable = extractExistingCapsuleDrawable(rawDrawable) ?: TrueCapsuleGradientDrawable(baseGrad)
-        capsuleDrawable.cornerRadii = targetRadii
-        capsuleDrawable.setColor(opaqueSurface)
+        baseGrad.setColor(targetSurface)
         runCatching {
             val bgCls = bgNormal.javaClass
             runCatching { bgCls.getMethod("setActualWidth", Int::class.javaPrimitiveType).invoke(bgNormal, w) }
@@ -2267,7 +2376,7 @@ object AospPanelsBridge {
             runCatching { bgCls.getDeclaredField("mTopOverlap").apply { isAccessible = true }.setInt(bgNormal, 0) }
             runCatching { bgCls.getDeclaredField("mBottomOverlap").apply { isAccessible = true }.setInt(bgNormal, 0) }
             runCatching { bgCls.getDeclaredField("mBottomIsRounded").apply { isAccessible = true }.setBoolean(bgNormal, true) }
-            runCatching { bgCls.getDeclaredField("mTintColor").apply { isAccessible = true }.setInt(bgNormal, opaqueSurface) }
+            runCatching { bgCls.getDeclaredField("mTintColor").apply { isAccessible = true }.setInt(bgNormal, targetSurface) }
             runCatching {
                 val radiiField = bgCls.getDeclaredField("mCornerRadii").apply { isAccessible = true }
                 val curRadii = radiiField.get(bgNormal) as? FloatArray
@@ -2283,7 +2392,7 @@ object AospPanelsBridge {
                 proxy?.javaClass?.methods?.firstOrNull { it.name == "setBlurEnabled" && it.parameterCount == 1 }?.invoke(proxy, false)
             }
         }
-        installGradientLayerZero(bgNormal, customBgField, rawDrawable, capsuleDrawable, w, h)
+        installGradientLayerZero(bgNormal, customBgField, rawDrawable, activeLayerZero, w, h)
         bgNormal.invalidate()
     }
 
