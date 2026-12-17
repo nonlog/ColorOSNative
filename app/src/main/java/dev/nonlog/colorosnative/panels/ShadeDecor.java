@@ -1218,6 +1218,15 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
             } else {
                 syncContentMotion();
             }
+            if (!this.lockedShade && this.layout != null && !this.preview.visible()) {
+                float se = this.layout.shadeExpansion;
+                float edgeFade = se < 0.25f ? Math.max(0.0f, Math.min(1.0f, (se - 0.08f) / 0.17f)) : 1.0f;
+                if (Math.abs(this.frame.getAlpha() - edgeFade) > 0.005f) {
+                    this.frame.setAlpha(edgeFade);
+                }
+            } else if (this.frame.getAlpha() != 1.0f) {
+                this.frame.setAlpha(1.0f);
+            }
             FrameLayout frameLayout2 = this.headerHost;
             if (frameLayout2 != null && frameLayout2.getParent() == this.frame) {
                 this.headerHost.setAlpha(this.layout.qsAlpha());

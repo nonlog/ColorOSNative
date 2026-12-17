@@ -2140,7 +2140,9 @@ object AospPanelsBridge {
         val palette = resolvePalette(ctx)
         val borderWidthPx = 0
         val borderColor = Color.TRANSPARENT
-        val wantBlur = isShadeCardTransparencyEnabled() && isCrossWindowBlurActive(ctx) && row.isAttachedToWindow
+        // Aligned with AOSP Android 17 (marble): HUN banners use opaque M3 surfaceContainerHigh
+        // without cross-window background blur (eliminates translucent text bleed-through).
+        val wantBlur = false
         val w = (if (bgView.width > 0) bgView.width else row.width).coerceAtLeast(2)
         val h = (if (bgView.height > 0) bgView.height else row.height).coerceAtLeast(2)
 
