@@ -2042,32 +2042,31 @@ object AospPanelsBridge {
         trackedShelves.add(shelf)
         val ctx = shelf.context
         val onKg = isRowOnKeyguard(shelf)
-        val wantTranslucent = if (onKg) isLockscreenCardTransparencyEnabled() else isShadeCardTransparencyEnabled()
-        // Only use card/shelf-level hardware BlurDrawable on raw Lockscreen (onKg == true);
-        // Unlocked Shade already sits over 250px ShadeBackdrop + NotificationStackScrim (AGENTS.md §7.2).
-        val crossBlur = onKg && wantTranslucent && isCrossWindowBlurActive(ctx)
+        // Aligned with live marble Android 17 (1000011304.mp4 & 1797484330145.png):
+        // - Lockscreen bottom-left overflow pill is an OPAQUE solid light/dark M3 pill (24dp all corners, NO translucent blur).
+        // - Unlocked Shade NotificationShelf is an OPAQUE M3 surface with joined-bottom radii (4dp top, 24dp bottom)
+        //   separated by a 2dp gap from the 4dp-bottom card above it.
         val h = (if (bgNormal.height > 0) bgNormal.height else shelf.height).coerceAtLeast(2)
         val w = (if (bgNormal.width > 0) bgNormal.width else shelf.width).coerceAtLeast(2)
         val density = ctx.resources.displayMetrics.density
         val pillR = (minOf(w, h) / 2f).coerceAtMost(24f * density)
         val innerR = 4f * density
         val outerR = 24f * density
-        // On Unlocked Shade, NotificationShelf sits directly beneath the notification stack:
-        // use AOSP M3 Expressive joined-bottom radii (4dp top, 24dp bottom) instead of full pill.
         val unlockedRadii = floatArrayOf(innerR, innerR, innerR, innerR, outerR, outerR, outerR, outerR)
 
-        if (!crossBlur || !shelf.isAttachedToWindow) {
-            shelfBlurEntries.remove(shelf)?.let { old ->
-                runCatching { shelf.removeOnAttachStateChangeListener(old.attachListener) }
-                old.release()
-            }
-            // Aligned with marble Android 17 (marble_shelf_ref.jpg): NotificationShelf is ALWAYS
-            // a detached full-pill (24dp all 4 corners) with ~12dp gap below the last 24dp card.
-            baseGrad.cornerRadius = pillR
-            baseGrad.setColor(resolveCardColorForSurface(ctx, onKeyguard = onKg))
-            installGradientLayerZero(bgNormal, customBgField, rawDrawable, baseGrad, w, h)
-            return
+        shelfBlurEntries.remove(shelf)?.let { old ->
+            runCatching { shelf.removeOnAttachStateChangeListener(old.attachListener) }
+            old.release()
         }
+        val opaqueSurface = (resolveCardColorForSurface(ctx, onKeyguard = false) and 0x00FFFFFF) or -0x1000000
+        if (onKg) {
+            baseGrad.cornerRadius = pillR
+        } else {
+            baseGrad.cornerRadii = unlockedRadii
+        }
+        baseGrad.setColor(opaqueSurface)
+        installGradientLayerZero(bgNormal, customBgField, rawDrawable, baseGrad, w, h)
+        return
 
         ensureBlurDrawableHandles()
         val vri = runCatching { getViewRootImplMethod?.invoke(shelf) }.getOrNull()

@@ -120,13 +120,19 @@ internal object NativeLiveUpdateHooker {
 
         private fun isGenuineNativeChipEntry(entry: Any?): Boolean {
             if (entry == null) return false
-            val notif = runCatching {
-                (Reflect.callMethod(entry, "getSbn") as? StatusBarNotification)?.notification
+            val sbn = runCatching {
+                Reflect.callMethod(entry, "getSbn") as? StatusBarNotification
             }.getOrNull() ?: return false
+            val notif = sbn.notification ?: return false
             val template = notif.extras?.getString(Notification.EXTRA_TEMPLATE).orEmpty()
+            val pkg = sbn.packageName.orEmpty()
+            val isDialerOngoing = (notif.flags and Notification.FLAG_ONGOING_EVENT) != 0 &&
+                (pkg == "com.android.incallui" || pkg == "com.google.android.dialer" ||
+                    pkg == "com.android.dialer" || pkg == "com.android.server.telecom")
             if (notif.category == Notification.CATEGORY_CALL ||
                 template == Notification.CallStyle::class.java.name ||
-                template.contains("CallStyle")
+                template.contains("CallStyle") ||
+                isDialerOngoing
             ) {
                 return true
             }

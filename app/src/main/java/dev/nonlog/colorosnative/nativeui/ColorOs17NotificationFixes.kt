@@ -1312,7 +1312,7 @@ internal object ColorOs17NotificationFixes {
                     runCatching {
                         showShelfField?.setBoolean(shelf, true)
                         enableShelfClipField?.setBoolean(shelf, true)
-                        shelfPaddingField?.setInt(shelf, dp(shelf, 12f))
+                        shelfPaddingField?.setInt(shelf, dp(shelf, 2f))
                         shelfCornerAnimField?.setFloat(shelf, dp(shelf, 48f).toFloat())
                         val isNight = (shelf.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
                         val opaqueShelfBg = (AospPanelsBridge.resolveCardColorForSurface(shelf.context, onKeyguard = false) and 0x00FFFFFF) or -0x1000000
@@ -1633,6 +1633,78 @@ internal object ColorOs17NotificationFixes {
                     return count
                 }
 
+                class PackedShelfPlan(
+                    val views: List<View>,
+                    val dotView: View,
+                    val padH: Int,
+                    val iconSize: Int,
+                    val iconGap: Int,
+                    val dotSize: Int,
+                    val shelfH: Int,
+                )
+
+                val shelfPackedPlans = Collections.synchronizedMap(WeakHashMap<ViewGroup, PackedShelfPlan>())
+                val shelfOverflowDots = Collections.synchronizedMap(WeakHashMap<ViewGroup, View>())
+
+                fun getOrCreateOverflowDot(iconsGroup: ViewGroup, shelf: View): View {
+                    val isNight = (shelf.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+                    val dotColor = if (isNight) 0xFFBFC8C9.toInt() else 0xFF5F6368.toInt()
+                    val existing = shelfOverflowDots[iconsGroup]
+                    if (existing != null) {
+                        (existing.background as? GradientDrawable)?.setColor(dotColor)
+                        return existing
+                    }
+                    val dot = View(shelf.context).apply {
+                        background = GradientDrawable().apply {
+                            shape = GradientDrawable.OVAL
+                            setColor(dotColor)
+                        }
+                        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                    }
+                    shelfOverflowDots[iconsGroup] = dot
+                    return dot
+                }
+
+                fun applyPackedShelfLayout(iconsGroup: ViewGroup) {
+                    val plan = shelfPackedPlans[iconsGroup] ?: return
+                    val h = if (iconsGroup.height > 0) iconsGroup.height else plan.shelfH
+                    var curX = plan.padH
+                    for (v in plan.views) {
+                        if (v.parent !== iconsGroup) continue
+                        val sz = if (v === plan.dotView) plan.dotSize else plan.iconSize
+                        val top = ((h - sz) / 2).coerceAtLeast(0)
+                        val exactSpec = View.MeasureSpec.makeMeasureSpec(sz, View.MeasureSpec.EXACTLY)
+                        v.measure(exactSpec, exactSpec)
+                        v.layout(curX, top, curX + sz, top + sz)
+                        v.translationX = 0f
+                        v.translationY = 0f
+                        v.scaleX = 1f
+                        v.scaleY = 1f
+                        v.alpha = 1f
+                        if (v.visibility != View.VISIBLE) v.visibility = View.VISIBLE
+                        curX += sz + plan.iconGap
+                    }
+                }
+
+                // Enforce packed horizontal layout on NotificationShelfIconContainer so ColorOS/AOSP
+                // icon-state animations never spread 2 icons apart or hide the trailing overflow dot.
+                if (shelfIconsClass != null) {
+                    listOf("onLayout", "applyIconStates", "calculateIconXTranslations").forEach { mName ->
+                        generateSequence<Class<*>>(shelfIconsClass) { it.superclass }
+                            .mapNotNull { cls -> cls.declaredMethods.firstOrNull { it.name == mName } }
+                            .firstOrNull()?.let { m ->
+                                ModuleRuntime.hookFast("panels:cos17-shelf-icons-pack:$mName", m, XposedInterface.Hooker { chain ->
+                                    val res = chain.proceed()
+                                    val self = chain.thisObject as? ViewGroup
+                                    if (self != null && shelfIconsClass.isInstance(self) && AospPanelsBridge.isNotificationCardsEnabled()) {
+                                        applyPackedShelfLayout(self)
+                                    }
+                                    res
+                                })
+                            }
+                    }
+                }
+
                 fun syncKeyguardOverflowShelf(shelf: View, nssl: ViewGroup, vs: Any) {
                     val iconsGroup = runCatching { shelfIconsField?.get(shelf) as? ViewGroup }.getOrNull()
                     if (iconsGroup == null || AospPanelsBridge.isFullQsOrEditorCoveringNotifications() || AospPanelsBridge.shouldSuppressNotificationStackDraw()) {
@@ -1683,34 +1755,40 @@ internal object ColorOs17NotificationFixes {
                             return
                         }
                         val targetShelfH = dp(shelf, 48f)
-                        val iconSize = dp(shelf, 22f)
-                        val iconGap = dp(shelf, 8f)
-                        val padH = dp(shelf, 14f)
-                        val compactW = padH * 2 + overflowIcons.size * iconSize + (overflowIcons.size - 1).coerceAtLeast(0) * iconGap
+                        val iconSize = dp(shelf, 20f)
+                        val iconGap = dp(shelf, 6f)
+                        val padH = dp(shelf, 12f)
+                        val shownIcons = if (overflowIcons.size > 3) overflowIcons.subList(0, 3) else overflowIcons
+                        val showDot = overflowIcons.size > 3
+                        val dotSize = dp(shelf, 5f)
+                        val dotExtra = if (showDot) (iconGap + dotSize) else 0
+                        val compactW = padH * 2 + shownIcons.size * iconSize + (shownIcons.size - 1).coerceAtLeast(0) * iconGap + dotExtra
                         keyguardShelfCompactWidth[shelf] = compactW
-                        val activeSet = HashSet<View>(overflowIcons)
+                        val dotView = getOrCreateOverflowDot(iconsGroup, shelf)
+                        val ordered = ArrayList<View>(shownIcons.size + (if (showDot) 1 else 0))
+                        ordered.addAll(shownIcons)
+                        if (showDot) ordered.add(dotView)
+                        val activeSet = HashSet<View>(ordered)
                         for (idx in iconsGroup.childCount - 1 downTo 0) {
                             val ex = iconsGroup.getChildAt(idx) ?: continue
                             if (!activeSet.contains(ex)) iconsGroup.removeViewAt(idx)
                         }
-                        val top = ((targetShelfH - iconSize) / 2).coerceAtLeast(0)
-                        val exactSpec = View.MeasureSpec.makeMeasureSpec(iconSize, View.MeasureSpec.EXACTLY)
-                        overflowIcons.forEachIndexed { idx, ic ->
-                            if (ic.visibility != View.VISIBLE) ic.visibility = View.VISIBLE
-                            ic.alpha = 1f
-                            ic.translationX = 0f
-                            ic.translationY = 0f
-                            val curP = ic.parent
+                        ordered.forEach { childV ->
+                            if (childV.visibility != View.VISIBLE) childV.visibility = View.VISIBLE
+                            childV.alpha = 1f
+                            childV.translationX = 0f
+                            childV.translationY = 0f
+                            val curP = childV.parent
+                            val sz = if (childV === dotView) dotSize else iconSize
                             if (curP !== iconsGroup) {
-                                (curP as? ViewGroup)?.removeView(ic)
-                                iconsGroup.addView(ic, ViewGroup.LayoutParams(iconSize, iconSize))
+                                (curP as? ViewGroup)?.removeView(childV)
+                                iconsGroup.addView(childV, ViewGroup.LayoutParams(sz, sz))
                             }
-                            ic.measure(exactSpec, exactSpec)
-                            val left = padH + idx * (iconSize + iconGap)
-                            ic.layout(left, top, left + iconSize, top + iconSize)
                         }
+                        shelfPackedPlans[iconsGroup] = PackedShelfPlan(ordered, dotView, padH, iconSize, iconGap, dotSize, targetShelfH)
+                        applyPackedShelfLayout(iconsGroup)
                         vsHeightField?.setInt(vs, targetShelfH)
-                        vsYField?.setFloat(vs, lastVisibleBottom + dp(shelf, 10f))
+                        vsYField?.setFloat(vs, lastVisibleBottom + dp(shelf, 2f))
                         vsGoneField?.setBoolean(vs, false)
                         vsHiddenField?.setBoolean(vs, false)
                         setViewStateAlpha(vs, 1f)
@@ -1728,39 +1806,66 @@ internal object ColorOs17NotificationFixes {
                     val iconsGroup = runCatching { shelfIconsField?.get(shelf) as? ViewGroup }.getOrNull() ?: return
                     val nssl = shelf.parent as? ViewGroup ?: return
                     runCatching {
-                        val iconSize = dp(shelf, 22f)
-                        val activeIcons = HashSet<View>()
+                        val shelfH = if (shelf.height > 0) shelf.height else dp(shelf, 48f)
+                        val shelfVs = getViewStateMethod?.invoke(shelf)
+                        val shelfTop = (shelfVs?.let { runCatching { vsYField?.getFloat(it) }.getOrNull() })
+                            ?: (if (shelf.y > 100f) shelf.y else (nssl.height - shelfH - dp(shelf, 16f)).toFloat())
+                        val tol = dp(shelf, 6f).toFloat()
+                        val overflowIcons = ArrayList<View>(8)
                         for (i in 0 until nssl.childCount) {
                             val child = nssl.getChildAt(i) ?: continue
-                            if (child.visibility == View.GONE || child === shelf) continue
+                            if (child === shelf) continue
                             if (!child.javaClass.simpleName.endsWith("ExpandableNotificationRow")) continue
+                            val dismissed = runCatching {
+                                (findFieldInHierarchy(child.javaClass, "mDismissed")?.getBoolean(child)) ?: false
+                            }.getOrDefault(false)
+                            val removed = runCatching {
+                                (findFieldInHierarchy(child.javaClass, "mRemoved")?.getBoolean(child)) ?: false
+                            }.getOrDefault(false)
+                            if (dismissed || removed) continue
+                            val rvs = getViewStateMethod?.invoke(child)
+                            val rGone = (rvs?.let { runCatching { vsGoneField?.getBoolean(it) }.getOrNull() }) ?: false
+                            val rHidden = (rvs?.let { runCatching { vsHiddenField?.getBoolean(it) }.getOrNull() }) ?: false
+                            val rY = (rvs?.let { runCatching { vsYField?.getFloat(it) }.getOrNull() }) ?: child.translationY
+                            val rH = (runCatching {
+                                (cachedPublicMethod(child.javaClass, "getIntrinsicHeight", 0)?.invoke(child) as? Number)?.toInt()
+                            }.getOrNull() ?: (rvs?.let { runCatching { vsHeightField?.getInt(it) }.getOrNull() }) ?: child.height).coerceAtLeast(0)
+                            val rClip = (runCatching { getClipBottomMethod?.invoke(child) as? Number }.getOrNull())?.toInt() ?: 0
+                            val isOverflowed = child.visibility == View.GONE || rGone || rHidden || rClip > dp(shelf, 24f) || (rY + rH > shelfTop + tol)
+                            if (!isOverflowed) continue
                             val shelfIcon = resolveRowShelfIcon(child) ?: continue
-                            activeIcons.add(shelfIcon)
-                            if (shelfIcon.visibility != View.VISIBLE) {
-                                shelfIcon.visibility = View.VISIBLE
-                            }
-                            val curParent = shelfIcon.parent
+                            if (!overflowIcons.contains(shelfIcon)) overflowIcons.add(shelfIcon)
+                        }
+                        val iconSize = dp(shelf, 20f)
+                        val iconGap = dp(shelf, 8f)
+                        val padH = dp(shelf, 16f)
+                        val dotSize = dp(shelf, 5f)
+                        val maxIcons = 3
+                        val shownIcons = if (overflowIcons.size > maxIcons) overflowIcons.subList(0, maxIcons) else overflowIcons
+                        val showDot = overflowIcons.size > maxIcons
+                        val dotView = getOrCreateOverflowDot(iconsGroup, shelf)
+                        val ordered = ArrayList<View>(shownIcons.size + (if (showDot) 1 else 0))
+                        ordered.addAll(shownIcons)
+                        if (showDot) ordered.add(dotView)
+                        val activeSet = HashSet<View>(ordered)
+                        for (idx in iconsGroup.childCount - 1 downTo 0) {
+                            val existing = iconsGroup.getChildAt(idx) ?: continue
+                            if (!activeSet.contains(existing)) iconsGroup.removeViewAt(idx)
+                        }
+                        ordered.forEach { v ->
+                            if (v.visibility != View.VISIBLE) v.visibility = View.VISIBLE
+                            val sz = if (v === dotView) dotSize else iconSize
+                            val curParent = v.parent
                             if (curParent !== iconsGroup) {
-                                (curParent as? ViewGroup)?.removeView(shelfIcon)
-                                iconsGroup.addView(shelfIcon, ViewGroup.LayoutParams(iconSize, iconSize))
-                            }
-                            if (shelfIcon.width != iconSize || shelfIcon.height != iconSize) {
-                                val exactSpec = View.MeasureSpec.makeMeasureSpec(iconSize, View.MeasureSpec.EXACTLY)
-                                shelfIcon.measure(exactSpec, exactSpec)
-                                val shelfH = if (shelf.height > 0) shelf.height else dp(shelf, 48f)
-                                val top = ((shelfH - iconSize) / 2).coerceAtLeast(0)
-                                shelfIcon.layout(0, top, iconSize, top + iconSize)
+                                (curParent as? ViewGroup)?.removeView(v)
+                                iconsGroup.addView(v, ViewGroup.LayoutParams(sz, sz))
                             }
                         }
                         if (shelfIconSizeField != null) {
                             shelfIconSizeField.setInt(iconsGroup, iconSize)
                         }
-                        for (idx in iconsGroup.childCount - 1 downTo 0) {
-                            val existing = iconsGroup.getChildAt(idx) ?: continue
-                            if (!activeIcons.contains(existing)) {
-                                iconsGroup.removeViewAt(idx)
-                            }
-                        }
+                        shelfPackedPlans[iconsGroup] = PackedShelfPlan(ordered, dotView, padH, iconSize, iconGap, dotSize, shelfH)
+                        applyPackedShelfLayout(iconsGroup)
                     }
                 }
 
@@ -2252,6 +2357,90 @@ internal object ColorOs17NotificationFixes {
                         }.getOrDefault(1)
                         showSilent == 0
                     })
+                }
+            }
+            // 3. Single-finger swipe-up collapse for expanded notification groups & user-expanded cards (marble 1000011304.mp4 parity)
+            runCatching {
+                val ehClass = Reflect.findClassIfExists("com.android.systemui.ExpandHelper", loader)
+                if (ehClass != null) {
+                    val fWatching = findFieldInHierarchy(ehClass, "mWatchingForPull")
+                    val fResized = findFieldInHierarchy(ehClass, "mResizedView")
+                    val fInitY = findFieldInHierarchy(ehClass, "mInitialTouchY")
+                    val fInitX = findFieldInHierarchy(ehClass, "mInitialTouchX")
+                    val fTouchSlop = findFieldInHierarchy(ehClass, "mTouchSlop")
+                    val fExt = findFieldInHierarchy(ehClass, "mExt")
+                    val fEventSource = findFieldInHierarchy(ehClass, "mEventSource")
+                    val swipeCollapsedInGesture = Collections.synchronizedMap(WeakHashMap<Any, Boolean>())
+
+                    listOf("onInterceptTouchEvent", "onTouchEvent").forEach { mName ->
+                        ehClass.declaredMethods.firstOrNull {
+                            it.name == mName && it.parameterCount == 1 && it.parameterTypes[0] == android.view.MotionEvent::class.java
+                        }?.let { m ->
+                            ModuleRuntime.hookFast("panels:cos17-expandhelper-swipe-collapse:$mName", m, XposedInterface.Hooker { chain ->
+                                val self = chain.thisObject
+                                val ev = chain.args.getOrNull(0) as? android.view.MotionEvent
+                                if (self != null && ev != null && AospPanelsBridge.isNotificationCardsEnabled()) {
+                                    val action = ev.actionMasked
+                                    if (action == android.view.MotionEvent.ACTION_DOWN) {
+                                        swipeCollapsedInGesture[self] = false
+                                    } else if (action == android.view.MotionEvent.ACTION_UP || action == android.view.MotionEvent.ACTION_CANCEL) {
+                                        val wasCollapsed = swipeCollapsedInGesture[self] == true
+                                        swipeCollapsedInGesture[self] = false
+                                        if (wasCollapsed) return@Hooker true
+                                    } else if (action == android.view.MotionEvent.ACTION_MOVE) {
+                                        if (swipeCollapsedInGesture[self] == true) return@Hooker true
+                                        val watching = runCatching { fWatching?.getBoolean(self) }.getOrNull() ?: false
+                                        val resized = runCatching { fResized?.get(self) as? View }.getOrNull()
+                                        if (watching && resized != null && resized.javaClass.simpleName.endsWith("ExpandableNotificationRow")) {
+                                            val initY = runCatching { fInitY?.getFloat(self) }.getOrNull() ?: ev.rawY
+                                            val initX = runCatching { fInitX?.getFloat(self) }.getOrNull() ?: ev.rawX
+                                            val slop = (runCatching { fTouchSlop?.getInt(self) }.getOrNull() ?: 24).coerceAtLeast(16)
+                                            val dy = ev.rawY - initY
+                                            val dx = ev.rawX - initX
+                                            if (dy < -(slop * 1.35f) && -dy > kotlin.math.abs(dx) * 1.35f) {
+                                                // Resolve expanded group summary (either this row or its parent) or user-expanded single row
+                                                val targetRow = runCatching {
+                                                    val isSummary = findFieldInHierarchy(resized.javaClass, "mIsSummaryWithChildren")?.getBoolean(resized) ?: false
+                                                    val chExp = findFieldInHierarchy(resized.javaClass, "mChildrenExpanded")?.getBoolean(resized) ?: false
+                                                    if (isSummary && chExp) {
+                                                        resized
+                                                    } else {
+                                                        val parentRow = cachedPublicMethod(resized.javaClass, "getNotificationParent", 0)?.invoke(resized) as? View
+                                                        val parentExp = parentRow != null &&
+                                                            (findFieldInHierarchy(parentRow.javaClass, "mChildrenExpanded")?.getBoolean(parentRow) ?: false)
+                                                        if (parentExp) {
+                                                            parentRow
+                                                        } else {
+                                                            val userExp = (cachedPublicMethod(resized.javaClass, "isUserExpanded", 0)?.invoke(resized) as? Boolean) ?: false
+                                                            if (!isSummary && userExp) resized else null
+                                                        }
+                                                    }
+                                                }.getOrNull()
+                                                if (targetRow != null) {
+                                                    val listener = runCatching {
+                                                        findFieldInHierarchy(targetRow.javaClass, "mExpandClickListener")?.get(targetRow) as? View.OnClickListener
+                                                    }.getOrNull()
+                                                    if (listener != null) {
+                                                        listener.onClick(targetRow)
+                                                        runCatching { (fEventSource?.get(self) as? View)?.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY) }
+                                                        runCatching { fWatching?.setBoolean(self, false) }
+                                                        runCatching {
+                                                            val ext = fExt?.get(self)
+                                                            if (ext != null) findFieldInHierarchy(ext.javaClass, "expandTriggeredFlag")?.setBoolean(ext, true)
+                                                        }
+                                                        swipeCollapsedInGesture[self] = true
+                                                        return@Hooker true
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                chain.proceed()
+                            })
+                        }
+                    }
+                    HookLog.i(TAG, "Installed ExpandHelper single-finger swipe-up collapse hook for groups & expanded cards")
                 }
             }
             HookLog.i(TAG, "Installed AOSP NotificationShelf restore + Lockscreen notification persistence hooks")

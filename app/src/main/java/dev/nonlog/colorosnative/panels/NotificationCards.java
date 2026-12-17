@@ -1093,7 +1093,17 @@ final class NotificationCards {
                 View view = listSortedVisibleStackChildren.get(i3);
                 if (view.getVisibility() == 0 && view.getAlpha() > 0.0f && view.getHeight() != 0) {
                     Card card3 = this.rows.get(view);
-                    if (card3 == null || !card3.measureStackPosition()) {
+                    if (card3 == null) {
+                        if (card2 != null && view.getClass().getSimpleName().endsWith("NotificationShelf") && !AospPanelsBridge.isRowOnKeyguard(view)) {
+                            float shelfTop = view.getY();
+                            int maxShelfGap = Math.round(view.getResources().getDisplayMetrics().density * 20f);
+                            if (shelfTop >= card2.stackBottom - maxShelfGap && shelfTop - card2.stackBottom <= maxShelfGap) {
+                                card2.nextJoined |= JOIN_BOTTOM;
+                                i2++;
+                            }
+                        }
+                        card2 = null;
+                    } else if (!card3.measureStackPosition()) {
                         card2 = null;
                     } else {
                         card3.measuredThisPass = true;
@@ -1674,7 +1684,7 @@ final class NotificationCards {
             float pVar2 = pVar + ((this.innerRadius - pVar) * this.cornerTransition.top(j));
             float fBottom2 = fBottom + ((this.innerRadius - fBottom) * this.cornerTransition.bottom(j));
             int iShelfClipBottom = ((Integer) NotificationCards.this.clipBottom.invoke(this.row, new Object[0])).intValue();
-            if (iShelfClipBottom > 0) {
+            if (iShelfClipBottom > 0 && (this.joined & NotificationCards.JOIN_BOTTOM) == 0) {
                 float fShelfRound = Math.min(1.0f, iShelfClipBottom / (float) Math.max(1, this.outerRadius));
                 fBottom2 += (fBottom - fBottom2) * fShelfRound;
             }
