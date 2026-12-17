@@ -1311,7 +1311,7 @@ internal object ColorOs17NotificationFixes {
                     runCatching {
                         showShelfField?.setBoolean(shelf, true)
                         enableShelfClipField?.setBoolean(shelf, true)
-                        shelfPaddingField?.setInt(shelf, dp(shelf, 4f))
+                        shelfPaddingField?.setInt(shelf, dp(shelf, 12f))
                         shelfCornerAnimField?.setFloat(shelf, dp(shelf, 48f).toFloat())
                         val isNight = (shelf.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
                         val opaqueShelfBg = (AospPanelsBridge.resolveCardColorForSurface(shelf.context, onKeyguard = false) and 0x00FFFFFF) or -0x1000000
@@ -2259,7 +2259,8 @@ internal object ColorOs17NotificationFixes {
                     return false
                 }
                 val ctx = row.context
-                val radiusPx = dp(row, 28f).toFloat()
+                // Aligned with marble Android 17: 24dp HUN banner corners (not half-circle pill)
+                val radiusPx = dp(row, 24f).toFloat()
                 val targetBg = bgView ?: (getObjectFieldInHierarchy(row, "mBackgroundNormal") as? View)
                 if (targetBg != null) {
                     extractDealiasedGradient(targetBg)
@@ -2514,7 +2515,7 @@ internal object ColorOs17NotificationFixes {
                     groupHeader.bottom = groupHeader.top + maxHdrH
                 }
                 if (effectiveExpanded && summaryRow != null) {
-                    val outerR = dp(groupHeader, 28f).toFloat()
+                    val outerR = dp(groupHeader, 24f).toFloat()
                     val innerR = dp(groupHeader, 4f).toFloat()
                     val joinFlags = AospPanelsBridge.getGroupSummaryJoinFlags(summaryRow)
                     val topR = if ((joinFlags and AospPanelsBridge.GROUP_JOIN_TOP) != 0) innerR else outerR
@@ -3381,9 +3382,22 @@ internal object ColorOs17NotificationFixes {
                             val onKeyguard = (chain.args.getOrNull(5) as? Boolean) ?: false
                             return@Hooker if (onKeyguard) (16f * density * fractionToShade) else (16f * density)
                         }
-                        // Only insert the 16dp section gap when a visible SectionHeaderView separates sections (e.g., "Silent");
-                        // when two ExpandableNotificationRows are directly adjacent with no header between them (e.g., Conversations
-                        // above Alerting on ColorOS 17), keep 0f extra gap (2dp card gap) so cards stay seamlessly joined.
+                        // Aligned with marble Android 17: keep 12dp/16dp detached gap after CallStyle / ongoing call
+                        // notifications (so Ongoing call is a standalone 24dp card on lockscreen & shade).
+                        val prevIsCall = runCatching {
+                            val entry = cachedPublicMethod(prev.javaClass, "getEntry", 0)?.invoke(prev)
+                                ?: getObjectFieldInHierarchy(prev, "mEntry")
+                                ?: cachedPublicMethod(prev.javaClass, "getEntryAdapter", 0)?.invoke(prev)
+                            val sbn = entry?.let { cachedPublicMethod(it.javaClass, "getSbn", 0)?.invoke(it) as? android.service.notification.StatusBarNotification }
+                            val n = sbn?.notification
+                            n != null && (n.category == android.app.Notification.CATEGORY_CALL ||
+                                n.extras?.getString(android.app.Notification.EXTRA_TEMPLATE)?.contains("CallStyle") == true)
+                        }.getOrDefault(false)
+                        if (prevIsCall) {
+                            val onKeyguard = (chain.args.getOrNull(5) as? Boolean) ?: false
+                            val density = curr.resources.displayMetrics.density
+                            return@Hooker if (onKeyguard) (10f * density) else (14f * density)
+                        }
                         return@Hooker rawGap
                     })
                 }
