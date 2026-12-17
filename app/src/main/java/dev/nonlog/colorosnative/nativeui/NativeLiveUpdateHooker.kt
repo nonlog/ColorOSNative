@@ -498,7 +498,7 @@ internal object NativeLiveUpdateHooker {
                 // Force getRequestedPromotion() -> false whenever promotedContent == null so
                 // CallChipViewModel always emits the native Android 17 [phone 00:24] chronometer chip.
                 val inCallClass = Reflect.findClassIfExists(
-                    "com.android.systemui.statusbar.phone.ongoingcall.shared.model.OngoingCallModel$InCall",
+                    "com.android.systemui.statusbar.phone.ongoingcall.shared.model.OngoingCallModel\$InCall",
                     loader
                 ) ?: return
                 val getPromoContent = inCallClass.declaredMethods.firstOrNull {
@@ -509,7 +509,7 @@ internal object NativeLiveUpdateHooker {
                 }?.apply { isAccessible = true }
 
                 Reflect.findClassIfExists(
-                    "com.android.systemui.statusbar.chips.call.domain.interactor.CallChipInteractor$special$$inlined$map$1$2",
+                    "com.android.systemui.statusbar.chips.call.domain.interactor.CallChipInteractor\$special\$\$inlined\$map\$1\$2",
                     loader
                 )?.declaredMethods?.firstOrNull { it.name == "emit" && it.parameterCount == 2 }?.let { emitM ->
                     runCatching { ModuleRuntime.requireModule().deoptimize(emitM) }
