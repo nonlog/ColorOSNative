@@ -84,7 +84,7 @@ internal object ColorOs17NotificationFixes {
     private val touchScaleAnimators = Collections.synchronizedMap(WeakHashMap<Any, Boolean>())
     private val surfaceOwners = Collections.synchronizedMap(WeakHashMap<View, WeakReference<View>>())
     private val hunStyledRows = Collections.synchronizedMap(WeakHashMap<View, Boolean>())
-    private val savedHunOutlines = Collections.synchronizedMap(WeakHashMap<View, Pair<ViewOutlineProvider?, Boolean>>())
+    private val savedHunOutlines = Collections.synchronizedMap(WeakHashMap<View, Pair<WeakReference<ViewOutlineProvider>?, Boolean>>())
     private val swipeThresholdArmed = Collections.synchronizedMap(WeakHashMap<View, Boolean>())
     private val watchedTimeViews = Collections.synchronizedMap(WeakHashMap<TextView, Boolean>())
     private val recordedDateTimeMillis = Collections.synchronizedMap(WeakHashMap<TextView, Long>())
@@ -111,10 +111,15 @@ internal object ColorOs17NotificationFixes {
         }
     }
 
-    private data class TopLineBinding(
-        val timeTv: TextView?,
-        val dividerTv: TextView?,
-    )
+    private class TopLineBinding(
+        timeTvObj: TextView?,
+        dividerTvObj: TextView?,
+    ) {
+        private val timeRef: WeakReference<TextView>? = timeTvObj?.let { WeakReference(it) }
+        private val dividerRef: WeakReference<TextView>? = dividerTvObj?.let { WeakReference(it) }
+        val timeTv: TextView? get() = timeRef?.get()
+        val dividerTv: TextView? get() = dividerRef?.get()
+    }
 
     private class ResIds(res: Resources) {
         val topLine: Int = res.getIdentifier("notification_top_line", "id", "android")
@@ -1022,11 +1027,33 @@ internal object ColorOs17NotificationFixes {
                     return shelf != null && AospPanelsBridge.isRowOnKeyguard(shelf)
                 }
 
-                val restoredShelfIcons = Collections.synchronizedMap(WeakHashMap<Any, ImageView>())
+                val restoredShelfIcons = Collections.synchronizedMap(WeakHashMap<Any, WeakReference<ImageView>>())
                 var latestNotifIconMgrRef: WeakReference<Any>? = null
                 var latestIconBuilderField: Field? = null
                 var latestGetDescriptorsMethod: Method? = null
                 var latestSetIcon3Method: Method? = null
+                var latestLsShadeTransitionRef: WeakReference<Any>? = null
+                var goToLockedShade2Method: Method? = null
+                var goToLockedShade1Method: Method? = null
+
+                Reflect.findClassIfExists(
+                    "com.android.systemui.statusbar.LockscreenShadeTransitionController",
+                    loader
+                )?.let { lstcClass ->
+                    goToLockedShade2Method = lstcClass.methods.firstOrNull {
+                        it.name == "goToLockedShade" && it.parameterCount == 2
+                    }
+                    goToLockedShade1Method = lstcClass.methods.firstOrNull {
+                        it.name == "goToLockedShade" && it.parameterCount == 1
+                    }
+                    lstcClass.declaredConstructors.forEachIndexed { idx, ctor ->
+                        ModuleRuntime.hookFast("panels:cos17-lstc-ctor:$idx", ctor, XposedInterface.Hooker { chain ->
+                            val res = chain.proceed()
+                            chain.thisObject?.let { latestLsShadeTransitionRef = WeakReference(it) }
+                            res
+                        })
+                    }
+                }
 
                 Reflect.findClassIfExists(
                     "com.android.systemui.statusbar.notification.icon.IconPack",
@@ -1040,7 +1067,7 @@ internal object ColorOs17NotificationFixes {
                             val orig = chain.proceed()
                             if (orig != null || !AospPanelsBridge.isNotificationCardsEnabled()) return@Hooker orig
                             val pack = chain.thisObject ?: return@Hooker null
-                            restoredShelfIcons[pack]
+                            restoredShelfIcons[pack]?.get()
                         })
                     }
                 }
@@ -1184,14 +1211,14 @@ internal object ColorOs17NotificationFixes {
                                 val icons = cachedPublicMethod(entry.javaClass, "getIcons", 0)?.invoke(entry) ?: return@runCatching
                                 val avail = (cachedPublicMethod(icons.javaClass, "getAreIconsAvailable", 0)?.invoke(icons) as? Boolean) ?: false
                                 val existingShelf = (cachedPublicMethod(icons.javaClass, "getShelfIcon", 0)?.invoke(icons) as? ImageView)
-                                    ?: restoredShelfIcons[icons]
+                                    ?: restoredShelfIcons[icons]?.get()
                                 val sbIcon = cachedPublicMethod(icons.javaClass, "getStatusBarIcon", 0)?.invoke(icons)
                                 if (!avail || sbIcon == null) return@runCatching
                                 val pair = getDescriptorsMethod?.invoke(mgr, entry) ?: return@runCatching
                                 val desc2 = cachedPublicMethod(pair.javaClass, "component2", 0)?.invoke(pair) ?: return@runCatching
                                 if (existingShelf != null) {
                                     setIcon3Method?.invoke(mgr, entry, desc2, existingShelf)
-                                    restoredShelfIcons[icons] = existingShelf
+                                    restoredShelfIcons[icons] = WeakReference(existingShelf)
                                     return@runCatching
                                 }
                                 val builder = iconBuilderField?.get(mgr) ?: return@runCatching
@@ -1200,7 +1227,7 @@ internal object ColorOs17NotificationFixes {
                                 shelfIconView.scaleType = ImageView.ScaleType.CENTER_INSIDE
                                 shelfIconView.visibility = View.VISIBLE
                                 setIcon3Method?.invoke(mgr, entry, desc2, shelfIconView)
-                                restoredShelfIcons[icons] = shelfIconView
+                                restoredShelfIcons[icons] = WeakReference(shelfIconView)
                                 runCatching { findFieldInHierarchy(icons.javaClass, "mShelfIcon")?.set(icons, shelfIconView) }
                             }
                             res
@@ -1353,35 +1380,37 @@ internal object ColorOs17NotificationFixes {
                         return
                     }
                     runCatching {
+                        if (shelf.clipToOutline) shelf.clipToOutline = false
                         showShelfField?.setBoolean(shelf, true)
                         enableShelfClipField?.setBoolean(shelf, true)
+                        runCatching { findFieldInHierarchy(shelf.javaClass, "mDisableNotificationShelfOnKeyguard")?.setBoolean(shelf, false) }
                         shelfPaddingField?.setInt(shelf, dp(shelf, 2f))
                         shelfCornerAnimField?.setFloat(shelf, dp(shelf, 48f).toFloat())
                         val isNight = (shelf.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
                         val opaqueShelfBg = (AospPanelsBridge.resolveCardColorForSurface(shelf.context, onKeyguard = false) and 0x00FFFFFF) or -0x1000000
                         shelfNormalColorField?.setInt(shelf, opaqueShelfBg)
-                        // ColorOS 17 zeroed R.dimen.notification_shelf_height to 1px and mIconSize to 0; restore marble's 48dp shelf!
                         shelf.layoutParams?.let { lp ->
                             if (lp.height != targetH) {
                                 lp.height = targetH
                                 shelf.layoutParams = lp
                             }
                         }
-                        if (curActual < targetH) {
+                        if (curActual != targetH) {
                             setActualHeightMethod?.invoke(shelf, targetH)
                         }
                         (bgNormalField?.get(shelf) as? View)?.let { bg ->
+                            if (bg.clipToOutline) bg.clipToOutline = false
                             bg.layoutParams?.let { blp ->
-                                if (blp.height != ViewGroup.LayoutParams.MATCH_PARENT && blp.height != targetH) {
-                                    blp.height = ViewGroup.LayoutParams.MATCH_PARENT
+                                if (blp.height != targetH) {
+                                    blp.height = targetH
                                     bg.layoutParams = blp
                                 }
                             }
                         }
                         iconsObj?.let { icons ->
                             icons.layoutParams?.let { ilp ->
-                                if (ilp.height != ViewGroup.LayoutParams.MATCH_PARENT && ilp.height != targetH) {
-                                    ilp.height = ViewGroup.LayoutParams.MATCH_PARENT
+                                if (ilp.height != targetH) {
+                                    ilp.height = targetH
                                     icons.layoutParams = ilp
                                 }
                             }
@@ -1482,6 +1511,13 @@ internal object ColorOs17NotificationFixes {
                 }
 
                 fun syncShelfHorizontalAlignment(shelf: View) {
+                    if (shelf.clipToOutline) shelf.clipToOutline = false
+                    val bgNormal = (bgNormalField?.get(shelf) as? View)
+                        ?: (getObjectFieldInHierarchy(shelf, "mBackgroundNormal") as? View)
+                    if (bgNormal != null && bgNormal.clipToOutline) bgNormal.clipToOutline = false
+                    val onKg = isShelfOnKeyguard(shelf)
+                    val compactW = if (onKg) (keyguardShelfCompactWidth[shelf] ?: 0) else 0
+                    if (onKg && compactW <= 0) return
                     val nssl = shelf.parent as? ViewGroup ?: return
                     var refRow: View? = null
                     for (i in 0 until nssl.childCount) {
@@ -1492,11 +1528,7 @@ internal object ColorOs17NotificationFixes {
                         }
                     }
                     val targetRow = refRow ?: return
-                    val onKg = isShelfOnKeyguard(shelf)
-                    val compactW = if (onKg) (keyguardShelfCompactWidth[shelf] ?: 0) else 0
                     val targetH = dp(shelf, 48f)
-                    val bgNormal = (bgNormalField?.get(shelf) as? View)
-                        ?: (getObjectFieldInHierarchy(shelf, "mBackgroundNormal") as? View)
                     val desiredW = if (compactW > 0) compactW else targetRow.width
                     if (shelf.width > 0) {
                         val targetTx = (targetRow.left - shelf.left).toFloat()
@@ -1510,11 +1542,10 @@ internal object ColorOs17NotificationFixes {
                     }
                     if (bgNormal != null) {
                         val desiredBgW = if (compactW > 0) compactW else ViewGroup.LayoutParams.MATCH_PARENT
-                        val desiredBgH = if (compactW > 0) targetH else ViewGroup.LayoutParams.MATCH_PARENT
                         bgNormal.layoutParams?.let { blp ->
-                            if (blp.width != desiredBgW || blp.height != desiredBgH) {
+                            if (blp.width != desiredBgW || blp.height != targetH) {
                                 blp.width = desiredBgW
-                                blp.height = desiredBgH
+                                blp.height = targetH
                                 bgNormal.layoutParams = blp
                             }
                         }
@@ -1563,13 +1594,13 @@ internal object ColorOs17NotificationFixes {
                     AospPanelsBridge.syncShelfSurface(shelf, bgNormal, customBgField)
                 }
 
-                val rowShelfIconCache = Collections.synchronizedMap(WeakHashMap<View, ImageView>())
+                val rowShelfIconCache = Collections.synchronizedMap(WeakHashMap<View, WeakReference<ImageView>>())
 
                 fun resolveRowShelfIcon(row: View): View? {
-                    rowShelfIconCache[row]?.let { if (it.drawable != null) return it }
+                    rowShelfIconCache[row]?.get()?.let { if (it.drawable != null) return it }
                     (runCatching {
                         cachedPublicMethod(row.javaClass, "getShelfIcon", 0)?.invoke(row) as? ImageView
-                    }.getOrNull())?.let { if (it.drawable != null) { rowShelfIconCache[row] = it; return it } }
+                    }.getOrNull())?.let { if (it.drawable != null) { rowShelfIconCache[row] = WeakReference(it); return it } }
                     val adapter = runCatching {
                         cachedPublicMethod(row.javaClass, "getEntryAdapter", 0)?.invoke(row)
                     }.getOrNull()
@@ -1585,12 +1616,12 @@ internal object ColorOs17NotificationFixes {
                                     ?: getObjectFieldInHierarchy(it, "mIcons")
                             }
                     }.getOrNull() ?: return null
-                    val existing = restoredShelfIcons[iconsObj] ?: (runCatching {
+                    val existing = restoredShelfIcons[iconsObj]?.get() ?: (runCatching {
                         cachedPublicMethod(iconsObj.javaClass, "getShelfIcon", 0)?.invoke(iconsObj) as? ImageView
                     }.getOrNull()) ?: (getObjectFieldInHierarchy(iconsObj, "mShelfIcon") as? ImageView) ?: (getObjectFieldInHierarchy(iconsObj, "shelfIcon") as? ImageView)
                     if (existing != null && existing.drawable != null) {
-                        restoredShelfIcons[iconsObj] = existing
-                        rowShelfIconCache[row] = existing
+                        restoredShelfIcons[iconsObj] = WeakReference(existing)
+                        rowShelfIconCache[row] = WeakReference(existing)
                         return existing
                     }
                     // Primary path: use live IconManager + iconBuilder.createIconView(entry) with strict type checks
@@ -1621,8 +1652,8 @@ internal object ColorOs17NotificationFixes {
                             if (v.drawable != null) v else null
                         }.getOrNull()
                         if (built != null) {
-                            restoredShelfIcons[iconsObj] = built
-                            rowShelfIconCache[row] = built
+                            restoredShelfIcons[iconsObj] = WeakReference(built)
+                            rowShelfIconCache[row] = WeakReference(built)
                             runCatching { findFieldInHierarchy(iconsObj.javaClass, "mShelfIcon")?.set(iconsObj, built) }
                             return built
                         }
@@ -1661,8 +1692,8 @@ internal object ColorOs17NotificationFixes {
                             sbIconView.drawable.constantState?.newDrawable()?.mutate()?.let { created.setImageDrawable(it) }
                         }
                         if (created.drawable == null) return@runCatching null
-                        restoredShelfIcons[iconsObj] = created
-                        rowShelfIconCache[row] = created
+                        restoredShelfIcons[iconsObj] = WeakReference(created)
+                        rowShelfIconCache[row] = WeakReference(created)
                         runCatching { findFieldInHierarchy(iconsObj.javaClass, "mShelfIcon")?.set(iconsObj, created) }
                         created
                     }.getOrNull()
@@ -1681,22 +1712,25 @@ internal object ColorOs17NotificationFixes {
                 }
 
                 class PackedShelfPlan(
-                    val views: List<View>,
-                    val dotView: View,
+                    views: List<View>,
+                    dot: View,
                     val padH: Int,
                     val iconSize: Int,
                     val iconGap: Int,
                     val dotSize: Int,
                     val shelfH: Int,
-                )
+                ) {
+                    val viewRefs: List<WeakReference<View>> = views.map { WeakReference(it) }
+                    val dotViewRef: WeakReference<View> = WeakReference(dot)
+                }
 
                 val shelfPackedPlans = Collections.synchronizedMap(WeakHashMap<ViewGroup, PackedShelfPlan>())
-                val shelfOverflowDots = Collections.synchronizedMap(WeakHashMap<ViewGroup, View>())
+                val shelfOverflowDots = Collections.synchronizedMap(WeakHashMap<ViewGroup, WeakReference<View>>())
 
                 fun getOrCreateOverflowDot(iconsGroup: ViewGroup, shelf: View): View {
                     val isNight = (shelf.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
                     val dotColor = if (isNight) 0xFFBFC8C9.toInt() else 0xFF5F6368.toInt()
-                    val existing = shelfOverflowDots[iconsGroup]
+                    val existing = shelfOverflowDots[iconsGroup]?.get()
                     if (existing != null) {
                         (existing.background as? GradientDrawable)?.setColor(dotColor)
                         return existing
@@ -1708,7 +1742,7 @@ internal object ColorOs17NotificationFixes {
                         }
                         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
                     }
-                    shelfOverflowDots[iconsGroup] = dot
+                    shelfOverflowDots[iconsGroup] = WeakReference(dot)
                     return dot
                 }
 
@@ -1750,12 +1784,14 @@ internal object ColorOs17NotificationFixes {
                     val isNight = (iconsGroup.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
                     val iconTint = if (isNight) 0xFFE1E3E3.toInt() else 0xFF191C1C.toInt()
                     val dotColor = if (isNight) 0xFFBFC8C9.toInt() else 0xFF5F6368.toInt()
-                    (plan.dotView.background as? GradientDrawable)?.setColor(dotColor)
+                    val dotView = plan.dotViewRef.get()
+                    (dotView?.background as? GradientDrawable)?.setColor(dotColor)
                     val h = if (iconsGroup.height > 0) iconsGroup.height else plan.shelfH
                     var curX = plan.padH
-                    for (v in plan.views) {
+                    for (vRef in plan.viewRefs) {
+                        val v = vRef.get() ?: continue
                         if (v.parent !== iconsGroup) continue
-                        val isDot = v === plan.dotView
+                        val isDot = dotView != null && v === dotView
                         val sz = if (isDot) plan.dotSize else plan.iconSize
                         val top = ((h - sz) / 2).coerceAtLeast(0)
                         val exactSpec = View.MeasureSpec.makeMeasureSpec(sz, View.MeasureSpec.EXACTLY)
@@ -1853,6 +1889,7 @@ internal object ColorOs17NotificationFixes {
                             runCatching { shelfStateHasStableField?.setBoolean(vs, false) }
                             runCatching { shelfStateFirstViewField?.set(vs, null) }
                             runCatching { shelfSetHasStableMethod?.invoke(shelf, false) }
+                            runCatching { cachedPublicMethod(shelf.javaClass, "setCanInteract", 1)?.invoke(shelf, false) }
                             vsHiddenField?.setBoolean(vs, true)
                             setViewStateAlpha(vs, 0f)
                             shelf.visibility = View.INVISIBLE
@@ -1867,7 +1904,7 @@ internal object ColorOs17NotificationFixes {
                         val showDot = overflowIcons.size > 3
                         val dotSize = dp(shelf, 5f)
                         val dotExtra = if (showDot) (iconGap + dotSize) else 0
-                        val compactW = padH * 2 + shownIcons.size * iconSize + (shownIcons.size - 1).coerceAtLeast(0) * iconGap + dotExtra
+                        val compactW = (padH * 2 + shownIcons.size * iconSize + (shownIcons.size - 1).coerceAtLeast(0) * iconGap + dotExtra).coerceAtLeast(targetShelfH)
                         keyguardShelfCompactWidth[shelf] = compactW
                         val dotView = getOrCreateOverflowDot(iconsGroup, shelf)
                         val ordered = ArrayList<View>(shownIcons.size + (if (showDot) 1 else 0))
@@ -1902,7 +1939,27 @@ internal object ColorOs17NotificationFixes {
                         setViewStateAlpha(vs, 1f)
                         runCatching { shelfStateHasStableField?.setBoolean(vs, true) }
                         runCatching { shelfStateFirstViewField?.set(vs, firstOverflowRow) }
+                        runCatching { cachedPublicMethod(shelf.javaClass, "setCanInteract", 1)?.invoke(shelf, true) }
                         runCatching { shelfSetHasStableMethod?.invoke(shelf, true) }
+                        if (!shelf.hasOnClickListeners()) {
+                            shelf.setOnClickListener { clickedView ->
+                                if (isShelfOnKeyguard(clickedView)) {
+                                    runCatching {
+                                        val lstc = latestLsShadeTransitionRef?.get()
+                                        if (lstc != null) {
+                                            val m2 = goToLockedShade2Method
+                                            val m1 = goToLockedShade1Method
+                                            if (m2 != null) {
+                                                m2.invoke(lstc, null, true)
+                                            } else if (m1 != null) {
+                                                m1.invoke(lstc, *arrayOf<Any?>(null))
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        shelf.isClickable = true
                         runCatching { findFieldInHierarchy(shelf.javaClass, "mHideBackground")?.setBoolean(shelf, false) }
                         shelf.visibility = View.VISIBLE
                         shelf.alpha = 1f
@@ -2135,8 +2192,18 @@ internal object ColorOs17NotificationFixes {
                                         }
                                     }
                                 }
-                            } else {
-                                styleShelfSurface(shelf)
+                            } else if (AospPanelsBridge.isNotificationCardsEnabled()) {
+                                if (isShelfOnKeyguard(shelf)) {
+                                    val compactW = keyguardShelfCompactWidth[shelf] ?: 0
+                                    if (compactW <= 0 || countRenderableShelfIcons(shelf) == 0) {
+                                        shelf.visibility = View.INVISIBLE
+                                        shelf.alpha = 0f
+                                    } else {
+                                        styleShelfSurface(shelf)
+                                    }
+                                } else {
+                                    styleShelfSurface(shelf)
+                                }
                             }
                         }
                         res
@@ -2675,7 +2742,7 @@ internal object ColorOs17NotificationFixes {
                     }
                 }
                 val simple = view.javaClass.simpleName
-                return simple == "GroupOverlayContainerView" || simple == "GroupOverlayContainer"
+                return simple == "GroupOverlayContainerView" || simple == "GroupOverlayContainer" || simple == "NotificationShelf" || simple == "StackedNotificationContainer"
             }
 
             val rowExField = runCatching {
@@ -2770,8 +2837,8 @@ internal object ColorOs17NotificationFixes {
                         if (row.foreground is RippleDrawable) {
                             row.foreground = null
                         }
-                        savedHunOutlines.remove(row)?.let { (origProvider, origClip) ->
-                            row.outlineProvider = origProvider
+                        savedHunOutlines.remove(row)?.let { (origProviderRef, origClip) ->
+                            row.outlineProvider = origProviderRef?.get() ?: ViewOutlineProvider.BOUNDS
                             row.clipToOutline = origClip
                         } ?: run {
                             row.clipToOutline = false
@@ -2798,12 +2865,12 @@ internal object ColorOs17NotificationFixes {
                     Configuration.UI_MODE_NIGHT_YES
                 if (hunStyledRows[row] != true || row.foreground !is RippleDrawable) {
                     val savedOutline = savedHunOutlines.getOrPut(row) {
-                        row.outlineProvider to row.clipToOutline
+                        (row.outlineProvider?.let { WeakReference(it) }) to row.clipToOutline
                     }
                     row.outlineProvider = object : ViewOutlineProvider() {
                         override fun getOutline(view: View, outline: Outline) {
                             if (!isHeadsUpRow(view)) {
-                                val origP = savedOutline.first
+                                val origP = savedOutline.first?.get()
                                 if (origP != null && origP !== this) {
                                     origP.getOutline(view, outline)
                                 } else {
@@ -4178,6 +4245,11 @@ internal object ColorOs17NotificationFixes {
                         syncContainerExpanderCount(container)
                         if (!expanded) {
                             if (summaryRow != null) {
+                                runCatching { findFieldInHierarchy(summaryRow.javaClass, "mShowNoBackground")?.setBoolean(summaryRow, false) }
+                                (getObjectFieldInHierarchy(summaryRow, "mBackgroundNormal") as? View)?.let { sBg ->
+                                    if (sBg.visibility != View.VISIBLE) sBg.visibility = View.VISIBLE
+                                    if (sBg.alpha < 0.99f) sBg.alpha = 1f
+                                }
                                 cachedPublicMethod(summaryRow.javaClass, "updateBackgroundForGroupState", 0)?.invoke(summaryRow)
                             }
                             attached?.forEach { c ->
@@ -4188,10 +4260,19 @@ internal object ColorOs17NotificationFixes {
                                         cachedPublicMethod(layout.javaClass, "selectLayout", 2)?.invoke(layout, false, true)
                                     }
                                 }
+                                runCatching { cachedPublicMethod(childRow.javaClass, "updateBackgroundForGroupState", 0)?.invoke(childRow) }
+                                runCatching { findFieldInHierarchy(childRow.javaClass, "mShowNoBackground")?.setBoolean(childRow, true) }
+                                (getObjectFieldInHierarchy(childRow, "mBackgroundNormal") as? View)?.let { cBg ->
+                                    if (cBg.visibility == View.VISIBLE) cBg.visibility = View.INVISIBLE
+                                }
                             }
+                            runCatching { cachedPublicMethod(container.javaClass, "updateState", 0)?.invoke(container) }
                         }
                         if (summaryRow != null) {
                             summaryRow.requestLayout()
+                            (summaryRow.parent as? View)?.let { parentNssl ->
+                                runCatching { cachedPublicMethod(parentNssl.javaClass, "requestChildrenUpdate", 0)?.invoke(parentNssl) }
+                            }
                             AospPanelsBridge.onRowGeometryChanged(summaryRow)
                             summaryRow.invalidate()
                         }
@@ -4326,6 +4407,18 @@ internal object ColorOs17NotificationFixes {
                                         container.postOnAnimation { clearGroupPressedAndRippleState() }
                                         if (!transitioning) {
                                             enforceGroupCollapseAndSurface(container, expanded)
+                                        } else {
+                                            val containerRef = WeakReference(container)
+                                            container.postDelayed({
+                                                val c = containerRef.get() ?: return@postDelayed
+                                                val sr = getObjectFieldInHierarchy(c, "mContainingNotification") as? View
+                                                if (!isRowGroupExpansionChanging(sr, c)) {
+                                                    val curExp = (sr?.let {
+                                                        runCatching { cachedPublicMethod(it.javaClass, "areChildrenExpanded", 0)?.invoke(it) as? Boolean }.getOrNull()
+                                                    }) ?: expanded
+                                                    enforceGroupCollapseAndSurface(c, curExp)
+                                                }
+                                            }, 380L)
                                         }
                                     }
                                 }
@@ -5601,6 +5694,9 @@ internal object ColorOs17NotificationFixes {
                                 ?: (bgView?.parent as? View)
                         }.getOrNull()
                         if (host != null) {
+                            if (host.javaClass.simpleName == "NotificationShelf") {
+                                return@Hooker false
+                            }
                             val clipTop = (runCatching {
                                 cachedPublicMethod(host.javaClass, "getClipTopAmount", 0)?.invoke(host) as? Number
                             }.getOrNull())?.toInt() ?: 0
