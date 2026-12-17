@@ -1465,19 +1465,20 @@ internal object ColorOs17NotificationFixes {
                     }
                     if (bgNormal != null) {
                         val desiredBgW = if (compactW > 0) compactW else ViewGroup.LayoutParams.MATCH_PARENT
+                        val desiredBgH = if (compactW > 0) dp(shelf, 40f) else ViewGroup.LayoutParams.MATCH_PARENT
                         bgNormal.layoutParams?.let { blp ->
-                            if (blp.width != desiredBgW) {
+                            if (blp.width != desiredBgW || (compactW > 0 && blp.height != desiredBgH)) {
                                 blp.width = desiredBgW
+                                if (compactW > 0) blp.height = desiredBgH
                                 bgNormal.layoutParams = blp
                             }
                         }
-                        if (compactW > 0 && bgNormal.width != compactW) {
-                            val h = if (bgNormal.height > 0) bgNormal.height else dp(shelf, 48f)
+                        if (compactW > 0 && (bgNormal.width != compactW || bgNormal.height != desiredBgH)) {
                             bgNormal.measure(
                                 View.MeasureSpec.makeMeasureSpec(compactW, View.MeasureSpec.EXACTLY),
-                                View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY)
+                                View.MeasureSpec.makeMeasureSpec(desiredBgH, View.MeasureSpec.EXACTLY)
                             )
-                            bgNormal.layout(0, 0, compactW, h)
+                            bgNormal.layout(0, 0, compactW, desiredBgH)
                         }
                     }
                 }
@@ -1665,13 +1666,34 @@ internal object ColorOs17NotificationFixes {
                     return dot
                 }
 
+                fun lockShelfIconAppearance(v: View, tintColor: Int) {
+                    // Force StatusBarIconView back to STATE_ICON (0) so AOSP/ColorOS never turns it into
+                    // STATE_DOT (1) or STATE_HIDDEN (2) causing blank space + double dots, and lock static tint
+                    // so scrolling or progress-notification updates never flip icon color black/white.
+                    runCatching {
+                        cachedPublicMethod(v.javaClass, "setVisibleState", 2)?.invoke(v, 0, false)
+                            ?: cachedPublicMethod(v.javaClass, "setVisibleState", 1)?.invoke(v, 0)
+                    }
+                    runCatching { cachedPublicMethod(v.javaClass, "setStaticDrawableColor", 1)?.invoke(v, tintColor) }
+                    runCatching { cachedPublicMethod(v.javaClass, "setDecorColor", 1)?.invoke(v, tintColor) }
+                    (v as? ImageView)?.let { iv ->
+                        iv.imageTintList = android.content.res.ColorStateList.valueOf(tintColor)
+                        iv.colorFilter = null
+                    }
+                }
+
                 fun applyPackedShelfLayout(iconsGroup: ViewGroup) {
                     val plan = shelfPackedPlans[iconsGroup] ?: return
+                    val isNight = (iconsGroup.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+                    val iconTint = if (isNight) 0xFFE1E3E3.toInt() else 0xFF191C1C.toInt()
+                    val dotColor = if (isNight) 0xFFBFC8C9.toInt() else 0xFF5F6368.toInt()
+                    (plan.dotView.background as? GradientDrawable)?.setColor(dotColor)
                     val h = if (iconsGroup.height > 0) iconsGroup.height else plan.shelfH
                     var curX = plan.padH
                     for (v in plan.views) {
                         if (v.parent !== iconsGroup) continue
-                        val sz = if (v === plan.dotView) plan.dotSize else plan.iconSize
+                        val isDot = v === plan.dotView
+                        val sz = if (isDot) plan.dotSize else plan.iconSize
                         val top = ((h - sz) / 2).coerceAtLeast(0)
                         val exactSpec = View.MeasureSpec.makeMeasureSpec(sz, View.MeasureSpec.EXACTLY)
                         v.measure(exactSpec, exactSpec)
@@ -1682,6 +1704,9 @@ internal object ColorOs17NotificationFixes {
                         v.scaleY = 1f
                         v.alpha = 1f
                         if (v.visibility != View.VISIBLE) v.visibility = View.VISIBLE
+                        if (!isDot) {
+                            lockShelfIconAppearance(v, iconTint)
+                        }
                         curX += sz + plan.iconGap
                     }
                 }
@@ -1754,7 +1779,7 @@ internal object ColorOs17NotificationFixes {
                             shelf.alpha = 0f
                             return
                         }
-                        val targetShelfH = dp(shelf, 44f)
+                        val targetShelfH = dp(shelf, 40f)
                         val iconSize = dp(shelf, 18f)
                         val iconGap = dp(shelf, 6f)
                         val padH = dp(shelf, 14f)
@@ -1840,9 +1865,9 @@ internal object ColorOs17NotificationFixes {
                         val iconGap = dp(shelf, 8f)
                         val padH = dp(shelf, 16f)
                         val dotSize = dp(shelf, 5f)
-                        val maxIcons = 3
+                        val maxIcons = 6
                         val shownIcons = if (overflowIcons.size > maxIcons) overflowIcons.subList(0, maxIcons) else overflowIcons
-                        val showDot = overflowIcons.size > maxIcons
+                        val showDot = overflowIcons.isNotEmpty()
                         val dotView = getOrCreateOverflowDot(iconsGroup, shelf)
                         val ordered = ArrayList<View>(shownIcons.size + (if (showDot) 1 else 0))
                         ordered.addAll(shownIcons)
@@ -1871,6 +1896,7 @@ internal object ColorOs17NotificationFixes {
 
                 shelfClass.declaredMethods.filter {
                     it.name == "updateAppearance" ||
+                        it.name == "updateIconAppearance" ||
                         it.name == "onFinishInflate" ||
                         it.name == "bind" ||
                         it.name.startsWith("updateResources")

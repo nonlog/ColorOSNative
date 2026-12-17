@@ -862,6 +862,80 @@ object AospPanelsBridge {
     fun getGroupSummaryJoinFlags(summaryRow: View?): Int =
         if (summaryRow == null) 0 else (groupSummaryJoinFlags[summaryRow] ?: 0)
 
+    private val sectionRowGetEntryCache = Collections.synchronizedMap(WeakHashMap<Class<*>, Method>())
+    private val sectionEntryGetBucketCache = Collections.synchronizedMap(WeakHashMap<Class<*>, Method>())
+    private val sectionEntryGetSbnCache = Collections.synchronizedMap(WeakHashMap<Class<*>, Method>())
+
+    @JvmStatic
+    fun notificationSectionBucket(row: View?): Int {
+        if (row == null) return 2
+        return runCatching {
+            val cls = row.javaClass
+            val getEntry = sectionRowGetEntryCache.getOrPut(cls) {
+                cls.methods.firstOrNull { it.name == "getEntry" && it.parameterCount == 0 }
+                    ?: cls.methods.firstOrNull { it.name == "getEntryAdapter" && it.parameterCount == 0 }
+                    ?: return@runCatching 2
+            }
+            val entry = getEntry.invoke(row) ?: return@runCatching 2
+            val eCls = entry.javaClass
+            val sbn = runCatching {
+                val getSbn = sectionEntryGetSbnCache.getOrPut(eCls) {
+                    eCls.methods.firstOrNull { it.name == "getSbn" && it.parameterCount == 0 } ?: throw NoSuchMethodException()
+                }
+                getSbn.invoke(entry) as? android.service.notification.StatusBarNotification
+            }.getOrNull()
+            val notif = sbn?.notification
+            val pkg = sbn?.packageName.orEmpty()
+            val template = notif?.extras?.getString(android.app.Notification.EXTRA_TEMPLATE).orEmpty()
+            val cat = notif?.category.orEmpty()
+            val isOngoing = notif != null && (notif.flags and android.app.Notification.FLAG_ONGOING_EVENT) != 0
+
+            // Bucket 0: TopOngoing / Ongoing Call / Colorized FGS (always separate from regular cards)
+            if (cat == android.app.Notification.CATEGORY_CALL ||
+                template.contains("CallStyle") ||
+                (isOngoing && (pkg == "com.android.incallui" || pkg == "com.google.android.dialer" || pkg == "com.android.dialer" || pkg == "com.android.server.telecom")) ||
+                (notif != null && notif.isColorized)
+            ) {
+                return@runCatching 0
+            }
+
+            // Bucket 1: People / Conversations (Messages, Missed call / Dialer, MessagingStyle, CATEGORY_MESSAGE)
+            if (template.contains("MessagingStyle") ||
+                cat == android.app.Notification.CATEGORY_MESSAGE ||
+                pkg == "com.google.android.apps.messaging" ||
+                pkg == "com.android.mms" ||
+                pkg == "com.google.android.dialer" ||
+                pkg == "com.android.dialer" ||
+                pkg == "com.android.incallui"
+            ) {
+                return@runCatching 1
+            }
+
+            val rawBucket = runCatching {
+                val getBucket = sectionEntryGetBucketCache.getOrPut(eCls) {
+                    eCls.methods.firstOrNull { it.name == "getBucket" && it.parameterCount == 0 } ?: throw NoSuchMethodException()
+                }
+                (getBucket.invoke(entry) as? Number)?.toInt()
+            }.getOrNull()
+
+            if (rawBucket != null) {
+                return@runCatching when {
+                    rawBucket <= 4 -> 0 // BUCKET_TOP_ONGOING / MEDIA / HEADS_UP / FGS
+                    rawBucket == 5 -> 1 // BUCKET_PEOPLE
+                    rawBucket == 6 -> 2 // BUCKET_ALERTING
+                    else -> 3           // BUCKET_SILENT / UNKNOWN
+                }
+            }
+            2
+        }.getOrDefault(2)
+    }
+
+    @JvmStatic
+    fun sameNotificationSection(rowA: View?, rowB: View?): Boolean {
+        if (rowA == null || rowB == null) return false
+        return notificationSectionBucket(rowA) == notificationSectionBucket(rowB)
+    }
+
     @JvmStatic
     fun onRowGeometryChanged(row: View?) {
         if (row == null || !isNotificationCardsEnabled()) return
@@ -2077,14 +2151,11 @@ object AospPanelsBridge {
         val h = (if (bgNormal.height > 0) bgNormal.height else shelf.height).coerceAtLeast(2)
         val w = (if (bgNormal.width > 0) bgNormal.width else shelf.width).coerceAtLeast(2)
         val density = ctx.resources.displayMetrics.density
-        val pillR = (minOf(w, h) / 2f).coerceAtLeast(18f * density)
-        val innerR = 4f * density
-        val outerR = 24f * density
-        val targetRadii = if (onKg) {
-            floatArrayOf(pillR, pillR, pillR, pillR, pillR, pillR, pillR, pillR)
-        } else {
-            floatArrayOf(innerR, innerR, innerR, innerR, outerR, outerR, outerR, outerR)
-        }
+        // Aligned with live marble Android 17 (image_2d5e93.png & image_368370.png):
+        // NotificationShelf is ALWAYS a detached full-pill capsule (both top & bottom rounded to height/2)
+        // on BOTH Lockscreen and Unlocked Shade — never joined with 4dp to the card above.
+        val pillR = (minOf(w, h) / 2f).coerceAtLeast(if (onKg) 20f * density else 24f * density)
+        val targetRadii = floatArrayOf(pillR, pillR, pillR, pillR, pillR, pillR, pillR, pillR)
 
         shelfBlurEntries.remove(shelf)?.let { old ->
             runCatching { shelf.removeOnAttachStateChangeListener(old.attachListener) }
@@ -2093,8 +2164,8 @@ object AospPanelsBridge {
         val opaqueSurface = (resolveCardColorForSurface(ctx, onKeyguard = false) and 0x00FFFFFF) or -0x1000000
         baseGrad.cornerRadii = targetRadii
         baseGrad.setColor(opaqueSurface)
-        // Sync NotificationBackgroundView's own mCornerRadii & clipTopAmount so updateBackgroundRadii()
-        // never overwrites our symmetric lockscreen pill or 4dp/24dp unlocked shelf corners.
+        // Sync NotificationBackgroundView's own mCornerRadii & clip amounts so updateBackgroundRadii()
+        // never flattens top or bottom corners of the detached capsule.
         runCatching {
             val bgCls = bgNormal.javaClass
             val radiiField = runCatching { bgCls.getDeclaredField("mCornerRadii").apply { isAccessible = true } }.getOrNull()
@@ -2102,19 +2173,15 @@ object AospPanelsBridge {
             if (curRadii != null && curRadii.size == 8) {
                 System.arraycopy(targetRadii, 0, curRadii, 0, 8)
             }
-            val topR = if (onKg) pillR else innerR
-            val botR = if (onKg) pillR else outerR
             val setRad3 = runCatching { bgCls.getMethod("setRadius", Float::class.javaPrimitiveType, Float::class.javaPrimitiveType, Boolean::class.javaPrimitiveType) }.getOrNull()
             if (setRad3 != null) {
-                setRad3.invoke(bgNormal, topR, botR, false)
+                setRad3.invoke(bgNormal, pillR, pillR, false)
             } else {
                 val setRad2 = runCatching { bgCls.getMethod("setRadius", Float::class.javaPrimitiveType, Float::class.javaPrimitiveType) }.getOrNull()
-                setRad2?.invoke(bgNormal, topR, botR)
+                setRad2?.invoke(bgNormal, pillR, pillR)
             }
-            if (onKg) {
-                runCatching { bgCls.getMethod("setClipTopAmount", Int::class.javaPrimitiveType).invoke(bgNormal, 0) }
-                runCatching { bgCls.getMethod("setClipBottomAmount", Int::class.javaPrimitiveType).invoke(bgNormal, 0) }
-            }
+            runCatching { bgCls.getMethod("setClipTopAmount", Int::class.javaPrimitiveType).invoke(bgNormal, 0) }
+            runCatching { bgCls.getMethod("setClipBottomAmount", Int::class.javaPrimitiveType).invoke(bgNormal, 0) }
         }
         installGradientLayerZero(bgNormal, customBgField, rawDrawable, baseGrad, w, h)
     }
