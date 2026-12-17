@@ -2488,8 +2488,20 @@ internal object ColorOs17NotificationFixes {
                 val expanded = runCatching { nccExpandedField?.getBoolean(container) }.getOrNull() ?: false
                 val summaryRow = (runCatching { nccContainingField?.get(container) as? View }.getOrNull())
                     ?: (getObjectFieldInHierarchy(container, "mContainingNotification") as? View)
-                if (groupHeader.visibility != View.VISIBLE) groupHeader.visibility = View.VISIBLE
-                if (groupHeader.alpha < 1f) groupHeader.alpha = 1f
+                var visibleChildRows = 0
+                if (container is ViewGroup) {
+                    for (ci in 0 until container.childCount) {
+                        val ch = container.getChildAt(ci) ?: continue
+                        if (ch.visibility == View.VISIBLE && ch.alpha > 0.05f && ch.javaClass.simpleName.endsWith("ExpandableNotificationRow")) {
+                            visibleChildRows++
+                        }
+                    }
+                }
+                val effectiveExpanded = expanded && visibleChildRows >= 2
+                if (effectiveExpanded) {
+                    if (groupHeader.visibility != View.VISIBLE) groupHeader.visibility = View.VISIBLE
+                    if (groupHeader.alpha < 1f) groupHeader.alpha = 1f
+                }
                 if (groupHeader.translationY != 0f) groupHeader.translationY = 0f
                 if (sysIconResId != 0) {
                     groupHeader.findViewById<View>(sysIconResId)?.let { ic ->
@@ -2501,7 +2513,7 @@ internal object ColorOs17NotificationFixes {
                 if (groupHeader.bottom - groupHeader.top > maxHdrH) {
                     groupHeader.bottom = groupHeader.top + maxHdrH
                 }
-                if (expanded && summaryRow != null) {
+                if (effectiveExpanded && summaryRow != null) {
                     val outerR = dp(groupHeader, 28f).toFloat()
                     val innerR = dp(groupHeader, 4f).toFloat()
                     val joinFlags = AospPanelsBridge.getGroupSummaryJoinFlags(summaryRow)

@@ -1094,16 +1094,6 @@ final class NotificationCards {
                 if (view.getVisibility() == 0 && view.getAlpha() > 0.0f && view.getHeight() != 0) {
                     Card card3 = this.rows.get(view);
                     if (card3 == null || !card3.measureStackPosition()) {
-                        // When a visible NotificationShelf sits directly beneath card2, join card2 bottom (4dp)
-                        // to match NotificationShelf top (4dp) for a seamless M3 Expressive stack.
-                        if (card2 != null && view.getClass().getSimpleName().endsWith("NotificationShelf") && view.getAlpha() > 0.05f) {
-                            float shelfTop = view.getY();
-                            int shelfGap = Math.max(card2.joinGap, Math.round(view.getResources().getDisplayMetrics().density * 12f));
-                            if (card2.bottomClip > 0 || (shelfTop - card2.stackBottom >= -card2.alignmentTolerance && shelfTop - card2.stackBottom <= shelfGap)) {
-                                card2.nextJoined |= JOIN_BOTTOM;
-                                i2++;
-                            }
-                        }
                         card2 = null;
                     } else {
                         card3.measuredThisPass = true;
@@ -1116,6 +1106,22 @@ final class NotificationCards {
                             i2++;
                         }
                         card2 = card3;
+                    }
+                }
+            }
+            // sortedVisibleStackChildren excludes NotificationShelf; find visible NotificationShelf directly in viewGroup
+            // and join card2 bottom (4dp) so it meets NotificationShelf top (4dp) seamlessly.
+            if (card2 != null) {
+                for (int si = 0; si < viewGroup.getChildCount(); si++) {
+                    View sv = viewGroup.getChildAt(si);
+                    if (sv != null && sv.getVisibility() == 0 && sv.getAlpha() > 0.05f && sv.getHeight() > 0 && sv.getClass().getSimpleName().endsWith("NotificationShelf")) {
+                        float shelfTop = sv.getY();
+                        int shelfGap = Math.max(card2.joinGap, Math.round(sv.getResources().getDisplayMetrics().density * 16f));
+                        if (card2.bottomClip > 0 || (shelfTop - card2.stackBottom >= -card2.alignmentTolerance && shelfTop - card2.stackBottom <= shelfGap)) {
+                            card2.nextJoined |= JOIN_BOTTOM;
+                            i2++;
+                        }
+                        break;
                     }
                 }
             }
