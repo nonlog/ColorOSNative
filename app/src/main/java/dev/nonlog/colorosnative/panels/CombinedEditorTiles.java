@@ -5,6 +5,10 @@ import dev.nonlog.colorosnative.nativeui.AospPanelsBridge;
 import android.content.Context;
 import android.content.res.Configuration;
 import android.content.res.Resources;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.drawable.AdaptiveIconDrawable;
+import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.Drawable;
 import android.os.Handler;
 import io.github.libxposed.api.XposedInterface;
@@ -94,6 +98,10 @@ final class CombinedEditorTiles {
     private Method tileMappers;
     private Method userContext;
     private final Map<Object, String> dataSpecCache = Collections.synchronizedMap(new WeakHashMap<>());
+    private final Map<Object, Object> flattenedIconCache = Collections.synchronizedMap(new WeakHashMap<>());
+    private Class<?> loadedIconClass;
+    private Method loadedIconGetDrawable;
+    private Method loadedIconGetDesc;
 
     CombinedEditorTiles(PanelRuntime panelRuntime) {
         this.runtime = panelRuntime;
@@ -156,7 +164,12 @@ final class CombinedEditorTiles {
         Class<?> clsType8 = this.runtime.type("com.android.systemui.common.shared.model.Icon");
         Class<?> clsType9 = this.runtime.type("com.android.systemui.common.shared.model.Text");
         Class<?> clsType10 = this.runtime.type("com.android.systemui.common.shared.model.ContentDescription");
-        this.loadedIcon = this.runtime.type(clsType8.getName() + "$Loaded").getConstructor(Drawable.class, clsType10);
+        this.loadedIconClass = this.runtime.type(clsType8.getName() + "$Loaded");
+        this.loadedIcon = this.loadedIconClass.getConstructor(Drawable.class, clsType10);
+        try {
+            this.loadedIconGetDrawable = this.loadedIconClass.getMethod("getDrawable", new Class[0]);
+            this.loadedIconGetDesc = this.loadedIconClass.getMethod("getContentDescription", new Class[0]);
+        } catch (Throwable ignored) {}
         this.loadedText = this.runtime.type(clsType9.getName() + "$Loaded").getConstructor(String.class);
         this.loadedDescription = this.runtime.type(clsType10.getName() + "$Loaded").getConstructor(String.class);
         Class<?> clsType11 = this.runtime.type("com.android.systemui.qs.panels.shared.model.EditTileData");
@@ -287,7 +300,7 @@ final class CombinedEditorTiles {
         }
         try {
             List<?> listPresentPlatform = presentPlatform((List) chain.getArg(0), session);
-            objArr = new Object[]{listPresentPlatform, presentCustom((List) chain.getArg(1), listPresentPlatform, session.catalog)};
+            objArr = new Object[]{listPresentPlatform, presentCustom((List) chain.getArg(1), listPresentPlatform, session)};
         } catch (Exception e) {
             this.status = "metadata unavailable: " + e;
             objArr = null;
@@ -521,7 +534,10 @@ final class CombinedEditorTiles {
                     if (presentation == null || str.startsWith("custom(")) {
                         outObj = obj;
                     } else {
-                        outObj = this.dataConstructor.newInstance(this.dataSpec.invoke(obj, new Object[0]), presentation.icon != null ? presentation.icon : this.dataIcon.invoke(obj, new Object[0]), presentation.label != null ? presentation.label : this.dataLabel.invoke(obj, new Object[0]), this.dataAppName.invoke(obj, new Object[0]), this.dataAppIcon.invoke(obj, new Object[0]), this.dataCategory.invoke(obj, new Object[0]));
+                        Resources res = session.context.getResources();
+                        Object rawIcon = presentation.icon != null ? presentation.icon : this.dataIcon.invoke(obj, new Object[0]);
+                        Object rawAppIcon = this.dataAppIcon.invoke(obj, new Object[0]);
+                        outObj = this.dataConstructor.newInstance(this.dataSpec.invoke(obj, new Object[0]), flattenAdaptiveIcon(rawIcon, res), presentation.label != null ? presentation.label : this.dataLabel.invoke(obj, new Object[0]), this.dataAppName.invoke(obj, new Object[0]), flattenAdaptiveIcon(rawAppIcon, res), this.dataCategory.invoke(obj, new Object[0]));
                         this.dataSpecCache.put(outObj, str);
                     }
                     session.presentedPlatformCache.put(obj, outObj);
@@ -532,7 +548,40 @@ final class CombinedEditorTiles {
         return arrayList;
     }
 
-    List<?> presentCustom(List<?> list, List<?> list2, Catalog catalog) throws ReflectiveOperationException {
+    private Object flattenAdaptiveIcon(Object iconObj, Resources res) {
+        if (iconObj == null || res == null || this.loadedIconClass == null || this.loadedIconGetDrawable == null || !this.loadedIconClass.isInstance(iconObj)) {
+            return iconObj;
+        }
+        Object cached = this.flattenedIconCache.get(iconObj);
+        if (cached != null) {
+            return cached;
+        }
+        try {
+            Drawable d = (Drawable) this.loadedIconGetDrawable.invoke(iconObj, new Object[0]);
+            if (!(d instanceof AdaptiveIconDrawable)) {
+                this.flattenedIconCache.put(iconObj, iconObj);
+                return iconObj;
+            }
+            // Pre-rasterize AdaptiveIconDrawable ONCE into a BitmapDrawable to bypass ColorOS
+            // AdaptiveIconDrawableExtImpl.hookDraw CPU software rasterization (48.5% UI-thread jank)
+            int sz = Math.max(64, Math.min(128, Math.round(res.getDisplayMetrics().density * 28f)));
+            Bitmap bmp = Bitmap.createBitmap(sz, sz, Bitmap.Config.ARGB_8888);
+            Canvas canvas = new Canvas(bmp);
+            Drawable copy = d.getConstantState() != null ? d.getConstantState().newDrawable(res).mutate() : d;
+            copy.setBounds(0, 0, sz, sz);
+            copy.draw(canvas);
+            Object desc = this.loadedIconGetDesc != null ? this.loadedIconGetDesc.invoke(iconObj, new Object[0]) : null;
+            Object flat = this.loadedIcon.newInstance(new BitmapDrawable(res, bmp), desc);
+            this.flattenedIconCache.put(iconObj, flat);
+            return flat;
+        } catch (Throwable ignored) {
+            return iconObj;
+        }
+    }
+
+    List<?> presentCustom(List<?> list, List<?> list2, Session session) throws ReflectiveOperationException {
+        Catalog catalog = session.catalog;
+        Resources res = session.context.getResources();
         LinkedHashSet linkedHashSet = new LinkedHashSet(catalog.selected);
         Iterator<?> it = list2.iterator();
         while (it.hasNext()) {
@@ -558,7 +607,25 @@ final class CombinedEditorTiles {
                 }
             }
             if (z) {
-                arrayList.add(obj);
+                Object outObj = obj;
+                try {
+                    Object origIcon = this.dataIcon.invoke(obj, new Object[0]);
+                    Object origAppIcon = this.dataAppIcon.invoke(obj, new Object[0]);
+                    Object flatIcon = flattenAdaptiveIcon(origIcon, res);
+                    Object flatAppIcon = flattenAdaptiveIcon(origAppIcon, res);
+                    if (flatIcon != origIcon || flatAppIcon != origAppIcon) {
+                        outObj = this.dataConstructor.newInstance(
+                            this.dataSpec.invoke(obj, new Object[0]),
+                            flatIcon,
+                            this.dataLabel.invoke(obj, new Object[0]),
+                            this.dataAppName.invoke(obj, new Object[0]),
+                            flatAppIcon,
+                            this.dataCategory.invoke(obj, new Object[0])
+                        );
+                        this.dataSpecCache.put(outObj, str);
+                    }
+                } catch (Throwable ignored) {}
+                arrayList.add(outObj);
             } else {
                 this.customFiltered++;
             }
