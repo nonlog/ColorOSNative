@@ -122,32 +122,32 @@ final class ShadeBackdrop implements View.OnAttachStateChangeListener {
         Method method6 = Reflect.method(clsType3, "applyAndDispatchState", new Class[0]);
         this.runtime.module.hook(method5).setId("native-panels:shade-depth-window").intercept(new XposedInterface.Hooker() {
             public final Object intercept(XposedInterface.Chain chain) throws Throwable {
-                return lambda$install$0(chain);
+                return onHookInstall0(chain);
             }
         });
         this.runtime.module.hook(method3).setId("native-panels:shade-native-depth").intercept(new XposedInterface.Hooker() {
             public final Object intercept(XposedInterface.Chain chain) throws Throwable {
-                return lambda$install$1(field2, chain);
+                return onHookInstall1(field2, chain);
             }
         });
         this.runtime.module.hook(method).setId("native-panels:shade-backdrop-state").intercept(new XposedInterface.Hooker() {
             public final Object intercept(XposedInterface.Chain chain) throws Throwable {
-                return lambda$install$2(chain);
+                return onHookInstall2(chain);
             }
         });
         this.runtime.module.hook(method2).setId("native-panels:shade-backdrop-alpha").intercept(new XposedInterface.Hooker() {
             public final Object intercept(XposedInterface.Chain chain) throws Throwable {
-                return lambda$install$3(chain);
+                return onHookInstall3(chain);
             }
         });
         this.runtime.module.hook(this.setAmount).setId("native-panels:shade-single-blur").intercept(new XposedInterface.Hooker() {
             public final Object intercept(XposedInterface.Chain chain) throws Throwable {
-                return lambda$install$4(chain);
+                return onHookInstall4(chain);
             }
         });
         this.runtime.module.hook(method4).setId("native-panels:shade-material-tint").intercept(new XposedInterface.Hooker() {
             public final Object intercept(XposedInterface.Chain chain) throws Throwable {
-                return lambda$install$5(chain);
+                return onHookInstall5(chain);
             }
         });
         // CRITICAL: Never pass an already-hooked Method to module.deoptimize() (corrupts LSPlant hook trampoline).
@@ -189,25 +189,13 @@ final class ShadeBackdrop implements View.OnAttachStateChangeListener {
         }
     }
 
-    public /* synthetic / Object lambda
-
-```
-
-```
-
-0(XposedInterface.Chain chain) throws Throwable {
+    Object onHookInstall0(XposedInterface.Chain chain) throws Throwable {
         Object objProceed = chain.proceed();
         remember(chain.getThisObject(), (View) chain.getArg(0));
         return objProceed;
     }
 
-    public / synthetic / Object lambda
-
-```
-
-```
-
-1(Field field, XposedInterface.Chain chain) throws Throwable {
+    Object onHookInstall1(Field field, XposedInterface.Chain chain) throws Throwable {
         Object extThis = chain.getThisObject();
         Object obj = field != null ? field.get(extThis) : null;
         if (obj == null && extThis != null) {
@@ -223,13 +211,7 @@ final class ShadeBackdrop implements View.OnAttachStateChangeListener {
         return chain.proceed();
     }
 
-    public / synthetic / Object lambda
-
-```
-
-```
-
-2(XposedInterface.Chain chain) throws Throwable {
+    Object onHookInstall2(XposedInterface.Chain chain) throws Throwable {
         Object thisObject = chain.getThisObject();
         Object objProceed = chain.proceed();
         if (this.ready && !this.releasing) {
@@ -238,13 +220,7 @@ final class ShadeBackdrop implements View.OnAttachStateChangeListener {
         return objProceed;
     }
 
-    public / synthetic / Object lambda
-
-```
-
-```
-
-3(XposedInterface.Chain chain) throws Throwable {
+    Object onHookInstall3(XposedInterface.Chain chain) throws Throwable {
         Object objProceed = chain.proceed();
         Object obj = this.scrim;
         if (obj != null && this.vendor.get(obj) == chain.getThisObject()) {
@@ -253,13 +229,7 @@ final class ShadeBackdrop implements View.OnAttachStateChangeListener {
         return objProceed;
     }
 
-    public / synthetic / Object lambda
-
-```
-
-```
-
-4(XposedInterface.Chain chain) throws Throwable {
+    Object onHookInstall4(XposedInterface.Chain chain) throws Throwable {
         Object extThis = chain.getThisObject();
         float reqVal = ((Float) chain.getArg(0)).floatValue();
         if (this.viewExtension == extThis) {
@@ -272,13 +242,7 @@ final class ShadeBackdrop implements View.OnAttachStateChangeListener {
         return chain.proceed();
     }
 
-    public / synthetic */ Object lambda
-
-```
-
-```
-
-5(XposedInterface.Chain chain) throws Throwable {
+    Object onHookInstall5(XposedInterface.Chain chain) throws Throwable {
         View view = this.behind;
         if (view != chain.getThisObject()) {
             return chain.proceed();
