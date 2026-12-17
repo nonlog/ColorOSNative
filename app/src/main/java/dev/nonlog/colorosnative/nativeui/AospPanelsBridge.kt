@@ -2137,24 +2137,19 @@ object AospPanelsBridge {
      * `FrostedBlurGradientDrawable` (`instanceof GradientDrawable`) + `marble` frosted glass tint
      * when Lockscreen/Shade card translucency is active, or opaque surface otherwise.
      */
+    private val lastShelfGeom = Collections.synchronizedMap(WeakHashMap<View, IntArray>())
+
     internal fun syncShelfSurface(shelf: View, bgNormal: View, customBgField: Field?) {
         val rawDrawable = runCatching { customBgField?.get(bgNormal) as? Drawable }.getOrNull()
         val baseGrad = extractUnderlyingBaseGradient(rawDrawable) ?: return
 
         trackedShelves.add(shelf)
         val ctx = shelf.context
-        val onKg = isRowOnKeyguard(shelf)
-        // Aligned with live marble Android 17 (1000011304.mp4 & 1797484330145.png):
-        // - Lockscreen bottom-left overflow pill is an OPAQUE solid light/dark M3 pill (24dp all corners, NO translucent blur).
-        // - Unlocked Shade NotificationShelf is an OPAQUE M3 surface with joined-bottom radii (4dp top, 24dp bottom)
-        //   separated by a 2dp gap from the 4dp-bottom card above it.
-        val h = (if (bgNormal.height > 0) bgNormal.height else shelf.height).coerceAtLeast(2)
-        val w = (if (bgNormal.width > 0) bgNormal.width else shelf.width).coerceAtLeast(2)
         val density = ctx.resources.displayMetrics.density
-        // Aligned with live marble Android 17 (image_2d5e93.png & image_368370.png):
-        // NotificationShelf is ALWAYS a detached full-pill capsule (both top & bottom rounded to height/2)
-        // on BOTH Lockscreen and Unlocked Shade — never joined with 4dp to the card above.
-        val pillR = (minOf(w, h) / 2f).coerceAtLeast(if (onKg) 20f * density else 24f * density)
+        val targetH = (48f * density).roundToInt()
+        val h = (if (bgNormal.height > 0) bgNormal.height else if (shelf.height > 0) shelf.height else targetH).coerceAtLeast(2)
+        val w = (if (bgNormal.width > 0) bgNormal.width else shelf.width).coerceAtLeast(2)
+        val pillR = (minOf(w, h) / 2f).coerceAtLeast(24f * density)
         val targetRadii = floatArrayOf(pillR, pillR, pillR, pillR, pillR, pillR, pillR, pillR)
 
         shelfBlurEntries.remove(shelf)?.let { old ->
@@ -2164,24 +2159,32 @@ object AospPanelsBridge {
         val opaqueSurface = (resolveCardColorForSurface(ctx, onKeyguard = false) and 0x00FFFFFF) or -0x1000000
         baseGrad.cornerRadii = targetRadii
         baseGrad.setColor(opaqueSurface)
-        // Sync NotificationBackgroundView's own mCornerRadii & clip amounts so updateBackgroundRadii()
-        // never flattens top or bottom corners of the detached capsule.
         runCatching {
             val bgCls = bgNormal.javaClass
-            val radiiField = runCatching { bgCls.getDeclaredField("mCornerRadii").apply { isAccessible = true } }.getOrNull()
-            val curRadii = radiiField?.get(bgNormal) as? FloatArray
-            if (curRadii != null && curRadii.size == 8) {
-                System.arraycopy(targetRadii, 0, curRadii, 0, 8)
-            }
-            val setRad3 = runCatching { bgCls.getMethod("setRadius", Float::class.javaPrimitiveType, Float::class.javaPrimitiveType, Boolean::class.javaPrimitiveType) }.getOrNull()
-            if (setRad3 != null) {
-                setRad3.invoke(bgNormal, pillR, pillR, false)
-            } else {
-                val setRad2 = runCatching { bgCls.getMethod("setRadius", Float::class.javaPrimitiveType, Float::class.javaPrimitiveType) }.getOrNull()
-                setRad2?.invoke(bgNormal, pillR, pillR)
-            }
+            runCatching { bgCls.getMethod("setActualWidth", Int::class.javaPrimitiveType).invoke(bgNormal, w) }
+            runCatching { bgCls.getMethod("setActualHeight", Int::class.javaPrimitiveType).invoke(bgNormal, h) }
             runCatching { bgCls.getMethod("setClipTopAmount", Int::class.javaPrimitiveType).invoke(bgNormal, 0) }
             runCatching { bgCls.getMethod("setClipBottomAmount", Int::class.javaPrimitiveType).invoke(bgNormal, 0) }
+            val radiiField = runCatching { bgCls.getDeclaredField("mCornerRadii").apply { isAccessible = true } }.getOrNull()
+            val curRadii = radiiField?.get(bgNormal) as? FloatArray
+            val pillRKey = (pillR * 10f).roundToInt()
+            val prev = lastShelfGeom[bgNormal]
+            val needsRadiusSync = prev == null || prev[0] != w || prev[1] != h || prev[2] != pillRKey ||
+                curRadii == null || curRadii.size != 8 ||
+                kotlin.math.abs(curRadii[0] - pillR) > 0.5f || kotlin.math.abs(curRadii[4] - pillR) > 0.5f
+            if (needsRadiusSync) {
+                if (curRadii != null && curRadii.size == 8) {
+                    curRadii[0] = -1f
+                }
+                val setRad3 = runCatching { bgCls.getMethod("setRadius", Float::class.javaPrimitiveType, Float::class.javaPrimitiveType, Boolean::class.javaPrimitiveType) }.getOrNull()
+                if (setRad3 != null) {
+                    setRad3.invoke(bgNormal, pillR, pillR, false)
+                } else {
+                    val setRad2 = runCatching { bgCls.getMethod("setRadius", Float::class.javaPrimitiveType, Float::class.javaPrimitiveType) }.getOrNull()
+                    setRad2?.invoke(bgNormal, pillR, pillR)
+                }
+                lastShelfGeom[bgNormal] = intArrayOf(w, h, pillRKey)
+            }
         }
         installGradientLayerZero(bgNormal, customBgField, rawDrawable, baseGrad, w, h)
     }
