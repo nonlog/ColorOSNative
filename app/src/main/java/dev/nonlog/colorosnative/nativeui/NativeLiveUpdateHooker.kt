@@ -514,11 +514,31 @@ internal object NativeLiveUpdateHooker {
                     it.name == "getRequestedPromotion" && it.parameterCount == 0
                 }?.apply { isAccessible = true }
 
+                val promoContentField = runCatching {
+                    inCallClass.getDeclaredField("promotedContent").apply { isAccessible = true }
+                }.getOrNull()
+                val reqPromoField = runCatching {
+                    inCallClass.getDeclaredField("requestedPromotion").apply { isAccessible = true }
+                }.getOrNull()
+
                 Reflect.findClassIfExists(
                     "com.android.systemui.statusbar.chips.call.domain.interactor.CallChipInteractor\$special\$\$inlined\$map\$1\$2",
                     loader
                 )?.declaredMethods?.firstOrNull { it.name == "emit" && it.parameterCount == 2 }?.let { emitM ->
                     runCatching { ModuleRuntime.requireModule().deoptimize(emitM) }
+                    ModuleRuntime.hookMethod(emitM, object : MethodHook() {
+                        override fun before(param: Param) {
+                            if (!active()) return
+                            val model = param.args.getOrNull(0) ?: return
+                            if (!inCallClass.isInstance(model)) return
+                            val promoted = runCatching {
+                                promoContentField?.get(model) ?: getPromoContent?.invoke(model)
+                            }.getOrNull()
+                            if (promoted == null) {
+                                runCatching { reqPromoField?.setBoolean(model, false) }
+                            }
+                        }
+                    })
                 }
 
                 if (getReqPromo != null) {

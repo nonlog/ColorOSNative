@@ -1094,23 +1094,19 @@ final class NotificationCards {
                 if (view.getVisibility() == 0 && view.getAlpha() > 0.0f && view.getHeight() != 0) {
                     Card card3 = this.rows.get(view);
                     if (card3 == null) {
-                        if (card2 != null && view.getClass().getSimpleName().endsWith("NotificationShelf") && !AospPanelsBridge.isRowOnKeyguard(view)) {
-                            float shelfTop = view.getY();
-                            int maxShelfGap = Math.round(view.getResources().getDisplayMetrics().density * 20f);
-                            if (shelfTop > card2.stackTop && shelfTop - card2.stackBottom <= maxShelfGap) {
-                                card2.nextJoined |= JOIN_BOTTOM;
-                                i2++;
-                            }
-                        }
                         card2 = null;
                     } else if (!card3.measureStackPosition()) {
                         card2 = null;
                     } else {
                         card3.measuredThisPass = true;
-                        int effGap = pullingDown ? Math.max(card3.joinGap, Math.round(view.getResources().getDisplayMetrics().density * 20f)) : card3.joinGap;
-                        int effTol = pullingDown ? Math.max(card3.alignmentTolerance, Math.round(view.getResources().getDisplayMetrics().density * 16f)) : card3.alignmentTolerance;
-                        int clipLimit = pullingDown ? Math.max(card3.joinGap, Math.round(view.getResources().getDisplayMetrics().density * 24f)) : card3.joinGap;
-                        if (card2 != null && sameSeam(card2.stackBottom, card3.stackTop, card2.stackX, card3.stackX, card2.row.getWidth(), view.getWidth(), effGap, effTol) && card2.bottomClip <= clipLimit && card3.topClip <= clipLimit) {
+                        int effGap = pullingDown ? Math.max(card3.joinGap, Math.round(view.getResources().getDisplayMetrics().density * 10f)) : card3.joinGap;
+                        int effTol = pullingDown ? Math.max(card3.alignmentTolerance, Math.round(view.getResources().getDisplayMetrics().density * 12f)) : card3.alignmentTolerance;
+                        int clipLimit = pullingDown ? Math.max(card3.joinGap, Math.round(view.getResources().getDisplayMetrics().density * 16f)) : card3.joinGap;
+                        if (card2 != null
+                                && AospPanelsBridge.sameNotificationSection(card2.row, view)
+                                && sameSeam(card2.stackBottom, card3.stackTop, card2.stackX, card3.stackX, card2.row.getWidth(), view.getWidth(), effGap, effTol)
+                                && card2.bottomClip <= clipLimit
+                                && card3.topClip <= clipLimit) {
                             card2.nextJoined |= JOIN_BOTTOM;
                             card3.nextJoined |= JOIN_TOP;
                             i2++;
