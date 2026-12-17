@@ -894,7 +894,7 @@ object AospPanelsBridge {
             if (cat == android.app.Notification.CATEGORY_CALL ||
                 template.contains("CallStyle") ||
                 (isOngoing && (pkg == "com.android.incallui" || pkg == "com.google.android.dialer" || pkg == "com.android.dialer" || pkg == "com.android.server.telecom")) ||
-                (notif != null && notif.isColorized)
+                (notif?.extras?.getBoolean(android.app.Notification.EXTRA_COLORIZED) == true)
             ) {
                 return@runCatching 0
             }
