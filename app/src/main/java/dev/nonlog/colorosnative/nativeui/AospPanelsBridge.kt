@@ -2061,13 +2061,9 @@ object AospPanelsBridge {
                 runCatching { shelf.removeOnAttachStateChangeListener(old.attachListener) }
                 old.release()
             }
-            // On Unlocked Shade, NotificationShelf joins seamlessly with the card above it (4dp top, 24dp bottom);
-            // NotificationCards.java simultaneously sets JOIN_BOTTOM (4dp) on the card directly above the shelf.
-            if (onKg) {
-                baseGrad.cornerRadius = pillR
-            } else {
-                baseGrad.cornerRadii = unlockedRadii
-            }
+            // Aligned with marble Android 17 (marble_shelf_ref.jpg): NotificationShelf is ALWAYS
+            // a detached full-pill (24dp all 4 corners) with ~12dp gap below the last 24dp card.
+            baseGrad.cornerRadius = pillR
             baseGrad.setColor(resolveCardColorForSurface(ctx, onKeyguard = onKg))
             installGradientLayerZero(bgNormal, customBgField, rawDrawable, baseGrad, w, h)
             return

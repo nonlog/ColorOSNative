@@ -1109,22 +1109,6 @@ final class NotificationCards {
                     }
                 }
             }
-            // sortedVisibleStackChildren excludes NotificationShelf; find visible NotificationShelf directly in viewGroup
-            // and join card2 bottom (4dp) so it meets NotificationShelf top (4dp) seamlessly.
-            if (card2 != null) {
-                for (int si = 0; si < viewGroup.getChildCount(); si++) {
-                    View sv = viewGroup.getChildAt(si);
-                    if (sv != null && sv.getVisibility() == 0 && sv.getAlpha() > 0.05f && sv.getHeight() > 0 && sv.getClass().getSimpleName().endsWith("NotificationShelf")) {
-                        float shelfTop = sv.getY();
-                        int shelfGap = Math.max(card2.joinGap, Math.round(sv.getResources().getDisplayMetrics().density * 16f));
-                        if (card2.bottomClip > 0 || (shelfTop - card2.stackBottom >= -card2.alignmentTolerance && shelfTop - card2.stackBottom <= shelfGap)) {
-                            card2.nextJoined |= JOIN_BOTTOM;
-                            i2++;
-                        }
-                        break;
-                    }
-                }
-            }
         }
         for (Card card : this.rows.values()) {
             try {
@@ -1457,7 +1441,9 @@ final class NotificationCards {
             this.innerRadius = dp(4);
             this.joinGap = dp(12);
             this.alignmentTolerance = Math.max(NotificationCards.JOIN_TOP, dp(NotificationCards.JOIN_TOP));
-            this.outerRadius = dp(28);
+            // Aligned with marble Android 17: 24dp outer corners keep single-line collapsed cards
+            // as crisp rounded rectangles (straight vertical sides) instead of half-circle pills.
+            this.outerRadius = dp(24);
             Arrays.fill(fArr, -1.0f);
             float[] fArr2 = (float[]) NotificationCards.this.corners.get(view2);
             captureNativeCorners(fArr2[0], fArr2[4]);
