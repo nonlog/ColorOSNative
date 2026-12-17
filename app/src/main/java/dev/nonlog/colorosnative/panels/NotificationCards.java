@@ -1097,7 +1097,7 @@ final class NotificationCards {
                         if (card2 != null && view.getClass().getSimpleName().endsWith("NotificationShelf") && !AospPanelsBridge.isRowOnKeyguard(view)) {
                             float shelfTop = view.getY();
                             int maxShelfGap = Math.round(view.getResources().getDisplayMetrics().density * 20f);
-                            if (shelfTop >= card2.stackBottom - maxShelfGap && shelfTop - card2.stackBottom <= maxShelfGap) {
+                            if (shelfTop > card2.stackTop && shelfTop - card2.stackBottom <= maxShelfGap) {
                                 card2.nextJoined |= JOIN_BOTTOM;
                                 i2++;
                             }

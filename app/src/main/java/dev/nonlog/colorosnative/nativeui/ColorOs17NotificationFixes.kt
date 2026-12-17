@@ -1754,10 +1754,10 @@ internal object ColorOs17NotificationFixes {
                             shelf.alpha = 0f
                             return
                         }
-                        val targetShelfH = dp(shelf, 48f)
-                        val iconSize = dp(shelf, 20f)
+                        val targetShelfH = dp(shelf, 44f)
+                        val iconSize = dp(shelf, 18f)
                         val iconGap = dp(shelf, 6f)
-                        val padH = dp(shelf, 12f)
+                        val padH = dp(shelf, 14f)
                         val shownIcons = if (overflowIcons.size > 3) overflowIcons.subList(0, 3) else overflowIcons
                         val showDot = overflowIcons.size > 3
                         val dotSize = dp(shelf, 5f)
@@ -1788,7 +1788,7 @@ internal object ColorOs17NotificationFixes {
                         shelfPackedPlans[iconsGroup] = PackedShelfPlan(ordered, dotView, padH, iconSize, iconGap, dotSize, targetShelfH)
                         applyPackedShelfLayout(iconsGroup)
                         vsHeightField?.setInt(vs, targetShelfH)
-                        vsYField?.setFloat(vs, lastVisibleBottom + dp(shelf, 2f))
+                        vsYField?.setFloat(vs, lastVisibleBottom + dp(shelf, 6f))
                         vsGoneField?.setBoolean(vs, false)
                         vsHiddenField?.setBoolean(vs, false)
                         setViewStateAlpha(vs, 1f)
@@ -2857,7 +2857,16 @@ internal object ColorOs17NotificationFixes {
                     for (ci in 0 until container.childCount) {
                         val ch = container.getChildAt(ci) ?: continue
                         if (ch.visibility == View.VISIBLE && ch.alpha > 0.05f && ch.javaClass.simpleName.endsWith("ExpandableNotificationRow")) {
-                            visibleChildRows++
+                            val dismissed = runCatching {
+                                findFieldInHierarchy(ch.javaClass, "mDismissed")?.getBoolean(ch)
+                            }.getOrNull() ?: false
+                            val removed = runCatching {
+                                findFieldInHierarchy(ch.javaClass, "mRemoved")?.getBoolean(ch)
+                            }.getOrNull() ?: false
+                            val swipingOut = ch.width > 0 && abs(ch.translationX) > ch.width * 0.30f
+                            if (!dismissed && !removed && !swipingOut) {
+                                visibleChildRows++
+                            }
                         }
                     }
                 }
@@ -2905,11 +2914,16 @@ internal object ColorOs17NotificationFixes {
                     if (groupHeader.background != null) {
                         groupHeader.background = null
                     }
+                    if (expanded && visibleChildRows < 2) {
+                        groupHeader.alpha = 0f
+                        groupHeader.visibility = View.INVISIBLE
+                    }
                 }
             }
 
             nccClass?.declaredMethods?.filter {
-                (it.name == "updateHeaderForExpansion" || it.name == "setChildrenExpanded") && it.parameterCount == 1
+                ((it.name == "updateHeaderForExpansion" || it.name == "setChildrenExpanded" || it.name == "removeNotification") && it.parameterCount == 1) ||
+                    (it.name == "updateChildrenClipping" && it.parameterCount == 0)
             }?.forEach { method ->
                 deoptimizeSafe(method)
                 ModuleRuntime.hookFast("panels:cos17-ncc-hdr-card:${method.name}", method, XposedInterface.Hooker { chain ->
