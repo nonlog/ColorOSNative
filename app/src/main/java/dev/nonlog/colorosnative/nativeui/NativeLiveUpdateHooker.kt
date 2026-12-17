@@ -105,17 +105,23 @@ internal object NativeLiveUpdateHooker {
             main.post(syncOverlay)
         }
 
+        private fun isVisibleActiveChip(model: Any?): Boolean {
+            if (!activeChipType.isInstance(model)) return false
+            val hiddenFlag = runCatching { Reflect.callMethod(model!!, "isHidden") as? Boolean }.getOrNull()
+            return hiddenFlag != true
+        }
+
         private fun hasActiveNativeChip(bundle: Any): Boolean = runCatching {
             val screenRecord = Reflect.callMethod(bundle, "getScreenRecord")
             val shareToApp = Reflect.callMethod(bundle, "getShareToApp")
             val castToOther = Reflect.callMethod(bundle, "getCastToOtherDevice")
             val call = Reflect.callMethod(bundle, "getCall")
             val notifs = Reflect.callMethod(bundle, "getNotifs") as? Collection<*>
-            activeChipType.isInstance(screenRecord) ||
-                activeChipType.isInstance(shareToApp) ||
-                activeChipType.isInstance(castToOther) ||
-                activeChipType.isInstance(call) ||
-                !notifs.isNullOrEmpty()
+            isVisibleActiveChip(screenRecord) ||
+                isVisibleActiveChip(shareToApp) ||
+                isVisibleActiveChip(castToOther) ||
+                isVisibleActiveChip(call) ||
+                (notifs?.any { isVisibleActiveChip(it) } == true)
         }.getOrDefault(false)
 
         private fun isGenuineNativeChipEntry(entry: Any?): Boolean {
@@ -531,12 +537,7 @@ internal object NativeLiveUpdateHooker {
                             if (!active()) return
                             val model = param.args.getOrNull(0) ?: return
                             if (!inCallClass.isInstance(model)) return
-                            val promoted = runCatching {
-                                promoContentField?.get(model) ?: getPromoContent?.invoke(model)
-                            }.getOrNull()
-                            if (promoted == null) {
-                                runCatching { reqPromoField?.setBoolean(model, false) }
-                            }
+                            runCatching { reqPromoField?.setBoolean(model, false) }
                         }
                     })
                 }
@@ -546,15 +547,12 @@ internal object NativeLiveUpdateHooker {
                     ModuleRuntime.hookMethod(getReqPromo, object : MethodHook() {
                         override fun after(param: Param) {
                             if (!active() || param.throwable != null) return
-                            if (param.result != true) return
-                            val self = param.thisObject ?: return
-                            val promoted = runCatching { getPromoContent?.invoke(self) }.getOrNull()
-                            if (promoted == null) {
+                            if (param.result == true) {
                                 param.result = false
                             }
                         }
                     })
-                    HookLog.i(TAG, "Installed OngoingCallModel.InCall unpromoted CallChip restore hook")
+                    HookLog.i(TAG, "Installed OngoingCallModel.InCall CallChip restore hook")
                 }
             }.onFailure {
                 HookLog.w(TAG, "OngoingCallModel.InCall CallChip restore skipped", it)
