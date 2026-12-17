@@ -816,16 +816,45 @@ object AospPanelsBridge {
     const val GROUP_JOIN_TOP = 1
     const val GROUP_JOIN_BOTTOM = 2
     private val groupSummaryJoinFlags = Collections.synchronizedMap(WeakHashMap<View, Int>())
+    private val activeExpandedGroupHeaders = Collections.synchronizedMap(WeakHashMap<View, Pair<WeakReference<View>, WeakReference<GradientDrawable>>>())
     private val pendingRowGeometrySync = Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap<View, Boolean>()))
 
     @JvmStatic
     fun setGroupSummaryJoinFlags(summaryRow: View?, joinTop: Boolean, joinBottom: Boolean) {
         if (summaryRow == null) return
         val mask = (if (joinTop) GROUP_JOIN_TOP else 0) or (if (joinBottom) GROUP_JOIN_BOTTOM else 0)
+        val prev = groupSummaryJoinFlags[summaryRow] ?: 0
         if (mask == 0) {
             groupSummaryJoinFlags.remove(summaryRow)
         } else {
             groupSummaryJoinFlags[summaryRow] = mask
+        }
+        val active = activeExpandedGroupHeaders[summaryRow]
+        if (active != null && (prev != mask || joinTop)) {
+            val hdr = active.first.get()
+            val dr = active.second.get()
+            if (hdr != null && dr != null && hdr.isAttachedToWindow) {
+                val density = hdr.resources.displayMetrics.density
+                val outerR = 24f * density
+                val innerR = 4f * density
+                val topR = if (joinTop) innerR else outerR
+                val desired = floatArrayOf(topR, topR, topR, topR, innerR, innerR, innerR, innerR)
+                val cur = dr.cornerRadii
+                if (cur == null || !cur.contentEquals(desired)) {
+                    dr.cornerRadii = desired
+                    if (dr is FrostedBlurGradientDrawable) {
+                        dr.applyManagedStyle(
+                            blurRadiusPx = cardBlurRadiusPx(hdr.context),
+                            fillColor = resolveFrostedCardTintColor(hdr.context, onKeyguard = isRowOnKeyguard(summaryRow)),
+                            radiusPx = topR,
+                            blurLayerOpacity = 1.0f,
+                        )
+                        dr.cornerRadii = desired
+                    }
+                    dr.invalidateSelf()
+                    hdr.invalidate()
+                }
+            }
         }
     }
 
@@ -938,8 +967,7 @@ object AospPanelsBridge {
             val child = parent.getChildAt(i) ?: continue
             if (child.visibility != View.VISIBLE || child.alpha <= 0f || child.height == 0) continue
             val simple = child.javaClass.simpleName
-            if (simple.endsWith("NotificationShelf") ||
-                simple.contains("EmptyShade") ||
+            if (simple.contains("EmptyShade") ||
                 simple.contains("Ambient")
             ) {
                 continue
@@ -2049,22 +2077,45 @@ object AospPanelsBridge {
         val h = (if (bgNormal.height > 0) bgNormal.height else shelf.height).coerceAtLeast(2)
         val w = (if (bgNormal.width > 0) bgNormal.width else shelf.width).coerceAtLeast(2)
         val density = ctx.resources.displayMetrics.density
-        val pillR = (minOf(w, h) / 2f).coerceAtMost(24f * density)
+        val pillR = (minOf(w, h) / 2f).coerceAtLeast(18f * density)
         val innerR = 4f * density
         val outerR = 24f * density
-        val unlockedRadii = floatArrayOf(innerR, innerR, innerR, innerR, outerR, outerR, outerR, outerR)
+        val targetRadii = if (onKg) {
+            floatArrayOf(pillR, pillR, pillR, pillR, pillR, pillR, pillR, pillR)
+        } else {
+            floatArrayOf(innerR, innerR, innerR, innerR, outerR, outerR, outerR, outerR)
+        }
 
         shelfBlurEntries.remove(shelf)?.let { old ->
             runCatching { shelf.removeOnAttachStateChangeListener(old.attachListener) }
             old.release()
         }
         val opaqueSurface = (resolveCardColorForSurface(ctx, onKeyguard = false) and 0x00FFFFFF) or -0x1000000
-        if (onKg) {
-            baseGrad.cornerRadius = pillR
-        } else {
-            baseGrad.cornerRadii = unlockedRadii
-        }
+        baseGrad.cornerRadii = targetRadii
         baseGrad.setColor(opaqueSurface)
+        // Sync NotificationBackgroundView's own mCornerRadii & clipTopAmount so updateBackgroundRadii()
+        // never overwrites our symmetric lockscreen pill or 4dp/24dp unlocked shelf corners.
+        runCatching {
+            val bgCls = bgNormal.javaClass
+            val radiiField = runCatching { bgCls.getDeclaredField("mCornerRadii").apply { isAccessible = true } }.getOrNull()
+            val curRadii = radiiField?.get(bgNormal) as? FloatArray
+            if (curRadii != null && curRadii.size == 8) {
+                System.arraycopy(targetRadii, 0, curRadii, 0, 8)
+            }
+            val topR = if (onKg) pillR else innerR
+            val botR = if (onKg) pillR else outerR
+            val setRad3 = runCatching { bgCls.getMethod("setRadius", Float::class.javaPrimitiveType, Float::class.javaPrimitiveType, Boolean::class.javaPrimitiveType) }.getOrNull()
+            if (setRad3 != null) {
+                setRad3.invoke(bgNormal, topR, botR, false)
+            } else {
+                val setRad2 = runCatching { bgCls.getMethod("setRadius", Float::class.javaPrimitiveType, Float::class.javaPrimitiveType) }.getOrNull()
+                setRad2?.invoke(bgNormal, topR, botR)
+            }
+            if (onKg) {
+                runCatching { bgCls.getMethod("setClipTopAmount", Int::class.javaPrimitiveType).invoke(bgNormal, 0) }
+                runCatching { bgCls.getMethod("setClipBottomAmount", Int::class.javaPrimitiveType).invoke(bgNormal, 0) }
+            }
+        }
         installGradientLayerZero(bgNormal, customBgField, rawDrawable, baseGrad, w, h)
     }
 
@@ -3067,21 +3118,25 @@ object AospPanelsBridge {
                 runCatching { groupHeader.removeOnAttachStateChangeListener(old.attachListener) }
                 old.release()
             }
-            return GradientDrawable().apply {
+            val gd = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadii = radii
                 setColor(resolveCardColorForSurface(ctx, onKg))
             }
+            activeExpandedGroupHeaders[summaryRow] = WeakReference(groupHeader) to WeakReference(gd)
+            return gd
         }
 
         ensureBlurDrawableHandles()
         val vri = runCatching { getViewRootImplMethod?.invoke(groupHeader) }.getOrNull()
         if (vri == null) {
-            return GradientDrawable().apply {
+            val gd = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadii = radii
                 setColor(resolveCardColorForSurface(ctx, onKg))
             }
+            activeExpandedGroupHeaders[summaryRow] = WeakReference(groupHeader) to WeakReference(gd)
+            return gd
         }
         var entry = expandedHeaderBlurEntries[groupHeader]
         if (entry != null && entry.viewRoot !== vri) {
@@ -3120,12 +3175,21 @@ object AospPanelsBridge {
         if (groupHeader.width > 2 && groupHeader.height > 2) {
             active.setBounds(0, 0, groupHeader.width, groupHeader.height)
         }
+        activeExpandedGroupHeaders[summaryRow] = WeakReference(groupHeader) to WeakReference(active)
         return active
     }
 
     @JvmStatic
     fun releaseExpandedGroupHeaderSurface(groupHeader: View?) {
         if (groupHeader == null) return
+        synchronized(activeExpandedGroupHeaders) {
+            val it = activeExpandedGroupHeaders.entries.iterator()
+            while (it.hasNext()) {
+                val e = it.next()
+                val h = e.value.first.get()
+                if (h == null || h === groupHeader) it.remove()
+            }
+        }
         expandedHeaderBlurEntries.remove(groupHeader)?.let { old ->
             runCatching { groupHeader.removeOnAttachStateChangeListener(old.attachListener) }
             old.release()
