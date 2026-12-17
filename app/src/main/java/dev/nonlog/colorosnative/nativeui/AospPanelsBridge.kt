@@ -2049,7 +2049,7 @@ object AospPanelsBridge {
         val h = (if (bgNormal.height > 0) bgNormal.height else shelf.height).coerceAtLeast(2)
         val w = (if (bgNormal.width > 0) bgNormal.width else shelf.width).coerceAtLeast(2)
         val density = ctx.resources.displayMetrics.density
-        val pillR = (minOf(w, h) / 2f).coerceAtMost(28f * density)
+        val pillR = (minOf(w, h) / 2f).coerceAtMost(24f * density)
         val innerR = 4f * density
         val outerR = 24f * density
         // On Unlocked Shade, NotificationShelf sits directly beneath the notification stack:

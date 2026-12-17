@@ -1283,6 +1283,8 @@ internal object ColorOs17NotificationFixes {
                 val vsHeightField = expViewStateClass?.let { findFieldInHierarchy(it, "height") }
                 val vsClipBottomField = expViewStateClass?.let { findFieldInHierarchy(it, "clipBottomAmount") }
 
+                val keyguardShelfCompactWidth = Collections.synchronizedMap(WeakHashMap<View, Int>())
+
                 fun ensureUnlockedShelfFlags(shelf: View, force: Boolean = false) {
                     if (!AospPanelsBridge.isNotificationCardsEnabled()) return
                     (shelf.parent as? ViewGroup)?.let { parentGroup ->
@@ -1290,7 +1292,6 @@ internal object ColorOs17NotificationFixes {
                             lastNsslRef = WeakReference(parentGroup)
                         }
                     }
-                    if (isShelfOnKeyguard(shelf)) return
                     val targetH = dp(shelf, 48f)
                     val targetIconSize = dp(shelf, 22f)
                     val curActual = (runCatching { getActualHeightMethod?.invoke(shelf) as? Number }.getOrNull())?.toInt() ?: 0
@@ -1448,13 +1449,35 @@ internal object ColorOs17NotificationFixes {
                         }
                     }
                     val targetRow = refRow ?: return
+                    val onKg = isShelfOnKeyguard(shelf)
+                    val compactW = if (onKg) (keyguardShelfCompactWidth[shelf] ?: 0) else 0
+                    val bgNormal = (bgNormalField?.get(shelf) as? View)
+                        ?: (getObjectFieldInHierarchy(shelf, "mBackgroundNormal") as? View)
                     if (shelf.width > 0) {
                         val targetTx = (targetRow.left - shelf.left).toFloat()
                         if (abs(shelf.translationX - targetTx) > 0.5f) {
                             shelf.translationX = targetTx
                         }
-                        if (abs(shelf.width - targetRow.width) > 2) {
-                            runCatching { setActualWidthMethod?.invoke(shelf, targetRow.width.toFloat()) }
+                        val desiredW = if (compactW > 0) compactW else targetRow.width
+                        if (abs(shelf.width - desiredW) > 2 || compactW > 0) {
+                            runCatching { setActualWidthMethod?.invoke(shelf, desiredW.toFloat()) }
+                        }
+                    }
+                    if (bgNormal != null) {
+                        val desiredBgW = if (compactW > 0) compactW else ViewGroup.LayoutParams.MATCH_PARENT
+                        bgNormal.layoutParams?.let { blp ->
+                            if (blp.width != desiredBgW) {
+                                blp.width = desiredBgW
+                                bgNormal.layoutParams = blp
+                            }
+                        }
+                        if (compactW > 0 && bgNormal.width != compactW) {
+                            val h = if (bgNormal.height > 0) bgNormal.height else dp(shelf, 48f)
+                            bgNormal.measure(
+                                View.MeasureSpec.makeMeasureSpec(compactW, View.MeasureSpec.EXACTLY),
+                                View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY)
+                            )
+                            bgNormal.layout(0, 0, compactW, h)
                         }
                     }
                 }
@@ -1610,6 +1633,93 @@ internal object ColorOs17NotificationFixes {
                     return count
                 }
 
+                fun syncKeyguardOverflowShelf(shelf: View, nssl: ViewGroup, vs: Any) {
+                    val iconsGroup = runCatching { shelfIconsField?.get(shelf) as? ViewGroup }.getOrNull()
+                    if (iconsGroup == null || AospPanelsBridge.isFullQsOrEditorCoveringNotifications() || AospPanelsBridge.shouldSuppressNotificationStackDraw()) {
+                        keyguardShelfCompactWidth.remove(shelf)
+                        vsHiddenField?.setBoolean(vs, true)
+                        setViewStateAlpha(vs, 0f)
+                        shelf.visibility = View.INVISIBLE
+                        shelf.alpha = 0f
+                        return
+                    }
+                    runCatching {
+                        val minVisH = dp(shelf, 20f)
+                        var visibleCount = 0
+                        var lastVisibleBottom = 0f
+                        val overflowIcons = ArrayList<View>(4)
+                        for (i in 0 until nssl.childCount) {
+                            val child = nssl.getChildAt(i) ?: continue
+                            if (child.visibility == View.GONE || child === shelf) continue
+                            if (!child.javaClass.simpleName.endsWith("ExpandableNotificationRow")) continue
+                            val dismissed = runCatching {
+                                (findFieldInHierarchy(child.javaClass, "mDismissed")?.getBoolean(child)) ?: false
+                            }.getOrDefault(false)
+                            if (dismissed) continue
+                            val rvs = getViewStateMethod?.invoke(child)
+                            val rGone = (rvs?.let { runCatching { vsGoneField?.getBoolean(it) }.getOrNull() }) ?: false
+                            val rHidden = (rvs?.let { runCatching { vsHiddenField?.getBoolean(it) }.getOrNull() }) ?: false
+                            val rH = (rvs?.let { runCatching { vsHeightField?.getInt(it) }.getOrNull() }) ?: child.height
+                            val rY = (rvs?.let { runCatching { vsYField?.getFloat(it) }.getOrNull() }) ?: child.translationY
+                            val isVis = !rGone && !rHidden && rH >= minVisH && child.alpha > 0.05f
+                            if (isVis) {
+                                visibleCount++
+                                if (rY + rH > lastVisibleBottom) lastVisibleBottom = rY + rH
+                            } else if (overflowIcons.size < 4) {
+                                resolveRowShelfIcon(child)?.let { ic ->
+                                    if (!overflowIcons.contains(ic)) overflowIcons.add(ic)
+                                }
+                            }
+                        }
+                        if (visibleCount == 0 || overflowIcons.isEmpty() || lastVisibleBottom <= 0f) {
+                            keyguardShelfCompactWidth.remove(shelf)
+                            vsHiddenField?.setBoolean(vs, true)
+                            setViewStateAlpha(vs, 0f)
+                            shelf.visibility = View.INVISIBLE
+                            shelf.alpha = 0f
+                            return
+                        }
+                        val targetShelfH = dp(shelf, 48f)
+                        val iconSize = dp(shelf, 22f)
+                        val iconGap = dp(shelf, 8f)
+                        val padH = dp(shelf, 14f)
+                        val compactW = padH * 2 + overflowIcons.size * iconSize + (overflowIcons.size - 1).coerceAtLeast(0) * iconGap
+                        keyguardShelfCompactWidth[shelf] = compactW
+                        val activeSet = HashSet<View>(overflowIcons)
+                        for (idx in iconsGroup.childCount - 1 downTo 0) {
+                            val ex = iconsGroup.getChildAt(idx) ?: continue
+                            if (!activeSet.contains(ex)) iconsGroup.removeViewAt(idx)
+                        }
+                        val top = ((targetShelfH - iconSize) / 2).coerceAtLeast(0)
+                        val exactSpec = View.MeasureSpec.makeMeasureSpec(iconSize, View.MeasureSpec.EXACTLY)
+                        overflowIcons.forEachIndexed { idx, ic ->
+                            if (ic.visibility != View.VISIBLE) ic.visibility = View.VISIBLE
+                            ic.alpha = 1f
+                            ic.translationX = 0f
+                            ic.translationY = 0f
+                            val curP = ic.parent
+                            if (curP !== iconsGroup) {
+                                (curP as? ViewGroup)?.removeView(ic)
+                                iconsGroup.addView(ic, ViewGroup.LayoutParams(iconSize, iconSize))
+                            }
+                            ic.measure(exactSpec, exactSpec)
+                            val left = padH + idx * (iconSize + iconGap)
+                            ic.layout(left, top, left + iconSize, top + iconSize)
+                        }
+                        vsHeightField?.setInt(vs, targetShelfH)
+                        vsYField?.setFloat(vs, lastVisibleBottom + dp(shelf, 10f))
+                        vsGoneField?.setBoolean(vs, false)
+                        vsHiddenField?.setBoolean(vs, false)
+                        setViewStateAlpha(vs, 1f)
+                        runCatching { findFieldInHierarchy(shelf.javaClass, "mHideBackground")?.setBoolean(shelf, false) }
+                        shelf.visibility = View.VISIBLE
+                        shelf.alpha = 1f
+                        iconsGroup.visibility = View.VISIBLE
+                        iconsGroup.alpha = 1f
+                        styleShelfSurface(shelf)
+                    }
+                }
+
                 fun syncVisibleRowShelfIcons(shelf: View) {
                     if (AospPanelsBridge.isFullQsOrEditorCoveringNotifications()) return
                     val iconsGroup = runCatching { shelfIconsField?.get(shelf) as? ViewGroup }.getOrNull() ?: return
@@ -1757,7 +1867,7 @@ internal object ColorOs17NotificationFixes {
                     }?.let { method ->
                         ModuleRuntime.hookFast("panels:cos17-shelf-keep-enabled", method, XposedInterface.Hooker { chain ->
                             val shelf = chain.args.getOrNull(0) as? View
-                            if (AospPanelsBridge.isNotificationCardsEnabled() && shelf != null && !isShelfOnKeyguard(shelf)) {
+                            if (AospPanelsBridge.isNotificationCardsEnabled() && shelf != null) {
                                 (chain.args.getOrNull(1) as? View)?.let { icons ->
                                     if (icons.visibility != View.VISIBLE) icons.visibility = View.VISIBLE
                                 }
@@ -1866,8 +1976,7 @@ internal object ColorOs17NotificationFixes {
                     }?.let { method ->
                         deoptimizeSafe(method)
                         ModuleRuntime.hookFast("panels:cos17-shelf-no-stacked-clobber", method, XposedInterface.Hooker { chain ->
-                            val ambient = chain.args.getOrNull(1)
-                            if (AospPanelsBridge.isNotificationCardsEnabled() && !isAmbientOnKeyguard(ambient)) {
+                            if (AospPanelsBridge.isNotificationCardsEnabled()) {
                                 return@Hooker null
                             }
                             chain.proceed()
@@ -1913,6 +2022,20 @@ internal object ColorOs17NotificationFixes {
                             }
                             val res = chain.proceed()
                             if (AospPanelsBridge.isNotificationCardsEnabled() &&
+                                onKg &&
+                                nssl is ViewGroup
+                            ) {
+                                runCatching {
+                                    for (i in 0 until nssl.childCount) {
+                                        val child = nssl.getChildAt(i) ?: continue
+                                        if (child.javaClass.simpleName.endsWith("NotificationShelf")) {
+                                            ensureUnlockedShelfFlags(child)
+                                            val vs = getViewStateMethod?.invoke(child) ?: continue
+                                            syncKeyguardOverflowShelf(child, nssl, vs)
+                                        }
+                                    }
+                                }
+                            } else if (AospPanelsBridge.isNotificationCardsEnabled() &&
                                 !onKg &&
                                 nssl is ViewGroup
                             ) {
