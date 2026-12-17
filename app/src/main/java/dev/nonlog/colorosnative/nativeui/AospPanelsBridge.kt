@@ -2061,9 +2061,13 @@ object AospPanelsBridge {
                 runCatching { shelf.removeOnAttachStateChangeListener(old.attachListener) }
                 old.release()
             }
-            // Keep AOSP full-pill NotificationShelf radius on both Lockscreen and Unlocked Shade
-            // so it never clashes with 24dp bottom corners of cards or SectionHeader above it.
-            baseGrad.cornerRadius = pillR
+            // On Unlocked Shade, NotificationShelf joins seamlessly with the card above it (4dp top, 24dp bottom);
+            // NotificationCards.java simultaneously sets JOIN_BOTTOM (4dp) on the card directly above the shelf.
+            if (onKg) {
+                baseGrad.cornerRadius = pillR
+            } else {
+                baseGrad.cornerRadii = unlockedRadii
+            }
             baseGrad.setColor(resolveCardColorForSurface(ctx, onKeyguard = onKg))
             installGradientLayerZero(bgNormal, customBgField, rawDrawable, baseGrad, w, h)
             return

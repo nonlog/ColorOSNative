@@ -1471,8 +1471,8 @@ internal object ColorOs17NotificationFixes {
                             shelfThemedInverseField?.setInt(icons, shelfIconTint)
                             shelfOverrideColorField?.setBoolean(icons, true)
                             shelfUseInverseField?.setBoolean(icons, false)
-                            // Align with AOSP Android 17 (marble): maxIcons=3 + positive dot radius/padding so overflow dot renders
-                            findFieldInHierarchy(icons.javaClass, "mMaxIcons")?.setInt(icons, 3)
+                            // Keep dynamic shelf mMaxIcons = Int.MAX_VALUE so visible rows (index 0..2) never consume
+                            // the icon quota and collapse actual overflowed shelf icons into a lone dot!
                             findFieldInHierarchy(icons.javaClass, "mStaticDotRadius")?.let { f ->
                                 val cur = (f.get(icons) as? Number)?.toFloat() ?: 0f
                                 if (cur <= 0.5f) {

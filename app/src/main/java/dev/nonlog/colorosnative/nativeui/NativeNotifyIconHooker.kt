@@ -55,7 +55,20 @@ internal object NativeNotifyIconHooker {
                 it.name.equals("useAppIconForSmallIcon", ignoreCase = true)
         }?.forEach { method ->
             if (ModuleRuntime.hookFast("sysui:notify-icon:false:${method.toGenericString()}", method, XposedInterface.Hooker { chain ->
-                    if (ModuleRuntime.getBool(PrefKeys.NATIVE_NOTIFY_ICON, false)) false else chain.proceed()
+                    if (!ModuleRuntime.getBool(PrefKeys.NATIVE_NOTIFY_ICON, false)) return@Hooker chain.proceed()
+                    // Preserve stock handling for Google App / Gemini notifications so group summaries do not
+                    // get forced back to Google "G" smallIcon before IconManager normalization (#2).
+                    val isGoogleApp = chain.args.any { arg ->
+                        when (arg) {
+                            is String -> arg == "com.google.android.googlequicksearchbox"
+                            is android.service.notification.StatusBarNotification -> arg.packageName == "com.google.android.googlequicksearchbox"
+                            else -> runCatching {
+                                val sbn = arg?.javaClass?.getMethod("getSbn")?.invoke(arg) as? android.service.notification.StatusBarNotification
+                                sbn?.packageName == "com.google.android.googlequicksearchbox"
+                            }.getOrDefault(false)
+                        }
+                    }
+                    if (isGoogleApp) chain.proceed() else false
                 })) count++
         }
 
