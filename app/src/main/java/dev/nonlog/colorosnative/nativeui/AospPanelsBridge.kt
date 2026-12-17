@@ -13,6 +13,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ColorFilter
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.RectF
@@ -68,7 +69,7 @@ import kotlin.math.roundToInt
  * - AOSP Notification Channels long-press sheet & Optional Host Hooks (Bluetooth details, Permissions)
  */
 object AospPanelsBridge {
-    private const val TAG = "ColorOSNative-Panels"
+    private const val TAG =     "ColorOSNative-Panels    "
     private val loggedWarnings = ConcurrentHashMap.newKeySet<String>()
 
     // Fallback surface effect constants used ONLY if dynamic android:color/system_surface_effect_* resources are absent:
@@ -104,12 +105,14 @@ object AospPanelsBridge {
      * 4. Draws `base` (`GradientDrawable`) once on top with `marble` `surfaceEffect1` frosted glass tint.
      */
     private class CardBlurCompositeDrawable(
-        val viewRoot: Any,
+        viewRootObj: Any,
         val blurDrawable: Drawable,
         val isOplusPostEffect: Boolean,
         var base: GradientDrawable,
         val attachListener: View.OnAttachStateChangeListener,
     ) : GradientDrawable() {
+        private val viewRootRef = WeakReference(viewRootObj)
+        val viewRoot: Any? get() = viewRootRef.get()
         var hostViewRef: WeakReference<View>? = null
         var canvasOffsetLeft: Float = 0f
         var canvasOffsetTop: Float = 0f
@@ -341,7 +344,7 @@ object AospPanelsBridge {
             base.colorFilter = colorFilter
         }
 
-        @Deprecated("Deprecated in Java")
+        @Deprecated(    "Deprecated in Java    ")
         override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
     }
 
@@ -354,12 +357,14 @@ object AospPanelsBridge {
      * `#FFFFFFFF` `setDrawableMaterialColor()` overwrites.
      */
     private class FrostedBlurGradientDrawable(
-        val viewRoot: Any,
+        viewRootObj: Any,
         val blurDrawable: Drawable,
         val isOplusPostEffect: Boolean,
         val originalBase: GradientDrawable,
         val attachListener: View.OnAttachStateChangeListener,
     ) : GradientDrawable() {
+        private val viewRootRef = WeakReference(viewRootObj)
+        val viewRoot: Any? get() = viewRootRef.get()
         var hostViewRef: WeakReference<View>? = null
         private var targetBlurRadiusPx: Int = 0
         private var managedFillColor: Int = Color.TRANSPARENT
@@ -607,11 +612,13 @@ object AospPanelsBridge {
     }
 
     private class ShadeBackdropBlurEntry(
-        val viewRoot: Any,
+        viewRootObj: Any,
         val blurDrawable: Drawable,
         val isOplusPostEffect: Boolean,
         val attachListener: View.OnAttachStateChangeListener,
     ) {
+        private val viewRootRef = WeakReference(viewRootObj)
+        val viewRoot: Any? get() = viewRootRef.get()
         var blurActive: Boolean = false
         var lastW: Int = -1
         var lastH: Int = -1
@@ -872,15 +879,15 @@ object AospPanelsBridge {
         return runCatching {
             val cls = row.javaClass
             val getEntry = sectionRowGetEntryCache.getOrPut(cls) {
-                cls.methods.firstOrNull { it.name == "getEntry" && it.parameterCount == 0 }
-                    ?: cls.methods.firstOrNull { it.name == "getEntryAdapter" && it.parameterCount == 0 }
+                cls.methods.firstOrNull { it.name ==     "getEntry    " && it.parameterCount == 0 }
+                    ?: cls.methods.firstOrNull { it.name ==     "getEntryAdapter    " && it.parameterCount == 0 }
                     ?: return@runCatching 2
             }
             val entry = getEntry.invoke(row) ?: return@runCatching 2
             val eCls = entry.javaClass
             val sbn = runCatching {
                 val getSbn = sectionEntryGetSbnCache.getOrPut(eCls) {
-                    eCls.methods.firstOrNull { it.name == "getSbn" && it.parameterCount == 0 } ?: throw NoSuchMethodException()
+                    eCls.methods.firstOrNull { it.name ==     "getSbn    " && it.parameterCount == 0 } ?: throw NoSuchMethodException()
                 }
                 getSbn.invoke(entry) as? android.service.notification.StatusBarNotification
             }.getOrNull()
@@ -892,28 +899,28 @@ object AospPanelsBridge {
 
             // Bucket 0: TopOngoing / Ongoing Call / Colorized FGS (always separate from regular cards)
             if (cat == android.app.Notification.CATEGORY_CALL ||
-                template.contains("CallStyle") ||
-                (isOngoing && (pkg == "com.android.incallui" || pkg == "com.google.android.dialer" || pkg == "com.android.dialer" || pkg == "com.android.server.telecom")) ||
+                template.contains(    "CallStyle    ") ||
+                (isOngoing && (pkg ==     "com.android.incallui    " || pkg ==     "com.google.android.dialer    " || pkg ==     "com.android.dialer    " || pkg ==     "com.android.server.telecom    ")) ||
                 (notif?.extras?.getBoolean(android.app.Notification.EXTRA_COLORIZED) == true)
             ) {
                 return@runCatching 0
             }
 
             // Bucket 1: People / Conversations (Messages, Missed call / Dialer, MessagingStyle, CATEGORY_MESSAGE)
-            if (template.contains("MessagingStyle") ||
+            if (template.contains(    "MessagingStyle    ") ||
                 cat == android.app.Notification.CATEGORY_MESSAGE ||
-                pkg == "com.google.android.apps.messaging" ||
-                pkg == "com.android.mms" ||
-                pkg == "com.google.android.dialer" ||
-                pkg == "com.android.dialer" ||
-                pkg == "com.android.incallui"
+                pkg ==     "com.google.android.apps.messaging    " ||
+                pkg ==     "com.android.mms    " ||
+                pkg ==     "com.google.android.dialer    " ||
+                pkg ==     "com.android.dialer    " ||
+                pkg ==     "com.android.incallui    "
             ) {
                 return@runCatching 1
             }
 
             val rawBucket = runCatching {
                 val getBucket = sectionEntryGetBucketCache.getOrPut(eCls) {
-                    eCls.methods.firstOrNull { it.name == "getBucket" && it.parameterCount == 0 } ?: throw NoSuchMethodException()
+                    eCls.methods.firstOrNull { it.name ==     "getBucket    " && it.parameterCount == 0 } ?: throw NoSuchMethodException()
                 }
                 (getBucket.invoke(entry) as? Number)?.toInt()
             }.getOrNull()
@@ -986,10 +993,10 @@ object AospPanelsBridge {
             battery = battery,
         )
         if (date != null && locale != null) {
-            val pattern = if (locale.language.equals("en", ignoreCase = true)) {
-                "EEE, MMM d"
+            val pattern = if (locale.language.equals(    "en    ", ignoreCase = true)) {
+                    "EEE, MMM d    "
             } else {
-                DateFormat.getBestDateTimePattern(locale, "MMMEd")
+                DateFormat.getBestDateTimePattern(locale,     "MMMEd    ")
             }
             if (date.format12Hour?.toString() != pattern) {
                 date.format12Hour = pattern
@@ -1041,8 +1048,8 @@ object AospPanelsBridge {
             val child = parent.getChildAt(i) ?: continue
             if (child.visibility != View.VISIBLE || child.alpha <= 0f || child.height == 0) continue
             val simple = child.javaClass.simpleName
-            if (simple.contains("EmptyShade") ||
-                simple.contains("Ambient")
+            if (simple.contains(    "EmptyShade    ") ||
+                simple.contains(    "Ambient    ")
             ) {
                 continue
             }
@@ -1066,9 +1073,9 @@ object AospPanelsBridge {
     @JvmStatic
     fun isPanelFeatureEnabled(feature: String?): Boolean {
         return when (feature) {
-            "notification_cards" -> isNotificationCardsEnabled()
-            "channels" -> ModuleRuntime.getBool(PrefKeys.AOSP_NOTIFICATION_CHANNELS, false)
-            "internet", "bluetooth", "media", "modes", "flashlight", "privacy", "users" ->
+                "notification_cards    " -> isNotificationCardsEnabled()
+                "channels    " -> ModuleRuntime.getBool(PrefKeys.AOSP_NOTIFICATION_CHANNELS, false)
+                "internet    ",     "bluetooth    ",     "media    ",     "modes    ",     "flashlight    ",     "privacy    ",     "users    " ->
                 isCombinedQsEnabled() && ModuleRuntime.getBool(PrefKeys.AOSP_QS_DETAIL_PANELS, true)
             else -> false
         }
@@ -1079,9 +1086,9 @@ object AospPanelsBridge {
 
     @JvmStatic
     fun onPanelWarning(feature: String?, error: Throwable?) {
-        val key = "${feature ?: "panel"}:${error?.javaClass?.name}:${error?.message}"
+        val key =     "${feature ?:     "panel    "}:${error?.javaClass?.name}:${error?.message}    "
         if (loggedWarnings.add(key)) {
-            HookLog.w(TAG, "AOSP panel fallback [$feature]", error)
+            HookLog.w(TAG,     "AOSP panel fallback [$feature]    ", error)
         }
     }
 
@@ -1126,19 +1133,19 @@ object AospPanelsBridge {
             synchronized(this) {
                 if (!oplusBlurCapabilityResolved) {
                     sysPropGetBooleanMethod = runCatching {
-                        Class.forName("android.os.SystemProperties").getMethod(
-                            "getBoolean",
+                        Class.forName(    "android.os.SystemProperties    ").getMethod(
+                                "getBoolean    ",
                             String::class.java,
                             Boolean::class.javaPrimitiveType,
                         ).apply { isAccessible = true }
                     }.getOrNull()
                     val mfr = Build.MANUFACTURER.orEmpty()
                     hasOplusBlurFramework = runCatching {
-                        Class.forName("com.oplus.graphics.OplusBlurParam") != null
+                        Class.forName(    "com.oplus.graphics.OplusBlurParam    ") != null
                     }.getOrDefault(false) ||
-                        mfr.equals("OnePlus", ignoreCase = true) ||
-                        mfr.equals("OPPO", ignoreCase = true) ||
-                        mfr.equals("realme", ignoreCase = true)
+                        mfr.equals(    "OnePlus    ", ignoreCase = true) ||
+                        mfr.equals(    "OPPO    ", ignoreCase = true) ||
+                        mfr.equals(    "realme    ", ignoreCase = true)
                     oplusBlurCapabilityResolved = true
                 }
             }
@@ -1146,10 +1153,10 @@ object AospPanelsBridge {
         if (!hasOplusBlurFramework) return false
         val getBool = sysPropGetBooleanMethod ?: return true
         val materialSwitch = runCatching {
-            getBool.invoke(null, "persist.sys.oplus.material_blur_switch", true) as? Boolean
+            getBool.invoke(null,     "persist.sys.oplus.material_blur_switch    ", true) as? Boolean
         }.getOrNull() ?: true
         val sysuiDisabled = runCatching {
-            getBool.invoke(null, "persist.sysui.disableBlur", false) as? Boolean
+            getBool.invoke(null,     "persist.sysui.disableBlur    ", false) as? Boolean
         }.getOrNull() ?: false
         return materialSwitch && !sysuiDisabled
     }
@@ -1161,7 +1168,7 @@ object AospPanelsBridge {
             return cachedCrossBlurValue
         }
         val active = runCatching {
-            val blursDisabled = Settings.Global.getInt(context.contentResolver, "disable_window_blurs", 0) == 1
+            val blursDisabled = Settings.Global.getInt(context.contentResolver,     "disable_window_blurs    ", 0) == 1
             if (blursDisabled) return@runCatching false
             val powerSave = context.getSystemService(PowerManager::class.java)?.isPowerSaveMode == true
             if (powerSave) return@runCatching false
@@ -1176,7 +1183,7 @@ object AospPanelsBridge {
     private fun resolveSystemColorOrZero(context: Context, name: String, cacheGetter: () -> Int, cacheSetter: (Int) -> Unit): Int {
         var id = cacheGetter()
         if (id == -1) {
-            id = context.resources.getIdentifier(name, "color", "android")
+            id = context.resources.getIdentifier(name,     "color    ",     "android    ")
             cacheSetter(id)
         }
         return if (id != 0) runCatching { context.getColor(id) }.getOrDefault(0) else 0
@@ -1205,7 +1212,7 @@ object AospPanelsBridge {
         // Read Android 17's live dynamic surface_effect tokens (present identically on both marble & ColorOS 17 Android 17!)
         val eff1Dark = resolveSystemColorOrZero(
             context,
-            "system_surface_effect_1_dark",
+                "system_surface_effect_1_dark    ",
             { cachedEffect1DarkId },
             { cachedEffect1DarkId = it },
         ).takeIf { it != 0 } ?: run {
@@ -1216,7 +1223,7 @@ object AospPanelsBridge {
 
         val eff1Light = resolveSystemColorOrZero(
             context,
-            "system_surface_effect_1_light",
+                "system_surface_effect_1_light    ",
             { cachedEffect1LightId },
             { cachedEffect1LightId = it },
         ).takeIf { it != 0 } ?: run {
@@ -1227,7 +1234,7 @@ object AospPanelsBridge {
 
         val eff2Dark = resolveSystemColorOrZero(
             context,
-            "system_surface_effect_2_dark",
+                "system_surface_effect_2_dark    ",
             { cachedEffect2DarkId },
             { cachedEffect2DarkId = it },
         ).takeIf { it != 0 } ?: run {
@@ -1237,7 +1244,7 @@ object AospPanelsBridge {
 
         val eff2Light = resolveSystemColorOrZero(
             context,
-            "system_surface_effect_2_light",
+                "system_surface_effect_2_light    ",
             { cachedEffect2LightId },
             { cachedEffect2LightId = it },
         ).takeIf { it != 0 } ?: FALLBACK_SURFACE_EFFECT_2_LIGHT
@@ -1281,7 +1288,7 @@ object AospPanelsBridge {
         val opaqueSurface = if (isDark) {
             val raw = resolveSystemColorOrZero(
                 context,
-                "system_surface_container_high_dark",
+                    "system_surface_container_high_dark    ",
                 { cachedSurfaceHighDarkId },
                 { cachedSurfaceHighDarkId = it },
             )
@@ -1289,7 +1296,7 @@ object AospPanelsBridge {
         } else {
             val raw = resolveSystemColorOrZero(
                 context,
-                "system_surface_container_light",
+                    "system_surface_container_light    ",
                 { cachedSurfaceContainerLightId },
                 { cachedSurfaceContainerLightId = it },
             )
@@ -1299,7 +1306,7 @@ object AospPanelsBridge {
         val hunOpaqueSurface = if (isDark) {
             val raw = resolveSystemColorOrZero(
                 context,
-                "system_surface_container_high_dark",
+                    "system_surface_container_high_dark    ",
                 { cachedSurfaceHighDarkId },
                 { cachedSurfaceHighDarkId = it },
             )
@@ -1313,7 +1320,7 @@ object AospPanelsBridge {
         } else {
             val raw = resolveSystemColorOrZero(
                 context,
-                "system_surface_container_high_light",
+                    "system_surface_container_high_light    ",
                 { cachedSurfaceHighLightId },
                 { cachedSurfaceHighLightId = it },
             ).let { r ->
@@ -1458,10 +1465,10 @@ object AospPanelsBridge {
         }
         var p = row.parent
         while (p is View) {
-            if (p.javaClass.name.endsWith("NotificationStackScrollLayout")) {
+            if (p.javaClass.name.endsWith(    "NotificationStackScrollLayout    ")) {
                 val sf = stackStatusBarStateField ?: runCatching {
                     generateSequence<Class<*>>(p.javaClass) { it.superclass }
-                        .mapNotNull { c -> runCatching { c.getDeclaredField("mStatusBarState") }.getOrNull() }
+                        .mapNotNull { c -> runCatching { c.getDeclaredField(    "mStatusBarState    ") }.getOrNull() }
                         .firstOrNull()?.apply { isAccessible = true }
                 }.getOrNull().also { stackStatusBarStateField = it }
                 val state = runCatching { sf?.getInt(p) }.getOrNull()
@@ -1487,84 +1494,84 @@ object AospPanelsBridge {
     private fun cardBlurRadiusPx(context: Context): Int =
         (65f * context.resources.displayMetrics.density).roundToInt().coerceIn(96, 260)
 
-    @android.annotation.SuppressLint("BlockedPrivateApi", "PrivateApi", "DiscouragedPrivateApi")
+    @android.annotation.SuppressLint(    "BlockedPrivateApi    ",     "PrivateApi    ",     "DiscouragedPrivateApi    ")
     private fun ensureBlurDrawableHandles() {
         if (blurHandlesResolved) return
         synchronized(this) {
             if (blurHandlesResolved) return
             runCatching {
-                getViewRootImplMethod = View::class.java.getMethod("getViewRootImpl").apply {
+                getViewRootImplMethod = View::class.java.getMethod(    "getViewRootImpl    ").apply {
                     isAccessible = true
                 }
                 viewSetRequestedFrameRateMethod = runCatching {
-                    View::class.java.getMethod("setRequestedFrameRate", Float::class.javaPrimitiveType).apply {
+                    View::class.java.getMethod(    "setRequestedFrameRate    ", Float::class.javaPrimitiveType).apply {
                         isAccessible = true
                     }
                 }.getOrNull()
-                val vriClass = Class.forName("android.view.ViewRootImpl")
+                val vriClass = Class.forName(    "android.view.ViewRootImpl    ")
                 vriGetSurfaceControlMethod = runCatching {
-                    vriClass.getMethod("getSurfaceControl").apply { isAccessible = true }
+                    vriClass.getMethod(    "getSurfaceControl    ").apply { isAccessible = true }
                 }.getOrNull()
                 vriPrefRateField = runCatching {
-                    vriClass.getDeclaredField("mPreferredFrameRate").apply { isAccessible = true }
+                    vriClass.getDeclaredField(    "mPreferredFrameRate    ").apply { isAccessible = true }
                 }.getOrNull()
                 vriLastPrefRateField = runCatching {
-                    vriClass.getDeclaredField("mLastPreferredFrameRate").apply { isAccessible = true }
+                    vriClass.getDeclaredField(    "mLastPreferredFrameRate    ").apply { isAccessible = true }
                 }.getOrNull()
                 vriConflictedField = runCatching {
-                    vriClass.getDeclaredField("mIsFrameRateConflicted").apply { isAccessible = true }
+                    vriClass.getDeclaredField(    "mIsFrameRateConflicted    ").apply { isAccessible = true }
                 }.getOrNull()
                 createBlurDrawableMethod = runCatching {
-                    vriClass.getDeclaredMethod("createBackgroundBlurDrawable").apply { isAccessible = true }
+                    vriClass.getDeclaredMethod(    "createBackgroundBlurDrawable    ").apply { isAccessible = true }
                 }.getOrNull()
-                val blurClass = Class.forName("com.android.internal.graphics.drawable.BackgroundBlurDrawable")
-                blurSetRadiusMethod = blurClass.getMethod("setBlurRadius", Int::class.javaPrimitiveType).apply {
+                val blurClass = Class.forName(    "com.android.internal.graphics.drawable.BackgroundBlurDrawable    ")
+                blurSetRadiusMethod = blurClass.getMethod(    "setBlurRadius    ", Int::class.javaPrimitiveType).apply {
                     isAccessible = true
                 }
-                blurSetColorMethod = blurClass.getMethod("setColor", Int::class.javaPrimitiveType).apply {
+                blurSetColorMethod = blurClass.getMethod(    "setColor    ", Int::class.javaPrimitiveType).apply {
                     isAccessible = true
                 }
                 blurSetAlphaMethod = runCatching {
-                    blurClass.getMethod("setAlpha", Int::class.javaPrimitiveType).apply { isAccessible = true }
+                    blurClass.getMethod(    "setAlpha    ", Int::class.javaPrimitiveType).apply { isAccessible = true }
                 }.getOrNull()
                 blurSetCornerRadiusMethod = blurClass.getMethod(
-                    "setCornerRadius",
+                        "setCornerRadius    ",
                     Float::class.javaPrimitiveType,
                     Float::class.javaPrimitiveType,
                     Float::class.javaPrimitiveType,
                     Float::class.javaPrimitiveType,
                 ).apply { isAccessible = true }
                 blurSetXfermodeMethod = runCatching {
-                    blurClass.getMethod("setXfermode", Xfermode::class.java).apply { isAccessible = true }
+                    blurClass.getMethod(    "setXfermode    ", Xfermode::class.java).apply { isAccessible = true }
                 }.getOrNull()
                 blurPaintField = runCatching {
-                    blurClass.getDeclaredField("mPaint").apply { isAccessible = true }
+                    blurClass.getDeclaredField(    "mPaint    ").apply { isAccessible = true }
                 }.getOrNull()
                 blurRectField = runCatching {
-                    blurClass.getDeclaredField("mRect").apply { isAccessible = true }
+                    blurClass.getDeclaredField(    "mRect    ").apply { isAccessible = true }
                 }.getOrNull()
                 blurAggregatorField = runCatching {
-                    blurClass.getDeclaredField("mAggregator").apply { isAccessible = true }
+                    blurClass.getDeclaredField(    "mAggregator    ").apply { isAccessible = true }
                 }.getOrNull()
                 blurAggregatorOnUpdatedMethod = runCatching {
-                    val aggClass = Class.forName("com.android.internal.graphics.drawable.BackgroundBlurDrawable\$Aggregator")
-                    aggClass.getDeclaredMethod("onBlurDrawableUpdated", blurClass).apply { isAccessible = true }
+                    val aggClass = Class.forName(    "com.android.internal.graphics.drawable.BackgroundBlurDrawable\$Aggregator    ")
+                    aggClass.getDeclaredMethod(    "onBlurDrawableUpdated    ", blurClass).apply { isAccessible = true }
                 }.getOrNull()
                 blurExtField = runCatching {
-                    blurClass.getDeclaredField("mBackgroundBlurDrawableExtImpl").apply { isAccessible = true }
+                    blurClass.getDeclaredField(    "mBackgroundBlurDrawableExtImpl    ").apply { isAccessible = true }
                 }.getOrNull()
                 blurGetWrapperMethod = runCatching {
-                    blurClass.getMethod("getWrapper").apply { isAccessible = true }
+                    blurClass.getMethod(    "getWrapper    ").apply { isAccessible = true }
                 }.getOrNull()
                 runCatching {
-                    val paramClass = Class.forName("com.oplus.graphics.OplusBlurParam")
+                    val paramClass = Class.forName(    "com.oplus.graphics.OplusBlurParam    ")
                     val param = paramClass.getDeclaredConstructor().newInstance()
-                    paramClass.getMethod("setBlurType", Int::class.javaPrimitiveType).invoke(param, 2)
-                    paramClass.getMethod("setSmoothCornerWeight", Float::class.javaPrimitiveType).invoke(param, 2.0f)
+                    paramClass.getMethod(    "setBlurType    ", Int::class.javaPrimitiveType).invoke(param, 2)
+                    paramClass.getMethod(    "setSmoothCornerWeight    ", Float::class.javaPrimitiveType).invoke(param, 2.0f)
                     cachedKawaseBlurParam = param
                 }
             }.onFailure {
-                onPanelWarning("background-blur-drawable", it)
+                onPanelWarning(    "background-blur-drawable    ", it)
             }
             blurHandlesResolved = true
         }
@@ -1576,8 +1583,8 @@ object AospPanelsBridge {
         synchronized(this) {
             if (oplusPostEffectResolved) return oplusPostEffectAvailable
             runCatching {
-                val bdClass = Class.forName("com.oplus.posteffect.BlurDrawable", false, loader)
-                val paramClass = Class.forName("com.oplus.posteffect.BlurParam", false, loader)
+                val bdClass = Class.forName(    "com.oplus.posteffect.BlurDrawable    ", false, loader)
+                val paramClass = Class.forName(    "com.oplus.posteffect.BlurParam    ", false, loader)
                 oplusBlurCtor2 = runCatching {
                     bdClass.getConstructor(Context::class.java, SurfaceControl::class.java).apply {
                         isAccessible = true
@@ -1591,45 +1598,45 @@ object AospPanelsBridge {
                     }?.apply { isAccessible = true }
                 }.getOrNull()
                 oplusBlurSetThresholdMethod = runCatching {
-                    bdClass.getMethod("setPositionDrawThresholdPx", Int::class.javaPrimitiveType).apply {
+                    bdClass.getMethod(    "setPositionDrawThresholdPx    ", Int::class.javaPrimitiveType).apply {
                         isAccessible = true
                     }
                 }.getOrNull()
                 oplusBlurSetPlaceholderMethod = runCatching {
-                    bdClass.getMethod("setPlaceHolderColor", Int::class.javaPrimitiveType).apply {
+                    bdClass.getMethod(    "setPlaceHolderColor    ", Int::class.javaPrimitiveType).apply {
                         isAccessible = true
                     }
                 }.getOrNull()
-                oplusBlurGetParamsMethod = bdClass.getMethod("getBlurParams").apply { isAccessible = true }
+                oplusBlurGetParamsMethod = bdClass.getMethod(    "getBlurParams    ").apply { isAccessible = true }
                 oplusBlurSetParamsSyncMethod = (runCatching {
-                    bdClass.getMethod("setBlurParamsSync", paramClass)
-                }.getOrNull() ?: bdClass.getMethod("setBlurParams", paramClass)).apply { isAccessible = true }
-                oplusBlurSetCornerRadiiMethod = bdClass.getMethod("setCornerRadius", FloatArray::class.java).apply {
+                    bdClass.getMethod(    "setBlurParamsSync    ", paramClass)
+                }.getOrNull() ?: bdClass.getMethod(    "setBlurParams    ", paramClass)).apply { isAccessible = true }
+                oplusBlurSetCornerRadiiMethod = bdClass.getMethod(    "setCornerRadius    ", FloatArray::class.java).apply {
                     isAccessible = true
                 }
-                oplusBlurSetCornerFloatMethod = bdClass.getMethod("setCornerRadius", Float::class.javaPrimitiveType).apply {
+                oplusBlurSetCornerFloatMethod = bdClass.getMethod(    "setCornerRadius    ", Float::class.javaPrimitiveType).apply {
                     isAccessible = true
                 }
-                oplusBlurSetAlphaMethod = bdClass.getMethod("setAlpha", Int::class.javaPrimitiveType).apply {
+                oplusBlurSetAlphaMethod = bdClass.getMethod(    "setAlpha    ", Int::class.javaPrimitiveType).apply {
                     isAccessible = true
                 }
                 oplusBlurRemoveMethod = runCatching {
-                    bdClass.getMethod("removeBlurDrawable", Boolean::class.javaPrimitiveType).apply {
+                    bdClass.getMethod(    "removeBlurDrawable    ", Boolean::class.javaPrimitiveType).apply {
                         isAccessible = true
                     }
                 }.getOrNull()
                 oplusBlurIsRegisteredField = runCatching {
-                    bdClass.getField("isRegistered").apply { isAccessible = true }
+                    bdClass.getField(    "isRegistered    ").apply { isAccessible = true }
                 }.getOrNull()
                 oplusParamGetRadiusMethod = runCatching {
-                    paramClass.getMethod("getBlurRadius").apply { isAccessible = true }
+                    paramClass.getMethod(    "getBlurRadius    ").apply { isAccessible = true }
                 }.getOrNull()
-                oplusParamSetRadiusMethod = paramClass.getMethod("setBlurRadius", Int::class.javaPrimitiveType).apply {
+                oplusParamSetRadiusMethod = paramClass.getMethod(    "setBlurRadius    ", Int::class.javaPrimitiveType).apply {
                     isAccessible = true
                 }
                 oplusPostEffectAvailable = (oplusBlurCtor2 != null || oplusBlurCtor4 != null)
                 if (oplusPostEffectAvailable) {
-                    HookLog.i(TAG, "Bound ColorOS 17 com.oplus.posteffect.BlurDrawable GPU HardwareBuffer engine")
+                    HookLog.i(TAG,     "Bound ColorOS 17 com.oplus.posteffect.BlurDrawable GPU HardwareBuffer engine    ")
                 }
             }.onFailure {
                 oplusPostEffectAvailable = false
@@ -1654,7 +1661,7 @@ object AospPanelsBridge {
                 var hops = 0
                 while (p is View && hops < 4) {
                     p.postInvalidateOnAnimation()
-                    if (p.javaClass.name.endsWith("NotificationStackScrollLayout")) break
+                    if (p.javaClass.name.endsWith(    "NotificationStackScrollLayout    ")) break
                     p = p.parent
                     hops++
                 }
@@ -1714,13 +1721,13 @@ object AospPanelsBridge {
         runCatching {
             val ext = (blurExtField?.get(drawable)) ?: run {
                 val wrapper = blurGetWrapperMethod?.invoke(drawable) ?: return@run null
-                val getExt = blurWrapperGetExtMethod ?: wrapper.javaClass.getMethod("getExtImpl").apply {
+                val getExt = blurWrapperGetExtMethod ?: wrapper.javaClass.getMethod(    "getExtImpl    ").apply {
                     isAccessible = true
                 }.also { blurWrapperGetExtMethod = it }
                 getExt.invoke(wrapper)
             } ?: return@runCatching
             val setParams = blurExtSetParamsMethod ?: ext.javaClass.methods.firstOrNull {
-                it.name == "setBlurParams" && it.parameterCount == 1
+                it.name ==     "setBlurParams    " && it.parameterCount == 1
             }?.apply { isAccessible = true }?.also { blurExtSetParamsMethod = it }
             setParams?.invoke(ext, kawaseParam)
         }
@@ -1786,8 +1793,13 @@ object AospPanelsBridge {
             return
         }
         runCatching {
+            blurSetAlphaMethod?.invoke(drawable, 0)
             blurSetRadiusMethod?.invoke(drawable, 0)
             blurSetColorMethod?.invoke(drawable, Color.TRANSPARENT)
+            (blurRectField?.get(drawable) as? RectF)?.setEmpty()
+            blurAggregatorField?.get(drawable)?.let { agg ->
+                blurAggregatorOnUpdatedMethod?.invoke(agg, drawable)
+            }
             drawable.setBounds(0, 0, 0, 0)
             drawable.setVisible(false, false)
         }
@@ -1916,8 +1928,14 @@ object AospPanelsBridge {
                         rawBlurAlpha <= 5 -> rawBlurAlpha
                         else -> (rawBlurAlpha / 6) * 6
                     }
-                    val radiusPx = shadeBackdropBlurRadiusPx(ctx)
-                    if (blurAlpha > 2) {
+                    val maxRadiusPx = shadeBackdropBlurRadiusPx(ctx)
+                    val rawScaledR = ((maxRadiusPx.toFloat() * (rawBlurAlpha.toFloat() / 255f))).roundToInt().coerceIn(0, maxRadiusPx)
+                    val radiusPx = when {
+                        rawBlurAlpha >= 248 -> maxRadiusPx
+                        rawScaledR <= 6 -> rawScaledR
+                        else -> (rawScaledR / 2) * 2
+                    }
+                    if (blurAlpha > 2 && radiusPx > 0) {
                         val geomOrRadiusChanged = !entry.blurActive ||
                             entry.lastW != w ||
                             entry.lastH != h ||
@@ -2031,7 +2049,7 @@ object AospPanelsBridge {
         runCatching {
             entry.configure(base, radiusPx, tintColor, radii, blurLayerOpacity)
         }.onFailure {
-            onPanelWarning("configure-blur-composite", it)
+            onPanelWarning(    "configure-blur-composite    ", it)
             releaseBlurCardEntry(row)
             return null
         }
@@ -2071,14 +2089,91 @@ object AospPanelsBridge {
         return shape.topRadius to shape.bottomRadius
     }
 
+    private class TrueCapsuleGradientDrawable(
+        val originalBase: GradientDrawable,
+    ) : GradientDrawable() {
+        private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+        }
+        private val capsulePath = Path()
+        private val startOval = RectF()
+        private val endOval = RectF()
+        private var managedFillColor: Int = Color.TRANSPARENT
+        private var drawAlpha: Int = 255
+
+        override fun mutate(): Drawable = this
+
+        override fun setColor(argb: Int) {
+            managedFillColor = argb
+            super.setColor(argb)
+            invalidateSelf()
+        }
+
+        override fun setColor(colorStateList: ColorStateList?) {
+            managedFillColor = colorStateList?.defaultColor ?: Color.TRANSPARENT
+            super.setColor(colorStateList)
+            invalidateSelf()
+        }
+
+        override fun setAlpha(alpha: Int) {
+            drawAlpha = alpha.coerceIn(0, 255)
+            super.setAlpha(drawAlpha)
+            invalidateSelf()
+        }
+
+        override fun getAlpha(): Int = drawAlpha
+
+        override fun draw(canvas: Canvas) {
+            val b = bounds
+            val bw = b.width().toFloat()
+            val bh = b.height().toFloat()
+            if (bw <= 1f || bh <= 1f) return
+            val baseA = Color.alpha(managedFillColor)
+            val effA = ((baseA * drawAlpha) / 255).coerceIn(0, 255)
+            if (effA <= 0) return
+            fillPaint.color = (managedFillColor and 0x00FFFFFF) or (effA shl 24)
+            val l = b.left.toFloat()
+            val t = b.top.toFloat()
+            val r = b.right.toFloat()
+            val bot = b.bottom.toFloat()
+            capsulePath.reset()
+            if (bw >= bh) {
+                val d = bh
+                startOval.set(l, t, l + d, bot)
+                endOval.set(r - d, t, r, bot)
+                capsulePath.arcTo(startOval, 90f, 180f, true)
+                capsulePath.arcTo(endOval, 270f, 180f, false)
+                capsulePath.close()
+            } else {
+                val d = bw
+                startOval.set(l, t, r, t + d)
+                endOval.set(l, bot - d, r, bot)
+                capsulePath.arcTo(startOval, 180f, 180f, true)
+                capsulePath.arcTo(endOval, 0f, 180f, false)
+                capsulePath.close()
+            }
+            canvas.drawPath(capsulePath, fillPaint)
+        }
+    }
+
+    private fun extractExistingCapsuleDrawable(rawDrawable: Drawable?): TrueCapsuleGradientDrawable? {
+        return when (rawDrawable) {
+            is TrueCapsuleGradientDrawable -> rawDrawable
+            is LayerDrawable -> if (rawDrawable.numberOfLayers > 0) rawDrawable.getDrawable(0) as? TrueCapsuleGradientDrawable else null
+            else -> null
+        }
+    }
+
     private fun extractUnderlyingBaseGradient(rawDrawable: Drawable?): GradientDrawable? {
         return when (rawDrawable) {
+            is TrueCapsuleGradientDrawable -> rawDrawable.originalBase
             is FrostedBlurGradientDrawable -> rawDrawable.originalBase
             is GradientDrawable -> rawDrawable
             is LayerDrawable -> (0 until rawDrawable.numberOfLayers)
                 .asSequence()
                 .mapNotNull { idx ->
                     when (val d = rawDrawable.getDrawable(idx)) {
+                        is TrueCapsuleGradientDrawable -> d.originalBase
                         is FrostedBlurGradientDrawable -> d.originalBase
                         is GradientDrawable -> d
                         else -> null
@@ -2137,19 +2232,20 @@ object AospPanelsBridge {
      * `FrostedBlurGradientDrawable` (`instanceof GradientDrawable`) + `marble` frosted glass tint
      * when Lockscreen/Shade card translucency is active, or opaque surface otherwise.
      */
-    private val lastShelfGeom = Collections.synchronizedMap(WeakHashMap<View, IntArray>())
-
     internal fun syncShelfSurface(shelf: View, bgNormal: View, customBgField: Field?) {
         val rawDrawable = runCatching { customBgField?.get(bgNormal) as? Drawable }.getOrNull()
         val baseGrad = extractUnderlyingBaseGradient(rawDrawable) ?: return
 
         trackedShelves.add(shelf)
+        if (shelf.clipToOutline) shelf.clipToOutline = false
+        if (bgNormal.clipToOutline) bgNormal.clipToOutline = false
+
         val ctx = shelf.context
         val density = ctx.resources.displayMetrics.density
-        val targetH = (48f * density).roundToInt()
-        val h = (if (bgNormal.height > 0) bgNormal.height else if (shelf.height > 0) shelf.height else targetH).coerceAtLeast(2)
+        val targetH = (48f * density).roundToInt().coerceAtLeast(2)
+        val h = targetH
         val w = (if (bgNormal.width > 0) bgNormal.width else shelf.width).coerceAtLeast(2)
-        val pillR = (minOf(w, h) / 2f).coerceAtLeast(24f * density)
+        val pillR = minOf(w, h) / 2f
         val targetRadii = floatArrayOf(pillR, pillR, pillR, pillR, pillR, pillR, pillR, pillR)
 
         shelfBlurEntries.remove(shelf)?.let { old ->
@@ -2159,34 +2255,36 @@ object AospPanelsBridge {
         val opaqueSurface = (resolveCardColorForSurface(ctx, onKeyguard = false) and 0x00FFFFFF) or -0x1000000
         baseGrad.cornerRadii = targetRadii
         baseGrad.setColor(opaqueSurface)
+        val capsuleDrawable = extractExistingCapsuleDrawable(rawDrawable) ?: TrueCapsuleGradientDrawable(baseGrad)
+        capsuleDrawable.cornerRadii = targetRadii
+        capsuleDrawable.setColor(opaqueSurface)
         runCatching {
             val bgCls = bgNormal.javaClass
-            runCatching { bgCls.getMethod("setActualWidth", Int::class.javaPrimitiveType).invoke(bgNormal, w) }
-            runCatching { bgCls.getMethod("setActualHeight", Int::class.javaPrimitiveType).invoke(bgNormal, h) }
-            runCatching { bgCls.getMethod("setClipTopAmount", Int::class.javaPrimitiveType).invoke(bgNormal, 0) }
-            runCatching { bgCls.getMethod("setClipBottomAmount", Int::class.javaPrimitiveType).invoke(bgNormal, 0) }
-            val radiiField = runCatching { bgCls.getDeclaredField("mCornerRadii").apply { isAccessible = true } }.getOrNull()
-            val curRadii = radiiField?.get(bgNormal) as? FloatArray
-            val pillRKey = (pillR * 10f).roundToInt()
-            val prev = lastShelfGeom[bgNormal]
-            val needsRadiusSync = prev == null || prev[0] != w || prev[1] != h || prev[2] != pillRKey ||
-                curRadii == null || curRadii.size != 8 ||
-                kotlin.math.abs(curRadii[0] - pillR) > 0.5f || kotlin.math.abs(curRadii[4] - pillR) > 0.5f
-            if (needsRadiusSync) {
+            runCatching { bgCls.getMethod(    "setActualWidth    ", Int::class.javaPrimitiveType).invoke(bgNormal, w) }
+            runCatching { bgCls.getMethod(    "setActualHeight    ", Int::class.javaPrimitiveType).invoke(bgNormal, h) }
+            runCatching { bgCls.getMethod(    "setClipTopAmount    ", Int::class.javaPrimitiveType).invoke(bgNormal, 0) }
+            runCatching { bgCls.getMethod(    "setClipBottomAmount    ", Int::class.javaPrimitiveType).invoke(bgNormal, 0) }
+            runCatching { bgCls.getDeclaredField(    "mTopOverlap    ").apply { isAccessible = true }.setInt(bgNormal, 0) }
+            runCatching { bgCls.getDeclaredField(    "mBottomOverlap    ").apply { isAccessible = true }.setInt(bgNormal, 0) }
+            runCatching { bgCls.getDeclaredField(    "mBottomIsRounded    ").apply { isAccessible = true }.setBoolean(bgNormal, true) }
+            runCatching { bgCls.getDeclaredField(    "mTintColor    ").apply { isAccessible = true }.setInt(bgNormal, opaqueSurface) }
+            runCatching {
+                val radiiField = bgCls.getDeclaredField(    "mCornerRadii    ").apply { isAccessible = true }
+                val curRadii = radiiField.get(bgNormal) as? FloatArray
                 if (curRadii != null && curRadii.size == 8) {
-                    curRadii[0] = -1f
-                }
-                val setRad3 = runCatching { bgCls.getMethod("setRadius", Float::class.javaPrimitiveType, Float::class.javaPrimitiveType, Boolean::class.javaPrimitiveType) }.getOrNull()
-                if (setRad3 != null) {
-                    setRad3.invoke(bgNormal, pillR, pillR, false)
+                    for (idx in 0 until 8) curRadii[idx] = pillR
                 } else {
-                    val setRad2 = runCatching { bgCls.getMethod("setRadius", Float::class.javaPrimitiveType, Float::class.javaPrimitiveType) }.getOrNull()
-                    setRad2?.invoke(bgNormal, pillR, pillR)
+                    radiiField.set(bgNormal, targetRadii)
                 }
-                lastShelfGeom[bgNormal] = intArrayOf(w, h, pillRKey)
+            }
+            runCatching {
+                val ext = bgCls.getDeclaredField(    "mExt    ").apply { isAccessible = true }.get(bgNormal)
+                val proxy = ext?.javaClass?.methods?.firstOrNull { it.name ==     "getViewBlurProxy    " && it.parameterCount == 0 }?.invoke(ext)
+                proxy?.javaClass?.methods?.firstOrNull { it.name ==    "setBlurEnabled    " && it.parameterCount == 1 }?.invoke(proxy, false)
             }
         }
-        installGradientLayerZero(bgNormal, customBgField, rawDrawable, baseGrad, w, h)
+        installGradientLayerZero(bgNormal, customBgField, rawDrawable, capsuleDrawable, w, h)
+        bgNormal.invalidate()
     }
 
     /**
@@ -2471,7 +2569,7 @@ object AospPanelsBridge {
             for (i in searchStart downTo 0) {
                 val sib = parent.getChildAt(i) ?: continue
                 if (sib === host || sib.visibility != View.VISIBLE) continue
-                if (sib is ViewGroup && (sib.javaClass.name.endsWith("StatusIconContainer") || sib.childCount > 3)) {
+                if (sib is ViewGroup && (sib.javaClass.name.endsWith(    "StatusIconContainer    ") || sib.childCount > 3)) {
                     iconGroup = sib
                     break
                 }
@@ -2481,14 +2579,14 @@ object AospPanelsBridge {
                     synchronized(this) {
                         if (!statusIconSlotResolved) {
                             val displayable = Reflect.findClassIfExists(
-                                "com.android.systemui.statusbar.StatusIconDisplayable",
+                                    "com.android.systemui.statusbar.StatusIconDisplayable    ",
                                 iconGroup.javaClass.classLoader
                             )
                             statusIconGetSlotMethod = runCatching {
-                                displayable?.getMethod("getSlot")?.apply { isAccessible = true }
+                                displayable?.getMethod(    "getSlot    ")?.apply { isAccessible = true }
                             }.getOrNull()
                             statusIconGetVisibleStateMethod = runCatching {
-                                displayable?.getMethod("getVisibleState")?.apply { isAccessible = true }
+                                displayable?.getMethod(    "getVisibleState    ")?.apply { isAccessible = true }
                             }.getOrNull()
                             statusIconSlotResolved = true
                         }
@@ -2508,18 +2606,18 @@ object AospPanelsBridge {
                     break
                 }
                 if (rightmost == null) {
-                    detectedKind = "none"
+                    detectedKind =     "none    "
                 } else {
                     val clsName = rightmost.javaClass.name
                     val slot = (runCatching { statusIconGetSlotMethod?.invoke(rightmost) as? String }.getOrNull())
                         ?.lowercase().orEmpty()
                     detectedKind = when {
-                        clsName.contains("Wifi", ignoreCase = true) || slot == "wifi" -> "wifi"
-                        clsName.contains("Mobile", ignoreCase = true) ||
-                            clsName.contains("ComposeIconView", ignoreCase = true) ||
-                            slot.contains("mobile") ||
-                            slot == "stacked_mobile" -> "mobile"
-                        else -> "standard"
+                        clsName.contains(    "Wifi    ", ignoreCase = true) || slot ==     "wifi    " ->     "wifi    "
+                        clsName.contains(    "Mobile    ", ignoreCase = true) ||
+                            clsName.contains(    "ComposeIconView    ", ignoreCase = true) ||
+                            slot.contains(    "mobile    ") ||
+                            slot ==     "stacked_mobile    " ->     "mobile    "
+                        else ->     "standard    "
                     }
                 }
             }
@@ -2528,17 +2626,17 @@ object AospPanelsBridge {
         val kind = detectedKind ?: run {
             val s = adjacentSlot?.lowercase().orEmpty()
             when {
-                s.isEmpty() || s == "none" -> "none"
-                mobileAdjacent || s.contains("mobile") -> "mobile"
-                s == "wifi" -> "wifi"
-                else -> "standard"
+                s.isEmpty() || s ==     "none    " ->     "none    "
+                mobileAdjacent || s.contains(    "mobile    ") ->     "mobile    "
+                s ==     "wifi    " ->     "wifi    "
+                else ->     "standard    "
             }
         }
 
         val leadDp = when (kind) {
-            "none" -> -2.25f
-            "wifi" -> -2.0f     // Compensates ShadeBattery ComposeView's ~2.25dp internal left padding -> 18-19px gap
-            "mobile" -> 2.0f    // stacked_mobile / mobile flush right bars + 2.0dp + 2.25dp internal -> 18px gap
+                "none    " -> -2.25f
+                "wifi    " -> -2.0f     // Compensates ShadeBattery ComposeView's ~2.25dp internal left padding -> 18-19px gap
+                "mobile    " -> 2.0f    // stacked_mobile / mobile flush right bars + 2.0dp + 2.25dp internal -> 18px gap
             else -> 0.0f        // StatusBarIconView 2.25dp trailing + 2.25dp internal -> 18px gap
         }
         return ((leadDp * density).roundToInt()) to trailPx
@@ -2608,7 +2706,7 @@ object AospPanelsBridge {
                 synchronized(this) {
                     if (!statBatteryTransXResolved) {
                         statBatteryTransXMethod = runCatching {
-                            origContainer.javaClass.getMethod("getTransXForCoord").apply { isAccessible = true }
+                            origContainer.javaClass.getMethod(    "getTransXForCoord    ").apply { isAccessible = true }
                         }.getOrNull()
                         statBatteryTransXResolved = true
                     }
@@ -2772,27 +2870,27 @@ object AospPanelsBridge {
             if (rowHandlesResolved && rowClassCache?.isInstance(row) == true) return
             val loader = row.javaClass.classLoader ?: return
             val rowCls = Reflect.findClassIfExists(
-                "com.android.systemui.statusbar.notification.row.ExpandableNotificationRow",
+                    "com.android.systemui.statusbar.notification.row.ExpandableNotificationRow    ",
                 loader
             ) ?: row.javaClass
             rowClassCache = rowCls
             getShowingLayoutMethod = runCatching {
-                rowCls.getMethod("getShowingLayout").apply { isAccessible = true }
+                rowCls.getMethod(    "getShowingLayout    ").apply { isAccessible = true }
             }.getOrNull()
             getTranslationMethod = runCatching {
-                rowCls.getMethod("getTranslation").apply { isAccessible = true }
+                rowCls.getMethod(    "getTranslation    ").apply { isAccessible = true }
             }.getOrNull()
             privateLayoutField = runCatching {
-                rowCls.getDeclaredField("mPrivateLayout").apply { isAccessible = true }
+                rowCls.getDeclaredField(    "mPrivateLayout    ").apply { isAccessible = true }
             }.getOrNull()
             publicLayoutField = runCatching {
-                rowCls.getDeclaredField("mPublicLayout").apply { isAccessible = true }
+                rowCls.getDeclaredField(    "mPublicLayout    ").apply { isAccessible = true }
             }.getOrNull()
             childrenContainerField = runCatching {
-                rowCls.getDeclaredField("mChildrenContainer").apply { isAccessible = true }
+                rowCls.getDeclaredField(    "mChildrenContainer    ").apply { isAccessible = true }
             }.getOrNull()
             onKeyguardField = runCatching {
-                rowCls.getDeclaredField("mOnKeyguard").apply { isAccessible = true }
+                rowCls.getDeclaredField(    "mOnKeyguard    ").apply { isAccessible = true }
             }.getOrNull()
             rowHandlesResolved = true
         }
@@ -2805,13 +2903,13 @@ object AospPanelsBridge {
         targetHandler.post {
             runCatching {
                 if (iconsView == null || !iconsView.isAttachedToWindow) {
-                    val m = statusIcons.javaClass.getDeclaredMethod("completeDeferredDetach").apply {
+                    val m = statusIcons.javaClass.getDeclaredMethod(    "completeDeferredDetach    ").apply {
                         isAccessible = true
                     }
                     m.invoke(statusIcons)
                 }
             }.onFailure {
-                onPanelWarning("status-icons-detach", it)
+                onPanelWarning(    "status-icons-detach    ", it)
             }
         }
     }
@@ -2820,30 +2918,30 @@ object AospPanelsBridge {
     fun resolveSysUiGraph(app: Application, loader: ClassLoader): Any? {
         return runCatching {
             val initializerHolder = runCatching {
-                val sysUiAppClass = Class.forName("com.android.systemui.SystemUIApplication", false, loader)
+                val sysUiAppClass = Class.forName(    "com.android.systemui.SystemUIApplication    ", false, loader)
                 val field = sysUiAppClass.declaredFields.firstOrNull {
-                    it.name == "mInitializer" || it.type.name.endsWith("SystemUIInitializer")
+                    it.name ==     "mInitializer    " || it.type.name.endsWith(    "SystemUIInitializer    ")
                 }?.apply { isAccessible = true }
                 field?.get(app)
             }.getOrNull()
 
             if (initializerHolder != null) {
                 val getComp = initializerHolder.javaClass.methods.firstOrNull {
-                    it.name == "getSysUIComponent" && it.parameterCount == 0
+                    it.name ==     "getSysUIComponent    " && it.parameterCount == 0
                 }
                 getComp?.invoke(initializerHolder)?.let { return it }
             }
 
-            val factoryProvider = Class.forName("com.android.systemui.SystemUIAppComponentFactoryBase", false, loader)
+            val factoryProvider = Class.forName(    "com.android.systemui.SystemUIAppComponentFactoryBase    ", false, loader)
             val compField = factoryProvider.declaredFields.firstOrNull {
-                it.name == "systemUIInitializer" || it.type.name.endsWith("SystemUIInitializer")
+                it.name ==     "systemUIInitializer    " || it.type.name.endsWith(    "SystemUIInitializer    ")
             }?.apply { isAccessible = true }
             val staticInit = compField?.get(null)
             staticInit?.javaClass?.methods?.firstOrNull {
-                it.name == "getSysUIComponent" && it.parameterCount == 0
+                it.name ==     "getSysUIComponent    " && it.parameterCount == 0
             }?.invoke(staticInit)
         }.onFailure {
-            onPanelWarning("sysui-graph", it)
+            onPanelWarning(    "sysui-graph    ", it)
         }.getOrNull()
     }
 
@@ -2852,13 +2950,13 @@ object AospPanelsBridge {
         hostAppRef = WeakReference(app)
         runCatching {
             val cardsClass = notificationCards.javaClass
-            cardsSetEnabled = cardsClass.getDeclaredMethod("setEnabled", Boolean::class.javaPrimitiveType).apply {
+            cardsSetEnabled = cardsClass.getDeclaredMethod(    "setEnabled    ", Boolean::class.javaPrimitiveType).apply {
                 isAccessible = true
             }
-            cardsUpdate = cardsClass.getDeclaredMethod("update", View::class.java).apply {
+            cardsUpdate = cardsClass.getDeclaredMethod(    "update    ", View::class.java).apply {
                 isAccessible = true
             }
-            cardsClear = cardsClass.getDeclaredMethod("clear").apply {
+            cardsClear = cardsClass.getDeclaredMethod(    "clear    ").apply {
                 isAccessible = true
             }
             cardsRef = WeakReference(notificationCards)
@@ -2930,9 +3028,9 @@ object AospPanelsBridge {
                     )
                 }
             }
-            HookLog.i(TAG, "AOSP Panels runtime attached to ${app.packageName}")
+            HookLog.i(TAG,     "AOSP Panels runtime attached to ${app.packageName}    ")
         }.onFailure {
-            HookLog.w(TAG, "Failed to bind NotificationCards reflection handles", it)
+            HookLog.w(TAG,     "Failed to bind NotificationCards reflection handles    ", it)
         }
     }
 
@@ -2978,10 +3076,10 @@ object AospPanelsBridge {
     fun onQsDetailDialogShown(dialog: Dialog?) {
         if (dialog == null) return
         val name = dialog.javaClass.name
-        if (name.contains("ScreenRecord", ignoreCase = true) ||
-            name.contains("MediaProjection", ignoreCase = true) ||
-            name.contains("Recorder", ignoreCase = true) ||
-            name.contains("Cast", ignoreCase = true)
+        if (name.contains(    "ScreenRecord    ", ignoreCase = true) ||
+            name.contains(    "MediaProjection    ", ignoreCase = true) ||
+            name.contains(    "Recorder    ", ignoreCase = true) ||
+            name.contains(    "Cast    ", ignoreCase = true)
         ) {
             clearQsDialogShadeHold()
             return
@@ -3295,7 +3393,7 @@ object AospPanelsBridge {
         }
         var id = cachedNsslId
         if (id == 0) {
-            id = root.resources.getIdentifier("notification_stack_scroller", "id", root.context.packageName)
+            id = root.resources.getIdentifier(    "notification_stack_scroller    ",     "id    ", root.context.packageName)
             cachedNsslId = id
         }
         if (id == 0) return null
@@ -3377,7 +3475,7 @@ object AospPanelsBridge {
 }
 
 internal object AospPanelsHooker {
-    private const val TAG = "ColorOSNative-Panels"
+    private const val TAG =     "ColorOSNative-Panels    "
     @Volatile private var entryInstance: Any? = null
 
     private fun ensureEntryInstance(): Any {
@@ -3405,31 +3503,31 @@ internal object AospPanelsHooker {
     private fun installIconManagerSafetyGuard(loader: ClassLoader) {
         runCatching {
             val iconManagerClass = Reflect.findClassIfExists(
-                "com.android.systemui.statusbar.phone.ui.IconManager",
+                    "com.android.systemui.statusbar.phone.ui.IconManager    ",
                 loader
             ) ?: return
             val statusBarIconClass = Reflect.findClassIfExists(
-                "com.android.internal.statusbar.StatusBarIcon",
+                    "com.android.internal.statusbar.StatusBarIcon    ",
                 loader
             ) ?: return
             val statusBarIconViewClass = Reflect.findClassIfExists(
-                "com.android.systemui.statusbar.StatusBarIconView",
+                    "com.android.systemui.statusbar.StatusBarIconView    ",
                 loader
             ) ?: return
-            val groupField: Field = iconManagerClass.getDeclaredField("mGroup").apply { isAccessible = true }
+            val groupField: Field = iconManagerClass.getDeclaredField(    "mGroup    ").apply { isAccessible = true }
             val shapeField: Field? = runCatching {
-                statusBarIconClass.getDeclaredField("shape").apply { isAccessible = true }
+                statusBarIconClass.getDeclaredField(    "shape    ").apply { isAccessible = true }
             }.getOrNull()
             val createLpMethod: Method? = shapeField?.let { sf ->
                 runCatching {
-                    iconManagerClass.getDeclaredMethod("onCreateLayoutParams", sf.type).apply { isAccessible = true }
+                    iconManagerClass.getDeclaredMethod(    "onCreateLayoutParams    ", sf.type).apply { isAccessible = true }
                 }.getOrNull()
             }
 
             iconManagerClass.declaredMethods.firstOrNull {
-                it.name == "onSetIcon" && it.parameterCount == 2
+                it.name ==     "onSetIcon    " && it.parameterCount == 2
             }?.let { method ->
-                ModuleRuntime.hookFast("panels:icon-manager-set-safe", method, XposedInterface.Hooker { chain ->
+                ModuleRuntime.hookFast(    "panels:icon-manager-set-safe    ", method, XposedInterface.Hooker { chain ->
                     val mgr = chain.thisObject ?: return@Hooker null
                     val index = (chain.args.getOrNull(0) as? Int) ?: return@Hooker null
                     val icon = chain.args.getOrNull(1) ?: return@Hooker null
@@ -3449,9 +3547,9 @@ internal object AospPanelsHooker {
             }
 
             iconManagerClass.declaredMethods.firstOrNull {
-                it.name == "onRemoveIcon" && it.parameterCount == 1
+                it.name ==     "onRemoveIcon    " && it.parameterCount == 1
             }?.let { method ->
-                ModuleRuntime.hookFast("panels:icon-manager-remove-safe", method, XposedInterface.Hooker { chain ->
+                ModuleRuntime.hookFast(    "panels:icon-manager-remove-safe    ", method, XposedInterface.Hooker { chain ->
                     val mgr = chain.thisObject ?: return@Hooker null
                     val index = (chain.args.getOrNull(0) as? Int) ?: return@Hooker null
                     val group = groupField.get(mgr) as? ViewGroup ?: return@Hooker null
@@ -3460,26 +3558,26 @@ internal object AospPanelsHooker {
                     chain.proceed()
                 })
             }
-            HookLog.i(TAG, "Installed IconManager null/bounds crash guard")
+            HookLog.i(TAG,     "Installed IconManager null/bounds crash guard    ")
         }.onFailure {
-            HookLog.w(TAG, "IconManager safety guard skipped", it)
+            HookLog.w(TAG,     "IconManager safety guard skipped    ", it)
         }
     }
 
     private fun installDonorPanels(loader: ClassLoader) {
         runCatching {
             val entry = ensureEntryInstance()
-            entry.javaClass.getMethod("installSystemUi", ClassLoader::class.java).invoke(entry, loader)
-            HookLog.i(TAG, "Integrated AOSP Panels engine installed")
+            entry.javaClass.getMethod(    "installSystemUi    ", ClassLoader::class.java).invoke(entry, loader)
+            HookLog.i(TAG,     "Integrated AOSP Panels engine installed    ")
         }.onFailure {
-            HookLog.e(TAG, "Failed to install integrated AOSP Panels engine", it)
+            HookLog.e(TAG,     "Failed to install integrated AOSP Panels engine    ", it)
         }
     }
 
     private fun installStandaloneNotificationCardsDriver(loader: ClassLoader) {
         runCatching {
             val cls = Reflect.findClassIfExists(
-                "com.android.systemui.shade.NotificationShadeWindowView",
+                    "com.android.systemui.shade.NotificationShadeWindowView    ",
                 loader,
             ) ?: return
             val registeredWindows = Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap<View, Boolean>()))
@@ -3513,9 +3611,9 @@ internal object AospPanelsHooker {
             }
 
             generateSequence<Class<*>>(cls) { it.superclass }
-                .mapNotNull { c -> runCatching { c.getDeclaredMethod("onAttachedToWindow") }.getOrNull() }
+                .mapNotNull { c -> runCatching { c.getDeclaredMethod(    "onAttachedToWindow    ") }.getOrNull() }
                 .firstOrNull()?.let { attachMethod ->
-                    ModuleRuntime.hookFast("panels:notif-window-attach:${cls.simpleName}", attachMethod, XposedInterface.Hooker { chain ->
+                    ModuleRuntime.hookFast(    "panels:notif-window-attach:${cls.simpleName}    ", attachMethod, XposedInterface.Hooker { chain ->
                         val res = chain.proceed()
                         val view = chain.thisObject as? View
                         if (view != null && cls.isInstance(view)) {
@@ -3527,10 +3625,10 @@ internal object AospPanelsHooker {
 
             generateSequence<Class<*>>(cls) { it.superclass }
                 .mapNotNull { c ->
-                    runCatching { c.getDeclaredMethod("onWindowVisibilityChanged", Int::class.javaPrimitiveType) }.getOrNull()
+                    runCatching { c.getDeclaredMethod(    "onWindowVisibilityChanged    ", Int::class.javaPrimitiveType) }.getOrNull()
                 }
                 .firstOrNull()?.let { visMethod ->
-                    ModuleRuntime.hookFast("panels:notif-window-vis:${cls.simpleName}", visMethod, XposedInterface.Hooker { chain ->
+                    ModuleRuntime.hookFast(    "panels:notif-window-vis:${cls.simpleName}    ", visMethod, XposedInterface.Hooker { chain ->
                         val res = chain.proceed()
                         val view = chain.thisObject as? View
                         if (view != null && cls.isInstance(view)) {
@@ -3541,9 +3639,9 @@ internal object AospPanelsHooker {
                 }
 
             cls.declaredMethods.firstOrNull {
-                it.name == "dispatchDraw" && it.parameterCount == 1
+                it.name ==     "dispatchDraw    " && it.parameterCount == 1
             }?.let { method ->
-                ModuleRuntime.hookFast("panels:standalone-notif-cards:${cls.simpleName}", method, XposedInterface.Hooker { chain ->
+                ModuleRuntime.hookFast(    "panels:standalone-notif-cards:${cls.simpleName}    ", method, XposedInterface.Hooker { chain ->
                     val view = chain.thisObject as? View
                     if (view != null && !registeredWindows.contains(view)) {
                         ensurePreDrawRegistered(view)
@@ -3552,7 +3650,7 @@ internal object AospPanelsHooker {
                 })
             }
         }.onFailure {
-            HookLog.w(TAG, "Standalone notification cards driver skipped", it)
+            HookLog.w(TAG,     "Standalone notification cards driver skipped    ", it)
         }
     }
 }
