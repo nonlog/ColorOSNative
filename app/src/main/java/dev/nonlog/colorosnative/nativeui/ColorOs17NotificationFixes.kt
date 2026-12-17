@@ -1471,6 +1471,19 @@ internal object ColorOs17NotificationFixes {
                             shelfThemedInverseField?.setInt(icons, shelfIconTint)
                             shelfOverrideColorField?.setBoolean(icons, true)
                             shelfUseInverseField?.setBoolean(icons, false)
+                            // Align with AOSP Android 17 (marble): maxIcons=3 + positive dot radius/padding so overflow dot renders
+                            findFieldInHierarchy(icons.javaClass, "mMaxIcons")?.setInt(icons, 3)
+                            findFieldInHierarchy(icons.javaClass, "mStaticDotRadius")?.let { f ->
+                                val cur = (f.get(icons) as? Number)?.toFloat() ?: 0f
+                                if (cur <= 0.5f) {
+                                    if (f.type == Float::class.javaPrimitiveType) f.setFloat(icons, 2.5f * shelf.resources.displayMetrics.density)
+                                    else f.setInt(icons, dp(shelf, 2.5f))
+                                }
+                            }
+                            findFieldInHierarchy(icons.javaClass, "mDotPadding")?.let { f ->
+                                val cur = (f.get(icons) as? Number)?.toInt() ?: 0
+                                if (cur <= 0) f.setInt(icons, dp(shelf, 6f))
+                            }
                         }
                     }
                     syncShelfHorizontalAlignment(shelf)
@@ -1666,7 +1679,8 @@ internal object ColorOs17NotificationFixes {
                                 val shelfVs = runCatching { getViewStateMethod?.invoke(shelf) }.getOrNull()
                                 val forceHide = countRenderableShelfIcons(shelf) == 0 ||
                                     AospPanelsBridge.isFullQsOrEditorCoveringNotifications() ||
-                                    AospPanelsBridge.shouldSuppressNotificationStackDraw()
+                                    AospPanelsBridge.shouldSuppressNotificationStackDraw() ||
+                                    AospPanelsBridge.currentQsExpansionFraction() > 0.15f
                                 val shelfHidden = forceHide ||
                                     shelf.visibility != View.VISIBLE ||
                                     ((shelfVs?.let { runCatching { vsHiddenField?.getBoolean(it) }.getOrNull() }) ?: false)
@@ -1793,6 +1807,34 @@ internal object ColorOs17NotificationFixes {
                     var cachedStackEnd = 3000f
                     var cachedMarginBottom = 0
 
+                    // Guard NotificationShelf draw/dispatchDraw so it NEVER paints over Full QS or Edit Tiles footer
+                    listOf("draw", "dispatchDraw").forEach { drawName ->
+                        var cls: Class<*>? = shelfClass
+                        var m: Method? = null
+                        while (cls != null && m == null) {
+                            m = cls.declaredMethods.firstOrNull {
+                                it.name == drawName && it.parameterCount == 1 && it.parameterTypes[0] == android.graphics.Canvas::class.java
+                            }
+                            cls = cls.superclass
+                        }
+                        if (m != null && m.declaringClass == shelfClass) {
+                            ModuleRuntime.hookFast("panels:cos17-shelf-qs-draw-guard:$drawName", m, XposedInterface.Hooker { chain ->
+                                val shelf = chain.thisObject as? View
+                                if (shelf != null && AospPanelsBridge.isNotificationCardsEnabled() && !isShelfOnKeyguard(shelf)) {
+                                    if (AospPanelsBridge.isFullQsOrEditorCoveringNotifications() ||
+                                        AospPanelsBridge.shouldSuppressNotificationStackDraw() ||
+                                        AospPanelsBridge.currentQsExpansionFraction() > 0.15f
+                                    ) {
+                                        if (shelf.visibility == View.VISIBLE) shelf.visibility = View.INVISIBLE
+                                        if (shelf.alpha > 0f) shelf.alpha = 0f
+                                        return@Hooker null
+                                    }
+                                }
+                                chain.proceed()
+                            })
+                        }
+                    }
+
                     // Block ColorOS OplusStackedNotificationExImpl from clobbering NotificationShelf.yTranslation to 3168 offscreen on Unlocked Shade
                     Reflect.findClassIfExists(
                         "com.oplus.systemui.notification.stackednotification.OplusStackedNotificationExImpl",
@@ -1855,7 +1897,7 @@ internal object ColorOs17NotificationFixes {
                                 runCatching {
                                     val tol = 4f * cachedDensity
                                     val stackEnd = if (cachedStackEnd > 200f) cachedStackEnd else (cachedNsslHeight - 48f * cachedDensity)
-                                    val qsCovering = AospPanelsBridge.isFullQsOrEditorCoveringNotifications() || AospPanelsBridge.shouldSuppressNotificationStackDraw()
+                                    val qsCovering = AospPanelsBridge.isFullQsOrEditorCoveringNotifications() || AospPanelsBridge.shouldSuppressNotificationStackDraw() || AospPanelsBridge.currentQsExpansionFraction() > 0.15f
                                     val isOverflowing = !qsCovering && doesUnlockedStackOverflow(nssl, ambient, stackEnd, cachedMarginBottom, tol)
                                     for (i in 0 until nssl.childCount) {
                                         val child = nssl.getChildAt(i) ?: continue
@@ -3305,16 +3347,10 @@ internal object ColorOs17NotificationFixes {
                             val onKeyguard = (chain.args.getOrNull(5) as? Boolean) ?: false
                             return@Hooker if (onKeyguard) (16f * density * fractionToShade) else (16f * density)
                         }
-                        val begins = runCatching {
-                            cachedPublicMethod(sectionProvider.javaClass, "beginsSection", 2)
-                                ?.invoke(sectionProvider, curr, prev) as? Boolean
-                        }.getOrDefault(false) ?: false
-                        if (!begins) return@Hooker rawGap
-                        val fractionToShade = ((chain.args.getOrNull(4) as? Number)?.toFloat() ?: 0f).coerceIn(0f, 1f)
-                        val onKeyguard = (chain.args.getOrNull(5) as? Boolean) ?: false
-                        val density = curr.resources.displayMetrics.density
-                        val shadeGap = 16f * density
-                        if (onKeyguard) shadeGap * fractionToShade else shadeGap
+                        // Only insert the 16dp section gap when a visible SectionHeaderView separates sections (e.g., "Silent");
+                        // when two ExpandableNotificationRows are directly adjacent with no header between them (e.g., Conversations
+                        // above Alerting on ColorOS 17), keep 0f extra gap (2dp card gap) so cards stay seamlessly joined.
+                        return@Hooker rawGap
                     })
                 }
             }
