@@ -1650,18 +1650,21 @@ internal object ColorOs17NotificationFixes {
                         val overflowIcons = ArrayList<View>(4)
                         for (i in 0 until nssl.childCount) {
                             val child = nssl.getChildAt(i) ?: continue
-                            if (child.visibility == View.GONE || child === shelf) continue
+                            if (child === shelf) continue
                             if (!child.javaClass.simpleName.endsWith("ExpandableNotificationRow")) continue
                             val dismissed = runCatching {
                                 (findFieldInHierarchy(child.javaClass, "mDismissed")?.getBoolean(child)) ?: false
                             }.getOrDefault(false)
-                            if (dismissed) continue
+                            val removed = runCatching {
+                                (findFieldInHierarchy(child.javaClass, "mRemoved")?.getBoolean(child)) ?: false
+                            }.getOrDefault(false)
+                            if (dismissed || removed) continue
                             val rvs = getViewStateMethod?.invoke(child)
                             val rGone = (rvs?.let { runCatching { vsGoneField?.getBoolean(it) }.getOrNull() }) ?: false
                             val rHidden = (rvs?.let { runCatching { vsHiddenField?.getBoolean(it) }.getOrNull() }) ?: false
                             val rH = (rvs?.let { runCatching { vsHeightField?.getInt(it) }.getOrNull() }) ?: child.height
                             val rY = (rvs?.let { runCatching { vsYField?.getFloat(it) }.getOrNull() }) ?: child.translationY
-                            val isVis = !rGone && !rHidden && rH >= minVisH && child.alpha > 0.05f
+                            val isVis = child.visibility == View.VISIBLE && !rGone && !rHidden && rH >= minVisH && child.alpha > 0.05f
                             if (isVis) {
                                 visibleCount++
                                 if (rY + rH > lastVisibleBottom) lastVisibleBottom = rY + rH
@@ -1773,6 +1776,30 @@ internal object ColorOs17NotificationFixes {
                             ensureUnlockedShelfFlags(shelf, force = isInitOrRes)
                             if (method.name == "updateAppearance" &&
                                 AospPanelsBridge.isNotificationCardsEnabled() &&
+                                isShelfOnKeyguard(shelf)
+                            ) {
+                                val compactW = keyguardShelfCompactWidth[shelf] ?: 0
+                                val hideKg = compactW <= 0 ||
+                                    countRenderableShelfIcons(shelf) == 0 ||
+                                    AospPanelsBridge.isFullQsOrEditorCoveringNotifications() ||
+                                    AospPanelsBridge.shouldSuppressNotificationStackDraw()
+                                if (hideKg) {
+                                    shelf.visibility = View.INVISIBLE
+                                    shelf.alpha = 0f
+                                } else {
+                                    runCatching { findFieldInHierarchy(shelf.javaClass, "mHideBackground")?.setBoolean(shelf, false) }
+                                    shelf.visibility = View.VISIBLE
+                                    shelf.alpha = 1f
+                                    runCatching {
+                                        (shelfIconsField?.get(shelf) as? View)?.let {
+                                            it.visibility = View.VISIBLE
+                                            it.alpha = 1f
+                                        }
+                                    }
+                                    syncShelfHorizontalAlignment(shelf)
+                                }
+                            } else if (method.name == "updateAppearance" &&
+                                AospPanelsBridge.isNotificationCardsEnabled() &&
                                 !isShelfOnKeyguard(shelf)
                             ) {
                                 syncVisibleRowShelfIcons(shelf)
@@ -1783,6 +1810,30 @@ internal object ColorOs17NotificationFixes {
                             ensureUnlockedShelfFlags(shelf, force = isInitOrRes)
                             styleShelfSurface(shelf)
                             if (method.name == "updateAppearance" &&
+                                AospPanelsBridge.isNotificationCardsEnabled() &&
+                                isShelfOnKeyguard(shelf)
+                            ) {
+                                val compactW = keyguardShelfCompactWidth[shelf] ?: 0
+                                val hideKg = compactW <= 0 ||
+                                    countRenderableShelfIcons(shelf) == 0 ||
+                                    AospPanelsBridge.isFullQsOrEditorCoveringNotifications() ||
+                                    AospPanelsBridge.shouldSuppressNotificationStackDraw()
+                                if (hideKg) {
+                                    shelf.visibility = View.INVISIBLE
+                                    shelf.alpha = 0f
+                                } else {
+                                    runCatching { findFieldInHierarchy(shelf.javaClass, "mHideBackground")?.setBoolean(shelf, false) }
+                                    shelf.visibility = View.VISIBLE
+                                    shelf.alpha = 1f
+                                    runCatching {
+                                        (shelfIconsField?.get(shelf) as? View)?.let {
+                                            it.visibility = View.VISIBLE
+                                            it.alpha = 1f
+                                        }
+                                    }
+                                    syncShelfHorizontalAlignment(shelf)
+                                }
+                            } else if (method.name == "updateAppearance" &&
                                 AospPanelsBridge.isNotificationCardsEnabled() &&
                                 !isShelfOnKeyguard(shelf)
                             ) {
@@ -1886,7 +1937,7 @@ internal object ColorOs17NotificationFixes {
                             val ambient = chain.args.getOrNull(2)
                             if (AospPanelsBridge.isNotificationCardsEnabled() &&
                                 shelf != null && nssl != null && ambient != null &&
-                                !isShelfOnKeyguard(shelf, ambient)
+                                (!isShelfOnKeyguard(shelf, ambient) || (keyguardShelfCompactWidth[shelf] ?: 0) > 0)
                             ) {
                                 if (lastNsslRef?.get() !== nssl) {
                                     lastNsslRef = WeakReference(nssl)
