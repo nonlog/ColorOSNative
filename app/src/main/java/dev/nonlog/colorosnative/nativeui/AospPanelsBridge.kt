@@ -2066,56 +2066,6 @@ object AospPanelsBridge {
         }
         baseGrad.setColor(opaqueSurface)
         installGradientLayerZero(bgNormal, customBgField, rawDrawable, baseGrad, w, h)
-        return
-
-        ensureBlurDrawableHandles()
-        val vri = runCatching { getViewRootImplMethod?.invoke(shelf) }.getOrNull()
-        if (vri == null) {
-            baseGrad.cornerRadius = pillR
-            baseGrad.setColor(resolveCardColorForSurface(ctx, onKeyguard = onKg))
-            installGradientLayerZero(bgNormal, customBgField, rawDrawable, baseGrad, w, h)
-            return
-        }
-
-        var entry = shelfBlurEntries[shelf]
-        if (entry != null && entry.viewRoot !== vri) {
-            runCatching { shelf.removeOnAttachStateChangeListener(entry.attachListener) }
-            entry.release()
-            shelfBlurEntries.remove(shelf)
-            entry = null
-        }
-        if (entry == null) {
-            val created = createManagedBlurDrawable(bgNormal, vri, preferAospBlur = true)
-            if (created != null) {
-                val l = object : View.OnAttachStateChangeListener {
-                    override fun onViewAttachedToWindow(v: View) {}
-                    override fun onViewDetachedFromWindow(v: View) {
-                        shelfBlurEntries.remove(v)?.release()
-                    }
-                }
-                shelf.addOnAttachStateChangeListener(l)
-                entry = FrostedBlurGradientDrawable(vri, created.first, created.second, baseGrad, l)
-                shelfBlurEntries[shelf] = entry
-            }
-        }
-
-        val activeEntry = entry
-        if (activeEntry != null) {
-            activeEntry.hostViewRef = WeakReference(bgNormal)
-            val radiusPx = cardBlurRadiusPx(ctx)
-            val fillColor = resolveFrostedCardTintColor(ctx, onKeyguard = onKg)
-            activeEntry.applyManagedStyle(
-                blurRadiusPx = radiusPx,
-                fillColor = fillColor,
-                radiusPx = pillR,
-                blurLayerOpacity = 1.0f,
-            )
-            installGradientLayerZero(bgNormal, customBgField, rawDrawable, activeEntry, w, h)
-        } else {
-            baseGrad.cornerRadius = pillR
-            baseGrad.setColor(resolveCardColorForSurface(ctx, onKeyguard = onKg))
-            installGradientLayerZero(bgNormal, customBgField, rawDrawable, baseGrad, w, h)
-        }
     }
 
     /**
