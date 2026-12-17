@@ -44,6 +44,14 @@ final class Reflect {
         throw new NoSuchMethodException(cls.getName() + "." + str);
     }
 
+    static Method optionalMethod(Class<?> cls, String str, Class<?>... clsArr) {
+        try {
+            return method(cls, str, clsArr);
+        } catch (NoSuchMethodException unused) {
+            return null;
+        }
+    }
+
     static Object call(Object obj, String str) throws ReflectiveOperationException {
         return invoke(method(obj.getClass(), str, new Class[0]), obj, new Object[0]);
     }
