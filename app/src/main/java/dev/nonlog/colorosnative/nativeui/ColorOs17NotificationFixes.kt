@@ -2840,7 +2840,22 @@ internal object ColorOs17NotificationFixes {
             val nccExpandedField = nccClass?.let { findFieldInHierarchy(it, "mChildrenExpanded") }
             val nccContainingField = nccClass?.let { findFieldInHierarchy(it, "mContainingNotification") }
             val nccGroupHeaderField = nccClass?.let { findFieldInHierarchy(it, "mGroupHeader") }
+            val nccFromParent = nccClass?.let { runCatching { findFieldInHierarchy(it, "FROM_PARENT")?.get(null) }.getOrNull() }
             val sysIconResId = Resources.getSystem().getIdentifier("icon", "id", "android")
+
+            fun clearHeaderWrapperRoundnessClip(container: View) {
+                val hdrWrapper = runCatching {
+                    cachedPublicMethod(container.javaClass, "getRoundableHeaderWrapper", 0)?.invoke(container)
+                }.getOrNull() ?: getObjectFieldInHierarchy(container, "mGroupHeaderWrapper") ?: return
+                if (nccFromParent != null) {
+                    cachedPublicMethod(hdrWrapper.javaClass, "requestTopRoundness", 3)?.let { req ->
+                        runCatching { req.invoke(hdrWrapper, 0f, nccFromParent, false) }
+                    }
+                    cachedPublicMethod(hdrWrapper.javaClass, "requestBottomRoundness", 3)?.let { req ->
+                        runCatching { req.invoke(hdrWrapper, 0f, nccFromParent, false) }
+                    }
+                }
+            }
 
             fun syncExpandedGroupHeaderCardSurface(container: View?, explicitHeader: View? = null) {
                 if (container == null || !AospPanelsBridge.isNotificationCardsEnabled()) return
@@ -2897,6 +2912,7 @@ internal object ColorOs17NotificationFixes {
                         topR,
                         innerR,
                     )
+                    clearHeaderWrapperRoundnessClip(container)
                     if (setHdrBg != null) {
                         runCatching { setHdrBg.invoke(groupHeader, hdrCard) }
                     } else {
@@ -2923,7 +2939,7 @@ internal object ColorOs17NotificationFixes {
 
             nccClass?.declaredMethods?.filter {
                 ((it.name == "updateHeaderForExpansion" || it.name == "setChildrenExpanded" || it.name == "removeNotification") && it.parameterCount == 1) ||
-                    (it.name == "updateChildrenClipping" && it.parameterCount == 0)
+                    ((it.name == "updateChildrenClipping" || it.name == "applyRoundnessAndInvalidate") && it.parameterCount == 0)
             }?.forEach { method ->
                 deoptimizeSafe(method)
                 ModuleRuntime.hookFast("panels:cos17-ncc-hdr-card:${method.name}", method, XposedInterface.Hooker { chain ->
