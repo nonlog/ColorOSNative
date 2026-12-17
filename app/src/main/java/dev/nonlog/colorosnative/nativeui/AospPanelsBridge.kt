@@ -2048,14 +2048,24 @@ object AospPanelsBridge {
         val crossBlur = onKg && wantTranslucent && isCrossWindowBlurActive(ctx)
         val h = (if (bgNormal.height > 0) bgNormal.height else shelf.height).coerceAtLeast(2)
         val w = (if (bgNormal.width > 0) bgNormal.width else shelf.width).coerceAtLeast(2)
-        val pillR = (minOf(w, h) / 2f).coerceAtMost(28f * ctx.resources.displayMetrics.density)
+        val density = ctx.resources.displayMetrics.density
+        val pillR = (minOf(w, h) / 2f).coerceAtMost(28f * density)
+        val innerR = 4f * density
+        val outerR = 24f * density
+        // On Unlocked Shade, NotificationShelf sits directly beneath the notification stack:
+        // use AOSP M3 Expressive joined-bottom radii (4dp top, 24dp bottom) instead of full pill.
+        val unlockedRadii = floatArrayOf(innerR, innerR, innerR, innerR, outerR, outerR, outerR, outerR)
 
         if (!crossBlur || !shelf.isAttachedToWindow) {
             shelfBlurEntries.remove(shelf)?.let { old ->
                 runCatching { shelf.removeOnAttachStateChangeListener(old.attachListener) }
                 old.release()
             }
-            baseGrad.cornerRadius = pillR
+            if (onKg) {
+                baseGrad.cornerRadius = pillR
+            } else {
+                baseGrad.cornerRadii = unlockedRadii
+            }
             baseGrad.setColor(resolveCardColorForSurface(ctx, onKeyguard = onKg))
             installGradientLayerZero(bgNormal, customBgField, rawDrawable, baseGrad, w, h)
             return
