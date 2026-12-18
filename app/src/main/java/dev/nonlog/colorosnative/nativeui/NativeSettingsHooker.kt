@@ -992,7 +992,8 @@ internal object NativeSettingsHooker {
                     val top = cyCenter - trackH * 0.5f
                     st.trackRect.set(left, top, left + trackW, top + trackH)
 
-                    val p = if (v.isLayoutRtl) (1f - st.progress) else st.progress
+                    val isRtl = v.layoutDirection == View.LAYOUT_DIRECTION_RTL
+                    val p = if (isRtl) (1f - st.progress) else st.progress
                     val animP = st.progress
                     val trackFill = mulAlpha(blendArgb(trackOff, primary, animP), alphaMul)
                     st.paint.style = Paint.Style.FILL
