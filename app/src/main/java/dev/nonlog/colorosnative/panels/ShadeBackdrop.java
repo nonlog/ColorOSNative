@@ -187,6 +187,17 @@ final class ShadeBackdrop implements View.OnAttachStateChangeListener {
                 }
             });
         }
+        Method oplusScheduleMethod = Reflect.optionalMethod(clsType2, "scheduleUpdate", android.view.Choreographer.class);
+        if (oplusScheduleMethod != null) {
+            this.runtime.module.hook(oplusScheduleMethod).setId("native-panels:shade-no-oplus-schedule-zoom").intercept(new XposedInterface.Hooker() {
+                public final Object intercept(XposedInterface.Chain chain) throws Throwable {
+                    if (AospPanelsBridge.isCombinedQsEnabled()) {
+                        return null;
+                    }
+                    return chain.proceed();
+                }
+            });
+        }
         Method oplusUpdateZoomMethod = Reflect.optionalMethod(clsType2, "access$updateWallpaperZoom", clsType2);
         if (oplusUpdateZoomMethod != null) {
             this.runtime.module.hook(oplusUpdateZoomMethod).setId("native-panels:shade-no-oplus-icon-zoom").intercept(new XposedInterface.Hooker() {
@@ -197,6 +208,32 @@ final class ShadeBackdrop implements View.OnAttachStateChangeListener {
                     return chain.proceed();
                 }
             });
+        }
+        if (this.clearBlur != null) {
+            this.runtime.module.hook(this.clearBlur).setId("native-panels:shade-no-interactor-scale").intercept(new XposedInterface.Hooker() {
+                public final Object intercept(XposedInterface.Chain chain) throws Throwable {
+                    if (AospPanelsBridge.isCombinedQsEnabled() && ((Float) chain.getArg(0)).floatValue() != 1.0f) {
+                        return chain.proceed(new Object[]{Float.valueOf(1.0f), chain.getArg(1)});
+                    }
+                    return chain.proceed();
+                }
+            });
+        }
+        try {
+            Class<?> mirrorHelperCls = this.runtime.classLoader.loadClass("com.oplusos.systemui.common.util.NotifiAndQsPlatformBlurExKt");
+            Class<?> viewBlurProxyCls = this.runtime.classLoader.loadClass("com.oplusos.systemui.common.blurability.ViewBlurProxy");
+            Method applyMirrorScaleMethod = Reflect.optionalMethod(mirrorHelperCls, "applyPanelMirrorScale", Boolean.TYPE, Float.TYPE, viewBlurProxyCls);
+            if (applyMirrorScaleMethod != null) {
+                this.runtime.module.hook(applyMirrorScaleMethod).setId("native-panels:shade-no-panel-mirror-scale").intercept(new XposedInterface.Hooker() {
+                    public final Object intercept(XposedInterface.Chain chain) throws Throwable {
+                        if (AospPanelsBridge.isCombinedQsEnabled() && !isBouncerStateActive()) {
+                            return chain.proceed(new Object[]{Boolean.FALSE, Float.valueOf(0.0f), chain.getArg(2)});
+                        }
+                        return chain.proceed();
+                    }
+                });
+            }
+        } catch (Throwable ignored) {
         }
         // CRITICAL: Never pass an already-hooked Method to module.deoptimize() (corrupts LSPlant hook trampoline).
         // Only deoptimize unhooked callers so their inner calls to setBlurAmount / setBlurAndScaleAmount dispatch cleanly.
@@ -292,6 +329,39 @@ final class ShadeBackdrop implements View.OnAttachStateChangeListener {
         return objProceed;
     }
 
+    private boolean isBouncerStateActive() {
+        try {
+            Object scrimObj = this.scrim;
+            if (scrimObj == null && this.releasedScrimRef != null) {
+                scrimObj = this.releasedScrimRef.get();
+            }
+            if (scrimObj == null) {
+                return false;
+            }
+            String stateName = ((Enum<?>) this.state.get(scrimObj)).name();
+            if ("BOUNCER".equals(stateName) || "BOUNCER_SCRIMMED".equals(stateName)) {
+                return true;
+            }
+            return this.bouncerTransition != null && this.bouncerTransition.getBoolean(scrimObj);
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private boolean isPostReleaseCollapseTail(Object extTarget) {
+        if (this.behind != null || this.releasing) {
+            return false;
+        }
+        try {
+            if (extTarget == null || this.releasedViewExtRef == null || this.releasedViewExtRef.get() != extTarget) {
+                return false;
+            }
+            return !isBouncerStateActive();
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
     Object onHookBlurOrScale(XposedInterface.Chain chain, boolean isBlurCall) throws Throwable {
         Object extThis = chain.getThisObject();
         float reqVal = ((Float) chain.getArg(0)).floatValue();
@@ -301,8 +371,20 @@ final class ShadeBackdrop implements View.OnAttachStateChangeListener {
             }
             return null;
         }
-        if (reqVal > 0.001f && isUnlockedCollapsedTail(extThis, null)) {
+        if (reqVal > 0.001f && (isUnlockedCollapsedTail(extThis, null) || (AospPanelsBridge.isCombinedQsEnabled() && isPostReleaseCollapseTail(extThis)))) {
             return null;
+        }
+        if (AospPanelsBridge.isCombinedQsEnabled() && reqVal > 0.001f && !isBouncerStateActive()) {
+            if (!isBlurCall) {
+                return chain.proceed(new Object[]{Float.valueOf(0.0f), chain.getArg(1)});
+            }
+            if (this.setBlurAndScale != null && chain.getExecutable().equals(this.setBlurAndScale)) {
+                if (this.setScaleAmount != null) {
+                    this.setScaleAmount.invoke(extThis, Float.valueOf(0.0f), chain.getArg(1));
+                }
+                this.setAmount.invoke(extThis, Float.valueOf(reqVal), chain.getArg(1));
+                return null;
+            }
         }
         return chain.proceed();
     }
@@ -432,7 +514,7 @@ final class ShadeBackdrop implements View.OnAttachStateChangeListener {
                 String stName = ((Enum<?>) this.state.get(scrimRef)).name();
                 if ("BOUNCER".equals(stName) || "BOUNCER_SCRIMMED".equals(stName)) {
                     restoreAmount = this.lastVendorAmount;
-                } else if ("UNLOCKED".equals(stName)) {
+                } else {
                     this.releasedScrimRef = new WeakReference<>(scrimRef);
                     this.releasedDepthRef = depthRef != null ? new WeakReference<>(depthRef) : null;
                     this.releasedViewExtRef = obj != null ? new WeakReference<>(obj) : null;
