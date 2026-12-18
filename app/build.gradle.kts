@@ -28,8 +28,8 @@ android {
         applicationId = "dev.nonlog.colorosnative"
         minSdk = 31
         targetSdk = 36
-        versionCode = 257
-        versionName = "2.5.18"
+        versionCode = 258
+        versionName = "2.5.19"
 
         if (hasNdkAndCmake) {
             externalNativeBuild {
@@ -73,6 +73,10 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+    }
+
+    androidResources {
+        noCompress += "apk"
     }
 
     packaging {

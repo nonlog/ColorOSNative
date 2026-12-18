@@ -736,10 +736,7 @@ final class NotificationCards {
             if (view2 == null || restrictedSurface(view2) || this.groupHidesBackground.getBoolean(view) || !((Boolean) this.childrenExpanded.invoke(view2, new Object[0])).booleanValue() || ((Boolean) this.gutsExposed.invoke(view2, new Object[0])).booleanValue() || ((Boolean) this.launchRunning.invoke(view2, new Object[0])).booleanValue()) {
                 return true;
             }
-            if (AospPanelsBridge.shouldForceSwipedOuterCorners(view) || Math.abs(view.getTranslationX()) > 1.0f) {
-                return false;
-            }
-            return ((Boolean) this.expansionChanging.invoke(view2, new Object[0])).booleanValue() || groupAnimationRunning(view2);
+            return false;
         }
         if (((Boolean) this.groupSummary.invoke(view, new Object[0])).booleanValue()) {
             boolean isSummaryExpanded = ((Boolean) this.childrenExpanded.invoke(view, new Object[0])).booleanValue();
@@ -762,6 +759,15 @@ final class NotificationCards {
             return false;
         }
         return ((Boolean) this.childrenExpanded.invoke(view, new Object[0])).booleanValue();
+    }
+
+    boolean isGroupTransitionActive(View view) throws ReflectiveOperationException {
+        if (view == null) {
+            return false;
+        }
+        return ((Boolean) this.expansionChanging.invoke(view, new Object[0])).booleanValue()
+                || groupAnimationRunning(view)
+                || this.userExpanding.getBoolean(view);
     }
 
     private boolean groupAnimationRunning(View view) throws ReflectiveOperationException {
@@ -1490,10 +1496,15 @@ final class NotificationCards {
                 NotificationCards.this.lastPaint = "row effectively hidden";
                 return false;
             }
-            if (zBooleanValue && (this.bg.getVisibility() != 0 || this.bg.getAlpha() <= 0.0f || NotificationCards.this.drawableAlpha.getInt(this.bg) <= 0)) {
-                AospPanelsBridge.releaseCardBlur(this.row);
-                NotificationCards.this.lastPaint = "group background hidden";
-                return false;
+            if (zBooleanValue) {
+                View parentRow = NotificationCards.this.notificationParent == null ? null : (View) NotificationCards.this.notificationParent.invoke(this.row, new Object[0]);
+                boolean parentExpanded = parentRow != null && ((Boolean) NotificationCards.this.childrenExpanded.invoke(parentRow, new Object[0])).booleanValue();
+                boolean hidesBg = NotificationCards.this.groupHidesBackground.getBoolean(this.row);
+                if (!parentExpanded || hidesBg || (!NotificationCards.this.isGroupTransitionActive(parentRow) && (this.bg.getVisibility() != 0 || this.bg.getAlpha() <= 0.0f || NotificationCards.this.drawableAlpha.getInt(this.bg) <= 0))) {
+                    AospPanelsBridge.releaseCardBlur(this.row);
+                    NotificationCards.this.lastPaint = "group background hidden";
+                    return false;
+                }
             }
             boolean zBooleanValue2 = ((Boolean) NotificationCards.this.groupSummary.invoke(this.row, new Object[0])).booleanValue();
             View view = zBooleanValue2 ? (View) NotificationCards.this.childrenContainer.invoke(this.row, new Object[0]) : null;
@@ -1521,16 +1532,18 @@ final class NotificationCards {
             int iMax3 = (view2 != this.bg || NotificationCards.this.topOverlap == null) ? 0 : Math.max(0, NotificationCards.this.topOverlap.getInt(this.bg));
             int iMax4 = (view2 != this.bg || NotificationCards.this.bottomOverlap == null) ? 0 : Math.max(0, NotificationCards.this.bottomOverlap.getInt(this.bg));
             if (zBooleanValue2) {
+                boolean summaryExpanded = ((Boolean) NotificationCards.this.childrenExpanded.invoke(this.row, new Object[0])).booleanValue();
+                int effBottomOverlap = summaryExpanded ? iMax4 : 0;
                 int iRound = Math.round(view2.getY());
-                int iSummaryHeight = NotificationCards.summaryHeight(iIntValue, iRound, iMax4);
+                int iSummaryHeight = NotificationCards.summaryHeight(iIntValue, iRound, effBottomOverlap);
                 iMax = Math.max(iMax3, iIntValue4 - iRound);
-                iMax2 = Math.max(0, iIntValue5 - iMax4);
+                iMax2 = Math.max(0, iIntValue5 - effBottomOverlap);
                 iIntValue3 = iSummaryHeight;
             } else {
                 iMax = Math.max(iIntValue4, iMax3);
                 iMax2 = Math.max(iIntValue5, iMax4);
             }
-            int iMin = (zBooleanValue2 ? iIntValue3 : Math.min(iIntValue, iIntValue3)) - Math.max(0, iMax2);
+            int iMin = (zBooleanValue2 ? iIntValue3 : (iIntValue > 0 ? iIntValue : iIntValue3)) - Math.max(0, iMax2);
             if (iIntValue2 <= 0 || iIntValue3 <= 0 || iMin <= Math.max(0, iMax)) {
                 AospPanelsBridge.releaseCardBlur(this.row);
                 NotificationCards.this.lastPaint = "empty bounds";
@@ -1626,8 +1639,14 @@ final class NotificationCards {
         }
 
         boolean hasVisibleGroupBackground() throws ReflectiveOperationException {
-            if (!NotificationCards.this.groupHidesBackground.getBoolean(this.row) && this.bg.getVisibility() == 0 && this.bg.getAlpha() > 0.0f && NotificationCards.this.drawableAlpha.getInt(this.bg) > 0) {
-                return true;
+            if (!NotificationCards.this.groupHidesBackground.getBoolean(this.row)) {
+                if (this.bg.getVisibility() == 0 && this.bg.getAlpha() > 0.0f && NotificationCards.this.drawableAlpha.getInt(this.bg) > 0) {
+                    return true;
+                }
+                View parentRow = NotificationCards.this.notificationParent == null ? null : (View) NotificationCards.this.notificationParent.invoke(this.row, new Object[0]);
+                if (parentRow != null && ((Boolean) NotificationCards.this.childrenExpanded.invoke(parentRow, new Object[0])).booleanValue() && NotificationCards.this.isGroupTransitionActive(parentRow)) {
+                    return true;
+                }
             }
             for (View view : NotificationCards.this.overlayBackgrounds.targetsForOwner(this.row, NotificationCards.this.shadeRoot)) {
                 if (view.isShown() && view.getAlpha() > 0.0f) {
@@ -1645,7 +1664,9 @@ final class NotificationCards {
             }
             int iRound = NotificationCards.this.drawableAlpha.getInt(this.bg);
             if (z2) {
-                iRound = Math.round(iRound * this.bg.getAlpha());
+                int baseAlpha = (iRound > 0 && this.bg.getVisibility() == 0) ? iRound : 255;
+                float bgAlpha = (this.bg.getVisibility() == 0 && this.bg.getAlpha() > 0.0f) ? this.bg.getAlpha() : 1.0f;
+                iRound = Math.round(baseAlpha * bgAlpha);
             } else if (iRound <= 0 || this.bg.getVisibility() != 0) {
                 iRound = 255;
             }

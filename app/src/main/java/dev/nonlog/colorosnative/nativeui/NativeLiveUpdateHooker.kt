@@ -105,9 +105,52 @@ internal object NativeLiveUpdateHooker {
             main.post(syncOverlay)
         }
 
+        private val activeChipIsHiddenField = runCatching {
+            activeChipType.getDeclaredField("isHidden").apply { isAccessible = true }
+        }.getOrNull()
+        private val activeChipManagingPkgField = runCatching {
+            activeChipType.getDeclaredField("managingPackageName").apply { isAccessible = true }
+        }.getOrNull()
+        @Volatile private var cachedTopPkg: String? = null
+        @Volatile private var cachedTopPkgAtMs: Long = 0L
+
+        @Suppress("DEPRECATION")
+        private fun resolveTopForegroundPackage(): String? {
+            val now = android.os.SystemClock.uptimeMillis()
+            if (now - cachedTopPkgAtMs in 0..200L) return cachedTopPkg
+            val resolved = runCatching {
+                val ctx = AospPanelsBridge.hostApplicationContext() ?: return@runCatching null
+                val am = ctx.getSystemService(android.app.ActivityManager::class.java) ?: return@runCatching null
+                am.getRunningTasks(1)?.firstOrNull()?.topActivity?.packageName
+            }.getOrNull()
+            cachedTopPkg = resolved
+            cachedTopPkgAtMs = now
+            return resolved
+        }
+
+        private fun shouldUnhideActiveChip(chip: Any): Boolean {
+            val managingPkg = runCatching { activeChipManagingPkgField?.get(chip) as? String }.getOrNull()
+            if (managingPkg.isNullOrEmpty()) return true
+            val topPkg = resolveTopForegroundPackage()
+            if (topPkg.isNullOrEmpty() || topPkg == "com.android.launcher") return true
+            return topPkg != managingPkg
+        }
+
+        private fun normalizeActiveChipVisibility(chip: Any?) {
+            if (chip == null || !activeChipType.isInstance(chip)) return
+            runCatching {
+                val f = activeChipIsHiddenField ?: return@runCatching
+                if (f.getBoolean(chip) && shouldUnhideActiveChip(chip)) {
+                    f.setBoolean(chip, false)
+                }
+            }
+        }
+
         private fun isVisibleActiveChip(model: Any?): Boolean {
-            if (!activeChipType.isInstance(model)) return false
-            val hiddenFlag = runCatching { Reflect.callMethod(model!!, "isHidden") as? Boolean }.getOrNull()
+            if (!activeChipType.isInstance(model) || model == null) return false
+            val hiddenFieldVal = runCatching { activeChipIsHiddenField?.getBoolean(model) }.getOrNull()
+            if (hiddenFieldVal != null) return !hiddenFieldVal
+            val hiddenFlag = runCatching { Reflect.callMethod(model, "isHidden") as? Boolean }.getOrNull()
             return hiddenFlag != true
         }
 
@@ -124,27 +167,54 @@ internal object NativeLiveUpdateHooker {
                 (notifs?.any { isVisibleActiveChip(it) } == true)
         }.getOrDefault(false)
 
+        private fun isDialerOrCallSbn(sbn: StatusBarNotification, notif: Notification): Boolean {
+            val template = notif.extras?.getString(Notification.EXTRA_TEMPLATE).orEmpty()
+            val pkg = sbn.packageName.orEmpty()
+            val isDialerOngoing = (notif.flags and Notification.FLAG_ONGOING_EVENT) != 0 &&
+                (pkg == "com.android.incallui" || pkg == "com.google.android.dialer" ||
+                    pkg == "com.android.dialer" || pkg == "com.android.server.telecom")
+            return notif.category == Notification.CATEGORY_CALL ||
+                template == Notification.CallStyle::class.java.name ||
+                template.contains("CallStyle") ||
+                isDialerOngoing
+        }
+
+        private fun ensureNonCallPromotedFlagIfEligible(sbn: StatusBarNotification?, notif: Notification?): Boolean {
+            if (sbn == null || notif == null || isDialerOrCallSbn(sbn, notif)) return false
+            if ((notif.flags and 262144) != 0) return true
+            val isAlreadyPromoted = runCatching {
+                (isPromotedOngoingMethod?.invoke(notif) as? Boolean) == true
+            }.getOrDefault(false)
+            if (isAlreadyPromoted) return true
+            if ((notif.flags and Notification.FLAG_ONGOING_EVENT) == 0) return false
+            val extras = notif.extras
+            val reqPromo = extras?.getBoolean("android.requestPromotedOngoing", false) == true
+            val hasShortCrit = runCatching {
+                (Notification::class.java.getMethod("getShortCriticalText").invoke(notif) as? CharSequence)
+                    ?.isNotEmpty() == true
+            }.getOrDefault(false)
+            val hasChrono = notif.showsChronometer() && notif.`when` > 0L
+            val template = extras?.getString(Notification.EXTRA_TEMPLATE).orEmpty()
+            val isProgressOrMetric = template.contains("ProgressStyle") || template.contains("MetricStyle")
+            if (reqPromo || hasShortCrit || hasChrono || isProgressOrMetric) {
+                if (active()) {
+                    notif.flags = notif.flags or 262144
+                }
+                return true
+            }
+            return false
+        }
+
         private fun isGenuineNativeChipEntry(entry: Any?): Boolean {
             if (entry == null) return false
             val sbn = runCatching {
                 Reflect.callMethod(entry, "getSbn") as? StatusBarNotification
             }.getOrNull() ?: return false
             val notif = sbn.notification ?: return false
-            val template = notif.extras?.getString(Notification.EXTRA_TEMPLATE).orEmpty()
-            val pkg = sbn.packageName.orEmpty()
-            val isDialerOngoing = (notif.flags and Notification.FLAG_ONGOING_EVENT) != 0 &&
-                (pkg == "com.android.incallui" || pkg == "com.google.android.dialer" ||
-                    pkg == "com.android.dialer" || pkg == "com.android.server.telecom")
-            if (notif.category == Notification.CATEGORY_CALL ||
-                template == Notification.CallStyle::class.java.name ||
-                template.contains("CallStyle") ||
-                isDialerOngoing
-            ) {
+            if (isDialerOrCallSbn(sbn, notif)) {
                 return true
             }
-            return runCatching {
-                (isPromotedOngoingMethod?.invoke(notif) as? Boolean) == true
-            }.getOrDefault(false)
+            return ensureNonCallPromotedFlagIfEligible(sbn, notif)
         }
 
         private fun shouldInterceptEntry(entry: Any?): Boolean {
@@ -200,21 +270,23 @@ internal object NativeLiveUpdateHooker {
                     val on = active()
                     if (on) {
                         runCatching {
+                            val screenRecord = Reflect.callMethod(bundle, "getScreenRecord")
+                            val shareToApp = Reflect.callMethod(bundle, "getShareToApp")
+                            val castToOther = Reflect.callMethod(bundle, "getCastToOtherDevice")
                             val callChip = chipBundleCallField?.get(bundle) ?: Reflect.callMethod(bundle, "getCall")
+                            normalizeActiveChipVisibility(screenRecord)
+                            normalizeActiveChipVisibility(shareToApp)
+                            normalizeActiveChipVisibility(castToOther)
+                            normalizeActiveChipVisibility(callChip)
+                            val notifsList = (chipBundleNotifsField?.get(bundle) ?: Reflect.callMethod(bundle, "getNotifs")) as? List<*>
+                            notifsList?.forEach { nChip ->
+                                normalizeActiveChipVisibility(nChip)
+                            }
                             if (activeChipType.isInstance(callChip) && callChip != null) {
-                                findFieldAny(callChip.javaClass, "isHidden")?.setBoolean(callChip, false)
-                                val notifsList = (chipBundleNotifsField?.get(bundle) ?: Reflect.callMethod(bundle, "getNotifs")) as? List<*>
                                 if (!notifsList.isNullOrEmpty() && chipBundleNotifsField != null) {
                                     val filtered = notifsList.filterNot { isDialerOrCallChip(it) }
                                     if (filtered.size != notifsList.size) {
                                         chipBundleNotifsField.set(bundle, filtered)
-                                    }
-                                }
-                            } else {
-                                val notifsList = (chipBundleNotifsField?.get(bundle) ?: Reflect.callMethod(bundle, "getNotifs")) as? List<*>
-                                notifsList?.forEach { nChip ->
-                                    if (activeChipType.isInstance(nChip) && nChip != null && isDialerOrCallChip(nChip)) {
-                                        findFieldAny(nChip.javaClass, "isHidden")?.setBoolean(nChip, false)
                                     }
                                 }
                             }
@@ -655,6 +727,36 @@ internal object NativeLiveUpdateHooker {
                     })
                 }
 
+                // Hook OngoingActivityChipModel$Active constructors directly because Compose OngoingActivityChipsKt
+                // reads the public final instance field `active2.isHidden` (`iget-boolean`), not `isHidden()`.
+                ModuleRuntime.hookAllConstructors(activeChipType, object : MethodHook() {
+                    override fun after(param: Param) {
+                        if (active() && param.throwable == null) {
+                            normalizeActiveChipVisibility(param.thisObject)
+                        }
+                    }
+                })
+
+                // Ensure ColorOS 17 promotes eligible non-call ongoing Live Update notifications (timers, chronometers,
+                // requestPromotedOngoing, ProgressStyle) before PromotedNotificationContentExtractorImpl checks isPromotedOngoing().
+                Reflect.findClassIfExists(
+                    "com.android.systemui.statusbar.notification.promoted.PromotedNotificationContentExtractorImpl",
+                    loader
+                )?.declaredMethods?.filter {
+                    it.name == "extractContent" && it.parameterCount >= 1
+                }?.forEach { extractM ->
+                    ModuleRuntime.hookMethod(extractM, object : MethodHook() {
+                        override fun before(param: Param) {
+                            if (!active()) return
+                            val entry = param.args.getOrNull(0) ?: return
+                            val sbn = runCatching {
+                                Reflect.callMethod(entry, "getSbn") as? StatusBarNotification
+                            }.getOrNull() ?: return
+                            ensureNonCallPromotedFlagIfEligible(sbn, sbn.notification)
+                        }
+                    })
+                }
+
                 listOf(
                     "com.android.systemui.statusbar.chips.ui.model.OngoingActivityChipModel\$Active",
                     "com.android.systemui.statusbar.chips.ui.model.OngoingActivityChipModel\$Active\$IconOnly",
@@ -668,13 +770,7 @@ internal object NativeLiveUpdateHooker {
                             override fun after(param: Param) {
                                 if (!active() || param.throwable != null || param.result != true) return
                                 val chip = param.thisObject ?: return
-                                val key = runCatching { Reflect.callMethod(chip, "getKey") as? String }.getOrNull().orEmpty()
-                                if (key.isEmpty() ||
-                                    key.equals("OngoingCall", ignoreCase = true) ||
-                                    key.contains("com.google.android.dialer") ||
-                                    key.contains("com.android.incallui") ||
-                                    key.contains("com.android.dialer")
-                                ) {
+                                if (shouldUnhideActiveChip(chip)) {
                                     param.result = false
                                 }
                             }
