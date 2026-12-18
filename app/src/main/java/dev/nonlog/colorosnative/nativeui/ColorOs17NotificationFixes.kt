@@ -4864,11 +4864,39 @@ internal object ColorOs17NotificationFixes {
 
             val nccActualHeightField = nccClass?.let { findFieldInHierarchy(it, "mActualHeight") }
             val nccUpdateClippingMethod = nccClass?.let { cachedPublicMethod(it, "updateChildrenClipping", 0) }
+            val rowChildrenContainerField = findFieldInHierarchy(rowClass, "mChildrenContainer")
+            val rowIsSummaryField = findFieldInHierarchy(rowClass, "mIsSummaryWithChildren")
 
             // ColorOS 17 removed updateChildrenClipping() from NotificationChildrenContainer.setActualHeight(int)
             // (gating setActualHeight behind mIsUserSwipingToExpandRow), leaving group children 1..N stuck with
-            // 100% collapsed mClipBottomAmount / INVISIBLE for the entire 433ms tap-expand animation until applyState()!
-            // Restore AOSP per-frame updateChildrenClipping() during group expansion as summary height & child Y animate.
+            // 100% collapsed mClipBottomAmount / INVISIBLE for the entire tap-expand animation until applyState()!
+            // Hook ExpandableNotificationRow.setActualHeight(int, boolean) + NotificationChildrenContainer.setActualHeight(int)
+            // + child setTranslationY(float) so updateChildrenClipping() runs on every frame during expansion!
+            rowClass.declaredMethods.firstOrNull {
+                it.name == "setActualHeight" && it.parameterCount == 2 &&
+                    it.parameterTypes[0] == Int::class.javaPrimitiveType &&
+                    it.parameterTypes[1] == Boolean::class.javaPrimitiveType
+            }?.let { rowSetAh ->
+                deoptimizeSafe(rowSetAh)
+                ModuleRuntime.hookFast("panels:cos17-enr-summary-ah-clip-sync", rowSetAh, XposedInterface.Hooker { chain ->
+                    val res = chain.proceed()
+                    if (AospPanelsBridge.isNotificationCardsEnabled()) {
+                        val row = chain.thisObject as? View
+                        if (row != null && runCatching { rowIsSummaryField?.getBoolean(row) == true }.getOrDefault(false)) {
+                            val container = runCatching { rowChildrenContainerField?.get(row) as? View }.getOrNull()
+                            if (container != null && runCatching { nccExpandedField?.getBoolean(container) == true }.getOrDefault(false)) {
+                                val h = (chain.args.getOrNull(0) as? Number)?.toInt()
+                                if (h != null) {
+                                    runCatching { nccActualHeightField?.setInt(container, h) }
+                                }
+                                runCatching { nccUpdateClippingMethod?.invoke(container) }
+                            }
+                        }
+                    }
+                    res
+                })
+            }
+
             nccClass?.declaredMethods?.firstOrNull {
                 it.name == "setActualHeight" && it.parameterCount == 1 &&
                     it.parameterTypes[0] == Int::class.javaPrimitiveType
@@ -4907,66 +4935,6 @@ internal object ColorOs17NotificationFixes {
                         }
                     }
                     res
-                })
-            }
-
-            nccClass?.declaredMethods?.firstOrNull {
-                it.name == "drawChild" && it.parameterCount == 3 &&
-                    it.parameterTypes[0] == Canvas::class.java &&
-                    it.parameterTypes[1] == View::class.java
-            }?.let { nccDrawChild ->
-                deoptimizeSafe(nccDrawChild)
-                ModuleRuntime.hookFast("panels:cos17-ncc-occlusion-clip", nccDrawChild, XposedInterface.Hooker { chain ->
-                    if (!AospPanelsBridge.isNotificationCardsEnabled()) return@Hooker chain.proceed()
-                    val container = chain.thisObject as? ViewGroup ?: return@Hooker chain.proceed()
-                    val canvas = chain.args.getOrNull(0) as? Canvas ?: return@Hooker chain.proceed()
-                    val child = chain.args.getOrNull(1) as? View ?: return@Hooker chain.proceed()
-                    if (!rowClass.isInstance(child)) return@Hooker chain.proceed()
-                    val expanded = runCatching { nccExpandedField?.getBoolean(container) == true }.getOrDefault(false)
-                    if (!expanded) return@Hooker chain.proceed()
-                    val maxSwipe = dp(container, 3f).toFloat()
-                    // Clip any visible child (even fading in at low alpha) so it never draws ghost text over an upper card!
-                    if (!isEligibleStackRow(child, maxSwipe, 0.01f)) return@Hooker chain.proceed()
-
-                    val gapPx = dp(container, 2f).toFloat()
-                    val hdrBottom = ((runCatching { nccGroupHeaderField?.get(container) as? View }.getOrNull()
-                        ?: (getObjectFieldInHierarchy(container, "mGroupHeader") as? View))
-                        ?.let { (it.bottom - it.top).takeIf { h -> h > 0 } }
-                        ?: dp(container, 48f)).toFloat()
-                    var minAllowedTop = hdrBottom + gapPx
-                    val attached = getObjectFieldInHierarchy(container, "mAttachedChildren") as? List<*>
-                    if (attached != null) {
-                        for (item in attached) {
-                            val sib = item as? View ?: continue
-                            if (sib === child) break
-                            // Only an opaque upper sibling acts as an occluder
-                            if (!isEligibleStackRow(sib, maxSwipe, 0.75f)) continue
-                            val sibH = unclippedChildCardHeightPx(sib)
-                            if (sibH <= 0) continue
-                            val sibBottom = sib.top + sib.translationY + sibH
-                            if (sibBottom + gapPx > minAllowedTop) {
-                                minAllowedTop = sibBottom + gapPx
-                            }
-                        }
-                    }
-                    val curTop = child.top + child.translationY
-                    if (curTop < minAllowedTop - 0.5f) {
-                        val curUnclippedBottom = curTop + unclippedChildCardHeightPx(child)
-                        if (minAllowedTop >= curUnclippedBottom - 1f) {
-                            return@Hooker false
-                        }
-                        val save = canvas.save()
-                        return@Hooker try {
-                            if (!canvas.clipRect(-container.width.toFloat(), minAllowedTop, container.width * 2f, curUnclippedBottom + dp(container, 16f))) {
-                                false
-                            } else {
-                                chain.proceed()
-                            }
-                        } finally {
-                            canvas.restoreToCount(save)
-                        }
-                    }
-                    chain.proceed()
                 })
             }
 

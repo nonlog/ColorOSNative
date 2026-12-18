@@ -388,11 +388,80 @@ final class NotificationCards {
         return chain.proceed();
     }
 
+    private float computeExpandedGroupChildLocalClipTop(View child) {
+        try {
+            if (!this.enabled || child == null || child.getVisibility() != View.VISIBLE || child.getAlpha() <= 0.01f) {
+                return 0f;
+            }
+            if (!((Boolean) this.groupChild.invoke(child, new Object[0])).booleanValue()) {
+                return 0f;
+            }
+            View parentContainer = (child.getParent() instanceof View) ? (View) child.getParent() : null;
+            View summaryRow = this.notificationParent == null ? null : (View) this.notificationParent.invoke(child, new Object[0]);
+            if (parentContainer == null || summaryRow == null) {
+                return 0f;
+            }
+            if (!((Boolean) this.childrenExpanded.invoke(summaryRow, new Object[0])).booleanValue()) {
+                return 0f;
+            }
+            float density = child.getResources().getDisplayMetrics().density;
+            float maxSwipe = 3f * density;
+            if (Math.abs(child.getTranslationX()) > maxSwipe || AospPanelsBridge.shouldForceSwipedOuterCorners(child)) {
+                return 0f;
+            }
+            float gapPx = Math.round(2f * density);
+            float minAllowedTop = Math.round(48f * density) + gapPx;
+            List<?> attached = this.attachedGroupChildren == null ? null : (List<?>) this.attachedGroupChildren.invoke(parentContainer, new Object[0]);
+            if (attached != null) {
+                for (Object item : attached) {
+                    if (!(item instanceof View)) continue;
+                    View sib = (View) item;
+                    if (sib == child) break;
+                    if (sib.getVisibility() != View.VISIBLE || sib.getAlpha() < 0.75f) continue;
+                    if (Math.abs(sib.getTranslationX()) > maxSwipe || AospPanelsBridge.shouldForceSwipedOuterCorners(sib)) continue;
+                    int sibAh = ((Number) this.actualHeight.invoke(sib, new Object[0])).intValue();
+                    int sibH = sibAh > 0 ? sibAh : sib.getHeight();
+                    if (sibH <= 0) continue;
+                    float sibBottom = sib.getTop() + sib.getTranslationY() + sibH;
+                    if (sibBottom + gapPx > minAllowedTop) {
+                        minAllowedTop = sibBottom + gapPx;
+                    }
+                }
+            }
+            float curTop = child.getTop() + child.getTranslationY();
+            float localClipTop = minAllowedTop - curTop;
+            if (localClipTop <= 0.5f) {
+                return 0f;
+            }
+            int curAh = ((Number) this.actualHeight.invoke(child, new Object[0])).intValue();
+            int curH = curAh > 0 ? curAh : child.getHeight();
+            if (localClipTop >= curH - 1f) {
+                return Float.POSITIVE_INFINITY;
+            }
+            return localClipTop;
+        } catch (Throwable ignored) {
+            return 0f;
+        }
+    }
+
     public /* synthetic */ Object lambda$install$4(XposedInterface.Chain chain) throws Throwable {
         View view = (View) chain.getThisObject();
+        Canvas canvas = (Canvas) chain.getArg(0);
+        float localClipTop = canvas != null ? computeExpandedGroupChildLocalClipTop(view) : 0f;
+        if (Float.isInfinite(localClipTop)) {
+            return null;
+        }
         Card card = this.paintedRow;
         this.paintedRow = null;
+        int clipSave = -1;
         try {
+            if (localClipTop > 0f && canvas != null) {
+                clipSave = canvas.save();
+                int clipBottomBound = Math.max(view.getHeight(), 4096);
+                if (!canvas.clipRect(-16f, localClipTop, view.getWidth() + 16f, clipBottomBound)) {
+                    return null;
+                }
+            }
             if (this.shadeRoot != null && view.getRootView() == this.shadeRoot) {
                 this.rowDraws += JOIN_TOP;
                 if (this.attached.add(view)) {
@@ -403,7 +472,7 @@ final class NotificationCards {
                     this.boundPasses += JOIN_TOP;
                     this.lastPaint = "transition or restricted";
                     try {
-                        if (!restricted(view) && !((Boolean) this.gutsExposed.invoke(view, new Object[0])).booleanValue() && !((Boolean) this.launchRunning.invoke(view, new Object[0])).booleanValue() && card2.drawInRow((Canvas) chain.getArg(0))) {
+                        if (!restricted(view) && !((Boolean) this.gutsExposed.invoke(view, new Object[0])).booleanValue() && !((Boolean) this.launchRunning.invoke(view, new Object[0])).booleanValue() && card2.drawInRow(canvas)) {
                             this.lastPaint = "painted";
                             this.paintedRow = card2;
                             this.drawCount += JOIN_TOP;
@@ -414,12 +483,12 @@ final class NotificationCards {
                     }
                 }
             }
-            Object objProceed = chain.proceed();
+            return chain.proceed();
+        } finally {
+            if (clipSave >= 0 && canvas != null) {
+                canvas.restoreToCount(clipSave);
+            }
             this.paintedRow = card;
-            return objProceed;
-        } catch (Throwable th) {
-            this.paintedRow = card;
-            throw th;
         }
     }
 
