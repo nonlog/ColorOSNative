@@ -1919,7 +1919,7 @@ internal object ColorOs17NotificationFixes {
                                 val loaded = runCatching {
                                     val loadUserM = smallIc.javaClass.methods.firstOrNull { it.name == "loadDrawableAsUser" && it.parameterCount == 2 }
                                     if (loadUserM != null && sbn != null) {
-                                        loadUserM.invoke(smallIc, row.context, sbn.user.identifier) as? Drawable
+                                        loadUserM.invoke(smallIc, row.context, sbn.user.hashCode()) as? Drawable
                                     } else {
                                         smallIc.loadDrawable(row.context)
                                     }
@@ -1950,7 +1950,7 @@ internal object ColorOs17NotificationFixes {
                             ?: return@runCatching null
                         val d = runCatching {
                             val loadUserM = smallIc.javaClass.methods.firstOrNull { it.name == "loadDrawableAsUser" && it.parameterCount == 2 }
-                            if (loadUserM != null) loadUserM.invoke(smallIc, row.context, sbn.user.identifier) as? Drawable else smallIc.loadDrawable(row.context)
+                            if (loadUserM != null) loadUserM.invoke(smallIc, row.context, sbn.user.hashCode()) as? Drawable else smallIc.loadDrawable(row.context)
                         }.getOrNull() ?: smallIc.loadDrawable(row.context) ?: return@runCatching null
                         ImageView(row.context).apply {
                             scaleType = ImageView.ScaleType.CENTER_INSIDE
