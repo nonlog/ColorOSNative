@@ -729,21 +729,26 @@ internal object ColorOs17QsFixes {
                 loader
             )?.let { scrimViewClass ->
                 var cachedNotifScrimId = 0
-                scrimViewClass.declaredMethods.firstOrNull {
-                    it.name == "onDraw" && it.parameterCount == 1
-                }?.let { method ->
-                    deoptimizeSafe(method)
-                    ModuleRuntime.hookFast("panels:cos17-suppress-oplus-notif-scrim", method, XposedInterface.Hooker { chain ->
-                        if (!AospPanelsBridge.isCombinedQsEnabled()) return@Hooker chain.proceed()
-                        val view = chain.thisObject as? View ?: return@Hooker chain.proceed()
-                        if (cachedNotifScrimId == 0) {
-                            cachedNotifScrimId = view.resources.getIdentifier("scrim_notifications", "id", view.context.packageName)
+                fun isNotifScrimView(view: View): Boolean {
+                    if (cachedNotifScrimId == 0) {
+                        cachedNotifScrimId = view.resources.getIdentifier("scrim_notifications", "id", view.context.packageName)
+                    }
+                    return cachedNotifScrimId != 0 && view.id == cachedNotifScrimId
+                }
+                listOf("draw", "onDraw", "dispatchDraw").forEach { mName ->
+                    generateSequence<Class<*>>(scrimViewClass) { it.superclass }
+                        .mapNotNull { cls -> cls.declaredMethods.firstOrNull { it.name == mName && it.parameterCount == 1 } }
+                        .firstOrNull()?.let { method ->
+                            ModuleRuntime.hookFast("panels:cos17-suppress-oplus-notif-scrim:$mName", method, XposedInterface.Hooker { chain ->
+                                if (!AospPanelsBridge.isCombinedQsEnabled()) return@Hooker chain.proceed()
+                                val view = chain.thisObject as? View ?: return@Hooker chain.proceed()
+                                if (scrimViewClass.isInstance(view) && isNotifScrimView(view)) {
+                                    if (view.background != null) view.background = null
+                                    return@Hooker null
+                                }
+                                chain.proceed()
+                            })
                         }
-                        if (cachedNotifScrimId != 0 && view.id == cachedNotifScrimId) {
-                            return@Hooker null
-                        }
-                        chain.proceed()
-                    })
                 }
             }
             HookLog.i(TAG, "Installed ColorOS NotificationBarDrawable & duplicate scrim_notifications suppression")
