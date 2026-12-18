@@ -288,10 +288,10 @@ internal object NativeSettingsHooker {
         val night = isNight(context.resources)
         return runCatching {
             context.getColor(
-                if (night) android.R.color.system_surface_container_lowest_dark
+                if (night) android.R.color.system_surface_dark
                 else android.R.color.system_surface_container_light
             )
-        }.getOrDefault(if (night) 0xFF0E1415.toInt() else 0xFFF0F4F4.toInt())
+        }.getOrDefault(if (night) 0xFF111315.toInt() else 0xFFF0F4F4.toInt())
     }
 
     private fun resolveCardSurfaceColor(context: Context): Int {
@@ -308,10 +308,10 @@ internal object NativeSettingsHooker {
         val night = isNight(context.resources)
         return runCatching {
             context.getColor(
-                if (night) android.R.color.system_surface_container_high_dark
+                if (night) android.R.color.system_surface_container_lowest_dark
                 else android.R.color.system_surface_container_lowest_light
             )
-        }.getOrDefault(if (night) 0xFF272B2C.toInt() else Color.WHITE)
+        }.getOrDefault(if (night) 0xFF0A0E0F.toInt() else Color.WHITE)
     }
 
     private fun resolveSearchPillStrokeColor(context: Context): Int {
@@ -331,6 +331,7 @@ internal object NativeSettingsHooker {
     }
 
     private val homepageIconAccentCache = Collections.synchronizedMap(WeakHashMap<android.graphics.drawable.Drawable.ConstantState, Int>())
+    private val homepageTitleAccentCache = ConcurrentHashMap<String, Int>()
 
     private fun extractDominantIconAccent(drawable: android.graphics.drawable.Drawable?, fallback: Int): Int {
         if (drawable == null) return fallback
@@ -382,7 +383,7 @@ internal object NativeSettingsHooker {
         val ctx = v.context
         val strokeColor = resolveSearchPillStrokeColor(ctx)
         val strokeW = dp(ctx, 1f).coerceAtLeast(1)
-        val minH = dp(ctx, 52f)
+        val minH = dp(ctx, 56f)
         val rad = dp(ctx, 28f).toFloat()
         fun makePillDrawable(): GradientDrawable = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
@@ -832,16 +833,53 @@ internal object NativeSettingsHooker {
                         val cardColor = resolveCardSurfaceColor(ctx)
                         cardBgColorField?.setInt(view, cardColor)
 
-                        // Expressive 40dp pastel circular category icon badges on SettingsHomepageActivity
-                        if (isHomepage && !isHomepageAccountCard) {
+                        // Expressive 40dp opaque pastel circular category icon badges + dark tonal glyph (1:1 marble Android 17)
+                        if (isHomepage) {
                             val iconIv = view.findViewById<View>(android.R.id.icon) as? ImageView
-                            if (iconIv != null && iconIv.drawable != null) {
+                            if (isHomepageAccountCard) {
+                                iconIv?.colorFilter = null
+                                iconIv?.background = null
+                            } else if (iconIv != null && iconIv.drawable != null) {
                                 val badgeSz = dp(ctx, 40f)
-                                val iconPad = dp(ctx, 8f)
+                                val iconPad = dp(ctx, 9f)
                                 val night = isNight(ctx.resources)
-                                val accent = extractDominantIconAccent(iconIv.drawable, resolvePrimaryColor(ctx))
-                                val badgeAlpha = if (night) 0x3D else 0x29
-                                val badgeFill = (badgeAlpha shl 24) or (accent and 0x00FFFFFF)
+                                val titleKey = (view.findViewById<View>(android.R.id.title) as? TextView)?.text?.toString()?.trim().orEmpty()
+                                val accent = if (titleKey.isNotEmpty()) {
+                                    homepageTitleAccentCache.getOrPut(titleKey) {
+                                        iconIv.colorFilter = null
+                                        iconIv.imageTintList = null
+                                        extractDominantIconAccent(iconIv.drawable, resolvePrimaryColor(ctx))
+                                    }
+                                } else {
+                                    iconIv.colorFilter = null
+                                    iconIv.imageTintList = null
+                                    extractDominantIconAccent(iconIv.drawable, resolvePrimaryColor(ctx))
+                                }
+                                val hsv = FloatArray(3)
+                                Color.colorToHSV(accent, hsv)
+                                val hue = hsv[0]
+                                val rawSat = hsv[1]
+                                val badgeFill: Int
+                                val glyphTint: Int
+                                if (rawSat < 0.08f) {
+                                    badgeFill = if (night) 0xFFC7C7C7.toInt() else 0xFFE3E3E3.toInt()
+                                    glyphTint = 0xFF1F1F1F.toInt()
+                                } else {
+                                    badgeFill = Color.HSVToColor(
+                                        floatArrayOf(
+                                            hue,
+                                            if (night) rawSat.coerceIn(0.42f, 0.60f) else rawSat.coerceIn(0.24f, 0.42f),
+                                            if (night) 0.96f else 0.99f,
+                                        )
+                                    )
+                                    glyphTint = Color.HSVToColor(
+                                        floatArrayOf(
+                                            hue,
+                                            0.88f,
+                                            if (night) 0.24f else 0.28f,
+                                        )
+                                    )
+                                }
                                 iconIv.layoutParams?.let { ilp ->
                                     if (ilp.width != badgeSz || ilp.height != badgeSz) {
                                         ilp.width = badgeSz
@@ -851,6 +889,8 @@ internal object NativeSettingsHooker {
                                 }
                                 iconIv.setPadding(iconPad, iconPad, iconPad, iconPad)
                                 iconIv.scaleType = ImageView.ScaleType.FIT_CENTER
+                                iconIv.imageTintList = null
+                                iconIv.colorFilter = android.graphics.PorterDuffColorFilter(glyphTint, android.graphics.PorterDuff.Mode.SRC_IN)
                                 iconIv.background = GradientDrawable().apply {
                                     shape = GradientDrawable.OVAL
                                     setColor(badgeFill)
