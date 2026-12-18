@@ -88,6 +88,7 @@ final class NotificationCards {
     private Class<?> extensionAnimationType;
     private Method extensionChildrenAnimating;
     private Method groupChild;
+    private Field groupHeaderField;
     private Field groupHidesBackground;
     private Method groupSummary;
     private Method gutsExposed;
@@ -119,6 +120,8 @@ final class NotificationCards {
     private Method privateLayout;
     private boolean ready;
     private Field removing;
+    private Field rowDismissedField;
+    private Field rowRemovedField;
     private int replacedThisPull;
     private int restrictedRows;
     private int rowDraws;
@@ -217,6 +220,9 @@ final class NotificationCards {
         method.setAccessible(true);
         this.childrenContainer = method;
         this.attachedGroupChildren = optional(method.getReturnType(), "getAttachedChildren");
+        this.groupHeaderField = Reflect.optionalField(method.getReturnType(), "mGroupHeader");
+        this.rowDismissedField = Reflect.optionalField(this.rowType, "mDismissed");
+        this.rowRemovedField = Reflect.optionalField(this.rowType, "mRemoved");
         this.childrenExpanded = this.rowType.getMethod("areChildrenExpanded", new Class[0]);
         this.childrenExpanded.setAccessible(true);
         this.expansionChanging = this.rowType.getMethod("isGroupExpansionChanging", new Class[0]);
@@ -388,6 +394,54 @@ final class NotificationCards {
         return chain.proceed();
     }
 
+    private boolean isChildRowActiveInGroup(View row) {
+        if (row == null || !this.rowType.isInstance(row) || row.getVisibility() != View.VISIBLE || row.getAlpha() <= 0.01f) {
+            return false;
+        }
+        try {
+            if (this.removing != null && this.removing.getBoolean(row)) return false;
+            if (this.rowDismissedField != null && this.rowDismissedField.getBoolean(row)) return false;
+            if (this.rowRemovedField != null && this.rowRemovedField.getBoolean(row)) return false;
+        } catch (Throwable ignored) {
+        }
+        return true;
+    }
+
+    private boolean isGroupHeaderActiveForExpandedGroup(View parentContainer, List<?> attached) {
+        if (parentContainer == null) {
+            return false;
+        }
+        try {
+            if (this.groupHeaderField != null) {
+                Object hdrObj = this.groupHeaderField.get(parentContainer);
+                if (hdrObj instanceof View) {
+                    View hdr = (View) hdrObj;
+                    if (hdr.getVisibility() != View.VISIBLE || hdr.getAlpha() <= 0.05f) {
+                        return false;
+                    }
+                }
+            }
+            int activeCount = 0;
+            if (attached != null) {
+                for (Object item : attached) {
+                    if ((item instanceof View) && isChildRowActiveInGroup((View) item)) {
+                        activeCount++;
+                    }
+                }
+            } else if (parentContainer instanceof ViewGroup) {
+                ViewGroup vg = (ViewGroup) parentContainer;
+                for (int i = 0; i < vg.getChildCount(); i++) {
+                    if (isChildRowActiveInGroup(vg.getChildAt(i))) {
+                        activeCount++;
+                    }
+                }
+            }
+            return activeCount >= 2;
+        } catch (Throwable ignored) {
+            return true;
+        }
+    }
+
     private float computeExpandedGroupChildLocalClipTop(View child) {
         try {
             if (!this.enabled || child == null || child.getVisibility() != View.VISIBLE || child.getAlpha() <= 0.01f) {
@@ -409,15 +463,16 @@ final class NotificationCards {
             if (Math.abs(child.getTranslationX()) > maxSwipe || AospPanelsBridge.shouldForceSwipedOuterCorners(child)) {
                 return 0f;
             }
-            float gapPx = Math.round(2f * density);
-            float minAllowedTop = Math.round(48f * density) + gapPx;
             List<?> attached = this.attachedGroupChildren == null ? null : (List<?>) this.attachedGroupChildren.invoke(parentContainer, new Object[0]);
+            boolean headerActive = isGroupHeaderActiveForExpandedGroup(parentContainer, attached);
+            float gapPx = Math.round(2f * density);
+            float minAllowedTop = headerActive ? (Math.round(48f * density) + gapPx) : Float.NEGATIVE_INFINITY;
             if (attached != null) {
                 for (Object item : attached) {
                     if (!(item instanceof View)) continue;
                     View sib = (View) item;
                     if (sib == child) break;
-                    if (sib.getVisibility() != View.VISIBLE || sib.getAlpha() < 0.75f) continue;
+                    if (!isChildRowActiveInGroup(sib) || sib.getAlpha() < 0.75f) continue;
                     if (Math.abs(sib.getTranslationX()) > maxSwipe || AospPanelsBridge.shouldForceSwipedOuterCorners(sib)) continue;
                     int sibAh = ((Number) this.actualHeight.invoke(sib, new Object[0])).intValue();
                     int sibH = sibAh > 0 ? sibAh : sib.getHeight();
@@ -427,6 +482,9 @@ final class NotificationCards {
                         minAllowedTop = sibBottom + gapPx;
                     }
                 }
+            }
+            if (!Float.isFinite(minAllowedTop)) {
+                return 0f;
             }
             float curTop = child.getTop() + child.getTranslationY();
             float localClipTop = minAllowedTop - curTop;
@@ -1231,7 +1289,8 @@ final class NotificationCards {
             try {
                 if (((Boolean) this.groupChild.invoke(card4.row, new Object[0])).booleanValue()) {
                     View pRow = this.notificationParent == null ? null : (View) this.notificationParent.invoke(card4.row, new Object[0]);
-                    if (pRow != null && isGroupTransitionActive(pRow)) {
+                    View pCont = (card4.row.getParent() instanceof View) ? (View) card4.row.getParent() : null;
+                    if ((pRow != null && isGroupTransitionActive(pRow)) || (pCont != null && !isGroupHeaderActiveForExpandedGroup(pCont, null))) {
                         skipJoinAnim = true;
                     }
                 }
@@ -1289,6 +1348,8 @@ final class NotificationCards {
             }
             boolean isSummaryExpandedNow = ((Boolean) this.childrenExpanded.invoke(view, new Object[0])).booleanValue();
             boolean isExpandingGroupNow = isSummaryExpandedNow && isGroupTransitionActive(view);
+            boolean headerActive = isGroupHeaderActiveForExpandedGroup(viewGroup, list);
+            Card summaryCard = this.rows.get(view);
             int i4 = 0;
             Card card = null;
             for (Object obj : list) {
@@ -1297,7 +1358,7 @@ final class NotificationCards {
                     if (view2.getParent() == viewGroup && this.rowType.isInstance(view2)
                             && ((Boolean) this.groupChild.invoke(view2, new Object[0])).booleanValue()
                             && this.notificationParent.invoke(view2, new Object[0]) == view) {
-                        if (view2.getVisibility() == 0 && view2.getAlpha() > 0.0f && view2.getHeight() != 0) {
+                        if (isChildRowActiveInGroup(view2) && view2.getHeight() != 0) {
                             Card card2 = this.rows.get(view2);
                             if (card2 != null && card2.hasVisibleGroupBackground() && card2.measureStackPosition(true)) {
                                 card2.measuredThisPass = true;
@@ -1317,9 +1378,14 @@ final class NotificationCards {
                                         }
                                         i4++;
                                     }
-                                } else if (!c2Swiped && (card2.topClip <= card2.joinGap || isExpandingGroupNow)) {
-                                    card2.nextJoined |= JOIN_TOP;
-                                    i4++;
+                                } else if (!c2Swiped) {
+                                    if (headerActive && (card2.topClip <= card2.joinGap || isExpandingGroupNow)) {
+                                        card2.nextJoined |= JOIN_TOP;
+                                        i4++;
+                                    } else if (!headerActive && summaryCard != null && (summaryCard.nextJoined & JOIN_TOP) != 0 && card2.topClip <= card2.joinGap) {
+                                        card2.nextJoined |= JOIN_TOP;
+                                        i4++;
+                                    }
                                 }
                                 card = card2;
                             }
@@ -1328,7 +1394,6 @@ final class NotificationCards {
                 }
             }
             if (card != null && !AospPanelsBridge.shouldForceSwipedOuterCorners(card.row)) {
-                Card summaryCard = this.rows.get(view);
                 if (summaryCard != null && (summaryCard.nextJoined & JOIN_BOTTOM) != 0 && card.bottomClip <= card.joinGap) {
                     card.nextJoined |= JOIN_BOTTOM;
                     i4++;

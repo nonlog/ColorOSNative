@@ -1537,9 +1537,6 @@ object AospPanelsBridge {
     @JvmStatic
     fun isRowOnKeyguard(row: View): Boolean {
         ensureRowHandles(row)
-        if (shadeDecorCurrentlyOpen) {
-            return false
-        }
         var p = row.parent
         while (p is View) {
             if (p.javaClass.name.endsWith("NotificationStackScrollLayout")) {
@@ -1549,10 +1546,24 @@ object AospPanelsBridge {
                         .firstOrNull()?.apply { isAccessible = true }
                 }.getOrNull().also { stackStatusBarStateField = it }
                 val state = runCatching { sf?.getInt(p) }.getOrNull()
-                if (state != null) return state == 1
+                if (state != null) {
+                    if (state == 1 && currentQsExpansion < 0.02f) {
+                        if (shadeDecorCurrentlyOpen || shadeFullQsOrEditing) {
+                            shadeDecorCurrentlyOpen = false
+                            shadeFullQsOrEditing = false
+                            fullQsExitActive = false
+                        }
+                        return true
+                    }
+                    if (shadeDecorCurrentlyOpen) return false
+                    return state == 1
+                }
                 break
             }
             p = p.parent
+        }
+        if (shadeDecorCurrentlyOpen) {
+            return false
         }
         return runCatching { onKeyguardField?.getBoolean(row) == true }.getOrDefault(false)
     }
@@ -3205,6 +3216,7 @@ object AospPanelsBridge {
 
     @JvmStatic
     fun updateShadeDecorState(open: Boolean, fullQsOrEditing: Boolean) {
+        val wasOpen = shadeDecorCurrentlyOpen
         shadeDecorCurrentlyOpen = open
         shadeFullQsOrEditing = open && fullQsOrEditing
         if (!open) {
@@ -3214,6 +3226,23 @@ object AospPanelsBridge {
             val now = SystemClock.uptimeMillis()
             lastShadeDecorDriveUptimeMs = now
             lastStandaloneDriveUptimeMs = now
+        }
+        if (wasOpen != open) {
+            ColorOs17QsFixes.onShadeDecorOpenChanged(open)
+        }
+    }
+
+    @JvmStatic
+    fun forceCloseShadeDecorForKeyguard() {
+        val wasOpen = shadeDecorCurrentlyOpen
+        shadeDecorCurrentlyOpen = false
+        shadeFullQsOrEditing = false
+        fullQsExitActive = false
+        fullQsCollapseSuppressUntilMs = 0L
+        currentQsExpansion = 0f
+        currentShadeExpansionFraction = 0f
+        if (wasOpen) {
+            ColorOs17QsFixes.onShadeDecorOpenChanged(false)
         }
     }
 
@@ -3331,18 +3360,26 @@ object AospPanelsBridge {
     @JvmStatic
     fun notifyCardsDrivenByShadeDecor() {
         val now = SystemClock.uptimeMillis()
+        val wasOpen = shadeDecorCurrentlyOpen
         shadeDecorCurrentlyOpen = true
         lastShadeDecorDriveUptimeMs = now
         lastStandaloneDriveUptimeMs = now
+        if (!wasOpen) {
+            ColorOs17QsFixes.onShadeDecorOpenChanged(true)
+        }
     }
 
     @JvmStatic
     fun driveLockscreenCardsWhenShadeClosed(frame: View?) {
+        val wasOpen = shadeDecorCurrentlyOpen
         shadeDecorCurrentlyOpen = false
         shadeFullQsOrEditing = false
         fullQsExitActive = false
         fullQsCollapseSuppressUntilMs = 0L
         currentQsExpansion = 0f
+        if (wasOpen) {
+            ColorOs17QsFixes.onShadeDecorOpenChanged(false)
+        }
         if (frame == null) return
         driveNotificationCardsInternal(frame, allowWhenCombinedQsEnabled = true)
     }
@@ -3423,6 +3460,22 @@ object AospPanelsBridge {
 
     internal fun driveWindowNotificationCards(shadeWindow: View) {
         syncShadeWindowFrameRate(shadeWindow)
+        val nssl = resolveNsslInWindow(shadeWindow)
+        val nsslState = if (nssl != null) {
+            val sf = stackStatusBarStateField ?: runCatching {
+                generateSequence<Class<*>>(nssl.javaClass) { it.superclass }
+                    .mapNotNull { c -> runCatching { c.getDeclaredField("mStatusBarState") }.getOrNull() }
+                    .firstOrNull()?.apply { isAccessible = true }
+            }.getOrNull().also { stackStatusBarStateField = it }
+            runCatching { sf?.getInt(nssl) }.getOrNull()
+        } else null
+        if (nsslState == 1 && currentQsExpansion < 0.02f) {
+            if (shadeDecorCurrentlyOpen || shadeFullQsOrEditing) {
+                forceCloseShadeDecorForKeyguard()
+            }
+            driveNotificationCardsInternal(shadeWindow, allowWhenCombinedQsEnabled = true)
+            return
+        }
         if (isCombinedQsEnabled()) {
             if (shadeDecorCurrentlyOpen || shadeFullQsOrEditing) return
             val now = SystemClock.uptimeMillis()
@@ -3483,7 +3536,7 @@ object AospPanelsBridge {
             entry = null
         }
         if (entry == null) {
-            val created = createManagedBlurDrawable(groupHeader, vri, preferAospBlur = true)
+            val created = createManagedBlurDrawable(groupHeader, vri, preferAospBlur = false)
             if (created != null) {
                 val l = object : View.OnAttachStateChangeListener {
                     override fun onViewAttachedToWindow(v: View) {}
