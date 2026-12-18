@@ -1537,8 +1537,8 @@ object AospPanelsBridge {
     @JvmStatic
     fun isRowOnKeyguard(row: View): Boolean {
         ensureRowHandles(row)
-        if (runCatching { onKeyguardField?.getBoolean(row) == true }.getOrDefault(false)) {
-            return true
+        if (shadeDecorCurrentlyOpen) {
+            return false
         }
         var p = row.parent
         while (p is View) {
@@ -1554,7 +1554,7 @@ object AospPanelsBridge {
             }
             p = p.parent
         }
-        return false
+        return runCatching { onKeyguardField?.getBoolean(row) == true }.getOrDefault(false)
     }
 
     @JvmStatic

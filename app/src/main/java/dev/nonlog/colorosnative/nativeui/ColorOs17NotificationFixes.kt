@@ -4785,15 +4785,157 @@ internal object ColorOs17NotificationFixes {
 
             // Skip ColorOS StackStateAnimator.java:471-480 reset (child.setTranslationY(0f) + setScaleX/Y(1 - i*0.05f))
             // so expanding group children never overlap mGroupHeader at y=0 or shrink into a ColorOS stacked pyramid!
-            Reflect.findClassIfExists(
+            val nsslRuntimeClass = Reflect.findClassIfExists(
                 "com.android.systemui.statusbar.notification.stack.NotificationStackScrollLayout",
                 loader
-            )?.declaredMethods?.firstOrNull {
+            )
+            nsslRuntimeClass?.declaredMethods?.firstOrNull {
                 it.name == "getAnimExpandBecauseOfUserSlide" && it.parameterCount == 0
             }?.let { slideFlagMethod ->
                 deoptimizeSafe(slideFlagMethod)
                 ModuleRuntime.hookFast("panels:cos17-nssl-no-group-pyramid-start", slideFlagMethod, XposedInterface.Hooker { chain ->
                     if (AospPanelsBridge.isNotificationCardsEnabled()) true else chain.proceed()
+                })
+            }
+
+            // Upper-card occlusion clip during transient overlap (group expansion & shelf emergence):
+            // prevents a lower card sliding out from behind an upper card from drawing on top of the upper card!
+            val rowDismissedField = findFieldInHierarchy(rowClass, "mDismissed")
+            val rowRemovedField = findFieldInHierarchy(rowClass, "mRemoved")
+            val rowActualHeightMethod = cachedPublicMethod(rowClass, "getActualHeight", 0)
+            val rowClipBottomMethod = cachedPublicMethod(rowClass, "getClipBottomAmount", 0)
+            val rowGetViewStateMethod = cachedPublicMethod(rowClass, "getViewState", 0)
+            var vsNotGoneIndexField: java.lang.reflect.Field? = null
+
+            fun isActiveStackRowForOcclusion(v: View, maxSwipePx: Float): Boolean {
+                if (!rowClass.isInstance(v) || v.visibility != View.VISIBLE || v.alpha < 0.35f) return false
+                if (abs(v.translationX) > maxSwipePx || AospPanelsBridge.shouldForceSwipedOuterCorners(v)) return false
+                if (isHeadsUpRow(v)) return false
+                val dismissed = runCatching { rowDismissedField?.getBoolean(v) == true }.getOrDefault(false)
+                if (dismissed) return false
+                val removed = runCatching { rowRemovedField?.getBoolean(v) == true }.getOrDefault(false)
+                return !removed
+            }
+
+            fun visibleRowHeightPx(v: View): Int {
+                val ah = (runCatching { (rowActualHeightMethod?.invoke(v) as? Number)?.toInt() }.getOrNull()) ?: v.height
+                val cb = (runCatching { (rowClipBottomMethod?.invoke(v) as? Number)?.toInt() }.getOrNull()) ?: 0
+                return (ah - cb).coerceAtLeast(0)
+            }
+
+            nccClass?.declaredMethods?.firstOrNull {
+                it.name == "drawChild" && it.parameterCount == 3 &&
+                    it.parameterTypes[0] == Canvas::class.java &&
+                    it.parameterTypes[1] == View::class.java
+            }?.let { nccDrawChild ->
+                ModuleRuntime.hookFast("panels:cos17-ncc-occlusion-clip", nccDrawChild, XposedInterface.Hooker { chain ->
+                    if (!AospPanelsBridge.isNotificationCardsEnabled()) return@Hooker chain.proceed()
+                    val container = chain.thisObject as? ViewGroup ?: return@Hooker chain.proceed()
+                    val canvas = chain.args.getOrNull(0) as? Canvas ?: return@Hooker chain.proceed()
+                    val child = chain.args.getOrNull(1) as? View ?: return@Hooker chain.proceed()
+                    if (!rowClass.isInstance(child)) return@Hooker chain.proceed()
+                    val expanded = runCatching { nccExpandedField?.getBoolean(container) == true }.getOrDefault(false)
+                    if (!expanded) return@Hooker chain.proceed()
+                    val maxSwipe = dp(container, 3f).toFloat()
+                    if (!isActiveStackRowForOcclusion(child, maxSwipe)) return@Hooker chain.proceed()
+
+                    val gapPx = dp(container, 2f).toFloat()
+                    var minAllowedTop = dp(container, 48f).toFloat() + gapPx
+                    val attached = getObjectFieldInHierarchy(container, "mAttachedChildren") as? List<*>
+                    if (attached != null) {
+                        for (item in attached) {
+                            val sib = item as? View ?: continue
+                            if (sib === child) break
+                            if (!isActiveStackRowForOcclusion(sib, maxSwipe)) continue
+                            val sibVisH = visibleRowHeightPx(sib)
+                            if (sibVisH <= 0) continue
+                            val sibBottom = sib.top + sib.translationY + sibVisH
+                            if (sibBottom + gapPx > minAllowedTop) {
+                                minAllowedTop = sibBottom + gapPx
+                            }
+                        }
+                    }
+                    val curTop = child.top + child.translationY
+                    if (curTop < minAllowedTop - 0.5f) {
+                        val curBottom = curTop + visibleRowHeightPx(child)
+                        if (minAllowedTop >= curBottom - 1f) {
+                            return@Hooker false
+                        }
+                        val save = canvas.save()
+                        return@Hooker try {
+                            if (!canvas.clipRect(-container.width.toFloat(), minAllowedTop, container.width * 2f, curBottom + dp(container, 8f))) {
+                                false
+                            } else {
+                                chain.proceed()
+                            }
+                        } finally {
+                            canvas.restoreToCount(save)
+                        }
+                    }
+                    chain.proceed()
+                })
+            }
+
+            nsslRuntimeClass?.declaredMethods?.firstOrNull {
+                it.name == "drawChild" && it.parameterCount == 3 &&
+                    it.parameterTypes[0] == Canvas::class.java &&
+                    it.parameterTypes[1] == View::class.java
+            }?.let { nsslDrawChild ->
+                ModuleRuntime.hookFast("panels:cos17-nssl-occlusion-clip", nsslDrawChild, XposedInterface.Hooker { chain ->
+                    if (!AospPanelsBridge.isNotificationCardsEnabled()) return@Hooker chain.proceed()
+                    val nssl = chain.thisObject as? ViewGroup ?: return@Hooker chain.proceed()
+                    val canvas = chain.args.getOrNull(0) as? Canvas ?: return@Hooker chain.proceed()
+                    val child = chain.args.getOrNull(1) as? View ?: return@Hooker chain.proceed()
+                    val maxSwipe = dp(nssl, 3f).toFloat()
+                    if (!isActiveStackRowForOcclusion(child, maxSwipe)) return@Hooker chain.proceed()
+
+                    val curVisH = visibleRowHeightPx(child)
+                    val curTop = child.top + child.translationY
+                    val curBottom = curTop + curVisH
+                    val curVs = runCatching { rowGetViewStateMethod?.invoke(child) }.getOrNull()
+                    if (curVs != null && vsNotGoneIndexField == null) {
+                        vsNotGoneIndexField = findFieldInHierarchy(curVs.javaClass, "notGoneIndex")
+                    }
+                    val curIdx = (curVs?.let { runCatching { vsNotGoneIndexField?.getInt(it) }.getOrNull() }) ?: -1
+                    val gapPx = dp(nssl, 2f).toFloat()
+                    val minOrderDelta = dp(nssl, 8f).toFloat()
+                    val minVisH = dp(nssl, 12f)
+                    var minAllowedTop = Float.NEGATIVE_INFINITY
+
+                    for (i in 0 until nssl.childCount) {
+                        val other = nssl.getChildAt(i) ?: continue
+                        if (other === child || !isActiveStackRowForOcclusion(other, maxSwipe)) continue
+                        val otherVisH = visibleRowHeightPx(other)
+                        if (otherVisH < minVisH) continue
+                        val otherTop = other.top + other.translationY
+                        if (otherTop >= curTop - minOrderDelta) continue
+                        if (curIdx >= 0) {
+                            val oVs = runCatching { rowGetViewStateMethod?.invoke(other) }.getOrNull()
+                            val oIdx = (oVs?.let { runCatching { vsNotGoneIndexField?.getInt(it) }.getOrNull() }) ?: -1
+                            if (oIdx >= 0 && oIdx >= curIdx) continue
+                        }
+                        val otherBottom = otherTop + otherVisH
+                        if (otherBottom + gapPx > minAllowedTop) {
+                            minAllowedTop = otherBottom + gapPx
+                        }
+                    }
+
+                    if (minAllowedTop.isFinite() && curTop < minAllowedTop - 0.5f) {
+                        if (minAllowedTop >= curBottom - 1f) {
+                            return@Hooker false
+                        }
+                        val save = canvas.save()
+                        return@Hooker try {
+                            if (!canvas.clipRect(-nssl.width.toFloat(), minAllowedTop, nssl.width * 2f, curBottom + dp(nssl, 8f))) {
+                                false
+                            } else {
+                                chain.proceed()
+                            }
+                        } finally {
+                            canvas.restoreToCount(save)
+                        }
+                    }
+                    chain.proceed()
                 })
             }
 
