@@ -1108,13 +1108,29 @@ object AospPanelsBridge {
     }
 
     @JvmStatic
+    fun effectiveWindowAlpha(view: View?): Float {
+        var cur: Any? = view ?: return 0f
+        var alpha = 1f
+        var steps = 0
+        while (cur is View && steps < 12) {
+            if (cur.visibility != View.VISIBLE) return 0f
+            alpha *= cur.alpha
+            if (alpha <= 0.01f) return 0f
+            if (cur.javaClass.simpleName.endsWith("NotificationStackScrollLayout")) break
+            cur = cur.parent
+            steps++
+        }
+        return alpha
+    }
+
+    @JvmStatic
     fun sortedVisibleStackChildren(parent: ViewGroup): List<View> {
         val count = parent.childCount
         if (count == 0) return emptyList()
         val visible = ArrayList<View>(count)
         for (i in 0 until count) {
             val child = parent.getChildAt(i) ?: continue
-            if (child.visibility != View.VISIBLE || child.alpha <= 0f || child.height == 0) continue
+            if (child.visibility != View.VISIBLE || effectiveWindowAlpha(child) <= 0.01f || child.height == 0) continue
             val simple = child.javaClass.simpleName
             if (simple.contains("EmptyShade") ||
                 simple.contains("Ambient")
@@ -1889,7 +1905,10 @@ object AospPanelsBridge {
         val bw = br - bl
         val bh = bbot - bt
         if (bw <= 2 || bh <= 2) return
-        if (!hostView.isAttachedToWindow || !hostView.isShown || hostView.alpha <= 0.01f) return
+        if (!hostView.isAttachedToWindow || !hostView.isShown || effectiveWindowAlpha(hostView) <= 0.01f) {
+            disableBlur(blurDrawable, isOplusPostEffect)
+            return
+        }
         val rectF = runCatching { blurRectField?.get(blurDrawable) as? RectF }.getOrNull() ?: return
         runCatching {
             synchronized(tmpSeedLoc) {
@@ -2063,13 +2082,50 @@ object AospPanelsBridge {
         }
     }
 
+    @JvmStatic
+    fun releaseCardBlur(row: View?) {
+        if (row == null) return
+        releaseBlurCardEntry(row)
+        synchronized(activeExpandedGroupHeaders) {
+            activeExpandedGroupHeaders[row]?.first?.get()
+        }?.let { hdr ->
+            releaseExpandedGroupHeaderSurface(hdr)
+        }
+    }
+
+    @JvmStatic
+    fun releaseAllTransientRowBlurs() {
+        val cards = synchronized(blurCardEntries) { blurCardEntries.keys.toList() }
+        for (row in cards) {
+            if (!isRowOnKeyguard(row) || effectiveWindowAlpha(row) <= 0.01f) {
+                releaseBlurCardEntry(row)
+            }
+        }
+        val shelves = synchronized(shelfBlurEntries) { shelfBlurEntries.keys.toList() }
+        for (shelf in shelves) {
+            if (!isRowOnKeyguard(shelf) || effectiveWindowAlpha(shelf) <= 0.01f) {
+                shelfBlurEntries.remove(shelf)?.let { old ->
+                    runCatching { shelf.removeOnAttachStateChangeListener(old.attachListener) }
+                    runCatching { old.release() }
+                }
+            }
+        }
+        val headers = synchronized(expandedHeaderBlurEntries) { expandedHeaderBlurEntries.keys.toList() }
+        for (hdr in headers) {
+            if (!isRowOnKeyguard(hdr) || effectiveWindowAlpha(hdr) <= 0.01f) {
+                releaseExpandedGroupHeaderSurface(hdr)
+            }
+        }
+    }
+
     private fun obtainConfiguredBlurComposite(
         row: View,
         base: GradientDrawable,
         radii: FloatArray?,
         onKeyguard: Boolean,
     ): CardBlurCompositeDrawable? {
-        if (!row.isAttachedToWindow) {
+        val effAlpha = effectiveWindowAlpha(row)
+        if (!row.isAttachedToWindow || effAlpha <= 0.01f) {
             releaseBlurCardEntry(row)
             return null
         }
@@ -2103,7 +2159,7 @@ object AospPanelsBridge {
 
         val radiusPx = cardBlurRadiusPx(ctx)
         val tintColor = resolveFrostedCardTintColor(ctx, onKeyguard)
-        val blurLayerOpacity = 1.0f
+        val blurLayerOpacity = effAlpha.coerceIn(0f, 1f)
         runCatching {
             entry.configure(base, radiusPx, tintColor, radii, blurLayerOpacity)
         }.onFailure {
@@ -2311,7 +2367,8 @@ object AospPanelsBridge {
         val wantKgBlur = onKg &&
             isLockscreenCardTransparencyEnabled() &&
             isCrossWindowBlurActive(ctx) &&
-            shelf.isAttachedToWindow
+            shelf.isAttachedToWindow &&
+            effectiveWindowAlpha(shelf) > 0.01f
 
         val activeLayerZero: GradientDrawable = if (wantKgBlur) {
             ensureBlurDrawableHandles()

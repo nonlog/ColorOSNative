@@ -937,7 +937,8 @@ final class NotificationCards {
                         continue;
                     }
                     i4++;
-                    if (!next.isShown()) {
+                    if (!next.isShown() || AospPanelsBridge.effectiveWindowAlpha(next) <= 0.01f) {
+                        AospPanelsBridge.releaseCardBlur(next);
                         continue;
                     }
                     i5++;
@@ -1090,7 +1091,7 @@ final class NotificationCards {
             Card card2 = null;
             for (int i3 = 0; i3 < listSortedVisibleStackChildren.size(); i3++) {
                 View view = listSortedVisibleStackChildren.get(i3);
-                if (view.getVisibility() == 0 && view.getAlpha() > 0.0f && view.getHeight() != 0) {
+                if (view.getVisibility() == 0 && AospPanelsBridge.effectiveWindowAlpha(view) > 0.01f && view.getHeight() != 0) {
                     Card card3 = this.rows.get(view);
                     if (card3 == null) {
                         card2 = null;
@@ -1294,6 +1295,7 @@ final class NotificationCards {
     }
 
     private void remove(Card card) {
+        AospPanelsBridge.releaseCardBlur(card.row);
         card.releaseCorners();
         card.restore();
         card.ripple.jumpToCurrentState();
@@ -1465,7 +1467,13 @@ final class NotificationCards {
                 return false;
             }
             boolean zBooleanValue = ((Boolean) NotificationCards.this.groupChild.invoke(this.row, new Object[0])).booleanValue();
+            if (AospPanelsBridge.effectiveWindowAlpha(this.row) <= 0.01f) {
+                AospPanelsBridge.releaseCardBlur(this.row);
+                NotificationCards.this.lastPaint = "row effectively hidden";
+                return false;
+            }
             if (zBooleanValue && (this.bg.getVisibility() != 0 || this.bg.getAlpha() <= 0.0f || NotificationCards.this.drawableAlpha.getInt(this.bg) <= 0)) {
+                AospPanelsBridge.releaseCardBlur(this.row);
                 NotificationCards.this.lastPaint = "group background hidden";
                 return false;
             }
@@ -1476,6 +1484,7 @@ final class NotificationCards {
             }
             View viewResolveVisibleCardContentLayout = AospPanelsBridge.resolveVisibleCardContentLayout(this.row, view);
             if (viewResolveVisibleCardContentLayout == null || !viewResolveVisibleCardContentLayout.isShown() || viewResolveVisibleCardContentLayout.getAlpha() <= 0.0f) {
+                AospPanelsBridge.releaseCardBlur(this.row);
                 NotificationCards.this.lastPaint = "no visible content";
                 return false;
             }
@@ -1505,6 +1514,7 @@ final class NotificationCards {
             }
             int iMin = (zBooleanValue2 ? iIntValue3 : Math.min(iIntValue, iIntValue3)) - Math.max(0, iMax2);
             if (iIntValue2 <= 0 || iIntValue3 <= 0 || iMin <= Math.max(0, iMax)) {
+                AospPanelsBridge.releaseCardBlur(this.row);
                 NotificationCards.this.lastPaint = "empty bounds";
                 return false;
             }
@@ -1519,6 +1529,7 @@ final class NotificationCards {
                 int iMax5 = Math.max(0, iMax);
                 int i = iIntValue2 + width;
                 if (!canvas.clipRect(width, iMax5, i, iMin)) {
+                    AospPanelsBridge.releaseCardBlur(this.row);
                     NotificationCards.this.lastPaint = "canvas clipped";
                     return false;
                 }

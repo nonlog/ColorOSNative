@@ -436,6 +436,9 @@ final class ShadeBackdrop implements View.OnAttachStateChangeListener {
                 this.runtime.combinedQs.layout.warn(e4);
             }
             AospPanelsBridge.releaseShadeBackdropBlur(view);
+            if (restoreAmount <= 0.001f) {
+                AospPanelsBridge.releaseAllTransientRowBlurs();
+            }
             view.invalidate();
             this.releasing = false;
         }

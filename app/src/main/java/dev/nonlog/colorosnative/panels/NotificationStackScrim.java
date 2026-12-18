@@ -50,6 +50,8 @@ final class NotificationStackScrim {
     private Method surfaceColor;
     private Method ownScrollYMethod;
     private boolean ownScrollYResolved;
+    private Field nsslTopPaddingField;
+    private boolean nsslTopPaddingResolved;
     private boolean tracking;
     private boolean visible;
     private Class<?> windowType;
@@ -307,7 +309,7 @@ final class NotificationStackScrim {
         }
     }
 
-    private void updateColumn(View view, int i) throws ReflectiveOperationException {
+    private void ensureStack(View view) {
         View view2 = this.stack;
         if (view2 == null || !view2.isAttachedToWindow() || this.stack.getRootView() != view.getRootView()) {
             this.stack = null;
@@ -329,6 +331,10 @@ final class NotificationStackScrim {
                 this.stack = this.stackId != 0 ? view.getRootView().findViewById(this.stackId) : null;
             }
         }
+    }
+
+    private void updateColumn(View view, int i) throws ReflectiveOperationException {
+        ensureStack(view);
         View view4 = this.stack;
         if (view4 != null && view4.isShown()) {
             ViewParent parent = this.stack.getParent();
@@ -422,6 +428,7 @@ final class NotificationStackScrim {
             view7.getLocationInWindow(this.hostPos);
             View rootView = this.panel.getRootView();
             Rect rect = (Rect) this.lastClip.get(this.controller);
+            ensureStack(view);
             Field field = this.minHeight;
             int i2 = field == null ? 0 : field.getInt(this.controller);
             int stackScrollY = 0;
@@ -468,7 +475,7 @@ final class NotificationStackScrim {
             }
             this.rawTop = iRound;
             if (this.stack instanceof ViewGroup && f >= 0.50f) {
-                int clampedStackTop = resolveFirstStackItemScrimTop((ViewGroup) this.stack, iRound);
+                int clampedStackTop = resolveFirstStackItemScrimTop((ViewGroup) this.stack, iRound, stackScrollY);
                 if (clampedStackTop > iRound) {
                     iRound = clampedStackTop;
                 }
@@ -531,11 +538,32 @@ final class NotificationStackScrim {
         }
     }
 
-    private int resolveFirstStackItemScrimTop(ViewGroup stackGroup, int currentTop) {
+    private int resolveFirstStackItemScrimTop(ViewGroup stackGroup, int currentTop, int stackScrollY) {
         try {
             float density = stackGroup.getResources().getDisplayMetrics().density;
             stackGroup.getLocationInWindow(this.scrimPos);
             int stackWinTop = this.scrimPos[1];
+            int nsslTopPad = 0;
+            try {
+                if (!this.nsslTopPaddingResolved) {
+                    this.nsslTopPaddingResolved = true;
+                    this.nsslTopPaddingField = Reflect.optionalField(stackGroup.getClass(), "mTopPadding");
+                }
+                if (this.nsslTopPaddingField != null) {
+                    Object pv = this.nsslTopPaddingField.get(stackGroup);
+                    if (pv instanceof Number) {
+                        nsslTopPad = Math.max(0, ((Number) pv).intValue());
+                    }
+                }
+            } catch (Throwable ignoredPad) {
+            }
+            if (stackScrollY > 0 && nsslTopPad > 0) {
+                int scrolledTrayTop = stackWinTop + nsslTopPad;
+                if (scrolledTrayTop > currentTop) {
+                    return scrolledTrayTop;
+                }
+                return currentTop;
+            }
             int bestDesiredTop = Integer.MAX_VALUE;
             int count = stackGroup.getChildCount();
             for (int idx = 0; idx < count; idx++) {
@@ -551,7 +579,7 @@ final class NotificationStackScrim {
                 }
                 int childScreenTop = stackWinTop + Math.round(child.getY());
                 int desired = isHeader
-                        ? (childScreenTop + Math.round(density * 2.0f))
+                        ? (childScreenTop - Math.round(density * 8.0f))
                         : (childScreenTop - Math.round(density * 16.0f));
                 if (desired < bestDesiredTop) {
                     bestDesiredTop = desired;
