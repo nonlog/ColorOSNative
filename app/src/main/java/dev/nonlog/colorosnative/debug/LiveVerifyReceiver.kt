@@ -113,9 +113,73 @@ class LiveVerifyReceiver : BroadcastReceiver() {
                     .build()
                 nm.notify(ID_HUN, notif)
             }
+            "group_test" -> {
+                val ch = NotificationChannel(
+                    CH_HUN,
+                    "Heads-Up Contrast Check",
+                    NotificationManager.IMPORTANCE_HIGH,
+                ).apply {
+                    setSound(null, null)
+                    enableVibration(false)
+                    lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                }
+                nm.createNotificationChannel(ch)
+                val pi = PendingIntent.getActivity(
+                    context,
+                    103,
+                    Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+                )
+                val items = listOf(
+                    Triple(ID_GRP_CHILD_1, "Verify Alpha", "Expanded group swipe test child alpha line one and line two"),
+                    Triple(ID_GRP_CHILD_2, "Verify Beta", "Expanded group swipe test child beta line one and line two"),
+                    Triple(ID_GRP_CHILD_3, "Verify Gamma", "Expanded group swipe test child gamma remaining standalone check"),
+                )
+                val now = System.currentTimeMillis()
+                items.forEachIndexed { idx, (id, title, body) ->
+                    val child = Notification.Builder(context, CH_HUN)
+                        .setSmallIcon(Icon.createWithResource("android", android.R.drawable.stat_notify_chat))
+                        .setContentTitle(title)
+                        .setContentText(body)
+                        .setStyle(Notification.BigTextStyle().bigText(body))
+                        .setGroup(GRP_KEY)
+                        .setSortKey("0$idx")
+                        .setShowWhen(true)
+                        .setWhen(now - (3 - idx) * 1000L)
+                        .setVisibility(Notification.VISIBILITY_PUBLIC)
+                        .setCategory(Notification.CATEGORY_MESSAGE)
+                        .setAutoCancel(true)
+                        .setContentIntent(pi)
+                        .build()
+                    nm.notify(id, child)
+                }
+                val summary = Notification.Builder(context, CH_HUN)
+                    .setSmallIcon(Icon.createWithResource("android", android.R.drawable.stat_notify_chat))
+                    .setContentTitle("Verify Group")
+                    .setContentText("3 verification messages")
+                    .setStyle(
+                        Notification.InboxStyle()
+                            .addLine("Verify Alpha: Expanded group swipe test")
+                            .addLine("Verify Beta: Expanded group swipe test")
+                            .addLine("Verify Gamma: Remaining standalone check")
+                            .setSummaryText("Verify Group"),
+                    )
+                    .setGroup(GRP_KEY)
+                    .setGroupSummary(true)
+                    .setVisibility(Notification.VISIBILITY_PUBLIC)
+                    .setCategory(Notification.CATEGORY_MESSAGE)
+                    .setAutoCancel(true)
+                    .setContentIntent(pi)
+                    .build()
+                nm.notify(ID_GRP_SUMMARY, summary)
+            }
             "clear" -> {
                 nm.cancel(ID_LIVE)
                 nm.cancel(ID_HUN)
+                nm.cancel(ID_GRP_CHILD_1)
+                nm.cancel(ID_GRP_CHILD_2)
+                nm.cancel(ID_GRP_CHILD_3)
+                nm.cancel(ID_GRP_SUMMARY)
                 runCatching { nm.deleteNotificationChannel(CH_LIVE) }
                 runCatching { nm.deleteNotificationChannel(CH_HUN) }
             }
@@ -125,7 +189,12 @@ class LiveVerifyReceiver : BroadcastReceiver() {
     companion object {
         private const val CH_LIVE = "verify_live_update"
         private const val CH_HUN = "verify_hun_high"
+        private const val GRP_KEY = "dev.nonlog.colorosnative.VERIFY_GROUP"
         private const val ID_LIVE = 25801
         private const val ID_HUN = 25802
+        private const val ID_GRP_SUMMARY = 25900
+        private const val ID_GRP_CHILD_1 = 25901
+        private const val ID_GRP_CHILD_2 = 25902
+        private const val ID_GRP_CHILD_3 = 25903
     }
 }
