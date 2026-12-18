@@ -1102,7 +1102,9 @@ final class NotificationCards {
                         int effGap = card3.joinGap;
                         int effTol = card3.alignmentTolerance;
                         int clipLimit = card3.joinGap;
+                        float card3VisH = (card3.stackBottom - card3.stackTop) - Math.max(0, card3.topClip) - Math.max(0, card3.bottomClip);
                         if (card2 != null
+                                && card3VisH >= card3.dp(20)
                                 && AospPanelsBridge.sameNotificationSection(card2.row, view)
                                 && sameSeam(card2.stackBottom, card3.stackTop, card2.stackX, card3.stackX, card2.row.getWidth(), view.getWidth(), effGap, effTol)
                                 && card2.bottomClip <= clipLimit
@@ -1574,7 +1576,8 @@ final class NotificationCards {
                 int iIntValue = ((Integer) NotificationCards.this.actualHeight.invoke(this.row, new Object[0])).intValue();
                 this.topClip = ((Integer) NotificationCards.this.clipTop.invoke(this.row, new Object[0])).intValue();
                 this.bottomClip = ((Integer) NotificationCards.this.clipBottom.invoke(this.row, new Object[0])).intValue();
-                if (iIntValue <= Math.max(0, this.topClip) + Math.max(0, this.bottomClip)) {
+                int visBeforeState = iIntValue - Math.max(0, this.topClip) - Math.max(0, this.bottomClip);
+                if (visBeforeState <= 0 || (!isGroupChild && AospPanelsBridge.isRowOnKeyguard(this.row) && visBeforeState < dp(20))) {
                     return false;
                 }
                 this.stackTop = this.row.getY();

@@ -609,29 +609,11 @@ final class NotificationStackScrim {
                 }
                 return currentTop;
             }
-            int bestDesiredTop = Integer.MAX_VALUE;
-            int count = stackGroup.getChildCount();
-            for (int idx = 0; idx < count; idx++) {
-                View child = stackGroup.getChildAt(idx);
-                if (child == null || child.getVisibility() != View.VISIBLE || child.getAlpha() <= 0.05f || child.getHeight() <= 0) {
-                    continue;
+            if (nsslTopPad > 0) {
+                int deterministicTrayTop = stackWinTop + nsslTopPad;
+                if (deterministicTrayTop > currentTop) {
+                    return deterministicTrayTop;
                 }
-                String simple = child.getClass().getSimpleName();
-                boolean isHeader = simple.contains("SectionHeader");
-                boolean isRow = simple.endsWith("ExpandableNotificationRow");
-                if (!isHeader && !isRow) {
-                    continue;
-                }
-                int childScreenTop = stackWinTop + Math.round(child.getY());
-                int desired = isHeader
-                        ? (childScreenTop - Math.round(density * 8.0f))
-                        : (childScreenTop - Math.round(density * 16.0f));
-                if (desired < bestDesiredTop) {
-                    bestDesiredTop = desired;
-                }
-            }
-            if (bestDesiredTop != Integer.MAX_VALUE && bestDesiredTop > currentTop) {
-                return bestDesiredTop;
             }
         } catch (Throwable ignored) {
         }

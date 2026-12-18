@@ -1133,7 +1133,10 @@ object AospPanelsBridge {
             if (child.visibility != View.VISIBLE || effectiveWindowAlpha(child) <= 0.01f || child.height == 0) continue
             val simple = child.javaClass.simpleName
             if (simple.contains("EmptyShade") ||
-                simple.contains("Ambient")
+                simple.contains("Ambient") ||
+                simple.endsWith("NotificationShelf") ||
+                simple.contains("SectionHeader") ||
+                simple.endsWith("FooterView")
             ) {
                 continue
             }
