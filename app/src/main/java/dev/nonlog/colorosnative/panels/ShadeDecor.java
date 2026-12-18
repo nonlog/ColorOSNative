@@ -1094,7 +1094,7 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
             return true;
         }
         checkOrientation();
-        if (!this.open) {
+        if (!this.open || !this.frame.isShown() || (this.lockedShade && this.fraction <= 0.01f && this.layout.shadeExpansion <= 0.01f)) {
             AospPanelsBridge.updateShadeDecorState(false, false);
             AospPanelsBridge.driveLockscreenCardsWhenShadeClosed(this.frame);
             return true;

@@ -322,8 +322,10 @@ final class ShadeLayout {
                 shadeDecor.headerTranslation(this.headerTranslation);
             }
             float f = this.qsExpansion;
-            if (fFloatValue != f || this.headerTranslation != fFloatValue3 || fPanelFraction != fFloatValue2) {
-                return chain.proceed(new Object[]{Float.valueOf(f), Float.valueOf(fPanelFraction), Float.valueOf(this.headerTranslation), chain.getArg(3)});
+            float origSquish = ((Float) chain.getArg(3)).floatValue();
+            float fSquish = 1.0f;
+            if (fFloatValue != f || this.headerTranslation != fFloatValue3 || fPanelFraction != fFloatValue2 || origSquish != fSquish) {
+                return chain.proceed(new Object[]{Float.valueOf(f), Float.valueOf(fPanelFraction), Float.valueOf(this.headerTranslation), Float.valueOf(fSquish)});
             }
         }
         return chain.proceed();

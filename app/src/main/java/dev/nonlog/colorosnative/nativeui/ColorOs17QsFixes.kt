@@ -42,6 +42,14 @@ internal object ColorOs17QsFixes {
     @Volatile private var modResCache: Resources? = null
     @Volatile private var cachedSbGetStateMethod: Method? = null
     @Volatile private var latestNpvcRef: WeakReference<Any>? = null
+    @Volatile private var latestShadeControllerRef: WeakReference<Any>? = null
+    @Volatile private var shadeWatchActive: Boolean = false
+    @Volatile private var shadeOpenBaselineTopActivity: String = ""
+    @Volatile private var shadeOpenBaselineTaskId: Int = -1
+    @Volatile private var shadeOpenBaselineAtUptimeMs: Long = 0L
+    @Volatile private var atmGetServiceMethod: Method? = null
+    @Volatile private var atmGetTasksMethod: Method? = null
+    @Volatile private var atmHandlesResolved: Boolean = false
     private val drawableStateCache = ConcurrentHashMap<Int, Drawable.ConstantState>()
     @Volatile private var cachedComposeEffectKey1: Int = 0
     @Volatile private var cachedComposeEffectVal1: Long? = null
@@ -71,8 +79,61 @@ internal object ColorOs17QsFixes {
         installOplusNotificationScrimSuppression(loader)
         installQsAndShadeMotionFix(loader)
         installQsDetailDialogShadeHoldGuard(loader)
+        installExternalActivityLaunchShadeAutoCollapse(loader)
         installQsTileLabelFitFix(loader)
         installQsPagerEdgeClipFix(loader)
+    }
+
+    internal fun onShadeDecorOpenChanged(open: Boolean) {
+        if (open) {
+            val snap = queryForegroundTopTask()
+            shadeOpenBaselineTaskId = snap?.first ?: -1
+            shadeOpenBaselineTopActivity = snap?.second ?: ""
+            shadeOpenBaselineAtUptimeMs = android.os.SystemClock.uptimeMillis()
+            shadeWatchActive = true
+        } else {
+            shadeWatchActive = false
+            shadeOpenBaselineTaskId = -1
+            shadeOpenBaselineTopActivity = ""
+            shadeOpenBaselineAtUptimeMs = 0L
+        }
+    }
+
+    private fun queryForegroundTopTask(): Pair<Int, String>? {
+        return runCatching {
+            if (!atmHandlesResolved) {
+                synchronized(this) {
+                    if (!atmHandlesResolved) {
+                        val atmCls = Class.forName("android.app.ActivityTaskManager")
+                        val getSvc = atmCls.getMethod("getService").apply { isAccessible = true }
+                        val svc = getSvc.invoke(null)
+                        if (svc != null) {
+                            atmGetServiceMethod = getSvc
+                            atmGetTasksMethod = svc.javaClass.methods.firstOrNull {
+                                it.name == "getTasks" && it.parameterCount == 3 &&
+                                    it.parameterTypes[0] == Int::class.javaPrimitiveType &&
+                                    it.parameterTypes[1] == Boolean::class.javaPrimitiveType &&
+                                    it.parameterTypes[2] == Boolean::class.javaPrimitiveType
+                            }?.apply { isAccessible = true } ?: svc.javaClass.methods.firstOrNull {
+                                it.name == "getTasks" && it.parameterCount == 4 &&
+                                    it.parameterTypes[0] == Int::class.javaPrimitiveType
+                            }?.apply { isAccessible = true }
+                        }
+                        atmHandlesResolved = true
+                    }
+                }
+            }
+            val svc = atmGetServiceMethod?.invoke(null) ?: return null
+            val getTasks = atmGetTasksMethod ?: return null
+            val tasks = (if (getTasks.parameterCount == 3) {
+                getTasks.invoke(svc, 1, false, false)
+            } else {
+                getTasks.invoke(svc, 1, false, false, 0)
+            }) as? List<*>
+            val first = tasks?.firstOrNull() as? android.app.ActivityManager.RunningTaskInfo ?: return null
+            val comp = first.topActivity ?: return null
+            first.taskId to comp.flattenToShortString()
+        }.getOrNull()
     }
 
     private fun deoptimizeSafe(executable: Executable) {
@@ -1395,6 +1456,11 @@ internal object ColorOs17QsFixes {
                 }?.forEach { m ->
                     deoptimizeSafe(m)
                     ModuleRuntime.hookFast("panels:cos17-qs-dlg-hold-shade:${clsName.substringAfterLast('.')}:${m.name}:${m.parameterCount}", m, XposedInterface.Hooker { chain ->
+                        chain.thisObject?.let { self ->
+                            if (self.javaClass.name.endsWith("ShadeControllerImpl")) {
+                                latestShadeControllerRef = WeakReference(self)
+                            }
+                        }
                         if (AospPanelsBridge.isCombinedQsEnabled() && AospPanelsBridge.shouldBlockShadeCollapseFromQsDialog()) {
                             return@Hooker if (m.returnType == Boolean::class.javaPrimitiveType) false else null
                         }
@@ -1463,12 +1529,165 @@ internal object ColorOs17QsFixes {
             }?.let { m ->
                 ModuleRuntime.hookFast("panels:cos17-qs-dlg-screen-off", m, XposedInterface.Hooker { chain ->
                     AospPanelsBridge.clearQsDialogShadeHold()
+                    AospPanelsBridge.forceCloseShadeDecorForKeyguard()
+                    chain.proceed()
+                })
+            }
+
+            Reflect.findClassIfExists(
+                "com.android.systemui.statusbar.StatusBarStateControllerImpl",
+                loader
+            )?.declaredMethods?.filter {
+                (it.name == "setState" || it.name == "setUpcomingState") &&
+                    it.parameterCount >= 1 &&
+                    it.parameterTypes[0] == Int::class.javaPrimitiveType
+            }?.forEach { m ->
+                ModuleRuntime.hookFast("panels:cos17-sb-state-kg-reset:${m.name}:${m.parameterCount}", m, XposedInterface.Hooker { chain ->
+                    val newState = (chain.args.getOrNull(0) as? Number)?.toInt()
+                    if (newState == 1) {
+                        AospPanelsBridge.forceCloseShadeDecorForKeyguard()
+                    }
                     chain.proceed()
                 })
             }
             HookLog.i(TAG, "Installed QS detail dialog shade-collapse hold guard")
         }.onFailure {
             HookLog.w(TAG, "QS detail dialog shade-collapse hold guard skipped", it)
+        }
+    }
+
+    private fun installExternalActivityLaunchShadeAutoCollapse(loader: ClassLoader) {
+        runCatching {
+            val shadeCtrlClass = Reflect.findClassIfExists("com.android.systemui.shade.ShadeControllerImpl", loader)
+            val sbCtrlField = shadeCtrlClass?.let { cls ->
+                runCatching { cls.getDeclaredField("mStatusBarStateController").apply { isAccessible = true } }.getOrNull()
+            }
+            val npvcLazyField = shadeCtrlClass?.let { cls ->
+                runCatching { cls.getDeclaredField("mNpvc").apply { isAccessible = true } }.getOrNull()
+            }
+            val animateCollapse4 = shadeCtrlClass?.let { cls ->
+                runCatching {
+                    cls.getMethod(
+                        "animateCollapseShade",
+                        Float::class.javaPrimitiveType,
+                        Int::class.javaPrimitiveType,
+                        Boolean::class.javaPrimitiveType,
+                        Boolean::class.javaPrimitiveType,
+                    ).apply { isAccessible = true }
+                }.getOrNull()
+            }
+            val collapseOnMainMethod = shadeCtrlClass?.let { cls ->
+                runCatching { cls.getMethod("collapseOnMainThread").apply { isAccessible = true } }.getOrNull()
+            }
+
+            shadeCtrlClass?.declaredConstructors?.forEachIndexed { idx, ctor ->
+                ModuleRuntime.hookFast("panels:cos17-shade-ctrl-capture:$idx", ctor, XposedInterface.Hooker { chain ->
+                    val res = chain.proceed()
+                    chain.thisObject?.let { latestShadeControllerRef = WeakReference(it) }
+                    res
+                })
+            }
+
+            fun collapseUnlockedShadeSafely() {
+                runCatching {
+                    if (!AospPanelsBridge.isCombinedQsEnabled()) return
+                    if (AospPanelsBridge.shouldBlockShadeCollapseFromQsDialog()) return
+                    val ctrl = latestShadeControllerRef?.get()
+                    if (ctrl != null && sbCtrlField != null) {
+                        val sbCtrl = sbCtrlField.get(ctrl)
+                        val getState = sbCtrl?.javaClass?.methods?.firstOrNull { it.name == "getState" && it.parameterCount == 0 }
+                        val state = (getState?.invoke(sbCtrl) as? Number)?.toInt() ?: 0
+                        if (state != 0) return
+                    }
+                    val npvc = latestNpvcRef?.get() ?: runCatching {
+                        val lazyObj = if (ctrl != null && npvcLazyField != null) npvcLazyField.get(ctrl) else null
+                        lazyObj?.javaClass?.getMethod("get")?.invoke(lazyObj)
+                    }.getOrNull()
+                    if (npvc != null) {
+                        val tracking = runCatching {
+                            findHierarchyMethod(npvc.javaClass, "isTracking", 0)?.invoke(npvc) as? Boolean
+                        }.getOrNull() ?: false
+                        if (tracking) return
+                        val expanded = runCatching {
+                            findHierarchyMethod(npvc.javaClass, "isPanelExpanded", 0)?.invoke(npvc) as? Boolean
+                        }.getOrNull() ?: true
+                        if (!expanded) return
+                    }
+                    AospPanelsBridge.clearQsDialogShadeHold()
+                    if (ctrl != null && animateCollapse4 != null) {
+                        animateCollapse4.invoke(ctrl, 1.0f, 0, false, false)
+                    } else if (ctrl != null && collapseOnMainMethod != null) {
+                        collapseOnMainMethod.invoke(ctrl)
+                    } else if (npvc != null) {
+                        findHierarchyMethod(npvc.javaClass, "collapse", 3)?.invoke(npvc, 1.0f, true, false)
+                    }
+                }
+            }
+
+            listOf(
+                "com.oplus.systemui.separate.OplusSeparateNotificationAndQSExImpl",
+                "com.oplus.systemui.separate.OplusSeparateQSManager",
+            ).forEach { clsName ->
+                Reflect.findClassIfExists(clsName, loader)?.declaredMethods?.filter {
+                    it.name == "collapseQSPanel"
+                }?.forEach { m ->
+                    ModuleRuntime.hookFast("panels:cos17-sep-qs-collapse-fwd:${clsName.substringAfterLast('.')}:${m.parameterCount}", m, XposedInterface.Hooker { chain ->
+                        val res = chain.proceed()
+                        if (AospPanelsBridge.isCombinedQsEnabled() &&
+                            (AospPanelsBridge.isShadeDecorOpen() || AospPanelsBridge.currentShadeExpansionFraction() > 0.05f)
+                        ) {
+                            collapseUnlockedShadeSafely()
+                        }
+                        res
+                    })
+                }
+            }
+
+            Reflect.findClassIfExists(
+                "com.android.systemui.shared.system.TaskStackChangeListeners\$Impl",
+                loader
+            )?.declaredMethods?.firstOrNull {
+                it.name == "handleMessage" && it.parameterCount == 1 && it.parameterTypes[0] == android.os.Message::class.java
+            }?.let { m ->
+                ModuleRuntime.hookFast("panels:cos17-task-stack-shade-collapse", m, XposedInterface.Hooker { chain ->
+                    val msg = chain.args.getOrNull(0) as? android.os.Message
+                    val what = msg?.what ?: -1
+                    val res = chain.proceed()
+                    if (what != 1 && what != 12 && what != 14) return@Hooker res
+                    if (!AospPanelsBridge.isCombinedQsEnabled()) return@Hooker res
+                    val shadeOpen = AospPanelsBridge.isShadeDecorOpen() || AospPanelsBridge.currentShadeExpansionFraction() > 0.10f
+                    if (!shadeOpen || AospPanelsBridge.shouldBlockShadeCollapseFromQsDialog()) return@Hooker res
+
+                    val snap = queryForegroundTopTask() ?: return@Hooker res
+                    val curTaskId = snap.first
+                    val curTop = snap.second
+                    if (curTop.isEmpty() || curTop.startsWith("com.android.systemui/")) return@Hooker res
+
+                    val isShareOrCaptureActivity =
+                        curTop.contains("Chooser", ignoreCase = true) ||
+                            curTop.contains("Resolver", ignoreCase = true) ||
+                            curTop.startsWith("com.oplus.screenshot/") ||
+                            curTop.startsWith("com.oplus.screenrecorder/") ||
+                            curTop.startsWith("com.coloros.oshare/")
+
+                    val now = android.os.SystemClock.uptimeMillis()
+                    val baselineReady = shadeWatchActive && (now - shadeOpenBaselineAtUptimeMs >= 80L)
+                    val activityChanged = baselineReady &&
+                        shadeOpenBaselineTopActivity.isNotEmpty() &&
+                        (curTop != shadeOpenBaselineTopActivity ||
+                            (curTaskId != -1 && shadeOpenBaselineTaskId != -1 && curTaskId != shadeOpenBaselineTaskId))
+
+                    if (activityChanged || (isShareOrCaptureActivity && (what == 12 || what == 14 || curTop != shadeOpenBaselineTopActivity))) {
+                        shadeOpenBaselineTaskId = curTaskId
+                        shadeOpenBaselineTopActivity = curTop
+                        collapseUnlockedShadeSafely()
+                    }
+                    res
+                })
+            }
+            HookLog.i(TAG, "Installed external Activity / Share sheet launch Shade auto-collapse")
+        }.onFailure {
+            HookLog.w(TAG, "External Activity launch Shade auto-collapse skipped", it)
         }
     }
 

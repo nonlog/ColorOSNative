@@ -1741,7 +1741,6 @@ internal object ColorOs17NotificationFixes {
                     val nsslH = (nssl?.height?.takeIf { it > 200 } ?: fallbackNsslH).toFloat()
                     val fromRel = if (relStackEnd > 100f) topPad + relStackEnd else 0f
                     return when {
-                        fromRel > 200f && nsslH > 200f -> minOf(fromRel, nsslH)
                         nsslH > 200f -> nsslH
                         fromRel > 200f -> fromRel
                         else -> (fallbackNsslH - 48f * density).coerceAtLeast(200f)
@@ -1790,7 +1789,7 @@ internal object ColorOs17NotificationFixes {
                         val child = nssl.getChildAt(i) ?: continue
                         if (child.visibility == View.GONE) continue
                         val sName = child.javaClass.simpleName
-                        if (sName.endsWith("ExpandableNotificationRow")) {
+                        if (sName.endsWith("ExpandableNotificationRow") || sName.endsWith("OplusCustomRow") || sName.contains("CustomRow")) {
                             val dismissed = runCatching {
                                 (findFieldInHierarchy(child.javaClass, "mDismissed")?.getBoolean(child)) ?: false
                             }.getOrDefault(false)
@@ -3155,16 +3154,29 @@ internal object ColorOs17NotificationFixes {
                             }
                             val relStackEnd = (chain.args.getOrNull(0) as? Number)?.toFloat() ?: return@Hooker chain.proceed()
                             val shelfIntrinsicH = (chain.args.getOrNull(2) as? Number)?.toInt() ?: 0
-                            cachedStackEnd = relStackEnd
                             val nssl = lastNsslRef?.get()
                             val ambient = lastAmbientRef?.get()
                             val tol = 4f * cachedDensity
                             val absStackEnd = resolveUnlockedAbsStackEnd(nssl, ambient, relStackEnd, cachedNsslHeight, cachedDensity)
+                            val topPad = runCatching {
+                                if (ambient != null) {
+                                    ensureAmbientFields(ambient)
+                                    (ambTopPadField?.get(ambient) as? Number)?.toFloat()
+                                } else null
+                            }.getOrNull() ?: 0f
+                            val screenH = nssl?.resources?.displayMetrics?.heightPixels ?: 0
+                            val effMargin = if (nssl != null && nssl.height > 200 && screenH > 0 && (screenH - nssl.height) >= (24f * cachedDensity).roundToInt()) {
+                                0
+                            } else {
+                                maxOf(cachedMarginBottom, (16f * cachedDensity).roundToInt())
+                            }
+                            val fullRelEnd = if (absStackEnd > topPad + 120f) maxOf(relStackEnd, absStackEnd - topPad - effMargin) else relStackEnd
+                            cachedStackEnd = fullRelEnd
                             val effShelfH = maxOf(shelfIntrinsicH.toFloat(), 48f * cachedDensity)
                             if (!doesUnlockedStackOverflow(nssl, ambient, absStackEnd, 0, tol)) {
-                                return@Hooker relStackEnd + effShelfH + tol
+                                return@Hooker fullRelEnd + effShelfH + tol
                             }
-                            (relStackEnd - effShelfH).coerceAtLeast(0f)
+                            (fullRelEnd - effShelfH).coerceAtLeast(0f)
                         })
                     }
                 }
@@ -3825,15 +3837,17 @@ internal object ColorOs17NotificationFixes {
                 if (container is ViewGroup) {
                     for (ci in 0 until container.childCount) {
                         val ch = container.getChildAt(ci) ?: continue
-                        if (ch.javaClass.simpleName.endsWith("ExpandableNotificationRow")) {
+                        if (ch.javaClass.simpleName.endsWith("ExpandableNotificationRow") && ch.visibility == View.VISIBLE && ch.alpha > 0.01f) {
                             val dismissed = runCatching {
                                 findFieldInHierarchy(ch.javaClass, "mDismissed")?.getBoolean(ch)
                             }.getOrNull() ?: false
                             val removed = runCatching {
                                 findFieldInHierarchy(ch.javaClass, "mRemoved")?.getBoolean(ch)
                             }.getOrNull() ?: false
-                            val swipingOut = ch.width > 0 && abs(ch.translationX) > ch.width * 0.30f
-                            if (!dismissed && !removed && !swipingOut) {
+                            val inRemoval = runCatching {
+                                findFieldInHierarchy(ch.javaClass, "mInRemovalAnimation")?.getBoolean(ch)
+                            }.getOrNull() ?: false
+                            if (!dismissed && !removed && !inRemoval) {
                                 activeChildRows++
                             }
                         }
@@ -4836,6 +4850,9 @@ internal object ColorOs17NotificationFixes {
             val rowGetViewStateMethod = cachedPublicMethod(rowClass, "getViewState", 0)
             var vsNotGoneIndexField: java.lang.reflect.Field? = null
 
+            val rowInRemovalField = findFieldInHierarchy(rowClass, "mInRemovalAnimation")
+            val rowShowNoBgField = findFieldInHierarchy(rowClass, "mShowNoBackground")
+
             fun isEligibleStackRow(v: View, maxSwipePx: Float, minAlpha: Float): Boolean {
                 if (!rowClass.isInstance(v) || v.visibility != View.VISIBLE || v.alpha < minAlpha) return false
                 if (abs(v.translationX) > maxSwipePx || AospPanelsBridge.shouldForceSwipedOuterCorners(v)) return false
@@ -4843,12 +4860,39 @@ internal object ColorOs17NotificationFixes {
                 val dismissed = runCatching { rowDismissedField?.getBoolean(v) == true }.getOrDefault(false)
                 if (dismissed) return false
                 val removed = runCatching { rowRemovedField?.getBoolean(v) == true }.getOrDefault(false)
-                return !removed
+                if (removed) return false
+                val inRemoval = runCatching { rowInRemovalField?.getBoolean(v) == true }.getOrDefault(false)
+                return !inRemoval
             }
 
             fun visibleRowHeightPx(v: View): Int {
-                val ah = (runCatching { (rowActualHeightMethod?.invoke(v) as? Number)?.toInt() }.getOrNull()) ?: v.height
+                var ah = (runCatching { (rowActualHeightMethod?.invoke(v) as? Number)?.toInt() }.getOrNull()) ?: v.height
                 val cb = (runCatching { (rowClipBottomMethod?.invoke(v) as? Number)?.toInt() }.getOrNull()) ?: 0
+                if (runCatching { findFieldInHierarchy(v.javaClass, "mIsSummaryWithChildren")?.getBoolean(v) == true }.getOrDefault(false)) {
+                    val cont = runCatching { findFieldInHierarchy(v.javaClass, "mChildrenContainer")?.get(v) as? ViewGroup }.getOrNull()
+                    if (cont != null && runCatching { nccExpandedField?.getBoolean(cont) == true }.getOrDefault(false)) {
+                        var maxChildBot = 0
+                        var activeKids = 0
+                        for (ci in 0 until cont.childCount) {
+                            val ch = cont.getChildAt(ci) ?: continue
+                            if (!rowClass.isInstance(ch) || ch.visibility != View.VISIBLE || ch.alpha <= 0.05f) continue
+                            val d = runCatching { rowDismissedField?.getBoolean(ch) == true }.getOrDefault(false)
+                            val r = runCatching { rowRemovedField?.getBoolean(ch) == true }.getOrDefault(false)
+                            val ir = runCatching { rowInRemovalField?.getBoolean(ch) == true }.getOrDefault(false)
+                            if (d || r || ir) continue
+                            val chAh = (runCatching { (rowActualHeightMethod?.invoke(ch) as? Number)?.toInt() }.getOrNull()) ?: ch.height
+                            val chBot = (ch.top + ch.translationY + chAh).roundToInt()
+                            if (chBot > maxChildBot) maxChildBot = chBot
+                            activeKids++
+                        }
+                        if (activeKids == 0 && runCatching { rowShowNoBgField?.getBoolean(v) == true }.getOrDefault(false)) {
+                            return 0
+                        }
+                        if (maxChildBot > 0 && maxChildBot < ah) {
+                            ah = maxChildBot
+                        }
+                    }
+                }
                 return (ah - cb).coerceAtLeast(0)
             }
 
@@ -8671,7 +8715,7 @@ internal object ColorOs17NotificationFixes {
                             val wantScaled = runCatching {
                                 findFieldInHierarchy(startAncestor.javaClass, "scaled")?.getBoolean(startAncestor) == true
                             }.getOrDefault(true)
-                            val targetScale = if (wantScaled) 0.95f else 1.0f
+                            val targetScale = if (wantScaled) 0.85f else 1.0f
                             val ancLeft = ancLoc[0].toFloat()
                             val unscaledOffset = (viewLoc[0].toFloat() - ancLeft) / curScale
                             (ancLeft + unscaledOffset * targetScale) to targetScale
@@ -8679,7 +8723,7 @@ internal object ColorOs17NotificationFixes {
                             viewLoc[0].toFloat() to view.scaleX.coerceIn(0.5f, 1.5f)
                         }
 
-                        val guardPx = dp(view, 8f).toFloat()
+                        val guardPx = dp(view, 16f).toFloat()
                         val maxLocalRight = (((minCapsuleLeft.toFloat() - guardPx) - targetScreenLeft) / effScale)
                             .coerceAtLeast(0f)
                         minOf(origRight, maxLocalRight)

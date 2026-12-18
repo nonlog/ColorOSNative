@@ -570,14 +570,27 @@ final class NotificationStackScrim {
                 String simple = child.getClass().getSimpleName();
                 boolean isHeader = simple.contains("SectionHeader");
                 boolean isRow = simple.endsWith("ExpandableNotificationRow");
-                if (!isHeader && !isRow) {
+                boolean isCustomRow = simple.endsWith("OplusCustomRow") || simple.contains("CustomRow");
+                if (!isHeader && !isRow && !isCustomRow) {
                     continue;
                 }
                 int clipTop = 0;
                 try {
                     if (!this.clipTopAmountResolved) {
+                        Class<?> curCls = child.getClass();
+                        while (curCls != null && curCls != View.class) {
+                            try {
+                                Method m = curCls.getDeclaredMethod("getClipTopAmount");
+                                m.setAccessible(true);
+                                this.clipTopAmountMethod = m;
+                            } catch (NoSuchMethodException ignoredStep) {
+                            }
+                            curCls = curCls.getSuperclass();
+                        }
+                        if (this.clipTopAmountMethod == null) {
+                            this.clipTopAmountMethod = child.getClass().getMethod("getClipTopAmount");
+                        }
                         this.clipTopAmountResolved = true;
-                        this.clipTopAmountMethod = child.getClass().getMethod("getClipTopAmount");
                     }
                     if (this.clipTopAmountMethod != null) {
                         Object cv = this.clipTopAmountMethod.invoke(child);

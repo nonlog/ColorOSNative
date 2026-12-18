@@ -165,6 +165,39 @@ final class ShadeBackdrop implements View.OnAttachStateChangeListener {
                 return onHookInstall5(chain);
             }
         });
+        Method zoomAsScaleMethod = Reflect.optionalMethod(clsType, "zoomOutAsScale", Float.TYPE);
+        if (zoomAsScaleMethod != null) {
+            this.runtime.module.hook(zoomAsScaleMethod).setId("native-panels:shade-no-window-zoom").intercept(new XposedInterface.Hooker() {
+                public final Object intercept(XposedInterface.Chain chain) throws Throwable {
+                    if (AospPanelsBridge.isCombinedQsEnabled()) {
+                        return Float.valueOf(1.0f);
+                    }
+                    return chain.proceed();
+                }
+            });
+        }
+        Method onZoomOutChangedMethod = Reflect.optionalMethod(clsType, "onZoomOutChanged", Float.TYPE);
+        if (onZoomOutChangedMethod != null) {
+            this.runtime.module.hook(onZoomOutChangedMethod).setId("native-panels:shade-no-keyguard-zoom").intercept(new XposedInterface.Hooker() {
+                public final Object intercept(XposedInterface.Chain chain) throws Throwable {
+                    if (AospPanelsBridge.isCombinedQsEnabled() && ((Float) chain.getArg(0)).floatValue() != 0.0f) {
+                        return chain.proceed(new Object[]{Float.valueOf(0.0f)});
+                    }
+                    return chain.proceed();
+                }
+            });
+        }
+        Method oplusUpdateZoomMethod = Reflect.optionalMethod(clsType2, "access$updateWallpaperZoom", clsType2);
+        if (oplusUpdateZoomMethod != null) {
+            this.runtime.module.hook(oplusUpdateZoomMethod).setId("native-panels:shade-no-oplus-icon-zoom").intercept(new XposedInterface.Hooker() {
+                public final Object intercept(XposedInterface.Chain chain) throws Throwable {
+                    if (AospPanelsBridge.isCombinedQsEnabled()) {
+                        return null;
+                    }
+                    return chain.proceed();
+                }
+            });
+        }
         // CRITICAL: Never pass an already-hooked Method to module.deoptimize() (corrupts LSPlant hook trampoline).
         // Only deoptimize unhooked callers so their inner calls to setBlurAmount / setBlurAndScaleAmount dispatch cleanly.
         Method[] methodArr = {
