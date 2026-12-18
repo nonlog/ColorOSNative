@@ -220,8 +220,8 @@ final class ShadeBackdrop implements View.OnAttachStateChangeListener {
             });
         }
         try {
-            Class<?> mirrorHelperCls = this.runtime.classLoader.loadClass("com.oplusos.systemui.common.util.NotifiAndQsPlatformBlurExKt");
-            Class<?> viewBlurProxyCls = this.runtime.classLoader.loadClass("com.oplusos.systemui.common.blurability.ViewBlurProxy");
+            Class<?> mirrorHelperCls = this.runtime.type("com.oplusos.systemui.common.util.NotifiAndQsPlatformBlurExKt");
+            Class<?> viewBlurProxyCls = this.runtime.type("com.oplusos.systemui.common.blurability.ViewBlurProxy");
             Method applyMirrorScaleMethod = Reflect.optionalMethod(mirrorHelperCls, "applyPanelMirrorScale", Boolean.TYPE, Float.TYPE, viewBlurProxyCls);
             if (applyMirrorScaleMethod != null) {
                 this.runtime.module.hook(applyMirrorScaleMethod).setId("native-panels:shade-no-panel-mirror-scale").intercept(new XposedInterface.Hooker() {
