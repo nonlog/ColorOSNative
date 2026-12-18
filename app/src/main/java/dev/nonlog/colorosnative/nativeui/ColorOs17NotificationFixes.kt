@@ -4225,17 +4225,30 @@ internal object ColorOs17NotificationFixes {
             }
 
             Reflect.findClassIfExists(
-                "com.oplus.systemui.notification.row.NotificationChildrenContainerExtImp",
+                "com.oplus.systemui.statusbar.notification.stack.NotificationChildrenContainerExtImp",
                 loader
-            )?.declaredMethods?.firstOrNull {
-                it.name == "getScaleHeaderHeight"
-            }?.let { method ->
-                deoptimizeSafe(method)
-                ModuleRuntime.hookFast("panels:cos17-ncc-ext-scale-hdr", method, XposedInterface.Hooker { chain ->
-                    if (!AospPanelsBridge.isNotificationCardsEnabled()) return@Hooker chain.proceed()
-                    val v = chain.args.firstOrNull { it is View } as? View
-                    if (v != null) dp(v, 48f) else chain.proceed()
-                })
+            )?.let { nccExtImpClass ->
+                // Return false for isStackState() when native flat AOSP cards are active so
+                // NotificationChildrenContainer.updateChildrenClipping() updates child visibility (0 vs 4)
+                // live during group expansion on KEYGUARD and SHADE_LOCKED as well as SHADE!
+                nccExtImpClass.declaredMethods.firstOrNull {
+                    it.name == "isStackState" && it.parameterCount == 0
+                }?.let { isStackMethod ->
+                    deoptimizeSafe(isStackMethod)
+                    ModuleRuntime.hookFast("panels:cos17-ncc-ext-not-stack-state", isStackMethod, XposedInterface.Hooker { chain ->
+                        if (AospPanelsBridge.isNotificationCardsEnabled()) false else chain.proceed()
+                    })
+                }
+                nccExtImpClass.declaredMethods.firstOrNull {
+                    it.name == "getScaleHeaderHeight"
+                }?.let { method ->
+                    deoptimizeSafe(method)
+                    ModuleRuntime.hookFast("panels:cos17-ncc-ext-scale-hdr", method, XposedInterface.Hooker { chain ->
+                        if (!AospPanelsBridge.isNotificationCardsEnabled()) return@Hooker chain.proceed()
+                        val v = chain.args.firstOrNull { it is View } as? View
+                        if (v != null) dp(v, 48f) else chain.proceed()
+                    })
+                }
             }
 
             Reflect.findClassIfExists(
@@ -4847,6 +4860,54 @@ internal object ColorOs17NotificationFixes {
                 if (ah > 0) return ah
                 val ih = (runCatching { (rowIntrinsicHeightMethod?.invoke(v) as? Number)?.toInt() }.getOrNull()) ?: 0
                 return if (ih > 0) ih else v.height.coerceAtLeast(0)
+            }
+
+            val nccActualHeightField = nccClass?.let { findFieldInHierarchy(it, "mActualHeight") }
+            val nccUpdateClippingMethod = nccClass?.let { cachedPublicMethod(it, "updateChildrenClipping", 0) }
+
+            // ColorOS 17 removed updateChildrenClipping() from NotificationChildrenContainer.setActualHeight(int)
+            // (gating setActualHeight behind mIsUserSwipingToExpandRow), leaving group children 1..N stuck with
+            // 100% collapsed mClipBottomAmount / INVISIBLE for the entire 433ms tap-expand animation until applyState()!
+            // Restore AOSP per-frame updateChildrenClipping() during group expansion as summary height & child Y animate.
+            nccClass?.declaredMethods?.firstOrNull {
+                it.name == "setActualHeight" && it.parameterCount == 1 &&
+                    it.parameterTypes[0] == Int::class.javaPrimitiveType
+            }?.let { nccSetAh ->
+                deoptimizeSafe(nccSetAh)
+                ModuleRuntime.hookFast("panels:cos17-ncc-live-expand-clip-ah", nccSetAh, XposedInterface.Hooker { chain ->
+                    val res = chain.proceed()
+                    if (AospPanelsBridge.isNotificationCardsEnabled()) {
+                        val container = chain.thisObject as? View
+                        if (container != null && runCatching { nccExpandedField?.getBoolean(container) == true }.getOrDefault(false)) {
+                            val h = (chain.args.getOrNull(0) as? Number)?.toInt()
+                            if (h != null) {
+                                runCatching { nccActualHeightField?.setInt(container, h) }
+                            }
+                            runCatching { nccUpdateClippingMethod?.invoke(container) }
+                        }
+                    }
+                    res
+                })
+            }
+
+            rowClass.declaredMethods.firstOrNull {
+                it.name == "setTranslationY" && it.parameterCount == 1 &&
+                    it.parameterTypes[0] == Float::class.javaPrimitiveType
+            }?.let { rowSetTy ->
+                deoptimizeSafe(rowSetTy)
+                ModuleRuntime.hookFast("panels:cos17-enr-child-ty-clip-sync", rowSetTy, XposedInterface.Hooker { chain ->
+                    val res = chain.proceed()
+                    if (AospPanelsBridge.isNotificationCardsEnabled()) {
+                        val row = chain.thisObject as? View
+                        val p = row?.parent as? View
+                        if (p != null && nccClass?.isInstance(p) == true &&
+                            runCatching { nccExpandedField?.getBoolean(p) == true }.getOrDefault(false)
+                        ) {
+                            runCatching { nccUpdateClippingMethod?.invoke(p) }
+                        }
+                    }
+                    res
+                })
             }
 
             nccClass?.declaredMethods?.firstOrNull {
@@ -5918,6 +5979,12 @@ internal object ColorOs17NotificationFixes {
                                                     hiddenField?.setBoolean(vs, false)
                                                     curY += lineH + gap
                                                 } else {
+                                                    // Keep collapsed overflow children tucked at curY (not stale expanded 250..380dp)
+                                                    // so all children 1..N fan downward together in unison on next expand!
+                                                    findFieldInHierarchy(vs.javaClass, "mYTranslation")?.setFloat(vs, curY)
+                                                    if (childRow.translationY > curY + gap) {
+                                                        childRow.translationY = curY
+                                                    }
                                                     alphaField?.setFloat(vs, 0f)
                                                     hiddenField?.setBoolean(vs, true)
                                                 }
