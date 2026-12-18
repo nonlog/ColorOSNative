@@ -1568,6 +1568,8 @@ internal object ColorOs17NotificationFixes {
                     nssl: ViewGroup?,
                     ambient: Any?,
                     fallbackRelEnd: Float = 0f,
+                    fallbackNsslH: Int = 0,
+                    fallbackDensity: Float = 3f,
                 ): Float {
                     val topPad = runCatching {
                         if (ambient != null) {
@@ -1580,13 +1582,14 @@ internal object ColorOs17NotificationFixes {
                             (cachedPublicMethod(ambient.javaClass, "getStackEndHeight", 0)?.invoke(ambient) as? Number)?.toFloat()
                         } else null
                     }.getOrNull() ?: fallbackRelEnd
-                    val nsslH = (nssl?.height?.takeIf { it > 200 } ?: cachedNsslHeight).toFloat()
+                    val density = nssl?.resources?.displayMetrics?.density ?: fallbackDensity
+                    val nsslH = (nssl?.height?.takeIf { it > 200 } ?: fallbackNsslH).toFloat()
                     val fromRel = if (relStackEnd > 100f) topPad + relStackEnd else 0f
                     return when {
                         fromRel > 200f && nsslH > 200f -> minOf(fromRel, nsslH)
                         nsslH > 200f -> nsslH
                         fromRel > 200f -> fromRel
-                        else -> (cachedNsslHeight - 48f * cachedDensity).coerceAtLeast(200f)
+                        else -> (fallbackNsslH - 48f * density).coerceAtLeast(200f)
                     }
                 }
 
@@ -2705,7 +2708,7 @@ internal object ColorOs17NotificationFixes {
                             ) {
                                 runCatching {
                                     val tol = 4f * cachedDensity
-                                    val absStackEnd = resolveUnlockedAbsStackEnd(nssl, ambient, cachedStackEnd)
+                                    val absStackEnd = resolveUnlockedAbsStackEnd(nssl, ambient, cachedStackEnd, cachedNsslHeight, cachedDensity)
                                     val shadeExp = AospPanelsBridge.currentShadeExpansionFraction()
                                     val shelfFade = computeUnlockedShelfFade(shadeExp)
                                     val qsCovering = AospPanelsBridge.isFullQsOrEditorCoveringNotifications() || AospPanelsBridge.shouldSuppressNotificationStackDraw() || AospPanelsBridge.currentQsExpansionFraction() > 0.15f
@@ -2817,7 +2820,7 @@ internal object ColorOs17NotificationFixes {
                             val nssl = lastNsslRef?.get()
                             val ambient = lastAmbientRef?.get()
                             val tol = 4f * cachedDensity
-                            val absStackEnd = resolveUnlockedAbsStackEnd(nssl, ambient, relStackEnd)
+                            val absStackEnd = resolveUnlockedAbsStackEnd(nssl, ambient, relStackEnd, cachedNsslHeight, cachedDensity)
                             val effShelfH = maxOf(shelfIntrinsicH.toFloat(), 48f * cachedDensity)
                             if (!doesUnlockedStackOverflow(nssl, ambient, absStackEnd, 0, tol)) {
                                 return@Hooker relStackEnd + effShelfH + tol
