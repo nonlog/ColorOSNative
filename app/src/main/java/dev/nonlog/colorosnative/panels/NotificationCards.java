@@ -1158,7 +1158,16 @@ final class NotificationCards {
         boolean zAreAnimatorsEnabled = ValueAnimator.areAnimatorsEnabled();
         for (Card card4 : this.rows.values()) {
             card4.joined = card4.nextJoined;
-            boolean animateJoin = zAreAnimatorsEnabled && card4.joinSeeded;
+            boolean skipJoinAnim = false;
+            try {
+                if (((Boolean) this.groupChild.invoke(card4.row, new Object[0])).booleanValue()) {
+                    View pRow = this.notificationParent == null ? null : (View) this.notificationParent.invoke(card4.row, new Object[0]);
+                    if (pRow != null && isGroupTransitionActive(pRow)) {
+                        skipJoinAnim = true;
+                    }
+                }
+            } catch (Exception ignored) {}
+            boolean animateJoin = zAreAnimatorsEnabled && card4.joinSeeded && !skipJoinAnim;
             if (card4.measuredThisPass) {
                 card4.joinSeeded = true;
             }
@@ -1209,6 +1218,8 @@ final class NotificationCards {
                 arrayList.sort((a, b) -> Float.compare(a.getY(), b.getY()));
                 list = arrayList;
             }
+            boolean isSummaryExpandedNow = ((Boolean) this.childrenExpanded.invoke(view, new Object[0])).booleanValue();
+            boolean isExpandingGroupNow = isSummaryExpandedNow && isGroupTransitionActive(view);
             int i4 = 0;
             Card card = null;
             for (Object obj : list) {
@@ -1224,8 +1235,11 @@ final class NotificationCards {
                                 boolean c2Swiped = AospPanelsBridge.shouldForceSwipedOuterCorners(view2);
                                 if (card != null) {
                                     int gap = card2.joinGap;
-                                    if (sameSeam(card.stackBottom, card2.stackTop, card.stackX, card2.stackX, card.row.getWidth(), view2.getWidth(), gap, card2.alignmentTolerance)
-                                            && card.bottomClip <= gap && card2.topClip <= gap) {
+                                    boolean expandingOverlapSeam = isExpandingGroupNow
+                                            && Math.abs(card.stackX - card2.stackX) <= card2.alignmentTolerance
+                                            && card2.stackTop <= (card.stackBottom + gap + card2.alignmentTolerance);
+                                    if ((sameSeam(card.stackBottom, card2.stackTop, card.stackX, card2.stackX, card.row.getWidth(), view2.getWidth(), gap, card2.alignmentTolerance)
+                                            && card.bottomClip <= gap && card2.topClip <= gap) || expandingOverlapSeam) {
                                         if (!AospPanelsBridge.shouldForceSwipedOuterCorners(card.row)) {
                                             card.nextJoined |= JOIN_BOTTOM;
                                         }
@@ -1234,7 +1248,7 @@ final class NotificationCards {
                                         }
                                         i4++;
                                     }
-                                } else if (!c2Swiped && card2.topClip <= card2.joinGap) {
+                                } else if (!c2Swiped && (card2.topClip <= card2.joinGap || isExpandingGroupNow)) {
                                     card2.nextJoined |= JOIN_TOP;
                                     i4++;
                                 }
