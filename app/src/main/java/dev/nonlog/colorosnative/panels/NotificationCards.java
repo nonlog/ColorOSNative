@@ -733,7 +733,13 @@ final class NotificationCards {
         if (((Boolean) this.groupChild.invoke(view, new Object[0])).booleanValue()) {
             Method method = this.notificationParent;
             View view2 = method == null ? null : (View) method.invoke(view, new Object[0]);
-            return view2 == null || restrictedSurface(view2) || this.groupHidesBackground.getBoolean(view) || !((Boolean) this.childrenExpanded.invoke(view2, new Object[0])).booleanValue() || ((Boolean) this.expansionChanging.invoke(view2, new Object[0])).booleanValue() || groupAnimationRunning(view2) || ((Boolean) this.gutsExposed.invoke(view2, new Object[0])).booleanValue() || ((Boolean) this.launchRunning.invoke(view2, new Object[0])).booleanValue();
+            if (view2 == null || restrictedSurface(view2) || this.groupHidesBackground.getBoolean(view) || !((Boolean) this.childrenExpanded.invoke(view2, new Object[0])).booleanValue() || ((Boolean) this.gutsExposed.invoke(view2, new Object[0])).booleanValue() || ((Boolean) this.launchRunning.invoke(view2, new Object[0])).booleanValue()) {
+                return true;
+            }
+            if (AospPanelsBridge.shouldForceSwipedOuterCorners(view) || Math.abs(view.getTranslationX()) > 1.0f) {
+                return false;
+            }
+            return ((Boolean) this.expansionChanging.invoke(view2, new Object[0])).booleanValue() || groupAnimationRunning(view2);
         }
         if (((Boolean) this.groupSummary.invoke(view, new Object[0])).booleanValue()) {
             boolean isSummaryExpanded = ((Boolean) this.childrenExpanded.invoke(view, new Object[0])).booleanValue();
@@ -1105,12 +1111,17 @@ final class NotificationCards {
                         float card3VisH = (card3.stackBottom - card3.stackTop) - Math.max(0, card3.topClip) - Math.max(0, card3.bottomClip);
                         if (card2 != null
                                 && card3VisH >= card3.dp(20)
-                                && AospPanelsBridge.sameNotificationSection(card2.row, view)
                                 && sameSeam(card2.stackBottom, card3.stackTop, card2.stackX, card3.stackX, card2.row.getWidth(), view.getWidth(), effGap, effTol)
                                 && card2.bottomClip <= clipLimit
                                 && card3.topClip <= clipLimit) {
-                            card2.nextJoined |= JOIN_BOTTOM;
-                            card3.nextJoined |= JOIN_TOP;
+                            boolean c2Swiped = AospPanelsBridge.shouldForceSwipedOuterCorners(card2.row);
+                            boolean c3Swiped = AospPanelsBridge.shouldForceSwipedOuterCorners(view);
+                            if (!c2Swiped) {
+                                card2.nextJoined |= JOIN_BOTTOM;
+                            }
+                            if (!c3Swiped) {
+                                card3.nextJoined |= JOIN_TOP;
+                            }
                             i2++;
                         }
                         card2 = card3;
@@ -1204,15 +1215,20 @@ final class NotificationCards {
                             Card card2 = this.rows.get(view2);
                             if (card2 != null && card2.hasVisibleGroupBackground() && card2.measureStackPosition(true)) {
                                 card2.measuredThisPass = true;
+                                boolean c2Swiped = AospPanelsBridge.shouldForceSwipedOuterCorners(view2);
                                 if (card != null) {
                                     int gap = card2.joinGap;
                                     if (sameSeam(card.stackBottom, card2.stackTop, card.stackX, card2.stackX, card.row.getWidth(), view2.getWidth(), gap, card2.alignmentTolerance)
                                             && card.bottomClip <= gap && card2.topClip <= gap) {
-                                        card.nextJoined |= JOIN_BOTTOM;
-                                        card2.nextJoined |= JOIN_TOP;
+                                        if (!AospPanelsBridge.shouldForceSwipedOuterCorners(card.row)) {
+                                            card.nextJoined |= JOIN_BOTTOM;
+                                        }
+                                        if (!c2Swiped) {
+                                            card2.nextJoined |= JOIN_TOP;
+                                        }
                                         i4++;
                                     }
-                                } else if (card2.topClip <= card2.joinGap) {
+                                } else if (!c2Swiped && card2.topClip <= card2.joinGap) {
                                     card2.nextJoined |= JOIN_TOP;
                                     i4++;
                                 }
@@ -1222,7 +1238,7 @@ final class NotificationCards {
                     }
                 }
             }
-            if (card != null) {
+            if (card != null && !AospPanelsBridge.shouldForceSwipedOuterCorners(card.row)) {
                 Card summaryCard = this.rows.get(view);
                 if (summaryCard != null && (summaryCard.nextJoined & JOIN_BOTTOM) != 0 && card.bottomClip <= card.joinGap) {
                     card.nextJoined |= JOIN_BOTTOM;
@@ -1569,8 +1585,7 @@ final class NotificationCards {
                 }
                 if ((NotificationCards.this.removing != null && NotificationCards.this.removing.getBoolean(this.row))
                         || ((Boolean) NotificationCards.this.gutsExposed.invoke(this.row, new Object[0])).booleanValue()
-                        || ((Boolean) NotificationCards.this.launchRunning.invoke(this.row, new Object[0])).booleanValue()
-                        || AospPanelsBridge.shouldForceSwipedOuterCorners(this.row)) {
+                        || ((Boolean) NotificationCards.this.launchRunning.invoke(this.row, new Object[0])).booleanValue()) {
                     return false;
                 }
                 int iIntValue = ((Integer) NotificationCards.this.actualHeight.invoke(this.row, new Object[0])).intValue();

@@ -4163,6 +4163,10 @@ internal object ColorOs17NotificationFixes {
                     val bgViewField = findFieldInHierarchy(extClass, "bgView")
 
                     // Bypass ColorOS NotificationBackgroundViewExtImp.draw (ViewBlurProxy / PlatformBlurDrawable #404040 / HeadsUpShadowEdgeController)
+                    // Deoptimize NotificationBackgroundView.onDraw as well so AOT-inlined getOplusStyle()==true never paints PlatformBlurDrawable!
+                    bgViewClass?.declaredMethods?.firstOrNull {
+                        it.name == "onDraw" && it.parameterCount == 1
+                    }?.let { deoptimizeSafe(it) }
                     extClass.declaredMethods.firstOrNull {
                         it.name == "getOplusStyle" && it.parameterCount == 0
                     }?.let { method ->
@@ -4621,9 +4625,13 @@ internal object ColorOs17NotificationFixes {
                 }
 
                 val savedGeminiConvMargins = Collections.synchronizedMap(WeakHashMap<View, Int>())
+                val savedGeminiConvPadStarts = Collections.synchronizedMap(WeakHashMap<View, Int>())
                 val convIconContainerId = Resources.getSystem().getIdentifier("conversation_icon_container", "id", "android")
                 val convIconId = Resources.getSystem().getIdentifier("conversation_icon", "id", "android")
                 val altExpandTargetId = Resources.getSystem().getIdentifier("alternate_expand_target", "id", "android")
+                val convHeaderId = Resources.getSystem().getIdentifier("conversation_header", "id", "android")
+                val convTextId = Resources.getSystem().getIdentifier("conversation_text", "id", "android")
+                val topLineSysId = Resources.getSystem().getIdentifier("notification_top_line", "id", "android")
                 val headerlessRowId = Resources.getSystem().getIdentifier("notification_headerless_view_row", "id", "android")
                 val headerlessColId = Resources.getSystem().getIdentifier("notification_headerless_view_column", "id", "android")
                 val mainColId = Resources.getSystem().getIdentifier("notification_main_column", "id", "android")
@@ -4739,33 +4747,58 @@ internal object ColorOs17NotificationFixes {
                             val iconBox = (if (convIconContainerId != 0) root.findViewById<View>(convIconContainerId) else null)
                                 ?: (if (convIconId != 0) root.findViewById<View>(convIconId) else null)
                             val altTarget = if (altExpandTargetId != 0) root.findViewById<View>(altExpandTargetId) else null
+                            val indentIds = intArrayOf(
+                                convHeaderId,
+                                convTextId,
+                                notifHeaderSysId,
+                                topLineSysId,
+                                headerlessRowId,
+                                headerlessColId,
+                                mainColId,
+                                msgGroupContentId,
+                            )
                             if (inGroup) {
                                 if (iconBox != null && iconBox.visibility != View.GONE) iconBox.visibility = View.GONE
                                 if (altTarget != null && altTarget.visibility != View.GONE) altTarget.visibility = View.GONE
-                                intArrayOf(headerlessRowId, headerlessColId, mainColId, msgGroupContentId, notifHeaderSysId).forEach { id ->
+                                indentIds.forEach { id ->
                                     if (id == 0) return@forEach
                                     val v = root.findViewById<View>(id) ?: return@forEach
-                                    val lp = v.layoutParams as? ViewGroup.MarginLayoutParams ?: return@forEach
-                                    val curStart = lp.marginStart
-                                    if (curStart >= minIndentThreshold) {
-                                        if (!savedGeminiConvMargins.containsKey(v)) {
-                                            savedGeminiConvMargins[v] = curStart
+                                    (v.layoutParams as? ViewGroup.MarginLayoutParams)?.let { lp ->
+                                        val curStart = lp.marginStart
+                                        if (curStart >= minIndentThreshold) {
+                                            if (!savedGeminiConvMargins.containsKey(v)) {
+                                                savedGeminiConvMargins[v] = curStart
+                                            }
+                                            lp.marginStart = targetStartPx
+                                            v.layoutParams = lp
                                         }
-                                        lp.marginStart = targetStartPx
-                                        v.layoutParams = lp
+                                    }
+                                    val curPadStart = v.paddingStart
+                                    if (curPadStart >= minIndentThreshold) {
+                                        if (!savedGeminiConvPadStarts.containsKey(v)) {
+                                            savedGeminiConvPadStarts[v] = curPadStart
+                                        }
+                                        val newPadStart = if (v.parent is View && savedGeminiConvMargins.containsKey(v)) 0 else targetStartPx
+                                        v.setPaddingRelative(newPadStart, v.paddingTop, v.paddingEnd, v.paddingBottom)
                                     }
                                 }
                             } else {
                                 if (iconBox != null && iconBox.visibility == View.GONE) iconBox.visibility = View.VISIBLE
                                 if (altTarget != null && altTarget.visibility == View.GONE) altTarget.visibility = View.VISIBLE
-                                intArrayOf(headerlessRowId, headerlessColId, mainColId, msgGroupContentId, notifHeaderSysId).forEach { id ->
+                                indentIds.forEach { id ->
                                     if (id == 0) return@forEach
                                     val v = root.findViewById<View>(id) ?: return@forEach
-                                    val orig = savedGeminiConvMargins.remove(v) ?: return@forEach
-                                    val lp = v.layoutParams as? ViewGroup.MarginLayoutParams ?: return@forEach
-                                    if (lp.marginStart != orig) {
-                                        lp.marginStart = orig
-                                        v.layoutParams = lp
+                                    savedGeminiConvMargins.remove(v)?.let { orig ->
+                                        val lp = v.layoutParams as? ViewGroup.MarginLayoutParams
+                                        if (lp != null && lp.marginStart != orig) {
+                                            lp.marginStart = orig
+                                            v.layoutParams = lp
+                                        }
+                                    }
+                                    savedGeminiConvPadStarts.remove(v)?.let { origPad ->
+                                        if (v.paddingStart != origPad) {
+                                            v.setPaddingRelative(origPad, v.paddingTop, v.paddingEnd, v.paddingBottom)
+                                        }
                                     }
                                 }
                             }
@@ -5629,13 +5662,18 @@ internal object ColorOs17NotificationFixes {
                 return null
             }
 
-            fun hasAnyActiveSwipe(stack: ViewGroup): Boolean {
-                for (i in 0 until stack.childCount) {
-                    val child = stack.getChildAt(i) ?: continue
-                    if (!rowClass.isInstance(child)) continue
-                    val tx = (runCatching { (getTranslationMethod?.invoke(child) as? Number)?.toFloat() }.getOrNull())
-                        ?: AospPanelsBridge.computeInnerContentSwipeTx(child)
-                    if (abs(tx) > 0.5f || abs(child.translationX) > 0.5f) return true
+            fun hasAnyActiveSwipe(group: ViewGroup): Boolean {
+                for (i in 0 until group.childCount) {
+                    val child = group.getChildAt(i) ?: continue
+                    if (rowClass.isInstance(child)) {
+                        val tx = (runCatching { (getTranslationMethod?.invoke(child) as? Number)?.toFloat() }.getOrNull())
+                            ?: AospPanelsBridge.computeInnerContentSwipeTx(child)
+                        if (abs(tx) > 0.5f || abs(child.translationX) > 0.5f) return true
+                        val ncc = getObjectFieldInHierarchy(child, "mChildrenContainer") as? ViewGroup
+                        if (ncc != null && ncc !== group && hasAnyActiveSwipe(ncc)) return true
+                    } else if (child is ViewGroup && child.javaClass.simpleName.contains("NotificationChildrenContainer")) {
+                        if (hasAnyActiveSwipe(child)) return true
+                    }
                 }
                 return false
             }
@@ -5751,6 +5789,11 @@ internal object ColorOs17NotificationFixes {
                     if (showingLayout != null) {
                         releaseClipForSwipe(showingLayout)
                     }
+                    var anc = row.parent
+                    while (anc is ViewGroup && anc !== stack) {
+                        releaseClipForSwipe(anc)
+                        anc = anc.parent
+                    }
                     if (stack != null) {
                         releaseClipForSwipe(stack)
                     }
@@ -5758,6 +5801,13 @@ internal object ColorOs17NotificationFixes {
                     restoreClipAfterSwipe(row)
                     if (showingLayout != null) {
                         restoreClipAfterSwipe(showingLayout)
+                    }
+                    var anc = row.parent
+                    while (anc is ViewGroup && anc !== stack) {
+                        if (!hasAnyActiveSwipe(anc)) {
+                            restoreClipAfterSwipe(anc)
+                        }
+                        anc = anc.parent
                     }
                     if (stack != null && !hasAnyActiveSwipe(stack)) {
                         restoreClipAfterSwipe(stack)
