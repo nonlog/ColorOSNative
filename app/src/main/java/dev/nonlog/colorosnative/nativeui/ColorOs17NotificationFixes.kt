@@ -3896,7 +3896,9 @@ internal object ColorOs17NotificationFixes {
                     val summaryRow = (runCatching { nccContainingField?.get(container) as? View }.getOrNull())
                         ?: (getObjectFieldInHierarchy(container, "mContainingNotification") as? View)
                     val attached = getObjectFieldInHierarchy(container, "mAttachedChildren") as? List<*>
-                    val minFirstChildY = dp(container, 44f).toFloat()
+                    val minFirstChildY = dp(container, 50f).toFloat()
+                    val groupHeaderView = (runCatching { nccGroupHeaderField?.get(container) as? View }.getOrNull())
+                        ?: (getObjectFieldInHierarchy(container, "mGroupHeader") as? View)
                     if (nowExpanded) {
                         if (summaryRow != null) {
                             AospPanelsBridge.clearRowTouchAndRipple(summaryRow)
@@ -3905,6 +3907,10 @@ internal object ColorOs17NotificationFixes {
                                 AospPanelsBridge.clearRowTouchAndRipple(sBg)
                                 if (sBg.visibility == View.VISIBLE) sBg.visibility = View.INVISIBLE
                             }
+                        }
+                        val totalChildren = attached?.size ?: 0
+                        if (groupHeaderView != null) {
+                            groupHeaderView.translationZ = (totalChildren + 1) * 0.01f
                         }
                         attached?.forEachIndexed { idx, c ->
                             val childRow = c as? View ?: return@forEachIndexed
@@ -3916,9 +3922,11 @@ internal object ColorOs17NotificationFixes {
                             }
                             if (childRow.scaleX != 1f) childRow.scaleX = 1f
                             if (childRow.scaleY != 1f) childRow.scaleY = 1f
+                            childRow.translationZ = (totalChildren - idx).coerceAtLeast(1) * 0.01f
                             if (childRow.translationY < minFirstChildY) {
                                 childRow.translationY = minFirstChildY + idx * dp(container, 24f).toFloat()
                             }
+                            runCatching { cachedPublicMethod(childRow.javaClass, "setClipBottomAmount", 1)?.invoke(childRow, 0) }
                             val targetH = (runCatching {
                                 (cachedPublicMethod(childRow.javaClass, "getIntrinsicHeight", 0)?.invoke(childRow) as? Number)?.toInt()
                             }.getOrNull()) ?: 0
@@ -3928,6 +3936,8 @@ internal object ColorOs17NotificationFixes {
                             if (targetH > 0 && curH < targetH) {
                                 runCatching { cachedPublicMethod(childRow.javaClass, "setActualHeight", 2)?.invoke(childRow, targetH, false) }
                             }
+                            if (childRow.alpha < 1f) childRow.alpha = 1f
+                            if (childRow.visibility == View.INVISIBLE) childRow.visibility = View.VISIBLE
                             runCatching { findFieldInHierarchy(childRow.javaClass, "mShowNoBackground")?.setBoolean(childRow, false) }
                             (getObjectFieldInHierarchy(childRow, "mBackgroundNormal") as? View)?.let { cBg ->
                                 if (cBg.visibility != View.VISIBLE) cBg.visibility = View.VISIBLE
@@ -3937,7 +3947,11 @@ internal object ColorOs17NotificationFixes {
                             }
                             childRow.invalidate()
                         }
+                        runCatching { cachedPublicMethod(container.javaClass, "updateChildrenClipping", 0)?.invoke(container) }
                     } else {
+                        if (groupHeaderView != null && groupHeaderView.translationZ != 0f) {
+                            groupHeaderView.translationZ = 0f
+                        }
                         if (summaryRow != null) {
                             AospPanelsBridge.clearRowTouchAndRipple(summaryRow)
                             runCatching { findFieldInHierarchy(summaryRow.javaClass, "mShowNoBackground")?.setBoolean(summaryRow, false) }
@@ -3965,6 +3979,7 @@ internal object ColorOs17NotificationFixes {
                             }
                             if (childRow.scaleX != 1f) childRow.scaleX = 1f
                             if (childRow.scaleY != 1f) childRow.scaleY = 1f
+                            if (childRow.translationZ != 0f) childRow.translationZ = 0f
                             runCatching { findFieldInHierarchy(childRow.javaClass, "mShowNoBackground")?.setBoolean(childRow, true) }
                             (getObjectFieldInHierarchy(childRow, "mBackgroundNormal") as? View)?.let { cBg ->
                                 if (cBg.visibility == View.VISIBLE) cBg.visibility = View.INVISIBLE
@@ -4803,12 +4818,13 @@ internal object ColorOs17NotificationFixes {
             val rowDismissedField = findFieldInHierarchy(rowClass, "mDismissed")
             val rowRemovedField = findFieldInHierarchy(rowClass, "mRemoved")
             val rowActualHeightMethod = cachedPublicMethod(rowClass, "getActualHeight", 0)
+            val rowIntrinsicHeightMethod = cachedPublicMethod(rowClass, "getIntrinsicHeight", 0)
             val rowClipBottomMethod = cachedPublicMethod(rowClass, "getClipBottomAmount", 0)
             val rowGetViewStateMethod = cachedPublicMethod(rowClass, "getViewState", 0)
             var vsNotGoneIndexField: java.lang.reflect.Field? = null
 
-            fun isActiveStackRowForOcclusion(v: View, maxSwipePx: Float): Boolean {
-                if (!rowClass.isInstance(v) || v.visibility != View.VISIBLE || v.alpha < 0.35f) return false
+            fun isEligibleStackRow(v: View, maxSwipePx: Float, minAlpha: Float): Boolean {
+                if (!rowClass.isInstance(v) || v.visibility != View.VISIBLE || v.alpha < minAlpha) return false
                 if (abs(v.translationX) > maxSwipePx || AospPanelsBridge.shouldForceSwipedOuterCorners(v)) return false
                 if (isHeadsUpRow(v)) return false
                 val dismissed = runCatching { rowDismissedField?.getBoolean(v) == true }.getOrDefault(false)
@@ -4823,11 +4839,22 @@ internal object ColorOs17NotificationFixes {
                 return (ah - cb).coerceAtLeast(0)
             }
 
+            // Inside NotificationChildrenContainer, updateChildrenClipping() already sets mClipBottomAmount against
+            // summaryRow.actualHeight; subtracting mClipBottomAmount here would collapse curBottom to summaryRow.actualHeight
+            // or stale pre-expand clip values! Always use each child card's unclipped card height for inter-sibling seams.
+            fun unclippedChildCardHeightPx(v: View): Int {
+                val ah = (runCatching { (rowActualHeightMethod?.invoke(v) as? Number)?.toInt() }.getOrNull()) ?: 0
+                if (ah > 0) return ah
+                val ih = (runCatching { (rowIntrinsicHeightMethod?.invoke(v) as? Number)?.toInt() }.getOrNull()) ?: 0
+                return if (ih > 0) ih else v.height.coerceAtLeast(0)
+            }
+
             nccClass?.declaredMethods?.firstOrNull {
                 it.name == "drawChild" && it.parameterCount == 3 &&
                     it.parameterTypes[0] == Canvas::class.java &&
                     it.parameterTypes[1] == View::class.java
             }?.let { nccDrawChild ->
+                deoptimizeSafe(nccDrawChild)
                 ModuleRuntime.hookFast("panels:cos17-ncc-occlusion-clip", nccDrawChild, XposedInterface.Hooker { chain ->
                     if (!AospPanelsBridge.isNotificationCardsEnabled()) return@Hooker chain.proceed()
                     val container = chain.thisObject as? ViewGroup ?: return@Hooker chain.proceed()
@@ -4837,19 +4864,25 @@ internal object ColorOs17NotificationFixes {
                     val expanded = runCatching { nccExpandedField?.getBoolean(container) == true }.getOrDefault(false)
                     if (!expanded) return@Hooker chain.proceed()
                     val maxSwipe = dp(container, 3f).toFloat()
-                    if (!isActiveStackRowForOcclusion(child, maxSwipe)) return@Hooker chain.proceed()
+                    // Clip any visible child (even fading in at low alpha) so it never draws ghost text over an upper card!
+                    if (!isEligibleStackRow(child, maxSwipe, 0.01f)) return@Hooker chain.proceed()
 
                     val gapPx = dp(container, 2f).toFloat()
-                    var minAllowedTop = dp(container, 48f).toFloat() + gapPx
+                    val hdrBottom = ((runCatching { nccGroupHeaderField?.get(container) as? View }.getOrNull()
+                        ?: (getObjectFieldInHierarchy(container, "mGroupHeader") as? View))
+                        ?.let { (it.bottom - it.top).takeIf { h -> h > 0 } }
+                        ?: dp(container, 48f)).toFloat()
+                    var minAllowedTop = hdrBottom + gapPx
                     val attached = getObjectFieldInHierarchy(container, "mAttachedChildren") as? List<*>
                     if (attached != null) {
                         for (item in attached) {
                             val sib = item as? View ?: continue
                             if (sib === child) break
-                            if (!isActiveStackRowForOcclusion(sib, maxSwipe)) continue
-                            val sibVisH = visibleRowHeightPx(sib)
-                            if (sibVisH <= 0) continue
-                            val sibBottom = sib.top + sib.translationY + sibVisH
+                            // Only an opaque upper sibling acts as an occluder
+                            if (!isEligibleStackRow(sib, maxSwipe, 0.75f)) continue
+                            val sibH = unclippedChildCardHeightPx(sib)
+                            if (sibH <= 0) continue
+                            val sibBottom = sib.top + sib.translationY + sibH
                             if (sibBottom + gapPx > minAllowedTop) {
                                 minAllowedTop = sibBottom + gapPx
                             }
@@ -4857,13 +4890,13 @@ internal object ColorOs17NotificationFixes {
                     }
                     val curTop = child.top + child.translationY
                     if (curTop < minAllowedTop - 0.5f) {
-                        val curBottom = curTop + visibleRowHeightPx(child)
-                        if (minAllowedTop >= curBottom - 1f) {
+                        val curUnclippedBottom = curTop + unclippedChildCardHeightPx(child)
+                        if (minAllowedTop >= curUnclippedBottom - 1f) {
                             return@Hooker false
                         }
                         val save = canvas.save()
                         return@Hooker try {
-                            if (!canvas.clipRect(-container.width.toFloat(), minAllowedTop, container.width * 2f, curBottom + dp(container, 8f))) {
+                            if (!canvas.clipRect(-container.width.toFloat(), minAllowedTop, container.width * 2f, curUnclippedBottom + dp(container, 16f))) {
                                 false
                             } else {
                                 chain.proceed()
@@ -4881,13 +4914,14 @@ internal object ColorOs17NotificationFixes {
                     it.parameterTypes[0] == Canvas::class.java &&
                     it.parameterTypes[1] == View::class.java
             }?.let { nsslDrawChild ->
+                deoptimizeSafe(nsslDrawChild)
                 ModuleRuntime.hookFast("panels:cos17-nssl-occlusion-clip", nsslDrawChild, XposedInterface.Hooker { chain ->
                     if (!AospPanelsBridge.isNotificationCardsEnabled()) return@Hooker chain.proceed()
                     val nssl = chain.thisObject as? ViewGroup ?: return@Hooker chain.proceed()
                     val canvas = chain.args.getOrNull(0) as? Canvas ?: return@Hooker chain.proceed()
                     val child = chain.args.getOrNull(1) as? View ?: return@Hooker chain.proceed()
                     val maxSwipe = dp(nssl, 3f).toFloat()
-                    if (!isActiveStackRowForOcclusion(child, maxSwipe)) return@Hooker chain.proceed()
+                    if (!isEligibleStackRow(child, maxSwipe, 0.01f)) return@Hooker chain.proceed()
 
                     val curVisH = visibleRowHeightPx(child)
                     val curTop = child.top + child.translationY
@@ -4904,7 +4938,7 @@ internal object ColorOs17NotificationFixes {
 
                     for (i in 0 until nssl.childCount) {
                         val other = nssl.getChildAt(i) ?: continue
-                        if (other === child || !isActiveStackRowForOcclusion(other, maxSwipe)) continue
+                        if (other === child || !isEligibleStackRow(other, maxSwipe, 0.75f)) continue
                         val otherVisH = visibleRowHeightPx(other)
                         if (otherVisH < minVisH) continue
                         val otherTop = other.top + other.translationY
@@ -5857,6 +5891,9 @@ internal object ColorOs17NotificationFixes {
                                     val userLocked = findFieldInHierarchy(container.javaClass, "mUserLocked")?.getBoolean(container) ?: false
                                     val summaryRow = getObjectFieldInHierarchy(container, "mContainingNotification") as? View
                                     if (!expanded && !userLocked && !isRowGroupExpansionChanging(summaryRow, container)) {
+                                        (getObjectFieldInHierarchy(container, "mGroupHeader") as? View)?.let { gh ->
+                                            if (gh.translationZ != 0f) gh.translationZ = 0f
+                                        }
                                         val attached = getObjectFieldInHierarchy(container, "mAttachedChildren") as? List<*>
                                         if (attached != null && attached.isNotEmpty()) {
                                             var curY = dp(container, 44f).toFloat()
@@ -5864,10 +5901,12 @@ internal object ColorOs17NotificationFixes {
                                             val fallbackLineH = dp(container, 22f).toFloat()
                                             attached.forEachIndexed { idx, item ->
                                                 val childRow = item as? View ?: return@forEachIndexed
+                                                if (childRow.translationZ != 0f) childRow.translationZ = 0f
                                                 syncGeminiConversationChildIconVisibility(childRow)
                                                 val vs = cachedPublicMethod(childRow.javaClass, "getViewState", 0)?.invoke(childRow) ?: return@forEachIndexed
                                                 val alphaField = findFieldInHierarchy(vs.javaClass, "mAlpha")
                                                 val hiddenField = findFieldInHierarchy(vs.javaClass, "hidden")
+                                                findFieldInHierarchy(vs.javaClass, "mZTranslation")?.setFloat(vs, 0f)
                                                 if (idx < 2) {
                                                     val singleLineView = (getObjectFieldInHierarchy(childRow, "mSingleLineView") as? View)
                                                         ?: ((getObjectFieldInHierarchy(childRow, "mPrivateLayout") as? View)?.let { getObjectFieldInHierarchy(it, "mSingleLineView") as? View })
@@ -5881,6 +5920,23 @@ internal object ColorOs17NotificationFixes {
                                                 } else {
                                                     alphaField?.setFloat(vs, 0f)
                                                     hiddenField?.setBoolean(vs, true)
+                                                }
+                                            }
+                                        }
+                                    } else if (expanded) {
+                                        val attached = getObjectFieldInHierarchy(container, "mAttachedChildren") as? List<*>
+                                        if (attached != null && attached.isNotEmpty()) {
+                                            val total = attached.size
+                                            (getObjectFieldInHierarchy(container, "mGroupHeader") as? View)?.let { gh ->
+                                                gh.translationZ = (total + 1) * 0.01f
+                                            }
+                                            attached.forEachIndexed { idx, item ->
+                                                val childRow = item as? View ?: return@forEachIndexed
+                                                val zOrder = (total - idx).coerceAtLeast(1) * 0.01f
+                                                childRow.translationZ = zOrder
+                                                val vs = cachedPublicMethod(childRow.javaClass, "getViewState", 0)?.invoke(childRow)
+                                                if (vs != null) {
+                                                    findFieldInHierarchy(vs.javaClass, "mZTranslation")?.setFloat(vs, zOrder)
                                                 }
                                             }
                                         }
