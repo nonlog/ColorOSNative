@@ -1636,29 +1636,35 @@ internal object ColorOs17NotificationFixes {
                         if (child.visibility == View.GONE) continue
                         val sName = child.javaClass.simpleName
                         if (sName.endsWith("ExpandableNotificationRow")) {
+                            val dismissed = runCatching {
+                                (findFieldInHierarchy(child.javaClass, "mDismissed")?.getBoolean(child)) ?: false
+                            }.getOrDefault(false)
+                            val removed = runCatching {
+                                (findFieldInHierarchy(child.javaClass, "mRemoved")?.getBoolean(child)) ?: false
+                            }.getOrDefault(false)
+                            if (dismissed || removed) continue
                             val vs = runCatching { getViewStateMethod?.invoke(child) }.getOrNull()
                             val isGone = (vs?.let { runCatching { vsGoneField?.getBoolean(it) }.getOrNull() }) ?: false
                             if (isGone) continue
                             val isHidden = (vs?.let { runCatching { vsHiddenField?.getBoolean(it) }.getOrNull() }) ?: false
-                            if (isHidden) continue
                             val vsY = (vs?.let { runCatching { vsYField?.getFloat(it) }.getOrNull() }) ?: child.translationY
-                            if (vsY < minChildY) minChildY = vsY
+                            if (!isHidden && vsY < minChildY) minChildY = vsY
                             val intrinsicH = (runCatching {
                                 (cachedPublicMethod(child.javaClass, "getIntrinsicHeight", 0)?.invoke(child) as? Number)?.toInt()
                             }.getOrNull()
                                 ?: (vs?.let { runCatching { vsHeightField?.getInt(it) }.getOrNull() })
                                 ?: child.height).coerceAtLeast(0)
-                            if (scrollY == 0 && vsY + intrinsicH > effStackEnd + tol) return true
+                            if (scrollY == 0 && !isHidden && vsY + intrinsicH > effStackEnd + tol) return true
                             cumHeight += intrinsicH + (if (itemCount > 0) rowGap else 0f)
                             rowCount++
                             itemCount++
                         } else if (sName.contains("SectionHeader")) {
                             val vs = runCatching { getViewStateMethod?.invoke(child) }.getOrNull()
                             val isGone = (vs?.let { runCatching { vsGoneField?.getBoolean(it) }.getOrNull() }) ?: false
+                            if (isGone) continue
                             val isHidden = (vs?.let { runCatching { vsHiddenField?.getBoolean(it) }.getOrNull() }) ?: false
-                            if (isGone || isHidden) continue
                             val vsY = (vs?.let { runCatching { vsYField?.getFloat(it) }.getOrNull() }) ?: child.translationY
-                            if (vsY < minChildY) minChildY = vsY
+                            if (!isHidden && vsY < minChildY) minChildY = vsY
                             val hdrH = ((vs?.let { runCatching { vsHeightField?.getInt(it) }.getOrNull() }) ?: child.height).coerceAtLeast(0)
                             cumHeight += hdrH + (if (itemCount > 0) sectionGap else 0f)
                             itemCount++
@@ -2249,7 +2255,11 @@ internal object ColorOs17NotificationFixes {
                             }.getOrNull() ?: (rvs?.let { runCatching { vsHeightField?.getInt(it) }.getOrNull() }) ?: child.height).coerceAtLeast(0)
                             val rClip = (rvs?.let { runCatching { vsClipBottomField?.getInt(it) }.getOrNull() })
                                 ?: ((runCatching { getClipBottomMethod?.invoke(child) as? Number }.getOrNull())?.toInt() ?: 0)
-                            val isBottomOverflow = (rH > 0 && rY + rH > shelfTop + tol) || (rClip > dp(shelf, 18f) && rY + rH > shelfTop - dp(shelf, 48f))
+                            val rHidden = (rvs?.let { runCatching { vsHiddenField?.getBoolean(it) }.getOrNull() })
+                                ?: (child.visibility == View.INVISIBLE || child.alpha <= 0.05f)
+                            val isBottomOverflow = (rH > 0 && rY + rH > shelfTop + tol)
+                                || (rClip > dp(shelf, 18f) && rY + rH > shelfTop - dp(shelf, 48f))
+                                || (rHidden && rY >= shelfTop - dp(shelf, 160f))
                             if (!isBottomOverflow) continue
                             overflowCandidates.add(rY to child)
                         }

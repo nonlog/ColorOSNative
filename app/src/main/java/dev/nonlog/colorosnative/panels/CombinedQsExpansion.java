@@ -410,7 +410,7 @@ final class CombinedQsExpansion {
         if (z || !Float.isFinite(f) || f <= 0.0f) {
             return false;
         }
-        return i == 0 || ((i == 1 || i == 2) && z2 && z3);
+        return i == 0 || (i == 2 && z3) || (i == 1 && z2 && z3);
     }
 
     String report() {
