@@ -428,6 +428,37 @@ internal object ColorOs17NotificationFixes {
         return runCatching { f.get(target) }.getOrNull()
     }
 
+    private fun isGroupTransitioning(summaryRow: View?, container: View?): Boolean {
+        if (summaryRow != null) {
+            val expChanging = runCatching {
+                (cachedPublicMethod(summaryRow.javaClass, "isGroupExpansionChanging", 0)?.invoke(summaryRow) as? Boolean)
+                    ?: (findFieldInHierarchy(summaryRow.javaClass, "mGroupExpansionChanging")?.getBoolean(summaryRow))
+            }.getOrNull() ?: false
+            if (expChanging) return true
+            val animRunning = runCatching {
+                val rowEx = getObjectFieldInHierarchy(summaryRow, "mRowEx")
+                    ?: getObjectFieldInHierarchy(summaryRow, "mExt")
+                rowEx != null && (cachedPublicMethod(rowEx.javaClass, "isChildrenExpandedAnimating", 0)?.invoke(rowEx) as? Boolean) == true
+            }.getOrNull() ?: false
+            if (animRunning) return true
+            val userExp = runCatching {
+                findFieldInHierarchy(summaryRow.javaClass, "mUserExpanding")?.getBoolean(summaryRow)
+            }.getOrNull() ?: false
+            if (userExp) return true
+            val userSwiping = runCatching {
+                findFieldInHierarchy(summaryRow.javaClass, "mIsUserSwipingToExpandRow")?.getBoolean(summaryRow)
+            }.getOrNull() ?: false
+            if (userSwiping) return true
+        }
+        if (container != null) {
+            val containerSwiping = runCatching {
+                findFieldInHierarchy(container.javaClass, "mIsUserSwipingToExpandRow")?.getBoolean(container)
+            }.getOrNull() ?: false
+            if (containerSwiping) return true
+        }
+        return false
+    }
+
     private fun resolvePrimaryAccentColor(ctx: Context): Int {
         val isDark = (ctx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
             Configuration.UI_MODE_NIGHT_YES
@@ -3290,37 +3321,6 @@ internal object ColorOs17NotificationFixes {
                         runCatching { req.invoke(hdrWrapper, 0f, nccFromParent, false) }
                     }
                 }
-            }
-
-            fun isGroupTransitioning(summaryRow: View?, container: View?): Boolean {
-                if (summaryRow != null) {
-                    val expChanging = runCatching {
-                        (cachedPublicMethod(summaryRow.javaClass, "isGroupExpansionChanging", 0)?.invoke(summaryRow) as? Boolean)
-                            ?: (findFieldInHierarchy(summaryRow.javaClass, "mGroupExpansionChanging")?.getBoolean(summaryRow))
-                    }.getOrNull() ?: false
-                    if (expChanging) return true
-                    val animRunning = runCatching {
-                        val rowEx = getObjectFieldInHierarchy(summaryRow, "mRowEx")
-                            ?: getObjectFieldInHierarchy(summaryRow, "mExt")
-                        rowEx != null && (cachedPublicMethod(rowEx.javaClass, "isChildrenExpandedAnimating", 0)?.invoke(rowEx) as? Boolean) == true
-                    }.getOrNull() ?: false
-                    if (animRunning) return true
-                    val userExp = runCatching {
-                        findFieldInHierarchy(summaryRow.javaClass, "mUserExpanding")?.getBoolean(summaryRow)
-                    }.getOrNull() ?: false
-                    if (userExp) return true
-                    val userSwiping = runCatching {
-                        findFieldInHierarchy(summaryRow.javaClass, "mIsUserSwipingToExpandRow")?.getBoolean(summaryRow)
-                    }.getOrNull() ?: false
-                    if (userSwiping) return true
-                }
-                if (container != null) {
-                    val containerSwiping = runCatching {
-                        findFieldInHierarchy(container.javaClass, "mIsUserSwipingToExpandRow")?.getBoolean(container)
-                    }.getOrNull() ?: false
-                    if (containerSwiping) return true
-                }
-                return false
             }
 
             fun syncExpandedGroupHeaderCardSurface(container: View?, explicitHeader: View? = null) {
