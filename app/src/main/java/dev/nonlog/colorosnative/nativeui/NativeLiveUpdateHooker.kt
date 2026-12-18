@@ -193,7 +193,7 @@ internal object NativeLiveUpdateHooker {
                 (Notification::class.java.getMethod("getShortCriticalText").invoke(notif) as? CharSequence)
                     ?.isNotEmpty() == true
             }.getOrDefault(false)
-            val hasChrono = notif.showsChronometer() && notif.`when` > 0L
+            val hasChrono = (extras?.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER, false) == true) && notif.`when` > 0L
             val template = extras?.getString(Notification.EXTRA_TEMPLATE).orEmpty()
             val isProgressOrMetric = template.contains("ProgressStyle") || template.contains("MetricStyle")
             if (reqPromo || hasShortCrit || hasChrono || isProgressOrMetric) {
