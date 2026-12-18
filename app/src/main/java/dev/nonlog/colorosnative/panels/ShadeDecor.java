@@ -1131,7 +1131,8 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
             }
             this.splitChrome.showNativeHeader(this.frame, this.headerBound && z);
             this.splitChrome.syncPrivacy(this.sharedHeader.placed() && (combinedStatusIcons = this.statusIcons) != null && combinedStatusIcons.chipVisible());
-            if (this.lockedShade || zIsEditing || this.preview.visible()) {
+            boolean showLockedShadeScrim = this.lockedShade && !zIsEditing && !this.preview.visible() && this.layout.shadeExpansion > 0.35f && this.fraction < 0.68f;
+            if ((this.lockedShade && !showLockedShadeScrim) || zIsEditing || this.preview.visible()) {
                 this.layout.notificationScrim.hide();
             } else {
                 this.layout.notificationScrim.update(this.frame, this.layout.shadeExpansion, this.fraction);

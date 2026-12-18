@@ -437,7 +437,6 @@ internal object NativeLiveUpdateHooker {
                 iconPackClass.declaredMethods.firstOrNull {
                     it.name == "getStatusBarChipIcon" && it.parameterCount == 0
                 }?.let { getChipMethod ->
-                    runCatching { ModuleRuntime.requireModule().deoptimize(getChipMethod) }
                     ModuleRuntime.hookMethod(getChipMethod, object : MethodHook() {
                         override fun after(param: Param) {
                             if (param.result != null) return
@@ -450,7 +449,6 @@ internal object NativeLiveUpdateHooker {
                 iconMgrClass.declaredMethods.filter {
                     (it.name == "createIcons" || it.name == "updateIcons") && it.parameterCount >= 1
                 }.forEach { m ->
-                    runCatching { ModuleRuntime.requireModule().deoptimize(m) }
                     ModuleRuntime.hookMethod(m, object : MethodHook() {
                         override fun after(param: Param) {
                             if (param.throwable != null) return
@@ -476,7 +474,6 @@ internal object NativeLiveUpdateHooker {
                 )?.declaredMethods?.firstOrNull {
                     it.name == "iconView" && it.parameterCount == 1
                 }?.let { iconViewMethod ->
-                    runCatching { ModuleRuntime.requireModule().deoptimize(iconViewMethod) }
                     ModuleRuntime.hookMethod(iconViewMethod, object : MethodHook() {
                         override fun after(param: Param) {
                             if (param.result != null) return
@@ -527,32 +524,68 @@ internal object NativeLiveUpdateHooker {
                     inCallClass.getDeclaredField("requestedPromotion").apply { isAccessible = true }
                 }.getOrNull()
 
+                // ColorOS StatusBarVisibilityInteractor$canShowOngoingActivityChips$1 checks `!z4`
+                // where arg[3] (z4) is OplusStatusBarVisibilityInteractorEx.getMiniCapsuleShowing().
+                // When native Live Update chips are active, clear z4 so Compose StatusBarRootKt
+                // keeps OngoingActivityChips visible instead of suppressing areChipsAllowed -> false.
+                Reflect.findClassIfExists(
+                    "com.android.systemui.statusbar.pipeline.shared.domain.interactor.StatusBarVisibilityInteractor\$canShowOngoingActivityChips\$1",
+                    loader
+                )?.declaredMethods?.firstOrNull { it.name == "invoke" && it.parameterCount == 6 }?.let { visInvoke ->
+                    ModuleRuntime.hookMethod(visInvoke, object : MethodHook() {
+                        override fun before(param: Param) {
+                            if (active() && param.args.getOrNull(3) == true) {
+                                param.args[3] = false
+                            }
+                        }
+                    })
+                }
+                Reflect.findClassIfExists(
+                    "com.oplus.systemui.statusbar.pipeline.shared.ui.viewmodel.OplusHomeStatusBarViewModelImpl\$isNotificationIconContainerVisible\$1",
+                    loader
+                )?.declaredMethods?.firstOrNull { it.name == "invoke" && it.parameterCount == 3 }?.let { notifVisInvoke ->
+                    ModuleRuntime.hookMethod(notifVisInvoke, object : MethodHook() {
+                        override fun before(param: Param) {
+                            if (suppressCosContainer() && param.args.getOrNull(1) == true) {
+                                param.args[1] = false
+                            }
+                        }
+                    })
+                }
+
+                fun hasPromotedContent(model: Any): Boolean = runCatching {
+                    val byField = promoContentField?.get(model)
+                    if (byField != null) return@runCatching true
+                    getPromoContent?.invoke(model) != null
+                }.getOrDefault(false)
+
                 Reflect.findClassIfExists(
                     "com.android.systemui.statusbar.chips.call.domain.interactor.CallChipInteractor\$special\$\$inlined\$map\$1\$2",
                     loader
                 )?.declaredMethods?.firstOrNull { it.name == "emit" && it.parameterCount == 2 }?.let { emitM ->
-                    runCatching { ModuleRuntime.requireModule().deoptimize(emitM) }
                     ModuleRuntime.hookMethod(emitM, object : MethodHook() {
                         override fun before(param: Param) {
                             if (!active()) return
                             val model = param.args.getOrNull(0) ?: return
                             if (!inCallClass.isInstance(model)) return
-                            runCatching { reqPromoField?.setBoolean(model, false) }
+                            if (!hasPromotedContent(model)) {
+                                runCatching { reqPromoField?.setBoolean(model, false) }
+                            }
                         }
                     })
                 }
 
                 if (getReqPromo != null) {
-                    runCatching { ModuleRuntime.requireModule().deoptimize(getReqPromo) }
                     ModuleRuntime.hookMethod(getReqPromo, object : MethodHook() {
                         override fun after(param: Param) {
                             if (!active() || param.throwable != null) return
-                            if (param.result == true) {
+                            val model = param.thisObject ?: return
+                            if (param.result == true && !hasPromotedContent(model)) {
                                 param.result = false
                             }
                         }
                     })
-                    HookLog.i(TAG, "Installed OngoingCallModel.InCall CallChip restore hook")
+                    HookLog.i(TAG, "Installed OngoingCallModel.InCall CallChip & StatusBarVisibilityInteractor restore hooks")
                 }
             }.onFailure {
                 HookLog.w(TAG, "OngoingCallModel.InCall CallChip restore skipped", it)

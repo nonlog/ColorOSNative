@@ -183,16 +183,9 @@ final class CombinedQsExpansion {
                         if (i == 1) {
                             fFloatValue = method3 == null ? 0.0f : ((Float) method3.invoke(thisObject2, new Object[0])).floatValue();
                         }
+                        z2 = false;
                         z3 = method4 != null && ((Boolean) method4.invoke(thisObject2, new Object[0])).booleanValue();
-                        if (method5 != null) {
-                            z2 = false;
-                            if (((Boolean) method5.invoke(thisObject2, new Object[0])).booleanValue()) {
-                                z4 = true;
-                            }
-                        } else {
-                            z2 = false;
-                        }
-                        z4 = z2;
+                        z4 = method5 != null && ((Boolean) method5.invoke(thisObject2, new Object[0])).booleanValue();
                     }
                     boolean zIsOpen = isOpen(fFloatValue, i, z9, z3, z4);
                     method6.invoke(fragment, Boolean.valueOf(zIsOpen));
@@ -232,7 +225,6 @@ final class CombinedQsExpansion {
                 return lambda$installLockedRelease$2(field3, field2, field4, field6, field7, method, field, panelRuntime, method4, method5, field5, chain);
             }
         });
-        panelRuntime.module.deoptimize(method2);
     }
 
     public /* synthetic */ Object lambda$installLockedRelease$1(XposedInterface.Chain chain) throws Throwable {
@@ -384,7 +376,6 @@ final class CombinedQsExpansion {
                 return lambda$installScrollCallback$6(chain);
             }
         });
-        panelRuntime.module.deoptimize(method2);
         panelRuntime.module.deoptimize(panelRuntime.type("com.android.systemui.qs.composefragment.QSFragmentCompose$setListenerCollections$1$1$$ExternalSyntheticLambda0").getDeclaredMethod("invoke", new Class[0]));
     }
 
