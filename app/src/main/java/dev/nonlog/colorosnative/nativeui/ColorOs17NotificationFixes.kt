@@ -247,11 +247,35 @@ internal object ColorOs17NotificationFixes {
             res.getIdentifier("settings_button", "id", "com.android.systemui"),
             res.getIdentifier("dismiss_text", "id", "com.android.systemui"),
         )
+        val closeAll: Int = res.getIdentifier("close_all", "id", "com.android.systemui")
     }
 
     @Volatile private var cachedResIds: ResIds? = null
+    @Volatile private var cachedCloseAllViewRef: WeakReference<View>? = null
     private fun resIds(res: Resources): ResIds =
         cachedResIds ?: ResIds(res).also { cachedResIds = it }
+
+    private fun suppressOplusCloseAllView(anchor: View?) {
+        if (anchor == null || !AospPanelsBridge.isNotificationCardsEnabled()) return
+        runCatching {
+            val existing = cachedCloseAllViewRef?.get()
+            val target = if (existing != null && existing.isAttachedToWindow) {
+                existing
+            } else {
+                val closeId = resIds(anchor.resources).closeAll
+                if (closeId != 0) {
+                    anchor.rootView?.findViewById<View>(closeId)?.also {
+                        cachedCloseAllViewRef = WeakReference(it)
+                    }
+                } else null
+            }
+            if (target != null) {
+                if (target.alpha != 0f) target.alpha = 0f
+                if (target.visibility != View.GONE) target.visibility = View.GONE
+                if (target.isClickable) target.isClickable = false
+            }
+        }
+    }
 
     private val NO_FIELD_SENTINEL: Field = ClipSnapshot::class.java.declaredFields.first()
     private val NO_METHOD_SENTINEL: Method = Any::class.java.declaredMethods.first()
@@ -3000,6 +3024,9 @@ internal object ColorOs17NotificationFixes {
                                 cachedNsslHeight = if (h > 0) h else nssl.resources.displayMetrics.heightPixels
                             }
                             val res = chain.proceed()
+                            if (AospPanelsBridge.isNotificationCardsEnabled() && nssl is ViewGroup) {
+                                suppressOplusCloseAllView(nssl)
+                            }
                             if (AospPanelsBridge.isNotificationCardsEnabled() &&
                                 onKg &&
                                 nssl is ViewGroup
@@ -7148,12 +7175,24 @@ internal object ColorOs17NotificationFixes {
                     var dividerTv = timeParent.findViewWithTag<View>("cosnative_time_divider") as? TextView
                         ?: (if (dividerId != 0) timeParent.findViewById<View>(dividerId) as? TextView else null)
 
-                    if (dividerTv == null) {
+                    if (dividerTv != null) {
+                        dividerTv.tag = "cosnative_time_divider"
+                        if (dividerTv.text?.toString()?.trim() != "•") {
+                            dividerTv.text = "•"
+                        }
+                    } else {
                         val timeIdx = timeParent.indexOfChild(timeTv)
                         val prevChild = if (timeIdx > 0) timeParent.getChildAt(timeIdx - 1) as? TextView else null
                         if (prevChild != null && (prevChild.id == headerDividerId || prevChild.text?.toString()?.trim() == "•")) {
-                            dividerTv = prevChild.also { it.tag = "cosnative_time_divider" }
-                        } else if (timeIdx > 0 && (timeParent is LinearLayout || timeParent.javaClass.name.endsWith("NotificationHeaderView"))) {
+                            dividerTv = prevChild.also {
+                                it.tag = "cosnative_time_divider"
+                                if (it.text?.toString()?.trim() != "•") it.text = "•"
+                            }
+                        } else if (timeIdx > 0 && (timeParent is LinearLayout ||
+                                timeParent.javaClass.name.endsWith("NotificationHeaderView") ||
+                                timeParent.javaClass.name.endsWith("NotificationTopLineView") ||
+                                timeParent.javaClass.simpleName.contains("Header"))
+                        ) {
                             val pad4 = dp(timeParent, 4f)
                             val created = TextView(timeParent.context).apply {
                                 tag = "cosnative_time_divider"
@@ -7832,24 +7871,29 @@ internal object ColorOs17NotificationFixes {
                 "com.oplus.systemui.notification.closeall.OplusCloseAllController",
                 loader
             )?.let { closeClass ->
-                val btnFields = closeClass.declaredFields.filter { View::class.java.isAssignableFrom(it.type) }
-                    .onEach { it.isAccessible = true }
+                val allFields = closeClass.declaredFields.onEach { it.isAccessible = true }
                 closeClass.declaredMethods.filter {
                     it.name.contains("Visible", ignoreCase = true) ||
                         it.name.contains("bind", ignoreCase = true) ||
-                        it.name.contains("update", ignoreCase = true)
+                        it.name.contains("update", ignoreCase = true) ||
+                        it.name.contains("show", ignoreCase = true) ||
+                        it.name.contains("init", ignoreCase = true)
                 }.forEach { method ->
                     deoptimizeSafe(method)
                     ModuleRuntime.hookFast("panels:cos17-hide-closeall:${method.name}:${method.parameterCount}", method, XposedInterface.Hooker { chain ->
                         val res = chain.proceed()
                         if (AospPanelsBridge.isNotificationCardsEnabled()) {
                             val self = chain.thisObject ?: return@Hooker res
-                            btnFields.forEach { f ->
+                            allFields.forEach { f ->
                                 runCatching {
-                                    (f.get(self) as? View)?.apply {
-                                        alpha = 0f
-                                        visibility = View.GONE
-                                        isClickable = false
+                                    val raw = f.get(self)
+                                    val v = (raw as? View)
+                                        ?: ((raw as? Lazy<*>)?.takeIf { it.isInitialized() }?.value as? View)
+                                    if (v != null) {
+                                        v.alpha = 0f
+                                        v.visibility = View.GONE
+                                        v.isClickable = false
+                                        suppressOplusCloseAllView(v)
                                     }
                                 }
                             }
@@ -7859,7 +7903,7 @@ internal object ColorOs17NotificationFixes {
                 }
             }
 
-            HookLog.i(TAG, "Installed native AOSP FooterView restore + ColorOS ClearAll round X button suppression")
+            HookLog.i(TAG, "Installed native AOSP FooterView restore + ColorOS ClearAll/CloseAll suppression")
         }.onFailure {
             HookLog.w(TAG, "Native FooterView / ClearAll suppression hook skipped", it)
         }

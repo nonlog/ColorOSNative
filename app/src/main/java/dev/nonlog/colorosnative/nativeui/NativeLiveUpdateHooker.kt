@@ -163,6 +163,34 @@ internal object NativeLiveUpdateHooker {
             val fake = controllerType.getDeclaredMethod("setCapsuleFakeContainerVisibility", Boolean::class.javaPrimitiveType)
             val chipEmission = chipFilterType.getDeclaredMethod("emit", Any::class.java, Reflect.findClass("kotlin.coroutines.Continuation", loader))
 
+            val chipBundleCallField = runCatching {
+                emptyChipBundle.javaClass.getDeclaredField("call").apply { isAccessible = true }
+            }.getOrNull()
+            val chipBundleNotifsField = runCatching {
+                emptyChipBundle.javaClass.getDeclaredField("notifs").apply { isAccessible = true }
+            }.getOrNull()
+
+            fun findFieldAny(cls: Class<*>?, name: String): java.lang.reflect.Field? {
+                var cur = cls
+                while (cur != null && cur != Any::class.java) {
+                    runCatching { return cur.getDeclaredField(name).apply { isAccessible = true } }
+                    cur = cur.superclass
+                }
+                return null
+            }
+
+            fun isDialerOrCallChip(chip: Any?): Boolean {
+                if (chip == null) return false
+                val key = runCatching { Reflect.callMethod(chip, "getKey") as? String }.getOrNull()
+                    ?: runCatching { findFieldAny(chip.javaClass, "key")?.get(chip) as? String }.getOrNull()
+                    ?: chip.toString()
+                return key.contains("com.google.android.dialer") ||
+                    key.contains("com.android.incallui") ||
+                    key.contains("com.android.dialer") ||
+                    key.contains("com.android.server.telecom") ||
+                    key.equals("OngoingCall", ignoreCase = true)
+            }
+
             ModuleRuntime.hookMethod(chipEmission, object : MethodHook() {
                 override fun before(param: Param) {
                     val owner = param.thisObject ?: return
@@ -170,6 +198,28 @@ internal object NativeLiveUpdateHooker {
                     if (!stateFlowType.isInstance(sink)) return
                     val bundle = param.args[0] ?: return
                     val on = active()
+                    if (on) {
+                        runCatching {
+                            val callChip = chipBundleCallField?.get(bundle) ?: Reflect.callMethod(bundle, "getCall")
+                            if (activeChipType.isInstance(callChip) && callChip != null) {
+                                findFieldAny(callChip.javaClass, "isHidden")?.setBoolean(callChip, false)
+                                val notifsList = (chipBundleNotifsField?.get(bundle) ?: Reflect.callMethod(bundle, "getNotifs")) as? List<*>
+                                if (!notifsList.isNullOrEmpty() && chipBundleNotifsField != null) {
+                                    val filtered = notifsList.filterNot { isDialerOrCallChip(it) }
+                                    if (filtered.size != notifsList.size) {
+                                        chipBundleNotifsField.set(bundle, filtered)
+                                    }
+                                }
+                            } else {
+                                val notifsList = (chipBundleNotifsField?.get(bundle) ?: Reflect.callMethod(bundle, "getNotifs")) as? List<*>
+                                notifsList?.forEach { nChip ->
+                                    if (activeChipType.isInstance(nChip) && nChip != null && isDialerOrCallChip(nChip)) {
+                                        findFieldAny(nChip.javaClass, "isHidden")?.setBoolean(nChip, false)
+                                    }
+                                }
+                            }
+                        }
+                    }
                     val nowActive = chipRelay.accept(sink, bundle, on)
                     if (nowActive != nativeChipActive) {
                         nativeChipActive = nowActive
@@ -500,12 +550,13 @@ internal object NativeLiveUpdateHooker {
 
         private fun installOngoingCallChipRestore(loader: ClassLoader) {
             runCatching {
-                // On ColorOS 17, Android 16/17 Dialer sets requestPromotedOngoing(true) on CallStyle
-                // notifications, causing CallChipInteractor$special$$inlined$map$1$2.emit() to drop
-                // OngoingCallModel.InCall -> NoCall assuming NotifChipsViewModel will render it,
-                // even when ColorOS did not populate promotedContent (promotedContent == null).
-                // Force getRequestedPromotion() -> false whenever promotedContent == null so
-                // CallChipViewModel always emits the native Android 17 [phone 00:24] chronometer chip.
+                // On ColorOS 17:
+                // 1) Dialer sets requestedPromotion=true AND PromotedNotificationContentExtractor populates promotedContent != null,
+                //    causing CallChipInteractor to emit Call=Inactive (delegating to Notifs, which fails when startTime=0 -> 1970 countdown).
+                // 2) ColorOS UidObserver keeps com.google.android.dialer isAppVisible=true even on Launcher Home screen,
+                //    setting OngoingActivityChipModel.Active.isHidden=true and hiding ongoing_activity_chip_primary (View.GONE).
+                // Clear promotedContent=null, requestedPromotion=false, and isAppVisible=false on OngoingCallModel.InCall
+                // so CallChipViewModel always drives ongoing_activity_chip_primary 1:1 with stock Android 17 (marble).
                 val inCallClass = Reflect.findClassIfExists(
                     "com.android.systemui.statusbar.phone.ongoingcall.shared.model.OngoingCallModel\$InCall",
                     loader
@@ -516,6 +567,9 @@ internal object NativeLiveUpdateHooker {
                 val getReqPromo = inCallClass.declaredMethods.firstOrNull {
                     it.name == "getRequestedPromotion" && it.parameterCount == 0
                 }?.apply { isAccessible = true }
+                val getAppVis = inCallClass.declaredMethods.firstOrNull {
+                    (it.name == "isAppVisible" || it.name == "getIsAppVisible") && it.parameterCount == 0
+                }?.apply { isAccessible = true }
 
                 val promoContentField = runCatching {
                     inCallClass.getDeclaredField("promotedContent").apply { isAccessible = true }
@@ -523,11 +577,25 @@ internal object NativeLiveUpdateHooker {
                 val reqPromoField = runCatching {
                     inCallClass.getDeclaredField("requestedPromotion").apply { isAccessible = true }
                 }.getOrNull()
+                val appVisField = runCatching {
+                    inCallClass.getDeclaredField("isAppVisible").apply { isAccessible = true }
+                }.getOrNull()
 
-                // ColorOS StatusBarVisibilityInteractor$canShowOngoingActivityChips$1 checks `!z4`
-                // where arg[3] (z4) is OplusStatusBarVisibilityInteractorEx.getMiniCapsuleShowing().
-                // When native Live Update chips are active, clear z4 so Compose StatusBarRootKt
-                // keeps OngoingActivityChips visible instead of suppressing areChipsAllowed -> false.
+                fun normalizeInCallModel(model: Any?) {
+                    if (model == null || !inCallClass.isInstance(model)) return
+                    runCatching { promoContentField?.set(model, null) }
+                    runCatching { reqPromoField?.setBoolean(model, false) }
+                    runCatching { appVisField?.setBoolean(model, false) }
+                }
+
+                ModuleRuntime.hookAllConstructors(inCallClass, object : MethodHook() {
+                    override fun after(param: Param) {
+                        if (active() && param.throwable == null) {
+                            normalizeInCallModel(param.thisObject)
+                        }
+                    }
+                })
+
                 Reflect.findClassIfExists(
                     "com.android.systemui.statusbar.pipeline.shared.domain.interactor.StatusBarVisibilityInteractor\$canShowOngoingActivityChips\$1",
                     loader
@@ -553,12 +621,6 @@ internal object NativeLiveUpdateHooker {
                     })
                 }
 
-                fun hasPromotedContent(model: Any): Boolean = runCatching {
-                    val byField = promoContentField?.get(model)
-                    if (byField != null) return@runCatching true
-                    getPromoContent?.invoke(model) != null
-                }.getOrDefault(false)
-
                 Reflect.findClassIfExists(
                     "com.android.systemui.statusbar.chips.call.domain.interactor.CallChipInteractor\$special\$\$inlined\$map\$1\$2",
                     loader
@@ -566,27 +628,60 @@ internal object NativeLiveUpdateHooker {
                     ModuleRuntime.hookMethod(emitM, object : MethodHook() {
                         override fun before(param: Param) {
                             if (!active()) return
-                            val model = param.args.getOrNull(0) ?: return
-                            if (!inCallClass.isInstance(model)) return
-                            if (!hasPromotedContent(model)) {
-                                runCatching { reqPromoField?.setBoolean(model, false) }
-                            }
+                            normalizeInCallModel(param.args.getOrNull(0))
                         }
                     })
                 }
 
+                if (getPromoContent != null) {
+                    ModuleRuntime.hookMethod(getPromoContent, object : MethodHook() {
+                        override fun after(param: Param) {
+                            if (active() && param.throwable == null) param.result = null
+                        }
+                    })
+                }
                 if (getReqPromo != null) {
                     ModuleRuntime.hookMethod(getReqPromo, object : MethodHook() {
                         override fun after(param: Param) {
-                            if (!active() || param.throwable != null) return
-                            val model = param.thisObject ?: return
-                            if (param.result == true && !hasPromotedContent(model)) {
-                                param.result = false
-                            }
+                            if (active() && param.throwable == null) param.result = false
                         }
                     })
-                    HookLog.i(TAG, "Installed OngoingCallModel.InCall CallChip & StatusBarVisibilityInteractor restore hooks")
                 }
+                if (getAppVis != null) {
+                    ModuleRuntime.hookMethod(getAppVis, object : MethodHook() {
+                        override fun after(param: Param) {
+                            if (active() && param.throwable == null) param.result = false
+                        }
+                    })
+                }
+
+                listOf(
+                    "com.android.systemui.statusbar.chips.ui.model.OngoingActivityChipModel\$Active",
+                    "com.android.systemui.statusbar.chips.ui.model.OngoingActivityChipModel\$Active\$IconOnly",
+                    "com.android.systemui.statusbar.chips.ui.model.OngoingActivityChipModel\$Active\$Timer",
+                    "com.android.systemui.statusbar.chips.ui.model.OngoingActivityChipModel\$Active\$Countdown",
+                ).forEach { fqcn ->
+                    Reflect.findClassIfExists(fqcn, loader)?.declaredMethods?.firstOrNull {
+                        it.name == "isHidden" && it.parameterCount == 0
+                    }?.let { isHiddenM ->
+                        ModuleRuntime.hookMethod(isHiddenM, object : MethodHook() {
+                            override fun after(param: Param) {
+                                if (!active() || param.throwable != null || param.result != true) return
+                                val chip = param.thisObject ?: return
+                                val key = runCatching { Reflect.callMethod(chip, "getKey") as? String }.getOrNull().orEmpty()
+                                if (key.isEmpty() ||
+                                    key.equals("OngoingCall", ignoreCase = true) ||
+                                    key.contains("com.google.android.dialer") ||
+                                    key.contains("com.android.incallui") ||
+                                    key.contains("com.android.dialer")
+                                ) {
+                                    param.result = false
+                                }
+                            }
+                        })
+                    }
+                }
+                HookLog.i(TAG, "Installed OngoingCallModel.InCall CallChip (isAppVisible/promotedContent reset) & StatusBarVisibilityInteractor restore hooks")
             }.onFailure {
                 HookLog.w(TAG, "OngoingCallModel.InCall CallChip restore skipped", it)
             }
