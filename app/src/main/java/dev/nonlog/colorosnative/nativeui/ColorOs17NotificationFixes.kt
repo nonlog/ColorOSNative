@@ -3839,7 +3839,7 @@ internal object ColorOs17NotificationFixes {
                         }
                     }
                 }
-                val effectiveExpanded = (expanded || isChanging) && activeChildRows >= 2
+                val effectiveExpanded = expanded && activeChildRows >= 2
                 if (!isChanging) {
                     if (effectiveExpanded) {
                         if (groupHeader.visibility != View.VISIBLE) groupHeader.visibility = View.VISIBLE
@@ -3895,15 +3895,72 @@ internal object ColorOs17NotificationFixes {
                 }
             }
 
+            fun syncGroupSurfacesImmediateOnToggle(container: View, nowExpanded: Boolean) {
+                runCatching {
+                    val summaryRow = (runCatching { nccContainingField?.get(container) as? View }.getOrNull())
+                        ?: (getObjectFieldInHierarchy(container, "mContainingNotification") as? View)
+                    val attached = getObjectFieldInHierarchy(container, "mAttachedChildren") as? List<*>
+                    if (nowExpanded) {
+                        if (summaryRow != null) {
+                            runCatching { findFieldInHierarchy(summaryRow.javaClass, "mShowNoBackground")?.setBoolean(summaryRow, true) }
+                        }
+                        attached?.forEach { c ->
+                            val childRow = c as? View ?: return@forEach
+                            runCatching { findFieldInHierarchy(childRow.javaClass, "mShowNoBackground")?.setBoolean(childRow, false) }
+                            (getObjectFieldInHierarchy(childRow, "mBackgroundNormal") as? View)?.let { cBg ->
+                                if (cBg.visibility != View.VISIBLE) cBg.visibility = View.VISIBLE
+                                if (cBg.alpha < 0.99f) cBg.alpha = 1f
+                                runCatching { findFieldInHierarchy(cBg.javaClass, "mDrawableAlpha")?.setInt(cBg, 255) }
+                                ensureFallbackRowSurfaceFill(childRow, cBg)
+                            }
+                            childRow.invalidate()
+                        }
+                    } else {
+                        if (summaryRow != null) {
+                            runCatching { findFieldInHierarchy(summaryRow.javaClass, "mShowNoBackground")?.setBoolean(summaryRow, false) }
+                            runCatching { cachedPublicMethod(summaryRow.javaClass, "setBottomOverlap", 1)?.invoke(summaryRow, 0) }
+                            (getObjectFieldInHierarchy(summaryRow, "mBackgroundNormal") as? View)?.let { sBg ->
+                                runCatching { findFieldInHierarchy(sBg.javaClass, "mBottomOverlap")?.setInt(sBg, 0) }
+                                if (sBg.visibility != View.VISIBLE) sBg.visibility = View.VISIBLE
+                                if (sBg.alpha < 0.99f) sBg.alpha = 1f
+                                runCatching { findFieldInHierarchy(sBg.javaClass, "mDrawableAlpha")?.setInt(sBg, 255) }
+                                ensureFallbackRowSurfaceFill(summaryRow, sBg)
+                            }
+                        }
+                        attached?.forEach { c ->
+                            val childRow = c as? View ?: return@forEach
+                            runCatching { findFieldInHierarchy(childRow.javaClass, "mShowNoBackground")?.setBoolean(childRow, true) }
+                            (getObjectFieldInHierarchy(childRow, "mBackgroundNormal") as? View)?.let { cBg ->
+                                if (cBg.visibility == View.VISIBLE) cBg.visibility = View.INVISIBLE
+                            }
+                            childRow.invalidate()
+                        }
+                    }
+                    syncExpandedGroupHeaderCardSurface(container)
+                    if (summaryRow != null) {
+                        AospPanelsBridge.onRowGeometryChanged(summaryRow)
+                        summaryRow.invalidate()
+                    }
+                }
+            }
+
             nccClass?.declaredMethods?.filter {
                 ((it.name == "updateHeaderForExpansion" || it.name == "setChildrenExpanded" || it.name == "removeNotification") && it.parameterCount == 1) ||
                     ((it.name == "updateChildrenClipping" || it.name == "applyRoundnessAndInvalidate") && it.parameterCount == 0)
             }?.forEach { method ->
                 deoptimizeSafe(method)
+                val isSetExpanded = method.name == "setChildrenExpanded"
                 ModuleRuntime.hookFast("panels:cos17-ncc-hdr-card:${method.name}", method, XposedInterface.Hooker { chain ->
                     val res = chain.proceed()
                     if (AospPanelsBridge.isNotificationCardsEnabled()) {
-                        (chain.thisObject as? View)?.let { syncExpandedGroupHeaderCardSurface(it) }
+                        (chain.thisObject as? View)?.let { ncc ->
+                            if (isSetExpanded) {
+                                val expArg = (chain.args.getOrNull(0) as? Boolean) ?: false
+                                syncGroupSurfacesImmediateOnToggle(ncc, expArg)
+                            } else {
+                                syncExpandedGroupHeaderCardSurface(ncc)
+                            }
+                        }
                     }
                     res
                 })
@@ -4290,6 +4347,63 @@ internal object ColorOs17NotificationFixes {
                             }
                         }
                         res
+                    })
+                }
+
+                // Prevent ColorOS stuck isChildrenExpandedAnimating=true and setGroupExpandContentAlpha(0f)
+                // from zeroing collapsed single-line preview alpha & child spacing after GroupOverlayContainerView suppression!
+                rowExClass.declaredMethods.firstOrNull {
+                    it.name == "setChildrenExpandedAnimating" && it.parameterCount == 1
+                }?.let { m ->
+                    deoptimizeSafe(m)
+                    ModuleRuntime.hookFast("panels:cos17-no-stuck-group-anim-set", m, XposedInterface.Hooker { chain ->
+                        if (AospPanelsBridge.isNotificationCardsEnabled()) chain.proceed(arrayOf<Any?>(false)) else chain.proceed()
+                    })
+                }
+                rowExClass.declaredMethods.firstOrNull {
+                    it.name == "isChildrenExpandedAnimating" && it.parameterCount == 0
+                }?.let { m ->
+                    deoptimizeSafe(m)
+                    ModuleRuntime.hookFast("panels:cos17-no-stuck-group-anim-get", m, XposedInterface.Hooker { chain ->
+                        if (AospPanelsBridge.isNotificationCardsEnabled()) false else chain.proceed()
+                    })
+                }
+                rowExClass.declaredMethods.firstOrNull {
+                    it.name == "setGroupExpandContentAlpha" && it.parameterCount == 1
+                }?.let { m ->
+                    deoptimizeSafe(m)
+                    ModuleRuntime.hookFast("panels:cos17-keep-group-content-alpha-rowex", m, XposedInterface.Hooker { chain ->
+                        if (AospPanelsBridge.isNotificationCardsEnabled()) chain.proceed(arrayOf<Any?>(1.0f)) else chain.proceed()
+                    })
+                }
+                rowExClass.declaredMethods.firstOrNull {
+                    it.name == "getGroupExpandContentAlpha" && it.parameterCount == 0
+                }?.let { m ->
+                    deoptimizeSafe(m)
+                    ModuleRuntime.hookFast("panels:cos17-get-group-content-alpha-rowex", m, XposedInterface.Hooker { chain ->
+                        if (AospPanelsBridge.isNotificationCardsEnabled()) 1.0f else chain.proceed()
+                    })
+                }
+            }
+
+            Reflect.findClassIfExists(
+                "com.oplus.systemui.statusbar.notification.stack.OplusExpandableViewStateExImpl",
+                loader
+            )?.let { vsExClass ->
+                vsExClass.declaredMethods.firstOrNull {
+                    it.name == "setGroupExpandContentAlpha" && it.parameterCount == 1
+                }?.let { m ->
+                    deoptimizeSafe(m)
+                    ModuleRuntime.hookFast("panels:cos17-keep-group-content-alpha-vsex", m, XposedInterface.Hooker { chain ->
+                        if (AospPanelsBridge.isNotificationCardsEnabled()) chain.proceed(arrayOf<Any?>(1.0f)) else chain.proceed()
+                    })
+                }
+                vsExClass.declaredMethods.firstOrNull {
+                    it.name == "getGroupExpandContentAlpha" && it.parameterCount == 0
+                }?.let { m ->
+                    deoptimizeSafe(m)
+                    ModuleRuntime.hookFast("panels:cos17-get-group-content-alpha-vsex", m, XposedInterface.Hooker { chain ->
+                        if (AospPanelsBridge.isNotificationCardsEnabled()) 1.0f else chain.proceed()
                     })
                 }
             }
@@ -5172,7 +5286,9 @@ internal object ColorOs17NotificationFixes {
                         } else {
                             if (summaryRow != null) {
                                 runCatching { findFieldInHierarchy(summaryRow.javaClass, "mShowNoBackground")?.setBoolean(summaryRow, false) }
+                                runCatching { cachedPublicMethod(summaryRow.javaClass, "setBottomOverlap", 1)?.invoke(summaryRow, 0) }
                                 (getObjectFieldInHierarchy(summaryRow, "mBackgroundNormal") as? View)?.let { sBg ->
+                                    runCatching { findFieldInHierarchy(sBg.javaClass, "mBottomOverlap")?.setInt(sBg, 0) }
                                     if (sBg.visibility != View.VISIBLE) sBg.visibility = View.VISIBLE
                                     if (sBg.alpha < 0.99f) sBg.alpha = 1f
                                 }

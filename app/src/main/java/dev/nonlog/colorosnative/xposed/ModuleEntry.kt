@@ -78,6 +78,15 @@ class ModuleEntry : XposedModule() {
             }
             "com.android.settings",
             "com.oplus.wirelesssettings",
+            "com.oplus.notificationmanager",
+            "com.oplus.securitypermission",
+            "com.oplus.battery",
+            "com.oplus.eyeprotect",
+            "com.oplus.linker",
+            "com.coloros.phonemanager",
+            "com.oplus.phonemanager",
+            "com.oplus.pscanvas",
+            "com.android.phone",
             "com.google.android.permissioncontroller",
             "com.android.launcher" -> {
                 NativeSettingsHooker.hook(pkg, loader)
