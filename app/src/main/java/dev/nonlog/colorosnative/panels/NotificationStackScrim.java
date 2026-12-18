@@ -559,61 +559,63 @@ final class NotificationStackScrim {
                 }
             } catch (Throwable ignoredPad) {
             }
-            if (stackScrollY > 0) {
-                int minVisTop = Integer.MAX_VALUE;
-                int sCount = stackGroup.getChildCount();
-                for (int idx = 0; idx < sCount; idx++) {
-                    View child = stackGroup.getChildAt(idx);
-                    if (child == null || child.getVisibility() != View.VISIBLE || child.getAlpha() <= 0.05f || child.getHeight() <= 0) {
-                        continue;
+            int minVisTop = Integer.MAX_VALUE;
+            boolean firstIsHeader = false;
+            int sCount = stackGroup.getChildCount();
+            for (int idx = 0; idx < sCount; idx++) {
+                View child = stackGroup.getChildAt(idx);
+                if (child == null || child.getVisibility() != View.VISIBLE || child.getAlpha() <= 0.05f || child.getHeight() <= 0) {
+                    continue;
+                }
+                String simple = child.getClass().getSimpleName();
+                boolean isHeader = simple.contains("SectionHeader");
+                boolean isRow = simple.endsWith("ExpandableNotificationRow");
+                if (!isHeader && !isRow) {
+                    continue;
+                }
+                int clipTop = 0;
+                try {
+                    if (!this.clipTopAmountResolved) {
+                        this.clipTopAmountResolved = true;
+                        this.clipTopAmountMethod = child.getClass().getMethod("getClipTopAmount");
                     }
-                    String simple = child.getClass().getSimpleName();
-                    boolean isHeader = simple.contains("SectionHeader");
-                    boolean isRow = simple.endsWith("ExpandableNotificationRow");
-                    if (!isHeader && !isRow) {
-                        continue;
-                    }
-                    int clipTop = 0;
-                    try {
-                        if (!this.clipTopAmountResolved) {
-                            this.clipTopAmountResolved = true;
-                            this.clipTopAmountMethod = child.getClass().getMethod("getClipTopAmount");
+                    if (this.clipTopAmountMethod != null) {
+                        Object cv = this.clipTopAmountMethod.invoke(child);
+                        if (cv instanceof Number) {
+                            clipTop = Math.max(0, ((Number) cv).intValue());
                         }
-                        if (this.clipTopAmountMethod != null) {
-                            Object cv = this.clipTopAmountMethod.invoke(child);
-                            if (cv instanceof Number) {
-                                clipTop = Math.max(0, ((Number) cv).intValue());
-                            }
-                        }
-                    } catch (Throwable ignoredClip) {
                     }
-                    if (clipTop >= child.getHeight() - 4) {
-                        continue;
-                    }
-                    int childScreenTop = stackWinTop + Math.round(child.getY());
-                    int visBottom = childScreenTop + child.getHeight();
-                    if (visBottom <= stackWinTop + 10) {
-                        continue;
-                    }
-                    int visTop = childScreenTop + clipTop;
-                    if (visTop < minVisTop) {
-                        minVisTop = visTop;
-                    }
+                } catch (Throwable ignoredClip) {
                 }
-                int scrolledTrayTop = nsslTopPad > 0 ? (stackWinTop + nsslTopPad) : currentTop;
-                if (minVisTop != Integer.MAX_VALUE && minVisTop > scrolledTrayTop) {
-                    scrolledTrayTop = minVisTop;
+                if (clipTop >= child.getHeight() - 4) {
+                    continue;
                 }
-                if (scrolledTrayTop > currentTop) {
-                    return scrolledTrayTop;
+                int childScreenTop = stackWinTop + Math.round(child.getY());
+                int visBottom = childScreenTop + child.getHeight();
+                if (visBottom <= stackWinTop + 10) {
+                    continue;
                 }
-                return currentTop;
+                int visTop = childScreenTop + clipTop;
+                if (visTop < minVisTop) {
+                    minVisTop = visTop;
+                    firstIsHeader = isHeader;
+                }
             }
-            if (nsslTopPad > 0) {
-                int deterministicTrayTop = stackWinTop + nsslTopPad;
-                if (deterministicTrayTop > currentTop) {
-                    return deterministicTrayTop;
+            int trayInsetPx = Math.round((firstIsHeader ? 8.0f : 16.0f) * density);
+            int baseTrayTop = nsslTopPad > 0 ? Math.max(currentTop, stackWinTop + nsslTopPad) : currentTop;
+            if (minVisTop != Integer.MAX_VALUE) {
+                int symmetricTop = minVisTop - trayInsetPx;
+                if (stackScrollY > 0) {
+                    int scrolledTrayTop = Math.max(baseTrayTop, symmetricTop);
+                    if (scrolledTrayTop > currentTop) {
+                        return scrolledTrayTop;
+                    }
+                } else if (symmetricTop > baseTrayTop) {
+                    return symmetricTop;
                 }
+            }
+            if (baseTrayTop > currentTop) {
+                return baseTrayTop;
             }
         } catch (Throwable ignored) {
         }

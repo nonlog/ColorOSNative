@@ -23,6 +23,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.animation.PathInterpolator
 import android.widget.CompoundButton
+import android.widget.ImageView
 import android.widget.TextView
 import dev.nonlog.colorosnative.xposed.HookLog
 import dev.nonlog.colorosnative.xposed.MethodHook
@@ -111,7 +112,7 @@ internal object NativeSettingsHooker {
             android.R.color.system_surface_container_high_dark,
         ),
         "coui_search_view_selector_color_normal" to sysSpec(
-            android.R.color.system_surface_container_high_light,
+            android.R.color.system_surface_container_lowest_light,
             android.R.color.system_surface_container_high_dark,
         ),
         // COUI primary / accent / text tokens
@@ -308,9 +309,123 @@ internal object NativeSettingsHooker {
         return runCatching {
             context.getColor(
                 if (night) android.R.color.system_surface_container_high_dark
-                else android.R.color.system_surface_container_high_light
+                else android.R.color.system_surface_container_lowest_light
             )
-        }.getOrDefault(if (night) 0xFF272B2C.toInt() else 0xFFE4E9E9.toInt())
+        }.getOrDefault(if (night) 0xFF272B2C.toInt() else Color.WHITE)
+    }
+
+    private fun resolveSearchPillStrokeColor(context: Context): Int {
+        val night = isNight(context.resources)
+        val resName = if (night) "system_outline_variant_dark" else "system_outline_variant_light"
+        return runCatching {
+            val id = Resources.getSystem().getIdentifier(resName, "color", "android")
+            if (id != 0) {
+                context.getColor(id)
+            } else {
+                val base = context.getColor(
+                    if (night) android.R.color.system_outline_dark else android.R.color.system_outline_light
+                )
+                (0x55 shl 24) or (base and 0x00FFFFFF)
+            }
+        }.getOrDefault(if (night) 0xFF3F484A.toInt() else 0xFFBFC8CA.toInt())
+    }
+
+    private val homepageIconAccentCache = Collections.synchronizedMap(WeakHashMap<android.graphics.drawable.Drawable.ConstantState, Int>())
+
+    private fun extractDominantIconAccent(drawable: android.graphics.drawable.Drawable?, fallback: Int): Int {
+        if (drawable == null) return fallback
+        val cs = drawable.constantState
+        if (cs != null) {
+            homepageIconAccentCache[cs]?.let { return it }
+        }
+        val sampled = runCatching {
+            val sz = 24
+            val bmp = android.graphics.Bitmap.createBitmap(sz, sz, android.graphics.Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bmp)
+            val oldBounds = android.graphics.Rect(drawable.bounds)
+            drawable.setBounds(0, 0, sz, sz)
+            drawable.draw(canvas)
+            drawable.bounds = oldBounds
+            var rSum = 0L
+            var gSum = 0L
+            var bSum = 0L
+            var wSum = 0L
+            val px = IntArray(sz * sz)
+            bmp.getPixels(px, 0, sz, 0, 0, sz, sz)
+            bmp.recycle()
+            for (c in px) {
+                val a = (c ushr 24) and 0xFF
+                if (a < 48) continue
+                val r = (c ushr 16) and 0xFF
+                val g = (c ushr 8) and 0xFF
+                val b = c and 0xFF
+                val sat = maxOf(r, g, b) - minOf(r, g, b)
+                val weight = (a * (16 + sat)).toLong()
+                rSum += r * weight
+                gSum += g * weight
+                bSum += b * weight
+                wSum += weight
+            }
+            if (wSum > 0L) {
+                Color.rgb((rSum / wSum).toInt(), (gSum / wSum).toInt(), (bSum / wSum).toInt())
+            } else {
+                fallback
+            }
+        }.getOrDefault(fallback)
+        if (cs != null) {
+            homepageIconAccentCache[cs] = sampled
+        }
+        return sampled
+    }
+
+    private fun styleSearchViewPill(v: View, searchPillBg: Int) {
+        val ctx = v.context
+        val strokeColor = resolveSearchPillStrokeColor(ctx)
+        val strokeW = dp(ctx, 1f).coerceAtLeast(1)
+        val minH = dp(ctx, 52f)
+        val rad = dp(ctx, 28f).toFloat()
+        fun makePillDrawable(): GradientDrawable = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = rad
+            setColor(searchPillBg)
+            setStroke(strokeW, strokeColor)
+        }
+        runCatching {
+            findMethodInHierarchy(v.javaClass, "setSearchBackgroundColor", 1)
+                ?.invoke(v, ColorStateList.valueOf(searchPillBg))
+        }
+        var appliedToInner = false
+        for (fieldName in arrayOf("mSearchBarBackgroundView", "mBackgroundView", "mSearchView", "mInputContainer")) {
+            val sub = runCatching { findFieldInHierarchy(v.javaClass, fieldName)?.get(v) as? View }.getOrNull()
+            if (sub != null) {
+                sub.minimumHeight = minH
+                sub.background = makePillDrawable()
+                appliedToInner = true
+            }
+        }
+        if (!appliedToInner && v is ViewGroup) {
+            for (i in 0 until v.childCount) {
+                val c = v.getChildAt(i) ?: continue
+                if (c is TextView || c is ImageView) continue
+                val idName = if (c.id != View.NO_ID) {
+                    runCatching { v.resources.getResourceEntryName(c.id) }.getOrNull() ?: ""
+                } else ""
+                val fullWidthChild = v.width <= 0 || c.width <= 0 || c.width >= (v.width * 3) / 4
+                if (fullWidthChild && (idName.contains("background", ignoreCase = true) ||
+                        idName.contains("bar", ignoreCase = true) ||
+                        c.background != null)
+                ) {
+                    c.minimumHeight = minH
+                    c.background = makePillDrawable()
+                    appliedToInner = true
+                    break
+                }
+            }
+        }
+        if (!appliedToInner) {
+            v.minimumHeight = minH
+            v.background = makePillDrawable()
+        }
     }
 
     private fun resolvePrimaryColor(context: Context): Int {
@@ -547,7 +662,7 @@ internal object NativeSettingsHooker {
         val queue = ArrayDeque<View>()
         queue.add(root)
         var visited = 0
-        while (queue.isNotEmpty() && visited < 120) {
+        while (queue.isNotEmpty() && visited < 400) {
             val v = queue.removeFirst()
             visited++
             val clsName = v.javaClass.name
@@ -561,20 +676,7 @@ internal object NativeSettingsHooker {
                     }
                 }
                 clsName.contains("SearchViewAnimate") || clsName.contains("COUISearchBar") -> {
-                    runCatching {
-                        findMethodInHierarchy(v.javaClass, "setSearchBackgroundColor", 1)
-                            ?.invoke(v, ColorStateList.valueOf(searchPillBg))
-                    }
-                    runCatching {
-                        val bgView = findFieldInHierarchy(v.javaClass, "mSearchBarBackgroundView")?.get(v) as? View
-                        if (bgView != null) {
-                            bgView.background = GradientDrawable().apply {
-                                shape = GradientDrawable.RECTANGLE
-                                cornerRadius = dp(v.context, 28f).toFloat()
-                                setColor(searchPillBg)
-                            }
-                        }
-                    }
+                    styleSearchViewPill(v, searchPillBg)
                 }
             }
             if (v is ViewGroup) {
@@ -627,6 +729,24 @@ internal object NativeSettingsHooker {
                     (chain.thisObject as? Activity)?.let { applyActivitySurface(it) }
                     res
                 })
+            }
+            listOf(
+                "com.coui.appcompat.searchview.COUISearchViewAnimate",
+                "com.coui.appcompat.searchview.COUISearchBar",
+            ).forEach { fqcn ->
+                Reflect.findClassIfExists(fqcn, loader)?.declaredMethods?.filter {
+                    it.name == "onFinishInflate" || it.name == "onAttachedToWindow" || it.name == "onLayout"
+                }?.forEach { sm ->
+                    ModuleRuntime.hookFast("settings:searchbar-${sm.declaringClass.simpleName}:${sm.name}", sm, XposedInterface.Hooker { chain ->
+                        val res = chain.proceed()
+                        if (isThemeEnabled()) {
+                            (chain.thisObject as? View)?.let { sv ->
+                                styleSearchViewPill(sv, resolveSearchPillColor(sv.context))
+                            }
+                        }
+                        res
+                    })
+                }
             }
         }.onFailure {
             HookLog.w(TAG, "Settings Activity surface hook skipped", it)
@@ -711,6 +831,32 @@ internal object NativeSettingsHooker {
 
                         val cardColor = resolveCardSurfaceColor(ctx)
                         cardBgColorField?.setInt(view, cardColor)
+
+                        // Expressive 40dp pastel circular category icon badges on SettingsHomepageActivity
+                        if (isHomepage && !isHomepageAccountCard) {
+                            val iconIv = view.findViewById<View>(android.R.id.icon) as? ImageView
+                            if (iconIv != null && iconIv.drawable != null) {
+                                val badgeSz = dp(ctx, 40f)
+                                val iconPad = dp(ctx, 8f)
+                                val night = isNight(ctx.resources)
+                                val accent = extractDominantIconAccent(iconIv.drawable, resolvePrimaryColor(ctx))
+                                val badgeAlpha = if (night) 0x3D else 0x29
+                                val badgeFill = (badgeAlpha shl 24) or (accent and 0x00FFFFFF)
+                                iconIv.layoutParams?.let { ilp ->
+                                    if (ilp.width != badgeSz || ilp.height != badgeSz) {
+                                        ilp.width = badgeSz
+                                        ilp.height = badgeSz
+                                        iconIv.layoutParams = ilp
+                                    }
+                                }
+                                iconIv.setPadding(iconPad, iconPad, iconPad, iconPad)
+                                iconIv.scaleType = ImageView.ScaleType.FIT_CENTER
+                                iconIv.background = GradientDrawable().apply {
+                                    shape = GradientDrawable.OVAL
+                                    setColor(badgeFill)
+                                }
+                            }
+                        }
 
                         // Remove internal COUI preference dividers
                         if (view is ViewGroup) {
