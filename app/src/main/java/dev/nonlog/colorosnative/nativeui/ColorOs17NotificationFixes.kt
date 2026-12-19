@@ -1197,34 +1197,14 @@ internal object ColorOs17NotificationFixes {
     }
 
     /**
-     * Suppresses ColorOS's non-AOSP `FlashlightNotification` & Fluid Cloud `FlashlightSeedlingChecker`
-     * ("On / Torch" giant dark-teal banner card on Lockscreen/Shade) when AOSP Notification Cards are
-     * active, matching stock Android 17 (`marble`) where Torch is controlled strictly via QS tile / lockscreen shortcut.
+     * Preserves ColorOS 17 Flashlight Fluid Cloud (`FlashlightSeedlingChecker`) and notification card
+     * (`FlashlightNotification`) whenever Fluid Cloud fallback is enabled (or Native Live Update is off).
+     * Only when Pure Native Live Update mode explicitly disables Fluid Cloud fallback (`!cosFallback`),
+     * `triggerFlashlightSeedling(true, ...)` returns `false` so `FlashlightNotification` falls back to
+     * its standard Android notification card (`sendNotification$1(true)`) rather than dropping both.
      */
     private fun installFlashlightNotificationSuppression(loader: ClassLoader) {
         runCatching {
-            Reflect.findClassIfExists(
-                "com.oplus.systemui.notification.flashlight.FlashlightNotification",
-                loader
-            )?.let { flashNotifClass ->
-                val cancelMethod = flashNotifClass.declaredMethods.firstOrNull {
-                    it.name.startsWith("cancelNotification") && it.parameterCount == 0
-                }?.apply { isAccessible = true }
-
-                flashNotifClass.declaredMethods.filter {
-                    it.name == "onFlashlightChanged" || it.name.startsWith("sendNotification")
-                }.forEach { method ->
-                    deoptimizeSafe(method)
-                    ModuleRuntime.hookFast("panels:cos17-suppress-torch-notif:${method.name}:${method.parameterCount}", method, XposedInterface.Hooker { chain ->
-                        if (!AospPanelsBridge.isNotificationCardsEnabled()) return@Hooker chain.proceed()
-                        runCatching {
-                            chain.thisObject?.let { cancelMethod?.invoke(it) }
-                        }
-                        null
-                    })
-                }
-            }
-
             Reflect.findClassIfExists(
                 "com.oplus.systemui.notification.flashlight.FlashlightSeedlingChecker",
                 loader
@@ -1232,13 +1212,16 @@ internal object ColorOs17NotificationFixes {
                 it.name == "triggerFlashlightSeedling"
             }?.forEach { method ->
                 deoptimizeSafe(method)
-                ModuleRuntime.hookFast("panels:cos17-suppress-torch-seedling:${method.parameterCount}", method, XposedInterface.Hooker { chain ->
-                    if (AospPanelsBridge.isNotificationCardsEnabled()) false else chain.proceed()
+                ModuleRuntime.hookFast("panels:cos17-torch-seedling-routing:${method.parameterCount}", method, XposedInterface.Hooker { chain ->
+                    val turningOn = (chain.args.getOrNull(0) as? Boolean) == true
+                    val pureNativeNoFluidCloud = ModuleRuntime.getBool(PrefKeys.NATIVE_LIVE_UPDATE, false) &&
+                        !ModuleRuntime.getBool(PrefKeys.NATIVE_LIVE_UPDATE_COS_FALLBACK, true)
+                    if (turningOn && pureNativeNoFluidCloud) false else chain.proceed()
                 })
             }
-            HookLog.i(TAG, "Installed ColorOS FlashlightNotification / Torch Fluid Cloud card suppression")
+            HookLog.i(TAG, "Installed ColorOS Flashlight Fluid Cloud & notification card routing")
         }.onFailure {
-            HookLog.w(TAG, "FlashlightNotification suppression hook skipped", it)
+            HookLog.w(TAG, "Flashlight Fluid Cloud routing hook skipped", it)
         }
     }
 
