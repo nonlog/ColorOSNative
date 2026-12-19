@@ -1291,7 +1291,23 @@ internal object ColorOs17NotificationFixes {
                     return shelf != null && AospPanelsBridge.isRowOnKeyguard(shelf)
                 }
 
+                class PackedShelfPlan(
+                    views: List<View>,
+                    dot: View,
+                    val padH: Int,
+                    val iconSize: Int,
+                    val iconGap: Int,
+                    val dotSize: Int,
+                    val shelfH: Int,
+                ) {
+                    val viewRefs: List<WeakReference<View>> = views.map { WeakReference(it) }
+                    val dotViewRef: WeakReference<View> = WeakReference(dot)
+                }
+
                 val restoredShelfIcons = Collections.synchronizedMap(WeakHashMap<Any, WeakReference<ImageView>>())
+                val packedShelfCloneIcons = Collections.synchronizedMap(WeakHashMap<View, ImageView>())
+                val shelfPackedPlans = Collections.synchronizedMap(WeakHashMap<ViewGroup, PackedShelfPlan>())
+                val shelfOverflowDots = Collections.synchronizedMap(WeakHashMap<ViewGroup, WeakReference<View>>())
                 var latestNotifIconMgrRef: WeakReference<Any>? = null
                 var latestIconBuilderField: Field? = null
                 var latestGetDescriptorsMethod: Method? = null
@@ -1966,7 +1982,6 @@ internal object ColorOs17NotificationFixes {
                 }
 
                 val rowShelfIconCache = Collections.synchronizedMap(WeakHashMap<View, WeakReference<ImageView>>())
-                val packedShelfCloneIcons = Collections.synchronizedMap(WeakHashMap<View, ImageView>())
                 val keyguardShelfTargetY = Collections.synchronizedMap(WeakHashMap<View, Float>())
 
                 fun extractRowSbn(row: View): android.service.notification.StatusBarNotification? {
@@ -2191,22 +2206,6 @@ internal object ColorOs17NotificationFixes {
                     }
                     return count
                 }
-
-                class PackedShelfPlan(
-                    views: List<View>,
-                    dot: View,
-                    val padH: Int,
-                    val iconSize: Int,
-                    val iconGap: Int,
-                    val dotSize: Int,
-                    val shelfH: Int,
-                ) {
-                    val viewRefs: List<WeakReference<View>> = views.map { WeakReference(it) }
-                    val dotViewRef: WeakReference<View> = WeakReference(dot)
-                }
-
-                val shelfPackedPlans = Collections.synchronizedMap(WeakHashMap<ViewGroup, PackedShelfPlan>())
-                val shelfOverflowDots = Collections.synchronizedMap(WeakHashMap<ViewGroup, WeakReference<View>>())
 
                 fun getOrCreateOverflowDot(iconsGroup: ViewGroup, shelf: View): View {
                     val isNight = (shelf.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES

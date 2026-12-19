@@ -4,7 +4,6 @@ import android.app.Notification
 import android.content.ComponentName
 import android.content.SharedPreferences
 import android.graphics.Rect
-import android.media.projection.MediaProjectionInfo
 import android.media.projection.MediaProjectionManager
 import android.os.Bundle
 import android.os.Handler
@@ -974,8 +973,8 @@ internal object NativeLiveUpdateHooker {
                     ModuleRuntime.hookMethod(blockCheck, object : MethodHook() {
                         override fun before(param: Param) {
                             if (!active()) return
-                            val info = param.args.getOrNull(1) as? MediaProjectionInfo ?: return
-                            val pkg = info.packageName.orEmpty()
+                            val info = param.args.getOrNull(1) ?: return
+                            val pkg = (runCatching { Reflect.callMethod(info, "getPackageName") as? String }.getOrNull()).orEmpty()
                             if (pkg == "com.oplus.screenrecorder" || pkg == "com.oplus.cast") {
                                 param.result = false
                             }
@@ -1093,8 +1092,11 @@ internal object NativeLiveUpdateHooker {
                                 val mpm = ctx.getSystemService(MediaProjectionManager::class.java) ?: return@runCatching
                                 val activeInfo = mpm.javaClass.methods.firstOrNull {
                                     it.name == "getActiveProjectionInfo" && it.parameterCount == 0
-                                }?.invoke(mpm) as? MediaProjectionInfo
-                                if (activeInfo == null || activeInfo.packageName == "com.oplus.screenrecorder") {
+                                }?.invoke(mpm)
+                                val activePkg = activeInfo?.let {
+                                    runCatching { Reflect.callMethod(it, "getPackageName") as? String }.getOrNull()
+                                }
+                                if (activeInfo == null || activePkg == "com.oplus.screenrecorder") {
                                     val stopReason = (param.args.getOrNull(0) as? Int) ?: 4
                                     val stopWithReason = mpm.javaClass.methods.firstOrNull {
                                         it.name == "stopActiveProjection" && it.parameterCount == 1
