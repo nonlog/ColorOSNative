@@ -274,13 +274,16 @@ final class CombinedTouch {
             return Boolean.valueOf(zBooleanValue);
         }
         View view = (View) chain.getArg(2);
-        if (this.owner.frame.getChildCount() == 0 || view != this.owner.frame.getChildAt(0) || !view.isShown()) {
+        boolean isPrimaryChild = this.owner.frame.getChildCount() > 0 && view == this.owner.frame.getChildAt(0);
+        boolean isHeaderChild = view != null && view == this.owner.headerHost();
+        if ((!isPrimaryChild && !isHeaderChild) || !view.isShown()) {
             return false;
         }
         float fFloatValue = ((Float) chain.getArg(0)).floatValue();
         float fFloatValue2 = ((Float) chain.getArg(1)).floatValue();
+        boolean atHeaderClockOrDate = this.owner.hitClock(this.downX, this.downY) || this.owner.hitDate(this.downX, this.downY);
         Path path = (Path) this.clipPath.get(this.owner.frame);
-        if (!ownsCurrentDown() && path != null && excludes(path, fFloatValue, this.owner.frame.getTranslationY() + fFloatValue2)) {
+        if (!atHeaderClockOrDate && !ownsCurrentDown() && path != null && excludes(path, fFloatValue, this.owner.frame.getTranslationY() + fFloatValue2)) {
             this.last = "drawn clip";
             return false;
         }

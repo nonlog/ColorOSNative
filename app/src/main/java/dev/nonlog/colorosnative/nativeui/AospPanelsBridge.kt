@@ -3097,6 +3097,31 @@ object AospPanelsBridge {
     @JvmStatic
     fun resolveSysUiGraph(app: Application, loader: ClassLoader): Any? {
         return runCatching {
+            // Walk actual runtime Application hierarchy (Android 17 / ColorOS 17 uses
+            // com.android.systemui.application.impl.SystemUIApplicationImpl extends com.android.systemui.application.SystemUIApplication)
+            var cur: Class<*>? = app.javaClass
+            while (cur != null && cur != Application::class.java && cur != Any::class.java) {
+                val directCompField = cur.declaredFields.firstOrNull {
+                    it.name == "mSysUIComponent" || it.type.name.endsWith("SysUIComponent")
+                }?.apply { isAccessible = true }
+                directCompField?.get(app)?.let { return it }
+
+                val initField = cur.declaredFields.firstOrNull {
+                    it.name == "mInitializer" || it.type.name.endsWith("SystemUIInitializer")
+                }?.apply { isAccessible = true }
+                val initHolder = initField?.get(app)
+                if (initHolder != null) {
+                    initHolder.javaClass.methods.firstOrNull {
+                        it.name == "getSysUIComponent" && it.parameterCount == 0
+                    }?.invoke(initHolder)?.let { return it }
+                }
+                cur = cur.superclass
+            }
+
+            app.javaClass.methods.firstOrNull {
+                it.name == "getSysUIComponent" && it.parameterCount == 0
+            }?.invoke(app)?.let { return it }
+
             val initializerHolder = runCatching {
                 val sysUiAppClass = Class.forName("com.android.systemui.SystemUIApplication", false, loader)
                 val field = sysUiAppClass.declaredFields.firstOrNull {
