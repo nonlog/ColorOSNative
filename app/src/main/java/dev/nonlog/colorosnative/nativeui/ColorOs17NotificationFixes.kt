@@ -7722,7 +7722,7 @@ internal object ColorOs17NotificationFixes {
             var cachedScaleField: Field? = null
             var cachedScaleGetter: Method? = null
             var cachedAttrsGetter: Method? = null
-            @Volatile var lastContinuousVibMs = 0L
+            var lastContinuousVibMs = 0L
 
             fun ensureVibCaps(v: Vibrator) {
                 if (v === cachedVibCapsFor) return
