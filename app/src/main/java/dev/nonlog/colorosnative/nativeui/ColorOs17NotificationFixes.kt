@@ -3834,6 +3834,7 @@ internal object ColorOs17NotificationFixes {
                     ?: (getObjectFieldInHierarchy(container, "mContainingNotification") as? View)
                 val isChanging = isGroupTransitioning(summaryRow, container)
                 var activeChildRows = 0
+                var singleActiveChildTopPx = 0f
                 if (container is ViewGroup) {
                     for (ci in 0 until container.childCount) {
                         val ch = container.getChildAt(ci) ?: continue
@@ -3849,14 +3850,20 @@ internal object ColorOs17NotificationFixes {
                             }.getOrNull() ?: false
                             if (!dismissed && !removed && !inRemoval) {
                                 activeChildRows++
+                                singleActiveChildTopPx = ch.top + ch.translationY
                             }
                         }
                     }
                 }
-                val effectiveExpanded = expanded && activeChildRows >= 2
+                val effectiveExpanded = expanded && (
+                    activeChildRows >= 2 ||
+                        (activeChildRows == 1 && singleActiveChildTopPx >= dp(groupHeader, 36f))
+                    )
                 if (effectiveExpanded || !expanded) {
                     if (groupHeader.visibility != View.VISIBLE) groupHeader.visibility = View.VISIBLE
                     if (groupHeader.alpha < 1f) groupHeader.alpha = 1f
+                } else if (expanded) {
+                    if (groupHeader.alpha != 0f) groupHeader.alpha = 0f
                 }
                 if (groupHeader.translationY != 0f) groupHeader.translationY = 0f
                 if (sysIconResId != 0) {
@@ -5721,18 +5728,44 @@ internal object ColorOs17NotificationFixes {
                                 }
                                 cachedPublicMethod(summaryRow.javaClass, "updateBackgroundForGroupState", 0)?.invoke(summaryRow)
                             }
+                            var activeNonDismissed = 0
                             attached?.forEach { c ->
                                 val childRow = c as? View ?: return@forEach
-                                for (lf in arrayOf("mPrivateLayout", "mPublicLayout")) {
-                                    val layout = getObjectFieldInHierarchy(childRow, lf)
-                                    if (layout != null) {
-                                        cachedPublicMethod(layout.javaClass, "selectLayout", 2)?.invoke(layout, false, true)
-                                    }
+                                val dismissed = runCatching { findFieldInHierarchy(childRow.javaClass, "mDismissed")?.getBoolean(childRow) == true }.getOrDefault(false)
+                                val removed = runCatching { findFieldInHierarchy(childRow.javaClass, "mRemoved")?.getBoolean(childRow) == true }.getOrDefault(false)
+                                val inRemoval = runCatching { findFieldInHierarchy(childRow.javaClass, "mInRemovalAnimation")?.getBoolean(childRow) == true }.getOrDefault(false)
+                                if (!dismissed && !removed && !inRemoval) {
+                                    activeNonDismissed++
                                 }
-                                runCatching { cachedPublicMethod(childRow.javaClass, "updateBackgroundForGroupState", 0)?.invoke(childRow) }
-                                runCatching { findFieldInHierarchy(childRow.javaClass, "mShowNoBackground")?.setBoolean(childRow, true) }
-                                (getObjectFieldInHierarchy(childRow, "mBackgroundNormal") as? View)?.let { cBg ->
-                                    if (cBg.visibility == View.VISIBLE) cBg.visibility = View.INVISIBLE
+                            }
+                            attached?.forEach { c ->
+                                val childRow = c as? View ?: return@forEach
+                                val dismissed = runCatching { findFieldInHierarchy(childRow.javaClass, "mDismissed")?.getBoolean(childRow) == true }.getOrDefault(false)
+                                val removed = runCatching { findFieldInHierarchy(childRow.javaClass, "mRemoved")?.getBoolean(childRow) == true }.getOrDefault(false)
+                                val inRemoval = runCatching { findFieldInHierarchy(childRow.javaClass, "mInRemovalAnimation")?.getBoolean(childRow) == true }.getOrDefault(false)
+                                if (dismissed || removed || inRemoval) {
+                                    return@forEach
+                                }
+                                if (activeNonDismissed >= 2) {
+                                    for (lf in arrayOf("mPrivateLayout", "mPublicLayout")) {
+                                        val layout = getObjectFieldInHierarchy(childRow, lf)
+                                        if (layout != null) {
+                                            cachedPublicMethod(layout.javaClass, "selectLayout", 2)?.invoke(layout, false, true)
+                                        }
+                                    }
+                                    runCatching { cachedPublicMethod(childRow.javaClass, "updateBackgroundForGroupState", 0)?.invoke(childRow) }
+                                    runCatching { findFieldInHierarchy(childRow.javaClass, "mShowNoBackground")?.setBoolean(childRow, true) }
+                                    (getObjectFieldInHierarchy(childRow, "mBackgroundNormal") as? View)?.let { cBg ->
+                                        if (cBg.visibility == View.VISIBLE) cBg.visibility = View.INVISIBLE
+                                    }
+                                } else {
+                                    // 2 -> 1 ungrouping: preserve the lone surviving child's full card layout and background
+                                    // so it promotes to a top-level standalone card without a 1-line contraction blink!
+                                    runCatching { findFieldInHierarchy(childRow.javaClass, "mShowNoBackground")?.setBoolean(childRow, false) }
+                                    (getObjectFieldInHierarchy(childRow, "mBackgroundNormal") as? View)?.let { cBg ->
+                                        if (cBg.visibility != View.VISIBLE) cBg.visibility = View.VISIBLE
+                                        if (cBg.alpha < 0.99f) cBg.alpha = 1f
+                                    }
                                 }
                             }
                             if (summaryRow != null) {
@@ -9277,80 +9310,6 @@ internal object ColorOs17NotificationFixes {
             )?.let { customRowClass ->
                 val clipPath = Path()
                 val clipRect = RectF()
-                val lightBgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-
-                fun adaptCustomRowLightModeTree(root: View, isDark: Boolean) {
-                    if (isDark) return
-                    fun walk(v: View, depth: Int) {
-                        val bg = v.background
-                        if (bg != null) {
-                            val solidColor = when (bg) {
-                                is android.graphics.drawable.ColorDrawable -> bg.color
-                                is GradientDrawable -> bg.color?.defaultColor
-                                else -> null
-                            }
-                            if (solidColor != null && Color.alpha(solidColor) > 140) {
-                                val r = Color.red(solidColor)
-                                val g = Color.green(solidColor)
-                                val b = Color.blue(solidColor)
-                                val isRedAccent = (r - g) > 55 && (r - b) > 55
-                                val lum = (0.2126f * r + 0.7152f * g + 0.0722f * b) / 255f
-                                if (!isRedAccent && lum < 0.22f) {
-                                    if (depth <= 2) {
-                                        v.background = null
-                                    } else if (bg is GradientDrawable) {
-                                        (bg.mutate() as? GradientDrawable)?.setColor(0x14000000)
-                                    }
-                                }
-                            }
-                        }
-                        if (v is TextView) {
-                            val tc = v.currentTextColor
-                            val r = Color.red(tc)
-                            val g = Color.green(tc)
-                            val b = Color.blue(tc)
-                            val isRedAccent = (r - g) > 55 && (r - b) > 55
-                            val lum = (0.2126f * r + 0.7152f * g + 0.0722f * b) / 255f
-                            if (!isRedAccent && lum > 0.75f) {
-                                v.setTextColor(if (Color.alpha(tc) < 210) 0xFF40484C.toInt() else 0xFF191C1D.toInt())
-                            }
-                        } else if (v is ImageView && v.id != android.R.id.icon) {
-                            val tint = v.imageTintList?.defaultColor
-                            if (tint != null) {
-                                val r = Color.red(tint)
-                                val g = Color.green(tint)
-                                val b = Color.blue(tint)
-                                val isRedAccent = (r - g) > 55 && (r - b) > 55
-                                val lum = (0.2126f * r + 0.7152f * g + 0.0722f * b) / 255f
-                                if (!isRedAccent && lum > 0.78f) {
-                                    v.imageTintList = ColorStateList.valueOf(0xFF191C1D.toInt())
-                                }
-                            }
-                        }
-                        if (v is ViewGroup) {
-                            for (i in 0 until v.childCount) {
-                                v.getChildAt(i)?.let { walk(it, depth + 1) }
-                            }
-                        }
-                    }
-                    walk(root, 0)
-                }
-
-                customRowClass.declaredMethods.filter {
-                    it.name == "setEntry" || it.name == "setNewSeedlingView" || it.name == "updateResource" || it.name == "onLayout"
-                }.forEach { m ->
-                    ModuleRuntime.hookFast("panels:cos17-custom-row-theme:${m.name}:${m.parameterCount}", m, XposedInterface.Hooker { chain ->
-                        val res = chain.proceed()
-                        val row = chain.thisObject as? View ?: return@Hooker res
-                        if (AospPanelsBridge.isNotificationCardsEnabled() && !row.javaClass.simpleName.contains("Media", ignoreCase = true)) {
-                            val isDark = (row.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
-                            if (!isDark) {
-                                runCatching { adaptCustomRowLightModeTree(row, isDark = false) }
-                            }
-                        }
-                        res
-                    })
-                }
 
                 customRowClass.declaredMethods.firstOrNull {
                     it.name == "dispatchDraw" && it.parameterCount == 1 && it.parameterTypes[0] == Canvas::class.java
@@ -9366,8 +9325,6 @@ internal object ColorOs17NotificationFixes {
                         val topF = clipTop.coerceAtLeast(0).toFloat()
                         val botF = (actualH - clipBot.coerceAtLeast(0)).coerceAtLeast(clipTop).toFloat()
                         if (botF <= topF + 1f || row.width <= 0) return@Hooker null
-                        val isMedia = row.javaClass.simpleName.contains("Media", ignoreCase = true)
-                        val isDark = (row.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
                         val cornerPx = dp(row, 28f).toFloat()
                         val saveCount = canvas.save()
                         try {
@@ -9375,11 +9332,6 @@ internal object ColorOs17NotificationFixes {
                             clipPath.reset()
                             clipPath.addRoundRect(clipRect, cornerPx, cornerPx, Path.Direction.CW)
                             canvas.clipPath(clipPath)
-                            if (!isDark && !isMedia) {
-                                val lightToken = row.resources.getIdentifier("system_surface_container_light", "color", "android")
-                                lightBgPaint.color = AospPanelsBridge.resolveNotificationCardColor(row.context, lightToken)
-                                canvas.drawRoundRect(clipRect, cornerPx, cornerPx, lightBgPaint)
-                            }
                             chain.proceed()
                         } finally {
                             canvas.restoreToCount(saveCount)
