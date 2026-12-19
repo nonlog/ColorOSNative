@@ -2207,9 +2207,46 @@ internal object ColorOs17NotificationFixes {
                     return count
                 }
 
+                fun resolveShelfPrimaryTint(view: View): Int {
+                    val isNight = (view.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+                    val fallback = if (isNight) 0xFFE1E3E3.toInt() else 0xFF191C1C.toInt()
+                    val themed = runCatching {
+                        (findFieldInHierarchy(view.javaClass, "mThemedTextColorPrimary")?.get(view) as? Number)?.toInt()
+                    }.getOrNull()
+                    return if (themed != null && themed != 0) (themed or -0x1000000) else fallback
+                }
+
+                fun isRowAmbientMinimized(row: View): Boolean {
+                    return runCatching {
+                        val adapter = cachedPublicMethod(row.javaClass, "getEntryAdapter", 0)?.invoke(row)
+                        if (adapter != null) {
+                            (cachedPublicMethod(adapter.javaClass, "isAmbient", 0)?.invoke(adapter) as? Boolean)?.let {
+                                if (it) return@runCatching true
+                            }
+                        }
+                        val entry = cachedPublicMethod(row.javaClass, "getEntry", 0)?.invoke(row)
+                            ?: getObjectFieldInHierarchy(row, "mEntry")
+                            ?: adapter?.let { getObjectFieldInHierarchy(it, "entry") ?: getObjectFieldInHierarchy(it, "mEntry") }
+                        if (entry != null) {
+                            (cachedPublicMethod(entry.javaClass, "isAmbient", 0)?.invoke(entry) as? Boolean)?.let {
+                                if (it) return@runCatching true
+                            }
+                            val ranking = cachedPublicMethod(entry.javaClass, "getRanking", 0)?.invoke(entry)
+                                ?: getObjectFieldInHierarchy(entry, "mRanking")
+                            if (ranking != null) {
+                                (cachedPublicMethod(ranking.javaClass, "isAmbient", 0)?.invoke(ranking) as? Boolean)?.let {
+                                    if (it) return@runCatching true
+                                }
+                                val imp = (cachedPublicMethod(ranking.javaClass, "getImportance", 0)?.invoke(ranking) as? Number)?.toInt()
+                                if (imp != null && imp <= 1) return@runCatching true
+                            }
+                        }
+                        false
+                    }.getOrDefault(false)
+                }
+
                 fun getOrCreateOverflowDot(iconsGroup: ViewGroup, shelf: View): View {
-                    val isNight = (shelf.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
-                    val dotColor = if (isNight) 0xFFBFC8C9.toInt() else 0xFF5F6368.toInt()
+                    val dotColor = resolveShelfPrimaryTint(iconsGroup)
                     val existing = shelfOverflowDots[iconsGroup]?.get()
                     if (existing != null) {
                         (existing.background as? GradientDrawable)?.setColor(dotColor)
@@ -2336,9 +2373,8 @@ internal object ColorOs17NotificationFixes {
                     if (iconsGroup.clipChildren) iconsGroup.clipChildren = false
                     if (iconsGroup.clipToPadding) iconsGroup.clipToPadding = false
                     if (iconsGroup.clipBounds != null) iconsGroup.clipBounds = null
-                    val isNight = (iconsGroup.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
-                    val iconTint = if (isNight) 0xFFE1E3E3.toInt() else 0xFF191C1C.toInt()
-                    val dotColor = if (isNight) 0xFFBFC8C9.toInt() else 0xFF5F6368.toInt()
+                    val iconTint = resolveShelfPrimaryTint(iconsGroup)
+                    val dotColor = iconTint
                     val dotView = plan.dotViewRef.get()
                     (dotView?.background as? GradientDrawable)?.setColor(dotColor)
                     var requiredEnd = plan.padH
@@ -2434,6 +2470,7 @@ internal object ColorOs17NotificationFixes {
                         var totalOverflowCount = 0
                         var hitBorderOverflow = false
                         val overflowIcons = ArrayList<View>(6)
+                        val nonAmbientOverflowIcons = ArrayList<View>(6)
                         for (i in 0 until nssl.childCount) {
                             val child = nssl.getChildAt(i) ?: continue
                             if (child === shelf) continue
@@ -2507,7 +2544,12 @@ internal object ColorOs17NotificationFixes {
                                     totalOverflowCount++
                                     if (overflowIcons.size < 6) {
                                         resolvePackedShelfCloneIcon(uRow, shelf.context)?.let { ic ->
-                                            if (!overflowIcons.contains(ic)) overflowIcons.add(ic)
+                                            if (!overflowIcons.contains(ic)) {
+                                                overflowIcons.add(ic)
+                                                if (!isRowAmbientMinimized(uRow)) {
+                                                    nonAmbientOverflowIcons.add(ic)
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -2526,7 +2568,8 @@ internal object ColorOs17NotificationFixes {
                         val iconSize = dp(shelf, 18f)
                         val iconGap = dp(shelf, 6f)
                         val padH = dp(shelf, 14f)
-                        val shownIcons = if (overflowIcons.size > 3) overflowIcons.subList(0, 3) else overflowIcons
+                        val kgIconSource = if (nonAmbientOverflowIcons.isNotEmpty()) nonAmbientOverflowIcons else overflowIcons
+                        val shownIcons = if (kgIconSource.size > 3) kgIconSource.subList(0, 3) else kgIconSource
                         val showDot = totalOverflowCount > shownIcons.size
                         val dotSize = dp(shelf, 5f)
                         val dotExtra = if (showDot) (iconGap + dotSize) else 0
@@ -2656,6 +2699,7 @@ internal object ColorOs17NotificationFixes {
                         var firstOverflowRow: View? = null
                         var totalOverflowCount = 0
                         val overflowIcons = ArrayList<View>(overflowCandidates.size * 2)
+                        val nonAmbientOverflowIcons = ArrayList<View>(overflowCandidates.size * 2)
                         for ((_, child) in overflowCandidates) {
                             if (firstOverflowRow == null) firstOverflowRow = child
                             val unpacked = unpackAggregateOrRow(child)
@@ -2664,6 +2708,9 @@ internal object ColorOs17NotificationFixes {
                                 val shelfIcon = resolvePackedShelfCloneIcon(uRow, shelf.context) ?: continue
                                 if (!overflowIcons.contains(shelfIcon)) {
                                     overflowIcons.add(shelfIcon)
+                                    if (!isRowAmbientMinimized(uRow)) {
+                                        nonAmbientOverflowIcons.add(shelfIcon)
+                                    }
                                 }
                             }
                         }
@@ -2675,8 +2722,9 @@ internal object ColorOs17NotificationFixes {
                         val iconGap = dp(shelf, 8f)
                         val padH = dp(shelf, 16f)
                         val dotSize = dp(shelf, 5f)
-                        val maxIcons = 6
-                        val shownIcons = if (overflowIcons.size > maxIcons) overflowIcons.subList(0, maxIcons) else overflowIcons
+                        val maxIcons = 4
+                        val shadeIconSource = if (nonAmbientOverflowIcons.isNotEmpty()) nonAmbientOverflowIcons else overflowIcons
+                        val shownIcons = if (shadeIconSource.size > maxIcons) shadeIconSource.subList(0, maxIcons) else shadeIconSource
                         val showDot = totalOverflowCount > shownIcons.size
                         val dotView = getOrCreateOverflowDot(iconsGroup, shelf)
                         val ordered = ArrayList<View>(shownIcons.size + (if (showDot) 1 else 0))
