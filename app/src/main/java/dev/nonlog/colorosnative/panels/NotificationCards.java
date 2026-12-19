@@ -1163,6 +1163,7 @@ final class NotificationCards {
                     it3.next().present = false;
                 }
                 this.problem = "";
+                AospPanelsBridge.pruneHiddenSurfaceBlurs();
                 int i4 = 0, i5 = 0, i6 = 0, i7 = 0, i8 = 0, i9 = 0, i10 = 0;
                 for (View next : this.attached) {
                     if (!next.isAttachedToWindow() || next.getRootView() != this.shadeRoot) {
