@@ -1923,6 +1923,8 @@ internal object ColorOs17NotificationFixes {
                 val vsHiddenField = viewStateClass?.let { findFieldInHierarchy(it, "hidden") }
                 val vsHeightField = expViewStateClass?.let { findFieldInHierarchy(it, "height") }
                 val vsClipBottomField = expViewStateClass?.let { findFieldInHierarchy(it, "clipBottomAmount") }
+                val vsInShelfField = expViewStateClass?.let { findFieldInHierarchy(it, "inShelf") }
+                val rowInShelfField = expandableViewClass?.let { findFieldInHierarchy(it, "mInShelf") }
 
                 val keyguardShelfCompactWidth = Collections.synchronizedMap(WeakHashMap<View, Int>())
                 val unlockedShelfOverflowActive = Collections.synchronizedMap(WeakHashMap<View, Boolean>())
@@ -2828,6 +2830,7 @@ internal object ColorOs17NotificationFixes {
                                 if (rvs != null) {
                                     runCatching { vsClipBottomField?.setInt(rvs, 0) }
                                     runCatching { vsHiddenField?.setBoolean(rvs, false) }
+                                    runCatching { vsInShelfField?.setBoolean(rvs, false) }
                                     val curVsAlpha = runCatching {
                                         (cachedPublicMethod(rvs.javaClass, "getAlpha", 0)?.invoke(rvs) as? Number)?.toFloat()
                                     }.getOrNull() ?: 1f
@@ -2835,6 +2838,7 @@ internal object ColorOs17NotificationFixes {
                                         setViewStateAlpha(rvs, 1f)
                                     }
                                 }
+                                runCatching { rowInShelfField?.setBoolean(child, false) }
                                 runCatching { setClipBottomMethod?.invoke(child, 0) }
                                 if (child.visibility == View.INVISIBLE) {
                                     child.visibility = View.VISIBLE
@@ -2855,8 +2859,10 @@ internal object ColorOs17NotificationFixes {
                                 if (rvs != null) {
                                     if (rH > 0) runCatching { vsClipBottomField?.setInt(rvs, rH) }
                                     runCatching { vsHiddenField?.setBoolean(rvs, true) }
+                                    runCatching { vsInShelfField?.setBoolean(rvs, true) }
                                     setViewStateAlpha(rvs, 0f)
                                 }
+                                runCatching { rowInShelfField?.setBoolean(child, true) }
                                 if (rH > 0) {
                                     runCatching { setClipBottomMethod?.invoke(child, rH) }
                                 }
@@ -6346,6 +6352,7 @@ internal object ColorOs17NotificationFixes {
                                         enforceGroupCollapseAndSurface(container, nowExp)
                                     }
                                 }
+                                AospPanelsBridge.onRowGeometryChanged(row)
                             }
                             res
                         })
@@ -6366,6 +6373,7 @@ internal object ColorOs17NotificationFixes {
                                         enforceGroupCollapseAndSurface(container, nowExp)
                                     }
                                 }
+                                AospPanelsBridge.onRowGeometryChanged(row)
                             }
                             res
                         })
@@ -6397,6 +6405,7 @@ internal object ColorOs17NotificationFixes {
                                         enforceGroupCollapseAndSurface(container, nowExp)
                                     }
                                 }
+                                AospPanelsBridge.onRowGeometryChanged(row)
                             }
                             res
                         })
@@ -6621,9 +6630,11 @@ internal object ColorOs17NotificationFixes {
                     })
                 }
 
-                rowClass.declaredMethods.firstOrNull {
-                    it.name == "setActualHeight" && it.parameterCount == 2
-                }?.let { method ->
+                generateSequence<Class<*>>(rowClass) { it.superclass }
+                    .mapNotNull { cls ->
+                        cls.declaredMethods.firstOrNull { it.name == "setActualHeight" && it.parameterCount == 2 }
+                    }
+                    .firstOrNull()?.let { method ->
                     ModuleRuntime.hookFast("panels:cos17-row-actual-height-sync", method, XposedInterface.Hooker { chain ->
                         val res = chain.proceed()
                         val row = chain.thisObject as? View
@@ -10470,9 +10481,7 @@ internal object ColorOs17NotificationFixes {
             }?.forEach { method ->
                 deoptimizeSafe(method)
                 ModuleRuntime.hookFast("panels:cos17-ls-expand-unlimited-notifs", method, XposedInterface.Hooker { chain ->
-                    if (AospPanelsBridge.isNotificationCardsEnabled() &&
-                        (latestLsAnimatingToExpand || (latestLsCenterActive && !latestLsAnimatingToCollapse))
-                    ) {
+                    if (AospPanelsBridge.isNotificationCardsEnabled()) {
                         val cur = (chain.args.getOrNull(0) as? Number)?.toInt() ?: -1
                         if (cur != -1) {
                             val args = chain.args.toTypedArray()
@@ -10636,6 +10645,11 @@ internal object ColorOs17NotificationFixes {
                                 }
                                 updTopPad?.invoke(nsslView, kgTopPad.toFloat(), !instantSnap)
                             }
+                            runCatching {
+                                nsslView.javaClass.methods.firstOrNull {
+                                    it.name == "setMaxDisplayedNotifications" && it.parameterCount == 1
+                                }?.invoke(nsslView, -1)
+                            }
                         } finally {
                             if (instantSnap) {
                                 animEnabledField?.setBoolean(nsslView, prevAnim)
@@ -10644,6 +10658,7 @@ internal object ColorOs17NotificationFixes {
                         nsslView.javaClass.methods.firstOrNull {
                             (it.name == "requestChildrenUpdate$1" || it.name == "requestChildrenUpdate") && it.parameterCount == 0
                         }?.invoke(nsslView)
+                        AospPanelsBridge.onRowGeometryChanged(nsslView)
                     }
                 }
 

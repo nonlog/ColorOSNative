@@ -1013,19 +1013,31 @@ object AospPanelsBridge {
     }
 
     @JvmStatic
-    fun onRowGeometryChanged(row: View?) {
-        if (row == null || !isNotificationCardsEnabled()) return
-        forceBlurRectSyncUntilMs = SystemClock.uptimeMillis() + 650L
-        val root = row.rootView ?: row
+    fun requestImmediateCardsFrame(anchorView: View?) {
+        if (anchorView == null || !isNotificationCardsEnabled()) return
+        lastStandaloneDriveUptimeMs = 0L
+        val root = anchorView.rootView ?: anchorView
         if (!root.isAttachedToWindow) return
         if (!pendingRowGeometrySync.add(root)) return
         root.postOnAnimation {
             pendingRowGeometrySync.remove(root)
             if (root.isAttachedToWindow && isNotificationCardsEnabled()) {
+                val nssl = resolveNsslInWindow(root)
+                if (nssl != null && (nssl.visibility != View.VISIBLE || nssl.alpha <= 0.01f)) {
+                    return@postOnAnimation
+                }
                 val cards = cardsRef?.get() ?: return@postOnAnimation
+                lastStandaloneDriveUptimeMs = SystemClock.uptimeMillis()
                 runCatching { cardsUpdate?.invoke(cards, root) }
             }
         }
+    }
+
+    @JvmStatic
+    fun onRowGeometryChanged(row: View?) {
+        if (row == null || !isNotificationCardsEnabled()) return
+        forceBlurRectSyncUntilMs = SystemClock.uptimeMillis() + 650L
+        requestImmediateCardsFrame(row)
     }
 
     @JvmStatic
