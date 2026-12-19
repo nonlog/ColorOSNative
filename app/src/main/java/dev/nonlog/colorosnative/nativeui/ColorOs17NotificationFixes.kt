@@ -1960,6 +1960,53 @@ internal object ColorOs17NotificationFixes {
                     }
                 }
 
+                fun isNsslInSplitShade(nssl: View?, ambient: Any? = null): Boolean {
+                    if (AospPanelsBridge.isSplitShadeActive()) return true
+                    if (nssl != null && nssl.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE) {
+                        val ambSplit = runCatching {
+                            if (ambient != null) {
+                                cachedPublicMethod(ambient.javaClass, "getUseSplitShade", 0)?.invoke(ambient) as? Boolean
+                            } else null
+                        }.getOrNull()
+                        if (ambSplit == true) return true
+                        val nsslSplit = runCatching {
+                            findFieldInHierarchy(nssl.javaClass, "mShouldUseSplitNotificationShade")?.getBoolean(nssl)
+                        }.getOrNull()
+                        if (nsslSplit == true) return true
+                        val rootW = nssl.rootView?.width ?: 0
+                        if (rootW > 0 && nssl.width in 1..(rootW * 7 / 10)) return true
+                    }
+                    return false
+                }
+
+                fun isQsCoveringNotificationStack(nssl: View?, ambient: Any? = null): Boolean {
+                    if (AospPanelsBridge.isFullQsOrEditorCoveringNotifications() ||
+                        AospPanelsBridge.shouldSuppressNotificationStackDraw()
+                    ) {
+                        return true
+                    }
+                    if (isNsslInSplitShade(nssl, ambient)) return false
+                    return AospPanelsBridge.currentQsExpansionFraction() > 0.15f
+                }
+
+                fun resolveUnlockedStackBottomMargin(
+                    nssl: View?,
+                    ambient: Any?,
+                    baseMargin: Int,
+                    density: Float,
+                ): Int {
+                    val minGutter = (16f * density).roundToInt()
+                    if (nssl == null) return maxOf(baseMargin, minGutter)
+                    if (isNsslInSplitShade(nssl, ambient)) return minGutter
+                    val screenH = nssl.resources.displayMetrics.heightPixels
+                    val nsslBottomInRoot = nssl.top + nssl.height
+                    return if (nssl.height > 200 && screenH > 0 && (screenH - nsslBottomInRoot) >= (24f * density).roundToInt()) {
+                        0
+                    } else {
+                        maxOf(baseMargin, minGutter)
+                    }
+                }
+
                 fun resolveUnlockedAbsStackEnd(
                     nssl: ViewGroup?,
                     ambient: Any?,
@@ -2002,12 +2049,7 @@ internal object ColorOs17NotificationFixes {
                         if (expFrac != null && expFrac in 0.001f..0.45f) return false
                     }
                     val density = nssl.resources.displayMetrics.density
-                    val screenH = nssl.resources.displayMetrics.heightPixels
-                    val effMargin = if (nssl.height > 200 && (screenH - nssl.height) >= (24f * density).roundToInt()) {
-                        0
-                    } else {
-                        maxOf(margin, (16f * density).roundToInt())
-                    }
+                    val effMargin = resolveUnlockedStackBottomMargin(nssl, ambient, margin, density)
                     val effStackEnd = stackEnd - effMargin
                     val scrollY = runCatching {
                         (if (ambient != null) ambScrollYField?.getInt(ambient) else null)
@@ -2072,7 +2114,7 @@ internal object ColorOs17NotificationFixes {
                         else -> topPad
                     }
                     if (effStackEnd < unscrolledStartY + 80f * density) return false
-                    return (unscrolledStartY + cumHeight) > (effStackEnd + tol)
+                    return (unscrolledStartY + cumHeight - scrollY) > (effStackEnd + tol)
                 }
 
                 fun syncShelfHorizontalAlignment(shelf: View) {
@@ -3100,9 +3142,7 @@ internal object ColorOs17NotificationFixes {
                                     packedCount == 0 ||
                                     shelfFade <= 0.01f ||
                                     countRenderableShelfIcons(shelf) == 0 ||
-                                    AospPanelsBridge.isFullQsOrEditorCoveringNotifications() ||
-                                    AospPanelsBridge.shouldSuppressNotificationStackDraw() ||
-                                    AospPanelsBridge.currentQsExpansionFraction() > 0.15f
+                                    isQsCoveringNotificationStack(shelf.parent as? View)
                                 val shelfHidden = forceHide ||
                                     ((shelfVs?.let { runCatching { vsHiddenField?.getBoolean(it) }.getOrNull() }) ?: false)
                                 if (shelfHidden) {
@@ -3303,9 +3343,7 @@ internal object ColorOs17NotificationFixes {
                                         if (unlockedShelfOverflowActive[shelf] != true ||
                                             computeUnlockedShelfFade(AospPanelsBridge.currentShadeExpansionFraction()) <= 0.01f ||
                                             countRenderableShelfIcons(shelf) == 0 ||
-                                            AospPanelsBridge.isFullQsOrEditorCoveringNotifications() ||
-                                            AospPanelsBridge.shouldSuppressNotificationStackDraw() ||
-                                            AospPanelsBridge.currentQsExpansionFraction() > 0.15f
+                                            isQsCoveringNotificationStack(shelf.parent as? View)
                                         ) {
                                             if (shelf.visibility == View.VISIBLE) shelf.visibility = View.INVISIBLE
                                             if (shelf.alpha > 0f) shelf.alpha = 0f
@@ -3458,13 +3496,8 @@ internal object ColorOs17NotificationFixes {
                                     val absStackEnd = resolveUnlockedAbsStackEnd(nssl, ambient, cachedStackEnd, cachedNsslHeight, cachedDensity)
                                     val shadeExp = AospPanelsBridge.currentShadeExpansionFraction()
                                     val shelfFade = computeUnlockedShelfFade(shadeExp)
-                                    val qsCovering = AospPanelsBridge.isFullQsOrEditorCoveringNotifications() || AospPanelsBridge.shouldSuppressNotificationStackDraw() || AospPanelsBridge.currentQsExpansionFraction() > 0.15f
-                                    val screenH = nssl.resources.displayMetrics.heightPixels
-                                    val effMargin = if (nssl.height > 200 && (screenH - nssl.height) >= (24f * cachedDensity).roundToInt()) {
-                                        0
-                                    } else {
-                                        maxOf(cachedMarginBottom, (16f * cachedDensity).roundToInt())
-                                    }
+                                    val qsCovering = isQsCoveringNotificationStack(nssl, ambient)
+                                    val effMargin = resolveUnlockedStackBottomMargin(nssl, ambient, cachedMarginBottom, cachedDensity)
                                     val rawOverflow = !qsCovering && doesUnlockedStackOverflow(nssl, ambient, absStackEnd, 0, tol)
                                     for (i in 0 until nssl.childCount) {
                                         val child = nssl.getChildAt(i) ?: continue
@@ -3591,12 +3624,7 @@ internal object ColorOs17NotificationFixes {
                                     (ambTopPadField?.get(ambient) as? Number)?.toFloat()
                                 } else null
                             }.getOrNull() ?: 0f
-                            val screenH = nssl?.resources?.displayMetrics?.heightPixels ?: 0
-                            val effMargin = if (nssl != null && nssl.height > 200 && screenH > 0 && (screenH - nssl.height) >= (24f * cachedDensity).roundToInt()) {
-                                0
-                            } else {
-                                maxOf(cachedMarginBottom, (16f * cachedDensity).roundToInt())
-                            }
+                            val effMargin = resolveUnlockedStackBottomMargin(nssl, ambient, cachedMarginBottom, cachedDensity)
                             val fullRelEnd = if (absStackEnd > topPad + 120f) maxOf(relStackEnd, absStackEnd - topPad - effMargin) else relStackEnd
                             cachedStackEnd = fullRelEnd
                             val effShelfH = maxOf(shelfIntrinsicH.toFloat(), 48f * cachedDensity)

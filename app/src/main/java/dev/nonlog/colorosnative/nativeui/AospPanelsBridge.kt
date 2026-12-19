@@ -804,6 +804,7 @@ object AospPanelsBridge {
     @Volatile private var lastShadeDecorDriveUptimeMs: Long = 0L
     @Volatile private var shadeDecorCurrentlyOpen: Boolean = false
     @Volatile private var shadeFullQsOrEditing: Boolean = false
+    @Volatile private var shadeSplitLayoutActive: Boolean = false
     @Volatile private var currentQsExpansion: Float = 0f
     @Volatile private var fullQsExitActive: Boolean = false
     @Volatile private var fullQsCollapseSuppressUntilMs: Long = 0L
@@ -3258,11 +3259,21 @@ object AospPanelsBridge {
     }
 
     @JvmStatic
+    fun updateSplitShadeActive(active: Boolean) {
+        shadeSplitLayoutActive = active
+    }
+
+    @JvmStatic
+    fun isSplitShadeActive(): Boolean =
+        shadeDecorCurrentlyOpen && shadeSplitLayoutActive && isCombinedQsEnabled()
+
+    @JvmStatic
     fun updateShadeDecorState(open: Boolean, fullQsOrEditing: Boolean) {
         val wasOpen = shadeDecorCurrentlyOpen
         shadeDecorCurrentlyOpen = open
         shadeFullQsOrEditing = open && fullQsOrEditing
         if (!open) {
+            shadeSplitLayoutActive = false
             currentQsExpansion = 0f
             fullQsExitActive = false
         } else {
@@ -3280,6 +3291,7 @@ object AospPanelsBridge {
         val wasOpen = shadeDecorCurrentlyOpen
         shadeDecorCurrentlyOpen = false
         shadeFullQsOrEditing = false
+        shadeSplitLayoutActive = false
         fullQsExitActive = false
         fullQsCollapseSuppressUntilMs = 0L
         currentQsExpansion = 0f
@@ -3311,7 +3323,9 @@ object AospPanelsBridge {
     @JvmStatic
     fun shouldSuppressNotificationStackDraw(): Boolean {
         if (!isCombinedQsEnabled()) return false
-        if (shadeFullQsOrEditing || currentQsExpansion >= 0.94f || fullQsExitActive) return true
+        if (shadeFullQsOrEditing) return true
+        if (shadeSplitLayoutActive) return false
+        if (currentQsExpansion >= 0.94f || fullQsExitActive) return true
         return SystemClock.uptimeMillis() < fullQsCollapseSuppressUntilMs
     }
 
@@ -3419,6 +3433,7 @@ object AospPanelsBridge {
         val wasOpen = shadeDecorCurrentlyOpen
         shadeDecorCurrentlyOpen = false
         shadeFullQsOrEditing = false
+        shadeSplitLayoutActive = false
         fullQsExitActive = false
         fullQsCollapseSuppressUntilMs = 0L
         currentQsExpansion = 0f

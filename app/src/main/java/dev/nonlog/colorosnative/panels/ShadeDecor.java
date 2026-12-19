@@ -995,6 +995,7 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
         }
         this.lockedShade = z2;
         this.open = z;
+        AospPanelsBridge.updateSplitShadeActive(z && splitLayout());
         AospPanelsBridge.updateShadeDecorState(z, false);
         ShadeLayout shadeLayout2 = this.layout;
         if (shadeLayout2 != null && (!z || z2)) {
@@ -1304,6 +1305,8 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
         }
         try {
             boolean zIsEditing = this.layout.isEditing();
+            boolean isSplitNow = splitLayout();
+            AospPanelsBridge.updateSplitShadeActive(isSplitNow);
             if (zIsEditing && this.wasEditing) {
                 AospPanelsBridge.updateShadeDecorState(true, true);
                 if (this.header.getVisibility() != 4) {
@@ -1314,7 +1317,7 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
                 }
                 return true;
             }
-            AospPanelsBridge.updateShadeDecorState(true, zIsEditing || (this.fraction >= 0.98f && !splitLayout()));
+            AospPanelsBridge.updateShadeDecorState(true, zIsEditing || (this.fraction >= 0.98f && !isSplitNow));
             boolean z = (this.lockedShade || zIsEditing || this.preview.visible() || !splitLayout() || !this.frame.isShown()) ? false : true;
             if (z) {
                 this.sharedHeader.place(this.frame, this.header, this.headerHost, dp(16.0f));
