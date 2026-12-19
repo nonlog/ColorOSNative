@@ -6,6 +6,8 @@ import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.database.ContentObserver;
@@ -16,6 +18,7 @@ import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.LayerDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.hardware.SensorManager;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
@@ -26,6 +29,7 @@ import android.provider.Settings;
 import android.text.TextUtils;
 import android.text.format.DateFormat;
 import android.util.TypedValue;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewParent;
@@ -115,6 +119,7 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
     final WeakHashMap<Object, Boolean> hapticTiles = new WeakHashMap<>();
     int brightnessBand = -1;
     private final Rect clockBounds = new Rect();
+    private final Rect dateBounds = new Rect();
     private final Map<ImageButton, ButtonColors> buttons = new WeakHashMap();
     private final int[] location = new int[2];
     private final ContentObserver observer = new ContentObserver(new Handler(Looper.getMainLooper())) {
@@ -285,7 +290,7 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
             }
         }
         textClockHeaderClock2.setTextSize(this.clockScale * 14.0f);
-        TextClock textClock = new TextClock(context);
+        TextClock textClock = headerDate(context);
         this.date = textClock;
         TextView textView = new TextView(context);
         this.battery = textView;
@@ -300,7 +305,7 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
         }
         this.date.setEllipsize(TextUtils.TruncateAt.END);
         this.header.addView(this.clock, new LinearLayout.LayoutParams(-2, -1));
-        LinearLayout.LayoutParams layoutParams = new LinearLayout.LayoutParams(0, -2, 1.0f);
+        LinearLayout.LayoutParams layoutParams = new LinearLayout.LayoutParams(0, -1, 1.0f);
         layoutParams.setMarginStart(dp(10.0f));
         layoutParams.setMarginEnd(dp(8.0f));
         this.header.addView(this.date, layoutParams);
@@ -586,6 +591,8 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
         float dateAlpha = f3 < 0.14f ? (1.0f - (f3 / 0.14f)) : Math.max(0.0f, (f3 - 0.68f) / 0.32f);
         this.date.setAlpha(dateAlpha);
         this.date.setVisibility(dateAlpha <= 0.005f ? 4 : 0);
+        clockTarget(this.date, z && dateAlpha > 0.20f);
+        this.date.setImportantForAccessibility(dateAlpha > 0.20f ? 1 : 2);
         this.date.setTranslationX((this.header.getLayoutDirection() == 1 ? 1 : -1) * (this.clock.getWidth() + dp(10.0f)) * Math.min(1.0f, Math.max(0.0f, (f3 - 0.55f) / 0.45f) > 0.0f ? 1.0f : f3));
         float bigClockProgress = Math.min(1.0f, Math.max(0.0f, (f3 - 0.20f) / 0.65f));
         this.expandedClock.setVisibility(bigClockProgress <= 0.005f ? 4 : 0);
@@ -678,6 +685,37 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
         }
     }
 
+    private TextClock headerDate(Context context) {
+        return new TextClock(context) {
+            @Override // android.widget.TextView, android.view.View
+            public CharSequence getAccessibilityClassName() {
+                return isClickable() ? Button.class.getName() : super.getAccessibilityClassName();
+            }
+
+            @Override // android.widget.TextView, android.view.View
+            public boolean onTouchEvent(MotionEvent motionEvent) {
+                if (motionEvent != null && motionEvent.getActionMasked() == 0) {
+                    int maxHitX = ShadeDecor.this.dateTextHitWidth(this);
+                    if (isLayoutRtl()) {
+                        if (motionEvent.getX() < getWidth() - maxHitX) {
+                            return false;
+                        }
+                    } else if (motionEvent.getX() > maxHitX) {
+                        return false;
+                    }
+                }
+                return super.onTouchEvent(motionEvent);
+            }
+        };
+    }
+
+    int dateTextHitWidth(TextView textView) {
+        CharSequence text = textView.getText();
+        float measured = (text == null || text.length() == 0) ? 0.0f : textView.getPaint().measureText(text, 0, text.length());
+        int target = Math.max(dp(48.0f), ((int) Math.ceil(measured)) + dp(16.0f));
+        return textView.getWidth() > 0 ? Math.min(textView.getWidth(), target) : target;
+    }
+
     private static TextClock headerClock(Context context) {
         return new TextClock(context) {
             @Override // android.widget.TextView, android.view.View
@@ -689,6 +727,7 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
 
     private void bindClockAction() {
         View.OnClickListener onClickListener;
+        View.OnClickListener dateClickListener;
         Object obj = this.runtime.graph;
         this.clockGraph = obj;
         if (obj != null) {
@@ -705,11 +744,92 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
                 this.layout.warn(th);
                 onClickListener = null;
             }
+            dateClickListener = new View.OnClickListener() {
+                @Override // android.view.View.OnClickListener
+                public final void onClick(View view) {
+                    launchCalendarActivity(view);
+                }
+            };
         } else {
             onClickListener = null;
+            dateClickListener = null;
         }
         this.clock.setOnClickListener(onClickListener);
         this.expandedClock.setOnClickListener(onClickListener);
+        this.date.setOnClickListener(dateClickListener);
+    }
+
+    private Intent resolveCalendarIntent() {
+        PackageManager pm = this.context.getPackageManager();
+        long nowMs = System.currentTimeMillis();
+        Uri todayUri = Uri.parse("content://com.android.calendar/time/" + nowMs);
+        Intent categoryCal = new Intent(Intent.ACTION_MAIN)
+                .addCategory(Intent.CATEGORY_APP_CALENDAR)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        ResolveInfo defaultCal = pm.resolveActivity(categoryCal, PackageManager.MATCH_DEFAULT_ONLY);
+        if (defaultCal == null || defaultCal.activityInfo == null) {
+            defaultCal = pm.resolveActivity(categoryCal, 0);
+        }
+        String calPkg = (defaultCal != null && defaultCal.activityInfo != null) ? defaultCal.activityInfo.packageName : null;
+        if (calPkg == null || "android".equals(calPkg)) {
+            String[] knownPackages = {
+                "com.coloros.calendar",
+                "com.oplus.calendar",
+                "com.google.android.calendar",
+                "com.android.calendar",
+                "org.fossify.calendar"
+            };
+            for (String candidate : knownPackages) {
+                if (pm.getLaunchIntentForPackage(candidate) != null) {
+                    calPkg = candidate;
+                    break;
+                }
+            }
+        }
+        if (calPkg != null && !"android".equals(calPkg)) {
+            Intent viewToday = new Intent(Intent.ACTION_VIEW, todayUri)
+                    .setPackage(calPkg)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            if (pm.resolveActivity(viewToday, 0) != null) {
+                return viewToday;
+            }
+            Intent launchPkg = pm.getLaunchIntentForPackage(calPkg);
+            if (launchPkg != null) {
+                return launchPkg.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            }
+        }
+        if (defaultCal != null && defaultCal.activityInfo != null) {
+            return categoryCal.setClassName(defaultCal.activityInfo.packageName, defaultCal.activityInfo.name);
+        }
+        return new Intent(Intent.ACTION_VIEW, todayUri)
+                .setType("time/epoch")
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+    }
+
+    private void launchCalendarActivity(View view) {
+        if (!this.open || this.disposed || !view.isShown() || !view.isClickable() || this.preview.visible()) {
+            return;
+        }
+        try {
+            Intent intent = resolveCalendarIntent();
+            Object starter = this.runtime.provider("activityStarterImplProvider");
+            if (this.runtime.locked() || !this.layout.active()) {
+                Method postStart = Reflect.method(starter.getClass(), "postStartActivityDismissingKeyguard", Intent.class, Integer.TYPE);
+                Reflect.invoke(postStart, starter, intent, 0);
+                return;
+            }
+            if (this.layout.sceneFraction() >= 0.80f) {
+                AospPanelsBridge.setFullQsExitActive(true);
+            }
+            AospPanelsBridge.notifyQsDialogActivityLaunch();
+            Object shadeCtrl = this.runtime.provider("shadeControllerImplProvider");
+            Method collapse = Reflect.method(shadeCtrl.getClass(), "animateCollapseShade", Float.TYPE, Integer.TYPE, Boolean.TYPE, Boolean.TYPE);
+            Reflect.invoke(collapse, shadeCtrl, Float.valueOf(1.0f), 2, true, false);
+            Method start = Reflect.method(starter.getClass(), "startActivity", Intent.class, Boolean.TYPE);
+            Reflect.invoke(start, starter, intent, false);
+        } catch (Throwable th) {
+            this.layout.warn(th);
+        }
     }
 
     public /* synthetic */ void lambda$bindClockAction$0(Method method, Object obj, View view) throws Throwable {
@@ -739,6 +859,20 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
         }
         textClock.getRootView().getLocationInWindow(this.location);
         return this.clockBounds.contains((int) Math.floor(f - this.location[0]), (int) Math.floor(f2 - this.location[1]));
+    }
+
+    boolean hitDate(float f, float f2) {
+        if (!this.open || !this.date.isClickable() || !this.date.isShown() || !this.date.getGlobalVisibleRect(this.dateBounds)) {
+            return false;
+        }
+        int hitW = dateTextHitWidth(this.date);
+        if (this.date.isLayoutRtl()) {
+            this.dateBounds.left = Math.max(this.dateBounds.left, this.dateBounds.right - hitW);
+        } else {
+            this.dateBounds.right = Math.min(this.dateBounds.right, this.dateBounds.left + hitW);
+        }
+        this.date.getRootView().getLocationInWindow(this.location);
+        return this.dateBounds.contains((int) Math.floor(f - this.location[0]), (int) Math.floor(f2 - this.location[1]));
     }
 
     boolean hitControl(float f, float f2) {

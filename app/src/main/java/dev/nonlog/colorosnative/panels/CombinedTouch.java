@@ -660,7 +660,7 @@ final class CombinedTouch {
 
     private boolean hitControl(ShadeDecor shadeDecor, float f, float f2) throws Exception {
         if (shadeDecor.frame.isShown() && shadeDecor.frame.isAttachedToWindow() && !this.r.combinedQs.layout.isEditing()) {
-            if (shadeDecor.hitClock(f, f2)) {
+            if (shadeDecor.hitClock(f, f2) || shadeDecor.hitDate(f, f2)) {
                 return true;
             }
             if (shadeDecor != this.r.combinedQs.layout.touchOwner()) {

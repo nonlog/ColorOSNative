@@ -1,8 +1,11 @@
 package dev.nonlog.colorosnative.nativeui
 
 import android.app.Notification
+import android.content.ComponentName
 import android.content.SharedPreferences
 import android.graphics.Rect
+import android.media.projection.MediaProjectionInfo
+import android.media.projection.MediaProjectionManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -111,39 +114,202 @@ internal object NativeLiveUpdateHooker {
         private val activeChipManagingPkgField = runCatching {
             activeChipType.getDeclaredField("managingPackageName").apply { isAccessible = true }
         }.getOrNull()
-        @Volatile private var cachedTopPkg: String? = null
-        @Volatile private var cachedTopPkgAtMs: Long = 0L
+        private val activeChipKeyField = runCatching {
+            activeChipType.getDeclaredField("key").apply { isAccessible = true }
+        }.getOrNull()
+        private val activeChipImportantPrivacyField = runCatching {
+            activeChipType.getDeclaredField("isImportantForPrivacy").apply { isAccessible = true }
+        }.getOrNull()
+        private val activeChipCopyMethod = runCatching {
+            activeChipType.declaredMethods.firstOrNull { it.name == "copy" && it.parameterCount == 14 }
+                ?.apply { isAccessible = true }
+        }.getOrNull()
+        private val activeChipFieldsForCopy = listOf(
+            "key",
+            "notificationKey",
+            "isScreenShareNotification",
+            "managingPackageName",
+            "isImportantForPrivacy",
+            "icon",
+            "content",
+            "colors",
+            "clickBehavior",
+            "transitionManager",
+            "isHidden",
+            "shouldAnimate",
+            "decorativeIcon",
+            "instanceId",
+        ).map { fieldName ->
+            runCatching { activeChipType.getDeclaredField(fieldName).apply { isAccessible = true } }.getOrNull()
+        }
+        private val chipBundleCopyMethod = runCatching {
+            emptyChipBundle.javaClass.declaredMethods.firstOrNull { it.name == "copy" && it.parameterCount == 5 }
+                ?.apply { isAccessible = true }
+        }.getOrNull()
+        @Volatile private var cachedTopComponent: ComponentName? = null
+        @Volatile private var cachedTopAtMs: Long = 0L
+
+        private val refreshForeground = Runnable {
+            runCatching {
+                if (!active()) return@runCatching
+                cachedTopAtMs = 0L
+                val nowActive = chipRelay.reconcile(true, ::transformChipBundle)
+                if (nowActive != nativeChipActive) {
+                    nativeChipActive = nowActive
+                    scheduleOverlaySync()
+                }
+            }
+        }
+
+        private fun scheduleForegroundRefresh() {
+            cachedTopAtMs = 0L
+            main.removeCallbacks(refreshForeground)
+            main.post(refreshForeground)
+            main.postDelayed(refreshForeground, 140L)
+        }
 
         @Suppress("DEPRECATION")
-        private fun resolveTopForegroundPackage(): String? {
+        private fun resolveTopForegroundComponent(): ComponentName? {
             val now = android.os.SystemClock.uptimeMillis()
-            if (now - cachedTopPkgAtMs in 0..200L) return cachedTopPkg
+            if (now - cachedTopAtMs in 0..80L) return cachedTopComponent
             val resolved = runCatching {
+                val atmCls = Reflect.findClassIfExists("android.app.ActivityTaskManager", loader)
+                val atmInst = atmCls?.getMethod("getInstance")?.invoke(null)
+                val tasks = atmInst?.javaClass?.getMethod("getTasks", Int::class.javaPrimitiveType)
+                    ?.invoke(atmInst, 1) as? List<*>
+                val topInfo = tasks?.firstOrNull() as? android.app.TaskInfo
+                topInfo?.topActivity
+            }.getOrNull() ?: runCatching {
                 val ctx = AospPanelsBridge.hostApplicationContext() ?: return@runCatching null
                 val am = ctx.getSystemService(android.app.ActivityManager::class.java) ?: return@runCatching null
-                am.getRunningTasks(1)?.firstOrNull()?.topActivity?.packageName
+                am.getRunningTasks(1)?.firstOrNull()?.topActivity
             }.getOrNull()
-            cachedTopPkg = resolved
-            cachedTopPkgAtMs = now
+            cachedTopComponent = resolved
+            cachedTopAtMs = now
             return resolved
         }
 
-        private fun shouldUnhideActiveChip(chip: Any): Boolean {
-            val managingPkg = runCatching { activeChipManagingPkgField?.get(chip) as? String }.getOrNull()
-            if (managingPkg.isNullOrEmpty()) return true
-            val topPkg = resolveTopForegroundPackage()
-            if (topPkg.isNullOrEmpty() || topPkg == "com.android.launcher") return true
-            return topPkg != managingPkg
+        private fun isInCallScreenForeground(callPkg: String?): Boolean {
+            val top = resolveTopForegroundComponent() ?: return false
+            val topPkg = top.packageName.orEmpty()
+            val topCls = top.className.orEmpty()
+            if (topPkg.isEmpty() || topPkg == "com.android.launcher" || topPkg == "com.android.systemui") {
+                return false
+            }
+            if (topPkg == "com.android.incallui" ||
+                topPkg == "com.oplus.incallui" ||
+                topCls.contains("InCall", ignoreCase = true) ||
+                topCls.contains("CallActivity", ignoreCase = true) ||
+                topCls.contains("CallScreen", ignoreCase = true) ||
+                topCls.contains("Voip", ignoreCase = true)
+            ) {
+                return true
+            }
+            val pkg = callPkg.orEmpty()
+            if (pkg.isEmpty() || topPkg != pkg) return false
+            val isSystemOrGoogleDialer = pkg == "com.google.android.dialer" ||
+                pkg == "com.android.dialer" ||
+                pkg == "com.oplus.dialer"
+            if (isSystemOrGoogleDialer) {
+                val isNonCallDialerPage = topCls.contains("Dialtacts", ignoreCase = true) ||
+                    topCls.contains("MainActivity", ignoreCase = true) ||
+                    topCls.contains("PeopleActivity", ignoreCase = true) ||
+                    topCls.contains("CallDetails", ignoreCase = true) ||
+                    topCls.contains("Settings", ignoreCase = true)
+                return !isNonCallDialerPage
+            }
+            return true
         }
 
-        private fun normalizeActiveChipVisibility(chip: Any?) {
-            if (chip == null || !activeChipType.isInstance(chip)) return
-            runCatching {
-                val f = activeChipIsHiddenField ?: return@runCatching
-                if (f.getBoolean(chip) && shouldUnhideActiveChip(chip)) {
-                    f.setBoolean(chip, false)
-                }
+        private fun isChipCallKind(chip: Any): Boolean {
+            val key = (runCatching { activeChipKeyField?.get(chip) as? String }.getOrNull()
+                ?: runCatching { Reflect.callMethod(chip, "getKey") as? String }.getOrNull()).orEmpty()
+            return key.startsWith("callChip-") ||
+                key.contains("com.google.android.dialer") ||
+                key.contains("com.android.incallui") ||
+                key.contains("com.android.dialer") ||
+                key.equals("OngoingCall", ignoreCase = true)
+        }
+
+        private fun shouldHideActiveChip(chip: Any, isCallChip: Boolean = isChipCallKind(chip)): Boolean {
+            val key = (runCatching { activeChipKeyField?.get(chip) as? String }.getOrNull()).orEmpty()
+            if (key == "ScreenRecord" || key == "ShareToApp" || key == "CastToOtherDevice") {
+                return false
             }
+            val importantPrivacy = runCatching { activeChipImportantPrivacyField?.getBoolean(chip) }.getOrNull() == true
+            if (importantPrivacy && !isCallChip) return false
+            val managingPkg = runCatching { activeChipManagingPkgField?.get(chip) as? String }.getOrNull()
+            if (isCallChip) {
+                return isInCallScreenForeground(managingPkg)
+            }
+            if (managingPkg.isNullOrEmpty()) return false
+            val topPkg = resolveTopForegroundComponent()?.packageName.orEmpty()
+            if (topPkg.isEmpty() || topPkg == "com.android.launcher" || topPkg == "com.android.systemui") {
+                return false
+            }
+            return topPkg == managingPkg
+        }
+
+        private fun copyActiveChipWithDesiredVisibility(chip: Any?, isCallChip: Boolean): Any? {
+            if (chip == null || !activeChipType.isInstance(chip)) return chip
+            val desiredHidden = shouldHideActiveChip(chip, isCallChip)
+            val curHidden = !isVisibleActiveChip(chip)
+            if (curHidden == desiredHidden) return chip
+            val copyM = activeChipCopyMethod
+            if (copyM != null && activeChipFieldsForCopy.all { it != null }) {
+                val copied = runCatching {
+                    val args = Array<Any?>(14) { idx ->
+                        if (idx == 10) desiredHidden else activeChipFieldsForCopy[idx]!!.get(chip)
+                    }
+                    copyM.invoke(chip, *args)?.also { fresh ->
+                        runCatching {
+                            val card = Reflect.callMethod(chip, "getChipCardModel")
+                            if (card != null) Reflect.callMethod(fresh, "setChipCardModel", card)
+                        }
+                    }
+                }.getOrNull()
+                if (copied != null) return copied
+            }
+            runCatching { activeChipIsHiddenField?.setBoolean(chip, desiredHidden) }
+            return chip
+        }
+
+        private fun transformChipBundle(bundle: Any): Any {
+            if (!active()) return bundle
+            return runCatching {
+                val sr = Reflect.callMethod(bundle, "getScreenRecord")
+                val share = Reflect.callMethod(bundle, "getShareToApp")
+                val cast = Reflect.callMethod(bundle, "getCastToOtherDevice")
+                val callOrig = Reflect.callMethod(bundle, "getCall")
+                val notifsOrig = (Reflect.callMethod(bundle, "getNotifs") as? List<*>).orEmpty()
+
+                val srOut = copyActiveChipWithDesiredVisibility(sr, isCallChip = false)
+                val shareOut = copyActiveChipWithDesiredVisibility(share, isCallChip = false)
+                val castOut = copyActiveChipWithDesiredVisibility(cast, isCallChip = false)
+                val callOut = copyActiveChipWithDesiredVisibility(callOrig, isCallChip = true)
+                val hasCallModel = activeChipType.isInstance(callOut) && callOut != null
+
+                var notifsChanged = false
+                val notifsOut = ArrayList<Any>(notifsOrig.size)
+                for (item in notifsOrig) {
+                    if (item == null) continue
+                    if (hasCallModel && isChipCallKind(item)) {
+                        notifsChanged = true
+                        continue
+                    }
+                    val updatedItem = copyActiveChipWithDesiredVisibility(item, isCallChip = isChipCallKind(item)) ?: item
+                    if (updatedItem !== item) notifsChanged = true
+                    notifsOut.add(updatedItem)
+                }
+
+                val anyChanged = srOut !== sr || shareOut !== share || castOut !== cast || callOut !== callOrig || notifsChanged
+                val copyBundle = chipBundleCopyMethod
+                if (anyChanged && copyBundle != null) {
+                    copyBundle.invoke(bundle, srOut, shareOut, castOut, callOut, notifsOut) ?: bundle
+                } else {
+                    bundle
+                }
+            }.getOrDefault(bundle)
         }
 
         private fun isVisibleActiveChip(model: Any?): Boolean {
@@ -210,6 +376,9 @@ internal object NativeLiveUpdateHooker {
             val sbn = runCatching {
                 Reflect.callMethod(entry, "getSbn") as? StatusBarNotification
             }.getOrNull() ?: return false
+            if (sbn.packageName == "com.oplus.screenrecorder" || sbn.packageName == "com.oplus.cast") {
+                return true
+            }
             val notif = sbn.notification ?: return false
             if (isDialerOrCallSbn(sbn, notif)) {
                 return true
@@ -268,31 +437,7 @@ internal object NativeLiveUpdateHooker {
                     if (!stateFlowType.isInstance(sink)) return
                     val bundle = param.args[0] ?: return
                     val on = active()
-                    if (on) {
-                        runCatching {
-                            val screenRecord = Reflect.callMethod(bundle, "getScreenRecord")
-                            val shareToApp = Reflect.callMethod(bundle, "getShareToApp")
-                            val castToOther = Reflect.callMethod(bundle, "getCastToOtherDevice")
-                            val callChip = chipBundleCallField?.get(bundle) ?: Reflect.callMethod(bundle, "getCall")
-                            normalizeActiveChipVisibility(screenRecord)
-                            normalizeActiveChipVisibility(shareToApp)
-                            normalizeActiveChipVisibility(castToOther)
-                            normalizeActiveChipVisibility(callChip)
-                            val notifsList = (chipBundleNotifsField?.get(bundle) ?: Reflect.callMethod(bundle, "getNotifs")) as? List<*>
-                            notifsList?.forEach { nChip ->
-                                normalizeActiveChipVisibility(nChip)
-                            }
-                            if (activeChipType.isInstance(callChip) && callChip != null) {
-                                if (!notifsList.isNullOrEmpty() && chipBundleNotifsField != null) {
-                                    val filtered = notifsList.filterNot { isDialerOrCallChip(it) }
-                                    if (filtered.size != notifsList.size) {
-                                        chipBundleNotifsField.set(bundle, filtered)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    val nowActive = chipRelay.accept(sink, bundle, on)
+                    val nowActive = chipRelay.accept(sink, bundle, on, ::transformChipBundle)
                     if (nowActive != nativeChipActive) {
                         nativeChipActive = nowActive
                         if (on && cosFallback()) scheduleOverlaySync()
@@ -427,6 +572,8 @@ internal object NativeLiveUpdateHooker {
                 // for BOTH Ongoing Call Chips (`CallChipViewModel`) and genuine Live Update Notification Chips (`NotifChipsViewModel`).
                 installStatusBarChipIconPackRestore(loader)
                 installOngoingCallChipRestore(loader)
+                installForegroundTaskSwitchHook(loader)
+                installScreenRecordNativeChipBridge(loader)
             }
 
             ready = true
@@ -653,11 +800,17 @@ internal object NativeLiveUpdateHooker {
                     inCallClass.getDeclaredField("isAppVisible").apply { isAccessible = true }
                 }.getOrNull()
 
+                val pkgField = runCatching {
+                    inCallClass.getDeclaredField("packageName").apply { isAccessible = true }
+                }.getOrNull()
+
                 fun normalizeInCallModel(model: Any?) {
                     if (model == null || !inCallClass.isInstance(model)) return
                     runCatching { promoContentField?.set(model, null) }
                     runCatching { reqPromoField?.setBoolean(model, false) }
-                    runCatching { appVisField?.setBoolean(model, false) }
+                    val callPkg = runCatching { pkgField?.get(model) as? String }.getOrNull()
+                    val fgVisible = isInCallScreenForeground(callPkg)
+                    runCatching { appVisField?.setBoolean(model, fgVisible) }
                 }
 
                 ModuleRuntime.hookAllConstructors(inCallClass, object : MethodHook() {
@@ -722,17 +875,21 @@ internal object NativeLiveUpdateHooker {
                 if (getAppVis != null) {
                     ModuleRuntime.hookMethod(getAppVis, object : MethodHook() {
                         override fun after(param: Param) {
-                            if (active() && param.throwable == null) param.result = false
+                            if (active() && param.throwable == null) {
+                                val callPkg = runCatching { pkgField?.get(param.thisObject) as? String }.getOrNull()
+                                param.result = isInCallScreenForeground(callPkg)
+                            }
                         }
                     })
                 }
 
-                // Hook OngoingActivityChipModel$Active constructors directly because Compose OngoingActivityChipsKt
-                // reads the public final instance field `active2.isHidden` (`iget-boolean`), not `isHidden()`.
+                // Hook OngoingActivityChipModel$Active constructors directly so newly built chips match live foreground visibility.
                 ModuleRuntime.hookAllConstructors(activeChipType, object : MethodHook() {
                     override fun after(param: Param) {
                         if (active() && param.throwable == null) {
-                            normalizeActiveChipVisibility(param.thisObject)
+                            val chip = param.thisObject ?: return
+                            val desiredHidden = shouldHideActiveChip(chip)
+                            runCatching { activeChipIsHiddenField?.setBoolean(chip, desiredHidden) }
                         }
                     }
                 })
@@ -768,18 +925,196 @@ internal object NativeLiveUpdateHooker {
                     }?.let { isHiddenM ->
                         ModuleRuntime.hookMethod(isHiddenM, object : MethodHook() {
                             override fun after(param: Param) {
-                                if (!active() || param.throwable != null || param.result != true) return
+                                if (!active() || param.throwable != null) return
                                 val chip = param.thisObject ?: return
-                                if (shouldUnhideActiveChip(chip)) {
-                                    param.result = false
+                                param.result = shouldHideActiveChip(chip)
+                            }
+                        })
+                    }
+                }
+                HookLog.i(TAG, "Installed OngoingCallModel.InCall foreground-aware CallChip & StatusBarVisibilityInteractor hooks")
+            }.onFailure {
+                HookLog.w(TAG, "OngoingCallModel.InCall CallChip restore skipped", it)
+            }
+        }
+
+        private fun installForegroundTaskSwitchHook(loader: ClassLoader) {
+            runCatching {
+                val tsclImpl = Reflect.findClassIfExists(
+                    "com.android.systemui.shared.system.TaskStackChangeListeners\$Impl",
+                    loader
+                ) ?: return
+                tsclImpl.declaredMethods.firstOrNull {
+                    it.name == "handleMessage" && it.parameterCount == 1
+                }?.let { handleMsg ->
+                    ModuleRuntime.hookMethod(handleMsg, object : MethodHook() {
+                        override fun after(param: Param) {
+                            if (active()) {
+                                scheduleForegroundRefresh()
+                            }
+                        }
+                    })
+                    HookLog.i(TAG, "Installed TaskStackChangeListeners foreground transition hook for Live Update chips")
+                }
+            }.onFailure {
+                HookLog.w(TAG, "TaskStackChangeListeners hook skipped", it)
+            }
+        }
+
+        private fun installScreenRecordNativeChipBridge(loader: ClassLoader) {
+            runCatching {
+                // 1) ColorOS 17 blacklists com.oplus.screenrecorder & com.oplus.cast in
+                //    MediaProjectionManagerRepository.access$notFlowOplusSharingAndRecorder, dropping MediaProjectionState!
+                Reflect.findClassIfExists(
+                    "com.android.systemui.mediaprojection.data.repository.MediaProjectionManagerRepository",
+                    loader
+                )?.declaredMethods?.firstOrNull {
+                    it.name == "access\$notFlowOplusSharingAndRecorder" && it.parameterCount == 2
+                }?.let { blockCheck ->
+                    ModuleRuntime.hookMethod(blockCheck, object : MethodHook() {
+                        override fun before(param: Param) {
+                            if (!active()) return
+                            val info = param.args.getOrNull(1) as? MediaProjectionInfo ?: return
+                            val pkg = info.packageName.orEmpty()
+                            if (pkg == "com.oplus.screenrecorder" || pkg == "com.oplus.cast") {
+                                param.result = false
+                            }
+                        }
+                    })
+                }
+
+                val mpProjectingType = Reflect.findClassIfExists(
+                    "com.android.systemui.mediaprojection.data.model.MediaProjectionState\$Projecting",
+                    loader
+                )
+                val mpSingleTaskType = Reflect.findClassIfExists(
+                    "com.android.systemui.mediaprojection.data.model.MediaProjectionState\$Projecting\$SingleTask",
+                    loader
+                )
+                val mpNotProjectingInstance = Reflect.findClassIfExists(
+                    "com.android.systemui.mediaprojection.data.model.MediaProjectionState\$NotProjecting",
+                    loader
+                )?.getField("INSTANCE")?.get(null)
+                val getHostPkgMethod = mpProjectingType?.methods?.firstOrNull {
+                    it.name == "getHostPackage" && it.parameterCount == 0
+                }
+                val getTaskMethod = mpSingleTaskType?.methods?.firstOrNull {
+                    it.name == "getTask" && it.parameterCount == 0
+                }
+                val srDoingNothingType = Reflect.findClassIfExists(
+                    "com.android.systemui.statusbar.chips.screenrecord.domain.model.ScreenRecordChipModel\$DoingNothing",
+                    loader
+                )
+                val srRecordingCtor = Reflect.findClassIfExists(
+                    "com.android.systemui.statusbar.chips.screenrecord.domain.model.ScreenRecordChipModel\$Recording",
+                    loader
+                )?.constructors?.firstOrNull { it.parameterCount == 2 }?.apply { isAccessible = true }
+
+                // 2) Bridge com.oplus.screenrecorder MediaProjectionState.Projecting -> ScreenRecordChipModel.Recording
+                //    so ScreenRecordChipViewModel emits the native Android 17 red ScreenRecord capsule with live timer.
+                Reflect.findClassIfExists(
+                    "com.android.systemui.statusbar.chips.screenrecord.domain.interactor.ScreenRecordChipInteractor\$screenRecordState\$1",
+                    loader
+                )?.let { srStateLambda ->
+                    val l1Field = runCatching {
+                        srStateLambda.getDeclaredField("L\$1").apply { isAccessible = true }
+                    }.getOrNull()
+                    srStateLambda.declaredMethods.firstOrNull {
+                        it.name == "invokeSuspend" && it.parameterCount == 1
+                    }?.let { invokeSuspend ->
+                        ModuleRuntime.hookMethod(invokeSuspend, object : MethodHook() {
+                            override fun after(param: Param) {
+                                if (!active() || param.throwable != null) return
+                                if (srDoingNothingType == null || !srDoingNothingType.isInstance(param.result)) return
+                                val mpState = runCatching { l1Field?.get(param.thisObject) }.getOrNull() ?: return
+                                if (mpProjectingType == null || !mpProjectingType.isInstance(mpState)) return
+                                val hostPkg = runCatching { getHostPkgMethod?.invoke(mpState) as? String }.getOrNull()
+                                if (hostPkg == "com.oplus.screenrecorder" && srRecordingCtor != null) {
+                                    val task = if (mpSingleTaskType?.isInstance(mpState) == true) {
+                                        runCatching { getTaskMethod?.invoke(mpState) }.getOrNull()
+                                    } else null
+                                    runCatching {
+                                        param.result = srRecordingCtor.newInstance(hostPkg, task)
+                                    }
                                 }
                             }
                         })
                     }
                 }
-                HookLog.i(TAG, "Installed OngoingCallModel.InCall CallChip (isAppVisible/promotedContent reset) & StatusBarVisibilityInteractor restore hooks")
+
+                // 3) Suppress ShareToAppChipViewModel duplicate projection chip when com.oplus.screenrecorder is handled by ScreenRecordChip
+                Reflect.findClassIfExists(
+                    "com.android.systemui.statusbar.chips.mediaprojection.domain.interactor.MediaProjectionChipInteractor\$special\$\$inlined\$map\$1\$2",
+                    loader
+                )?.declaredMethods?.firstOrNull {
+                    it.name == "emit" && it.parameterCount == 2
+                }?.let { mpEmit ->
+                    ModuleRuntime.hookMethod(mpEmit, object : MethodHook() {
+                        override fun before(param: Param) {
+                            if (!active() || mpNotProjectingInstance == null || mpProjectingType == null) return
+                            val state = param.args.getOrNull(0) ?: return
+                            if (!mpProjectingType.isInstance(state)) return
+                            val hostPkg = runCatching { getHostPkgMethod?.invoke(state) as? String }.getOrNull()
+                            if (hostPkg == "com.oplus.screenrecorder") {
+                                param.args[0] = mpNotProjectingInstance
+                            }
+                        }
+                    })
+                }
+
+                // 4) Prevent OplusLiveAlertViewModel from forwarding ScreenRecord/ShareToApp/CastToOtherDevice back into ColorOS Seedling
+                Reflect.findClassIfExists(
+                    "com.oplus.systemui.statusbar.seeding.OplusLiveAlertViewModel\$internalChips\$1",
+                    loader
+                )?.declaredMethods?.firstOrNull {
+                    it.name == "invokeSuspend" && it.parameterCount == 1
+                }?.let { oplusChipsInvoke ->
+                    ModuleRuntime.hookMethod(oplusChipsInvoke, object : MethodHook() {
+                        override fun before(param: Param) {
+                            if (active()) {
+                                param.result = java.util.Collections.emptyList<Any>()
+                            }
+                        }
+                    })
+                }
+
+                // 5) Wire native EndScreenRecordingDialogDelegate "Stop recording" action to stop com.oplus.screenrecorder's MediaProjection
+                Reflect.findClassIfExists(
+                    "com.android.systemui.screenrecord.data.repository.ScreenRecordRepositoryImpl",
+                    loader
+                )?.declaredMethods?.firstOrNull {
+                    it.name == "stopRecording" && it.parameterCount == 1
+                }?.let { stopRecM ->
+                    ModuleRuntime.hookMethod(stopRecM, object : MethodHook() {
+                        override fun after(param: Param) {
+                            if (!active()) return
+                            runCatching {
+                                val ctx = AospPanelsBridge.hostApplicationContext() ?: return@runCatching
+                                val mpm = ctx.getSystemService(MediaProjectionManager::class.java) ?: return@runCatching
+                                val activeInfo = mpm.javaClass.methods.firstOrNull {
+                                    it.name == "getActiveProjectionInfo" && it.parameterCount == 0
+                                }?.invoke(mpm) as? MediaProjectionInfo
+                                if (activeInfo == null || activeInfo.packageName == "com.oplus.screenrecorder") {
+                                    val stopReason = (param.args.getOrNull(0) as? Int) ?: 4
+                                    val stopWithReason = mpm.javaClass.methods.firstOrNull {
+                                        it.name == "stopActiveProjection" && it.parameterCount == 1
+                                    }
+                                    if (stopWithReason != null) {
+                                        stopWithReason.invoke(mpm, stopReason)
+                                    } else {
+                                        mpm.javaClass.methods.firstOrNull {
+                                            it.name == "stopActiveProjection" && it.parameterCount == 0
+                                        }?.invoke(mpm)
+                                    }
+                                }
+                            }
+                        }
+                    })
+                }
+
+                HookLog.i(TAG, "Installed ColorOS 17 com.oplus.screenrecorder -> native red ScreenRecord Live Update capsule bridge")
             }.onFailure {
-                HookLog.w(TAG, "OngoingCallModel.InCall CallChip restore skipped", it)
+                HookLog.w(TAG, "ScreenRecord native capsule bridge skipped", it)
             }
         }
 
@@ -787,7 +1122,7 @@ internal object NativeLiveUpdateHooker {
             val on = !forceStock && active()
             if (!on && !modeApplied) return
             if (on) modeApplied = true
-            nativeChipActive = chipRelay.reconcile(on)
+            nativeChipActive = chipRelay.reconcile(on, ::transformChipBundle)
             val suppress = on && (!cosFallback() || nativeChipActive)
             applyControllers(suppress)
             repository.get()?.let { repo ->

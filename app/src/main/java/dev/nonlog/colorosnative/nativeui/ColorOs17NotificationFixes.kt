@@ -1499,6 +1499,29 @@ internal object ColorOs17NotificationFixes {
                                 if (existingShelf != null) {
                                     setIcon3Method?.invoke(mgr, entry, desc2, existingShelf)
                                     restoredShelfIcons[icons] = WeakReference(existingShelf)
+                                    runCatching {
+                                        val entryRow = (cachedPublicMethod(entry.javaClass, "getRow", 0)?.invoke(entry) as? View)
+                                            ?: (getObjectFieldInHierarchy(entry, "row") as? View)
+                                            ?: (getObjectFieldInHierarchy(entry, "mRow") as? View)
+                                        val cloneIv = if (entryRow != null) packedShelfCloneIcons[entryRow] else null
+                                        if (cloneIv != null) {
+                                            val srcDr = existingShelf.drawable
+                                            val clonedDr = (srcDr?.constantState?.newDrawable(cloneIv.resources)?.mutate())
+                                                ?: (srcDr?.constantState?.newDrawable()?.mutate())
+                                            if (clonedDr != null) {
+                                                cloneIv.setImageDrawable(clonedDr)
+                                                (cloneIv.parent as? ViewGroup)?.let { p ->
+                                                    if (shelfPackedPlans.containsKey(p)) {
+                                                        val isNightNow = (p.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+                                                        val tintNow = if (isNightNow) 0xFFE1E3E3.toInt() else 0xFF191C1C.toInt()
+                                                        cloneIv.colorFilter = null
+                                                        cloneIv.imageTintList = ColorStateList.valueOf(tintNow)
+                                                        p.invalidate()
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
                                     return@runCatching
                                 }
                                 val builder = iconBuilderField?.get(mgr) ?: return@runCatching
@@ -1885,6 +1908,27 @@ internal object ColorOs17NotificationFixes {
                             bgNormal.layout(0, 0, layoutW, targetH)
                         }
                     }
+                    (runCatching { shelfIconsField?.get(shelf) as? ViewGroup }.getOrNull())?.let { iconsVg ->
+                        if (iconsVg.clipChildren) iconsVg.clipChildren = false
+                        if (iconsVg.clipToPadding) iconsVg.clipToPadding = false
+                        if (iconsVg.clipBounds != null) iconsVg.clipBounds = null
+                        val desiredIconsW = if (compactW > 0) compactW else ViewGroup.LayoutParams.MATCH_PARENT
+                        iconsVg.layoutParams?.let { ilp ->
+                            if (ilp.width != desiredIconsW || ilp.height != targetH) {
+                                ilp.width = desiredIconsW
+                                ilp.height = targetH
+                                iconsVg.layoutParams = ilp
+                            }
+                        }
+                        val layoutW = if (compactW > 0) compactW else desiredW
+                        if (layoutW > 0 && (iconsVg.width != layoutW || iconsVg.height != targetH)) {
+                            iconsVg.measure(
+                                View.MeasureSpec.makeMeasureSpec(layoutW, View.MeasureSpec.EXACTLY),
+                                View.MeasureSpec.makeMeasureSpec(targetH, View.MeasureSpec.EXACTLY)
+                            )
+                            iconsVg.layout(0, 0, layoutW, targetH)
+                        }
+                    }
                 }
 
                 fun styleShelfSurface(shelf: View) {
@@ -1922,6 +1966,7 @@ internal object ColorOs17NotificationFixes {
                 }
 
                 val rowShelfIconCache = Collections.synchronizedMap(WeakHashMap<View, WeakReference<ImageView>>())
+                val packedShelfCloneIcons = Collections.synchronizedMap(WeakHashMap<View, ImageView>())
                 val keyguardShelfTargetY = Collections.synchronizedMap(WeakHashMap<View, Float>())
 
                 fun extractRowSbn(row: View): android.service.notification.StatusBarNotification? {
@@ -2092,12 +2137,55 @@ internal object ColorOs17NotificationFixes {
                     }.getOrNull()
                 }
 
+                fun loadRowSmallIconDrawable(row: View, hostContext: Context): Drawable? {
+                    val sbn = extractRowSbn(row)
+                    val smallIc = (if (isGeminiNotifDirect(sbn)) getOrCreateGeminiSparkleMonoIcon() else sbn?.notification?.smallIcon)
+                    if (smallIc != null) {
+                        val loaded = runCatching {
+                            val loadUserM = smallIc.javaClass.methods.firstOrNull { it.name == "loadDrawableAsUser" && it.parameterCount == 2 }
+                            if (loadUserM != null && sbn != null) {
+                                loadUserM.invoke(smallIc, hostContext, sbn.user.hashCode()) as? Drawable
+                            } else {
+                                smallIc.loadDrawable(hostContext)
+                            }
+                        }.getOrNull() ?: runCatching { smallIc.loadDrawable(hostContext) }.getOrNull()
+                        if (loaded != null) return loaded.mutate()
+                    }
+                    val srcIv = resolveRowShelfIcon(row) as? ImageView
+                    val srcDrawable = srcIv?.drawable ?: return null
+                    return (srcDrawable.constantState?.newDrawable(hostContext.resources)?.mutate())
+                        ?: (srcDrawable.constantState?.newDrawable()?.mutate())
+                        ?: srcDrawable
+                }
+
+                fun resolvePackedShelfCloneIcon(row: View, hostContext: Context): ImageView? {
+                    val existing = packedShelfCloneIcons[row]
+                    if (existing != null && existing.drawable != null) {
+                        return existing
+                    }
+                    val freshDrawable = loadRowSmallIconDrawable(row, hostContext) ?: return null
+                    if (existing != null) {
+                        existing.setImageDrawable(freshDrawable)
+                        return existing
+                    }
+                    return ImageView(hostContext).apply {
+                        scaleType = ImageView.ScaleType.FIT_CENTER
+                        setPadding(0, 0, 0, 0)
+                        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                        setImageDrawable(freshDrawable)
+                    }.also {
+                        packedShelfCloneIcons[row] = it
+                    }
+                }
+
                 fun countRenderableShelfIcons(shelf: View): Int {
                     val iconsGroup = runCatching { shelfIconsField?.get(shelf) as? ViewGroup }.getOrNull() ?: return 0
+                    val dotView = shelfOverflowDots[iconsGroup]?.get()
                     var count = 0
                     for (idx in 0 until iconsGroup.childCount) {
                         val ic = iconsGroup.getChildAt(idx) ?: continue
-                        if (ic.visibility == View.VISIBLE && (ic as? ImageView)?.drawable != null) {
+                        if (dotView != null && ic === dotView) continue
+                        if (ic.visibility == View.VISIBLE && ic.alpha > 0.01f && (ic as? ImageView)?.drawable != null) {
                             count++
                         }
                     }
@@ -2246,11 +2334,31 @@ internal object ColorOs17NotificationFixes {
 
                 fun applyPackedShelfLayout(iconsGroup: ViewGroup) {
                     val plan = shelfPackedPlans[iconsGroup] ?: return
+                    if (iconsGroup.clipChildren) iconsGroup.clipChildren = false
+                    if (iconsGroup.clipToPadding) iconsGroup.clipToPadding = false
+                    if (iconsGroup.clipBounds != null) iconsGroup.clipBounds = null
                     val isNight = (iconsGroup.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
                     val iconTint = if (isNight) 0xFFE1E3E3.toInt() else 0xFF191C1C.toInt()
                     val dotColor = if (isNight) 0xFFBFC8C9.toInt() else 0xFF5F6368.toInt()
                     val dotView = plan.dotViewRef.get()
                     (dotView?.background as? GradientDrawable)?.setColor(dotColor)
+                    var requiredEnd = plan.padH
+                    for (vRef in plan.viewRefs) {
+                        val v = vRef.get() ?: continue
+                        if (v.parent !== iconsGroup) continue
+                        val isDot = dotView != null && v === dotView
+                        requiredEnd += (if (isDot) plan.dotSize else plan.iconSize) + plan.iconGap
+                    }
+                    val minW = (requiredEnd - plan.iconGap + plan.padH).coerceAtLeast(plan.shelfH)
+                    if (iconsGroup.width < minW || iconsGroup.height < plan.shelfH) {
+                        val targetW = maxOf(iconsGroup.width, minW)
+                        val targetH = plan.shelfH
+                        iconsGroup.measure(
+                            View.MeasureSpec.makeMeasureSpec(targetW, View.MeasureSpec.EXACTLY),
+                            View.MeasureSpec.makeMeasureSpec(targetH, View.MeasureSpec.EXACTLY)
+                        )
+                        iconsGroup.layout(0, 0, targetW, targetH)
+                    }
                     val h = if (iconsGroup.height > 0) iconsGroup.height else plan.shelfH
                     var curX = plan.padH
                     for (vRef in plan.viewRefs) {
@@ -2399,7 +2507,7 @@ internal object ColorOs17NotificationFixes {
                                 for (uRow in unpacked) {
                                     totalOverflowCount++
                                     if (overflowIcons.size < 6) {
-                                        resolveRowShelfIcon(uRow)?.let { ic ->
+                                        resolvePackedShelfCloneIcon(uRow, shelf.context)?.let { ic ->
                                             if (!overflowIcons.contains(ic)) overflowIcons.add(ic)
                                         }
                                     }
@@ -2554,7 +2662,7 @@ internal object ColorOs17NotificationFixes {
                             val unpacked = unpackAggregateOrRow(child)
                             for (uRow in unpacked) {
                                 totalOverflowCount++
-                                val shelfIcon = resolveRowShelfIcon(uRow) ?: continue
+                                val shelfIcon = resolvePackedShelfCloneIcon(uRow, shelf.context) ?: continue
                                 if (!overflowIcons.contains(shelfIcon)) {
                                     overflowIcons.add(shelfIcon)
                                 }
@@ -2907,17 +3015,34 @@ internal object ColorOs17NotificationFixes {
                         if (m != null && m.declaringClass == shelfClass) {
                             ModuleRuntime.hookFast("panels:cos17-shelf-qs-draw-guard:$drawName", m, XposedInterface.Hooker { chain ->
                                 val shelf = chain.thisObject as? View
-                                if (shelf != null && AospPanelsBridge.isNotificationCardsEnabled() && !isShelfOnKeyguard(shelf)) {
-                                    if (unlockedShelfOverflowActive[shelf] != true ||
-                                        computeUnlockedShelfFade(AospPanelsBridge.currentShadeExpansionFraction()) <= 0.01f ||
-                                        countRenderableShelfIcons(shelf) == 0 ||
-                                        AospPanelsBridge.isFullQsOrEditorCoveringNotifications() ||
-                                        AospPanelsBridge.shouldSuppressNotificationStackDraw() ||
-                                        AospPanelsBridge.currentQsExpansionFraction() > 0.15f
-                                    ) {
-                                        if (shelf.visibility == View.VISIBLE) shelf.visibility = View.INVISIBLE
-                                        if (shelf.alpha > 0f) shelf.alpha = 0f
-                                        return@Hooker null
+                                if (shelf != null && AospPanelsBridge.isNotificationCardsEnabled()) {
+                                    if (isShelfOnKeyguard(shelf)) {
+                                        if ((keyguardShelfCompactWidth[shelf] ?: 0) <= 0 ||
+                                            countRenderableShelfIcons(shelf) == 0 ||
+                                            AospPanelsBridge.isFullQsOrEditorCoveringNotifications() ||
+                                            AospPanelsBridge.shouldSuppressNotificationStackDraw()
+                                        ) {
+                                            if (shelf.visibility == View.VISIBLE) shelf.visibility = View.INVISIBLE
+                                            if (shelf.alpha > 0f) shelf.alpha = 0f
+                                            return@Hooker null
+                                        }
+                                        (runCatching { shelfIconsField?.get(shelf) as? ViewGroup }.getOrNull())?.let { iconsVg ->
+                                            if (shelfPackedPlans.containsKey(iconsVg)) {
+                                                applyPackedShelfLayout(iconsVg)
+                                            }
+                                        }
+                                    } else {
+                                        if (unlockedShelfOverflowActive[shelf] != true ||
+                                            computeUnlockedShelfFade(AospPanelsBridge.currentShadeExpansionFraction()) <= 0.01f ||
+                                            countRenderableShelfIcons(shelf) == 0 ||
+                                            AospPanelsBridge.isFullQsOrEditorCoveringNotifications() ||
+                                            AospPanelsBridge.shouldSuppressNotificationStackDraw() ||
+                                            AospPanelsBridge.currentQsExpansionFraction() > 0.15f
+                                        ) {
+                                            if (shelf.visibility == View.VISIBLE) shelf.visibility = View.INVISIBLE
+                                            if (shelf.alpha > 0f) shelf.alpha = 0f
+                                            return@Hooker null
+                                        }
                                     }
                                 }
                                 chain.proceed()
