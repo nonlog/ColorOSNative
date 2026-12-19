@@ -5,7 +5,11 @@ import android.animation.AnimatorListenerAdapter
 import android.animation.AnimatorSet
 import android.animation.ValueAnimator
 import android.app.RemoteAction
+import android.content.ClipData
+import android.content.ClipDescription
+import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
 import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Canvas
@@ -20,9 +24,13 @@ import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
+import android.graphics.Rect
+import android.os.SystemClock
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowInsets
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -64,6 +72,9 @@ internal object NativeClipboardHooker {
     private const val CHIP_ICON_TAG = "colorosnative_chip_icon"
 
     private val inClipboardDispatch = ThreadLocal<Boolean>()
+    @Volatile private var lastOutsideMonitorDownRawX: Float = -1f
+    @Volatile private var lastOutsideMonitorDownRawY: Float = -1f
+    @Volatile private var lastOutsideMonitorDownUptimeMs: Long = 0L
 
     private enum class ChipKind {
         SHARE,
@@ -352,6 +363,13 @@ internal object NativeClipboardHooker {
                 })
                 count++
             }
+            exCls.declaredMethods.firstOrNull { it.name == "setClickableFalse" && it.parameterCount == 1 }?.let { m ->
+                deoptimizeSafe(m)
+                ModuleRuntime.hookFast("clipboard:cos17-no-disable-click", m, XposedInterface.Hooker { chain ->
+                    if (enabled()) null else chain.proceed()
+                })
+                count++
+            }
             exCls.declaredMethods.firstOrNull { it.name == "createActionChip" && it.parameterCount == 3 }?.let { m ->
                 deoptimizeSafe(m)
                 ModuleRuntime.hookFast("clipboard:cos17-style-remote-action-chip", m, XposedInterface.Hooker { chain ->
@@ -362,6 +380,75 @@ internal object NativeClipboardHooker {
                         styleActionChip(chip, ChipKind.REMOTE_ACTION, actionIcon)
                     }
                     chip
+                })
+                count++
+            }
+        }
+
+        // 1b. Record ACTION_DOWN coordinates from ClipboardInputEventReceiver's GestureMonitor so
+        //     ColorOS's truncated Lambda7 (which omitted mShareChip & mActionContainer) never kills button taps!
+        Reflect.findClassIfExists(
+            "com.android.systemui.clipboardoverlay.ClipboardInputEventReceiver\$monitorOutsideTouches\$1\$1",
+            loader
+        )?.declaredMethods?.firstOrNull { it.name == "onInputEvent" && it.parameterCount == 1 }?.let { m ->
+            deoptimizeSafe(m)
+            ModuleRuntime.hookFast("clipboard:cos17-outside-touch-track", m, XposedInterface.Hooker { chain ->
+                if (enabled()) {
+                    val ev = chain.args.getOrNull(0) as? MotionEvent
+                    if (ev != null && ev.actionMasked == MotionEvent.ACTION_DOWN) {
+                        lastOutsideMonitorDownRawX = ev.rawX
+                        lastOutsideMonitorDownRawY = ev.rawY
+                        lastOutsideMonitorDownUptimeMs = SystemClock.uptimeMillis()
+                    }
+                }
+                chain.proceed()
+            })
+            count++
+        }
+
+        // 1c. Route Remote Copy / Send-to-devices button to Google Quick Share (MainActivity ACTION_SEND)
+        //     on ColorOS 17 where GMS RemoteCopyShareSheetActivity rejects REMOTE_COPY from domestic SystemUI uid.
+        Reflect.findClassIfExists("com.android.systemui.clipboardoverlay.ActionIntentCreator", loader)?.let { aicCls ->
+            aicCls.declaredMethods.firstOrNull { it.name == "getRemoteCopyIntent" && it.parameterCount == 2 }?.let { m ->
+                deoptimizeSafe(m)
+                ModuleRuntime.hookFast("clipboard:cos17-remote-copy-quickshare", m, XposedInterface.Hooker { chain ->
+                    if (!enabled()) return@Hooker chain.proceed()
+                    val clipData = chain.args.getOrNull(0) as? ClipData
+                    val ctx = chain.args.getOrNull(1) as? Context ?: return@Hooker chain.proceed()
+                    val qsIntent = runCatching {
+                        val comp = ComponentName(
+                            "com.google.android.gms",
+                            "com.google.android.gms.nearby.sharing.main.MainActivity"
+                        )
+                        Intent(Intent.ACTION_SEND).apply {
+                            component = comp
+                            val item = clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)
+                            val uri = item?.uri
+                            if (uri != null) {
+                                val mime = clipData.description
+                                    ?.takeIf { it.mimeTypeCount > 0 }
+                                    ?.getMimeType(0)
+                                    ?.takeIf { it.isNotBlank() }
+                                    ?: "image/*"
+                                type = mime
+                                setClipData(ClipData(ClipDescription("content", arrayOf(mime)), ClipData.Item(uri)))
+                                putExtra(Intent.EXTRA_STREAM, uri)
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            } else {
+                                val txt = item?.coerceToText(ctx)?.toString().orEmpty()
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_TEXT, txt)
+                            }
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                        }
+                    }.getOrNull()
+                    if (qsIntent != null) {
+                        val resolved = runCatching { ctx.packageManager.resolveActivity(qsIntent, 0) }.getOrNull()
+                        if (resolved != null) {
+                            return@Hooker qsIntent
+                        }
+                    }
+                    chain.proceed()
                 })
                 count++
             }
@@ -616,12 +703,45 @@ internal object NativeClipboardHooker {
                 }
             }
 
-            // 2. Restore deleted mShareChip.setVisibility(VISIBLE) inside ClipboardOverlayController.setExpandedView
+            fun isTouchInsideOverlayInteractiveBounds(overlayView: ViewGroup, rawX: Float, rawY: Float): Boolean {
+                val pad = dp(overlayView, 14f)
+                val rx = rawX.roundToInt()
+                val ry = rawY.roundToInt()
+                val loc = IntArray(2)
+                fun hitView(v: View?): Boolean {
+                    if (v == null || v.visibility != View.VISIBLE || v.width <= 0 || v.height <= 0) return false
+                    v.getLocationOnScreen(loc)
+                    val r = Rect(loc[0] - pad, loc[1] - pad, loc[0] + v.width + pad, loc[1] + v.height + pad)
+                    return r.contains(rx, ry)
+                }
+                val actionContainer = runCatching { fActionContainer?.get(overlayView) as? LinearLayout }.getOrNull()
+                val scrollHost = (actionContainer?.parent as? View)?.takeIf { it !== overlayView }
+                if (hitView(runCatching { fPreviewBorder?.get(overlayView) as? View }.getOrNull())) return true
+                if (hitView(runCatching { fClipboardPreview?.get(overlayView) as? View }.getOrNull())) return true
+                if (hitView(scrollHost)) return true
+                if (hitView(actionContainer)) return true
+                if (hitView(runCatching { fShareChip?.get(overlayView) as? View }.getOrNull())) return true
+                if (hitView(runCatching { fRemoteCopyChip?.get(overlayView) as? View }.getOrNull())) return true
+                if (actionContainer != null && actionContainer.visibility == View.VISIBLE) {
+                    for (i in 0 until actionContainer.childCount) {
+                        if (hitView(actionContainer.getChildAt(i))) return true
+                    }
+                }
+                return false
+            }
+
+            // 2. Restore deleted mShareChip.setVisibility(VISIBLE), outside-touch region protection for mShareChip & action pill,
+            //    and IME-close minimized->expanded recovery inside ClipboardOverlayController
             Reflect.findClassIfExists("com.android.systemui.clipboardoverlay.ClipboardOverlayController", loader)?.let { ctrlCls ->
                 val fView = runCatching { ctrlCls.getDeclaredField("mView").apply { isAccessible = true } }.getOrNull()
                 val fModel = runCatching { ctrlCls.getDeclaredField("mClipboardModel").apply { isAccessible = true } }.getOrNull()
+                val fExitAnimator = runCatching { ctrlCls.getDeclaredField("mExitAnimator").apply { isAccessible = true } }.getOrNull()
+                val fIsMinimized = runCatching { ctrlCls.getDeclaredField("mIsMinimized").apply { isAccessible = true } }.getOrNull()
+                val mSetExpandedView = ctrlCls.declaredMethods.firstOrNull { it.name == "setExpandedView" && it.parameterCount == 1 }?.apply { isAccessible = true }
+                val mAnimateIn = ctrlCls.declaredMethods.firstOrNull { it.name == "animateIn" && it.parameterCount == 0 }?.apply { isAccessible = true }
                 var getTypeMethod: Method? = null
-                ctrlCls.declaredMethods.firstOrNull { it.name == "setExpandedView" && it.parameterCount == 1 }?.let { m ->
+
+                mSetExpandedView?.let { m ->
                     deoptimizeSafe(m)
                     ModuleRuntime.hookFast("clipboard:cos17-ctrl-expanded-view", m, XposedInterface.Hooker { chain ->
                         val ctrl = chain.thisObject
@@ -637,10 +757,13 @@ internal object NativeClipboardHooker {
                                     gm?.invoke(model) as? Enum<*>
                                 } else null
                             }.getOrNull()
+                            (runCatching { fClipboardPreview?.get(view) as? View }.getOrNull())?.isClickable = true
+                            (runCatching { fRemoteCopyChip?.get(view) as? View }.getOrNull())?.isClickable = true
                             if (typeEnum == null || typeEnum.name != "OTHER") {
                                 (runCatching { fShareChip?.get(view) as? View }.getOrNull())?.let { sc ->
                                     sc.visibility = View.VISIBLE
                                     sc.alpha = 1f
+                                    sc.isClickable = true
                                 }
                             }
                             applyMarbleOverlayLayoutAndTheme(view)
@@ -649,6 +772,61 @@ internal object NativeClipboardHooker {
                         ensureShareVisibleAndStyled()
                         val res = chain.proceed()
                         ensureShareVisibleAndStyled()
+                        res
+                    })
+                    count++
+                }
+
+                ctrlCls.declaredMethods.filter {
+                    (it.name == "finish" || it.name == "finishWithSharedTransition") && it.parameterCount == 2
+                }.forEach { m ->
+                    deoptimizeSafe(m)
+                    ModuleRuntime.hookFast("clipboard:cos17-ctrl-" + m.name, m, XposedInterface.Hooker { chain ->
+                        if (enabled()) {
+                            val ctrl = chain.thisObject
+                            val evName = (chain.args.getOrNull(0) as? Enum<*>)?.name
+                            val actionIntent = chain.args.getOrNull(1) as? Intent
+                            if (evName == "CLIPBOARD_OVERLAY_TAP_OUTSIDE") {
+                                val view = runCatching { fView?.get(ctrl) as? ViewGroup }.getOrNull()
+                                val ageMs = SystemClock.uptimeMillis() - lastOutsideMonitorDownUptimeMs
+                                if (view != null && ageMs in 0L..2500L &&
+                                    isTouchInsideOverlayInteractiveBounds(view, lastOutsideMonitorDownRawX, lastOutsideMonitorDownRawY)
+                                ) {
+                                    return@Hooker null
+                                }
+                            }
+                            if (actionIntent != null) {
+                                val curExit = runCatching { fExitAnimator?.get(ctrl) as? Animator }.getOrNull()
+                                if (curExit != null && curExit.isRunning) {
+                                    runCatching { curExit.cancel() }
+                                    runCatching { fExitAnimator?.set(ctrl, null) }
+                                }
+                            }
+                        }
+                        chain.proceed()
+                    })
+                    count++
+                }
+
+                ctrlCls.declaredMethods.firstOrNull { it.name == "onInsetsChanged" && it.parameterCount == 2 }?.let { m ->
+                    deoptimizeSafe(m)
+                    ModuleRuntime.hookFast("clipboard:cos17-ctrl-insets-expand", m, XposedInterface.Hooker { chain ->
+                        val res = chain.proceed()
+                        if (enabled()) {
+                            val ctrl = chain.thisObject
+                            val insets = chain.args.getOrNull(0) as? WindowInsets
+                            val wasMin = runCatching { fIsMinimized?.getBoolean(ctrl) }.getOrDefault(false)
+                            if (ctrl != null && insets != null && wasMin &&
+                                insets.getInsets(WindowInsets.Type.ime()).bottom <= 0
+                            ) {
+                                runCatching {
+                                    fIsMinimized?.setBoolean(ctrl, false)
+                                    mSetExpandedView?.invoke(ctrl, Runnable {
+                                        runCatching { mAnimateIn?.invoke(ctrl) }
+                                    })
+                                }
+                            }
+                        }
                         res
                     })
                     count++
