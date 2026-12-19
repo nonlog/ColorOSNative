@@ -526,11 +526,36 @@ final class NotificationCards {
         }
     }
 
+    private boolean shouldSuppressBottomShelfSliver(View row) {
+        try {
+            if (!this.enabled || row == null || this.shadeRoot == null || row.getRootView() != this.shadeRoot) {
+                return false;
+            }
+            if (((Boolean) this.groupChild.invoke(row, new Object[0])).booleanValue()
+                    || AospPanelsBridge.isRowOnKeyguard(row)) {
+                return false;
+            }
+            int cb = ((Integer) this.clipBottom.invoke(row, new Object[0])).intValue();
+            if (cb <= 0) {
+                return false;
+            }
+            int ah = ((Integer) this.actualHeight.invoke(row, new Object[0])).intValue();
+            if (ah <= 0) {
+                return false;
+            }
+            int ct = ((Integer) this.clipTop.invoke(row, new Object[0])).intValue();
+            int minVisPx = Math.round(6f * row.getResources().getDisplayMetrics().density);
+            return (ah - Math.max(0, ct) - cb) < minVisPx;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
     public /* synthetic */ Object lambda$install$4(XposedInterface.Chain chain) throws Throwable {
         View view = (View) chain.getThisObject();
         Canvas canvas = (Canvas) chain.getArg(0);
         float localClipTop = canvas != null ? computeExpandedGroupChildLocalClipTop(view) : 0f;
-        if (Float.isInfinite(localClipTop)) {
+        if (Float.isInfinite(localClipTop) || (canvas != null && shouldSuppressBottomShelfSliver(view))) {
             return null;
         }
         Card card = this.paintedRow;
@@ -1278,8 +1303,9 @@ final class NotificationCards {
                         int effTol = card3.alignmentTolerance;
                         int clipLimit = card3.joinGap;
                         float card3VisH = (card3.stackBottom - card3.stackTop) - Math.max(0, card3.topClip) - Math.max(0, card3.bottomClip);
+                        int minJoinVisH = AospPanelsBridge.isRowOnKeyguard(view) ? card3.dp(20) : card3.dp(6);
                         if (card2 != null
-                                && card3VisH >= card3.dp(20)
+                                && card3VisH >= minJoinVisH
                                 && sameSeam(card2.stackBottom, card3.stackTop, card2.stackX, card3.stackX, card2.row.getWidth(), view.getWidth(), effGap, effTol)
                                 && card2.bottomClip <= clipLimit
                                 && card3.topClip <= clipLimit) {
@@ -1344,16 +1370,33 @@ final class NotificationCards {
             boolean animateJoin = zAreAnimatorsEnabled && card4.joinSeeded && !skipJoinAnim;
             if (card4.measuredThisPass) {
                 card4.joinSeeded = true;
+                boolean movedNow = !Float.isNaN(card4.prevStackTop)
+                        && (Math.abs(card4.stackTop - card4.prevStackTop) > 0.25f
+                        || Math.abs(card4.stackBottom - card4.prevStackBottom) > 0.25f);
+                card4.prevStackTop = card4.stackTop;
+                card4.prevStackBottom = card4.stackBottom;
+                if (movedNow) {
+                    card4.settleFrames = 3;
+                    anyRowMoving = true;
+                } else if (card4.settleFrames > 0) {
+                    card4.settleFrames--;
+                    anyRowMoving = true;
+                }
             }
             card4.cornerTransition.target(card4.joined, jUptimeMillis, animateJoin);
             try {
                 card4.updateCorners(jUptimeMillis);
+                if (card4.cornerTransition.isRunning(jUptimeMillis)
+                        || card4.nativeCornerTransition.isRunning(jUptimeMillis)) {
+                    anyRowMoving = true;
+                }
             } catch (Exception e) {
                 this.problem = e.toString();
             }
         }
         if (anyRowMoving && this.shadeRoot != null) {
             this.shadeRoot.postInvalidateOnAnimation();
+            AospPanelsBridge.requestImmediateCardsFrame(this.shadeRoot);
         }
     }
 
@@ -1583,6 +1626,9 @@ final class NotificationCards {
         final View row;
         boolean joinSeeded;
         boolean measuredThisPass;
+        float prevStackTop = Float.NaN;
+        float prevStackBottom = Float.NaN;
+        int settleFrames;
         boolean shapePrepared;
         boolean wasRestricted;
         View small;
@@ -1794,9 +1840,6 @@ final class NotificationCards {
                 } else if (NotificationCards.this.restricted(this.row) && !NotificationCards.this.isExpandedGroupSummaryForJoin(this.row)) {
                     return false;
                 }
-                if (NotificationCards.this.inShelf != null && NotificationCards.this.inShelf.getBoolean(this.row)) {
-                    return false;
-                }
                 if ((NotificationCards.this.removing != null && NotificationCards.this.removing.getBoolean(this.row))
                         || ((Boolean) NotificationCards.this.gutsExposed.invoke(this.row, new Object[0])).booleanValue()
                         || ((Boolean) NotificationCards.this.launchRunning.invoke(this.row, new Object[0])).booleanValue()) {
@@ -1806,8 +1849,17 @@ final class NotificationCards {
                 this.topClip = ((Integer) NotificationCards.this.clipTop.invoke(this.row, new Object[0])).intValue();
                 this.bottomClip = ((Integer) NotificationCards.this.clipBottom.invoke(this.row, new Object[0])).intValue();
                 int visBeforeState = iIntValue - Math.max(0, this.topClip) - Math.max(0, this.bottomClip);
-                if (visBeforeState <= 0 || (!isGroupChild && AospPanelsBridge.isRowOnKeyguard(this.row) && visBeforeState < dp(20))) {
+                boolean rowOnKg = !isGroupChild && AospPanelsBridge.isRowOnKeyguard(this.row);
+                if (visBeforeState <= 0 || (rowOnKg && visBeforeState < dp(20))) {
                     return false;
+                }
+                if (!isGroupChild && !rowOnKg && this.bottomClip > 0 && visBeforeState < dp(6)) {
+                    return false;
+                }
+                if (NotificationCards.this.inShelf != null && NotificationCards.this.inShelf.getBoolean(this.row)) {
+                    if (!rowOnKg && visBeforeState < dp(6)) {
+                        return false;
+                    }
                 }
                 // Always measure live on-screen bounds (row.getY() and actualHeight) in the same
                 // coordinate space as sortedVisibleStackChildren(), preventing target-Y ViewState
@@ -1841,10 +1893,19 @@ final class NotificationCards {
         }
 
         void prepare(boolean z, boolean z2) throws ReflectiveOperationException {
+            long nowMs = SystemClock.uptimeMillis();
             if (!this.shapePrepared) {
-                long jUptimeMillis = SystemClock.uptimeMillis();
-                this.cornerTransition.target(this.joined, jUptimeMillis, false);
-                resolveCorners(jUptimeMillis);
+                this.cornerTransition.target(this.joined, nowMs, false);
+                resolveCorners(nowMs);
+            } else if (this.cornerTransition.isRunning(nowMs) || this.nativeCornerTransition.isRunning(nowMs)) {
+                resolveCorners(nowMs);
+                if (NotificationCards.this.canTintBackground(this.row)) {
+                    applyNativeCorners();
+                    applyOverlayCorners();
+                }
+                if (this.cornerTransition.isRunning(nowMs) || this.nativeCornerTransition.isRunning(nowMs)) {
+                    this.row.postInvalidateOnAnimation();
+                }
             }
             int iRound = NotificationCards.this.drawableAlpha.getInt(this.bg);
             if (z2) {
