@@ -1831,14 +1831,20 @@ internal object ColorOs17NotificationFixes {
                 val shelfFadedSliverRows = Collections.synchronizedMap(WeakHashMap<View, Boolean>())
                 var continuousClippingTagId = -1
 
-                fun computeUnlockedShelfFade(shadeExp: Float): Float {
+                fun computeUnlockedShelfFade(shadeExp: Float, nssl: View? = lastNsslRef?.get()): Float {
+                    val stackAlpha = if (nssl != null) (nssl.alpha * nssl.transitionAlpha).coerceIn(0f, 1f) else 1f
+                    if (stackAlpha <= 0.02f) return 0f
+                    if (latestLsAnimatingToExpand) {
+                        return stackAlpha
+                    }
                     val eff = when {
-                        latestLsAnimatingToExpand -> latestLsCenterFraction
-                        latestLsCenterActive && !latestLsAnimatingToCollapse -> maxOf(shadeExp, latestLsCenterFraction, 1f)
+                        latestLsCenterActive && !latestLsAnimatingToCollapse -> {
+                            if (shadeExp in 0.001f..0.999f) shadeExp else 1f
+                        }
                         else -> shadeExp
                     }
                     if (eff < 0.88f) return 0f
-                    return ((eff - 0.88f) / 0.12f).coerceIn(0f, 1f)
+                    return (((eff - 0.88f) / 0.12f).coerceIn(0f, 1f) * stackAlpha).coerceIn(0f, 1f)
                 }
 
                 fun clearContinuousClippingOnIcon(v: View) {
@@ -10453,8 +10459,31 @@ internal object ColorOs17NotificationFixes {
             }
 
             // 3. Never stay in-place on Keyguard (shifting +280px over the 16:13 clock); always enter Locked Shade,
-            //    bypass StackScrollAlgorithm.updateViewWithShelf(0) clamping while mStatusBarState==1 && isAnimatingToExpand,
-            //    and preserve the user's just-expanded group/card across animateLockscreenNotificationCenter(true)!
+            //    force mMaxDisplayedNotifications = -1 on Frame 0 of Locked Shade expansion (so NotificationShelf
+            //    does not hide row >= 2 until setState(2)), clamp updateViewWithShelf to the real bottom shelf
+            //    when mStatusBarState == 1, and preserve the user's expanded group across animateLockscreenNotificationCenter(true)!
+            Reflect.findClassIfExists(
+                "com.android.systemui.statusbar.notification.stack.NotificationStackScrollLayout",
+                loader
+            )?.declaredMethods?.filter {
+                it.name == "setMaxDisplayedNotifications" && it.parameterCount == 1
+            }?.forEach { method ->
+                deoptimizeSafe(method)
+                ModuleRuntime.hookFast("panels:cos17-ls-expand-unlimited-notifs", method, XposedInterface.Hooker { chain ->
+                    if (AospPanelsBridge.isNotificationCardsEnabled() &&
+                        (latestLsAnimatingToExpand || (latestLsCenterActive && !latestLsAnimatingToCollapse))
+                    ) {
+                        val cur = (chain.args.getOrNull(0) as? Number)?.toInt() ?: -1
+                        if (cur != -1) {
+                            val args = chain.args.toTypedArray()
+                            args[0] = -1
+                            return@Hooker chain.proceed(args)
+                        }
+                    }
+                    chain.proceed()
+                })
+            }
+
             Reflect.findClassIfExists(
                 "com.android.systemui.statusbar.notification.stack.StackScrollAlgorithm",
                 loader
@@ -10469,7 +10498,7 @@ internal object ColorOs17NotificationFixes {
                 var hostSbStateResolved = false
                 ModuleRuntime.hookFast("panels:cos17-no-ls-expand-shelf-clamp", method, XposedInterface.Hooker { chain ->
                     if (!AospPanelsBridge.isNotificationCardsEnabled()) return@Hooker chain.proceed()
-                    if (latestLsAnimatingToExpand || latestLsAnimatingToCollapse) {
+                    if (latestLsAnimatingToCollapse) {
                         return@Hooker null
                     }
                     val self = chain.thisObject
@@ -10481,7 +10510,13 @@ internal object ColorOs17NotificationFixes {
                         }
                         val sbState = runCatching { hostSbStateField?.getInt(host) }.getOrNull()
                         val shelfStart = (chain.args.getOrNull(2) as? Number)?.toFloat() ?: Float.MAX_VALUE
-                        if (sbState == 1 && shelfStart <= dp(host, 160f)) {
+                        val minRealShelf = (host.height - dp(host, 96f)).coerceAtLeast(dp(host, 240f)).toFloat()
+                        if ((latestLsAnimatingToExpand || sbState == 1) && shelfStart < minRealShelf) {
+                            if (latestLsAnimatingToExpand && host.height > dp(host, 200f)) {
+                                val args = chain.args.toTypedArray()
+                                args[2] = (host.height - dp(host, 64f)).toFloat()
+                                return@Hooker chain.proceed(args)
+                            }
                             return@Hooker null
                         }
                     }
@@ -10533,6 +10568,103 @@ internal object ColorOs17NotificationFixes {
                     })
                 }
 
+                val getKgTopPadMethod = lsCtrlClass.methods.firstOrNull {
+                    it.name == "getNtfTopPaddingInLockscreen" && it.parameterCount == 0
+                }
+
+                fun snapResetStackForKeyguardReturn(ctrl: Any?, nsslView: ViewGroup?, instantSnap: Boolean) {
+                    if (nsslView == null) return
+                    runCatching {
+                        val nc = if (ctrl != null) nsslCtrlField?.get(ctrl) else null
+                        val animEnabledField = findFieldInHierarchy(nsslView.javaClass, "mAnimationsEnabled")
+                        val animNextTopField = findFieldInHierarchy(nsslView.javaClass, "mAnimateNextTopPaddingChange")
+                        val scrollerField = findFieldInHierarchy(nsslView.javaClass, "mScroller")
+                        val ownScrollField = findFieldInHierarchy(nsslView.javaClass, "mOwnScrollY")
+                        val ambientField = findFieldInHierarchy(nsslView.javaClass, "mAmbientState")
+                        val prevAnim = animEnabledField?.getBoolean(nsslView) ?: true
+                        if (instantSnap) {
+                            animEnabledField?.setBoolean(nsslView, false)
+                            animNextTopField?.setBoolean(nsslView, false)
+                        }
+                        try {
+                            (scrollerField?.get(nsslView) as? android.widget.OverScroller)?.abortAnimation()
+                            val setOwnScroll = nsslView.javaClass.methods.firstOrNull {
+                                it.name == "setOwnScrollY" && it.parameterCount == 1
+                            }
+                            if (setOwnScroll != null) {
+                                setOwnScroll.invoke(nsslView, 0)
+                            } else {
+                                ownScrollField?.setInt(nsslView, 0)
+                            }
+                            val amb = ambientField?.get(nsslView)
+                            if (amb != null) {
+                                cachedPublicMethod(amb.javaClass, "setScrollY", 1)?.invoke(amb, 0)
+                            }
+                            if (nc != null) {
+                                val gem = findFieldInHierarchy(nc.javaClass, "mGroupExpansionManager")?.get(nc)
+                                if (gem != null) {
+                                    cachedPublicMethod(gem.javaClass, "collapseGroups", 0)?.invoke(gem)
+                                }
+                            }
+                            if (instantSnap && rowClass != null) {
+                                for (idx in 0 until nsslView.childCount) {
+                                    val c = nsslView.getChildAt(idx) ?: continue
+                                    if (!rowClass.isInstance(c)) continue
+                                    val isSum = runCatching { isSummaryField?.getBoolean(c) == true }.getOrDefault(false)
+                                    val cExp = runCatching { childrenExpandedField?.getBoolean(c) == true }.getOrDefault(false)
+                                    if (isSum && !cExp) {
+                                        val intrH = (runCatching {
+                                            cachedPublicMethod(c.javaClass, "getIntrinsicHeight", 0)?.invoke(c) as? Number
+                                        }.getOrNull())?.toInt() ?: 0
+                                        val actH = (runCatching {
+                                            cachedPublicMethod(c.javaClass, "getActualHeight", 0)?.invoke(c) as? Number
+                                        }.getOrNull())?.toInt() ?: 0
+                                        if (intrH > 0 && actH > intrH) {
+                                            runCatching {
+                                                c.javaClass.methods.firstOrNull {
+                                                    it.name == "setActualHeight" && it.parameterCount == 2
+                                                }?.invoke(c, intrH, false)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            val kgTopPad = (if (ctrl != null) getKgTopPadMethod?.invoke(ctrl) as? Number else null)?.toInt() ?: 0
+                            if (kgTopPad > 0) {
+                                val updTopPad = nsslView.javaClass.methods.firstOrNull {
+                                    it.name == "updateTopPadding" && it.parameterCount == 2
+                                }
+                                updTopPad?.invoke(nsslView, kgTopPad.toFloat(), !instantSnap)
+                            }
+                        } finally {
+                            if (instantSnap) {
+                                animEnabledField?.setBoolean(nsslView, prevAnim)
+                            }
+                        }
+                        nsslView.javaClass.methods.firstOrNull {
+                            (it.name == "requestChildrenUpdate$1" || it.name == "requestChildrenUpdate") && it.parameterCount == 0
+                        }?.invoke(nsslView)
+                    }
+                }
+
+                lsCtrlClass.declaredMethods.filter {
+                    it.name == "getNtfTopPaddingInLockscreenNtfCenter" && it.parameterCount == 0
+                }.forEach { method ->
+                    deoptimizeSafe(method)
+                    ModuleRuntime.hookFast("panels:cos17-ls-collapse-top-pad-fix", method, XposedInterface.Hooker { chain ->
+                        if (AospPanelsBridge.isNotificationCardsEnabled() && latestLsAnimatingToCollapse) {
+                            val self = chain.thisObject
+                            val kgPad = runCatching {
+                                (if (self != null) getKgTopPadMethod?.invoke(self) as? Number else null)?.toInt()
+                            }.getOrNull()
+                            if (kgPad != null && kgPad > 0) {
+                                return@Hooker kgPad
+                            }
+                        }
+                        chain.proceed()
+                    })
+                }
+
                 lsCtrlClass.declaredMethods.filter {
                     it.name == "setRawFraction" && it.parameterCount == 1
                 }.forEach { method ->
@@ -10569,6 +10701,16 @@ internal object ColorOs17NotificationFixes {
                             latestLsAnimatingToCollapse = false
                             latestLsCenterActive = true
                             AospPanelsBridge.updateLockscreenCenterTransition(active = true, closing = false)
+                            if (nsslView != null) {
+                                runCatching {
+                                    nsslView.javaClass.methods.firstOrNull {
+                                        it.name == "setMaxDisplayedNotifications" && it.parameterCount == 1
+                                    }?.invoke(nsslView, -1)
+                                    nsslView.javaClass.methods.firstOrNull {
+                                        it.name == "updateStackEndHeightAndStackHeight" && it.parameterCount == 1
+                                    }?.invoke(nsslView, 1.0f)
+                                }
+                            }
                             val preExpandedRows = ArrayList<View>(4)
                             if (nsslView != null && rowClass != null && userExpandedField != null) {
                                 for (i in 0 until nsslView.childCount) {
@@ -10595,24 +10737,14 @@ internal object ColorOs17NotificationFixes {
                             latestLsAnimatingToCollapse = true
                             latestLsCenterActive = false
                             AospPanelsBridge.updateLockscreenCenterTransition(active = false, closing = true)
-                            if (nsslView != null) {
-                                runCatching {
-                                    findFieldInHierarchy(nsslView.javaClass, "mAnimateNextTopPaddingChange")?.setBoolean(nsslView, true)
-                                }
-                            }
+                            val sbStateNow = runCatching {
+                                val sbCtrl = if (self != null) findFieldInHierarchy(self.javaClass, "statusBarStateController")?.get(self) else null
+                                (if (sbCtrl != null) cachedPublicMethod(sbCtrl.javaClass, "getState", 0)?.invoke(sbCtrl) as? Number else null)?.toInt()
+                            }.getOrNull()
+                            val stackVisAlpha = if (nsslView != null) (nsslView.alpha * nsslView.transitionAlpha) else 1f
+                            val instantSnap = (sbStateNow == 1) || (stackVisAlpha <= 0.18f)
                             val res = chain.proceed()
-                            if (self != null && nsslView != null) {
-                                runCatching {
-                                    val kgTopPad = (cachedPublicMethod(self.javaClass, "getNtfTopPaddingInLockscreen", 0)
-                                        ?.invoke(self) as? Number)?.toInt() ?: 0
-                                    if (kgTopPad > 0) {
-                                        val updTopPad = nsslView.javaClass.methods.firstOrNull {
-                                            it.name == "updateTopPadding" && it.parameterCount == 2
-                                        }
-                                        updTopPad?.invoke(nsslView, kgTopPad.toFloat(), true)
-                                    }
-                                }
-                            }
+                            snapResetStackForKeyguardReturn(self, nsslView, instantSnap)
                             return@Hooker res
                         }
                     })
@@ -10679,6 +10811,14 @@ internal object ColorOs17NotificationFixes {
                                     latestLsCenterFraction = 0f
                                     AospPanelsBridge.updateLockscreenCenterFraction(0f)
                                     AospPanelsBridge.updateLockscreenCenterTransition(active = false, closing = false)
+                                    if (newState == 1) {
+                                        val ctrlObj = latestOplusLsShadeCtrlRef?.get()
+                                        val nsslV = runCatching {
+                                            val nc = if (ctrlObj != null) nsslCtrlField?.get(ctrlObj) else null
+                                            if (nc != null) (findFieldInHierarchy(nc.javaClass, "mView")?.get(nc) as? ViewGroup) else null
+                                        }.getOrNull()
+                                        snapResetStackForKeyguardReturn(ctrlObj, nsslV, instantSnap = true)
+                                    }
                                 }
                             }
                             return@Hooker res
