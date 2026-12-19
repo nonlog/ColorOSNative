@@ -63,6 +63,7 @@ final class ShadeBackdrop implements View.OnAttachStateChangeListener {
     private WeakReference<Object> releasedScrimRef;
     private WeakReference<Object> releasedDepthRef;
     private WeakReference<Object> releasedViewExtRef;
+    private WeakReference<View> releasedBehindViewRef;
     private final WeakHashMap<Object, WeakReference<Object>> extControllers = new WeakHashMap<>();
 
     @Override // android.view.View.OnAttachStateChangeListener
@@ -235,6 +236,21 @@ final class ShadeBackdrop implements View.OnAttachStateChangeListener {
             }
         } catch (Throwable ignored) {
         }
+        try {
+            Class<?> qsResPoolCls = this.runtime.type("com.oplus.systemui.qs.base.res.BaseQSResPool");
+            Method updateMirrorValMethod = Reflect.optionalMethod(qsResPoolCls, "updateMirrorScaleValue", Float.TYPE);
+            if (updateMirrorValMethod != null) {
+                this.runtime.module.hook(updateMirrorValMethod).setId("native-panels:shade-no-qsres-mirror-scale").intercept(new XposedInterface.Hooker() {
+                    public final Object intercept(XposedInterface.Chain chain) throws Throwable {
+                        if (AospPanelsBridge.isCombinedQsEnabled() && !isBouncerStateActive()) {
+                            return chain.proceed(new Object[]{Float.valueOf(1.0f)});
+                        }
+                        return chain.proceed();
+                    }
+                });
+            }
+        } catch (Throwable ignored) {
+        }
         // CRITICAL: Never pass an already-hooked Method to module.deoptimize() (corrupts LSPlant hook trampoline).
         // Only deoptimize unhooked callers so their inner calls to setBlurAmount / setBlurAndScaleAmount dispatch cleanly.
         Method[] methodArr = {
@@ -314,7 +330,7 @@ final class ShadeBackdrop implements View.OnAttachStateChangeListener {
 
     Object onHookInstall3(XposedInterface.Chain chain) throws Throwable {
         Object extSelf = chain.getThisObject();
-        if (this.scrim == null && isUnlockedCollapsedTail(null, null)) {
+        if (this.scrim == null && (isUnlockedCollapsedTail(null, null) || (AospPanelsBridge.isCombinedQsEnabled() && !isBouncerStateActive()))) {
             Object releasedScrim = this.releasedScrimRef != null ? this.releasedScrimRef.get() : null;
             if (releasedScrim != null && this.vendor.get(releasedScrim) == extSelf) {
                 this.behindAlpha.setFloat(releasedScrim, 0.0f);
@@ -392,6 +408,12 @@ final class ShadeBackdrop implements View.OnAttachStateChangeListener {
     Object onHookInstall5(XposedInterface.Chain chain) throws Throwable {
         View view = this.behind;
         if (view != chain.getThisObject()) {
+            if (view == null && AospPanelsBridge.isCombinedQsEnabled() && !isBouncerStateActive()) {
+                View releasedBehind = this.releasedBehindViewRef != null ? this.releasedBehindViewRef.get() : null;
+                if (releasedBehind != null && releasedBehind == chain.getThisObject()) {
+                    return null;
+                }
+            }
             return chain.proceed();
         }
         AospPanelsBridge.drawShadeBackdrop(view, (Canvas) chain.getArg(0), this.paintedColor, this.paletteHasBlur);
@@ -443,6 +465,9 @@ final class ShadeBackdrop implements View.OnAttachStateChangeListener {
         this.activeExpansion = "KEYGUARD".equals(stateName) ? qsExp : ("SHADE_LOCKED".equals(stateName) ? Math.max(panelExp, qsExp) : panelExp);
         if ("UNLOCKED".equals(stateName) && prevExp > 0.002f && this.activeExpansion <= 0.002f) {
             this.releasedScrimRef = new WeakReference<>(obj);
+            if (view != null) {
+                this.releasedBehindViewRef = new WeakReference<>(view);
+            }
             if (obj2 != null) {
                 this.releasedDepthRef = new WeakReference<>(obj2);
             }
@@ -516,6 +541,7 @@ final class ShadeBackdrop implements View.OnAttachStateChangeListener {
                     restoreAmount = this.lastVendorAmount;
                 } else {
                     this.releasedScrimRef = new WeakReference<>(scrimRef);
+                    this.releasedBehindViewRef = new WeakReference<>(view);
                     this.releasedDepthRef = depthRef != null ? new WeakReference<>(depthRef) : null;
                     this.releasedViewExtRef = obj != null ? new WeakReference<>(obj) : null;
                 }
