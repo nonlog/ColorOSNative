@@ -557,6 +557,10 @@ final class ShadeBackdrop implements View.OnAttachStateChangeListener {
         applyTint(tintExp);
     }
 
+    private void applyTint() throws ReflectiveOperationException {
+        applyTint(this.activeExpansion);
+    }
+
     private void applyTint(float tintExpansion) throws ReflectiveOperationException {
         int iTintAtExpansion = tintAtExpansion(this.panelColor, tintExpansion);
         this.behindTint.setInt(this.scrim, this.panelColor);
