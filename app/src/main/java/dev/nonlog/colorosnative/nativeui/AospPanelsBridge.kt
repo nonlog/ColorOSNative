@@ -1541,11 +1541,43 @@ object AospPanelsBridge {
     @Volatile
     private var lsNotificationCenterClosing: Boolean = false
 
+    @Volatile
+    private var lsNotificationCenterFraction: Float = 0f
+
+    @Volatile
+    private var shadeBackdropRefreshListener: Runnable? = null
+
+    @JvmStatic
+    fun setShadeBackdropRefreshListener(listener: Runnable?) {
+        shadeBackdropRefreshListener = listener
+    }
+
     @JvmStatic
     fun updateLockscreenCenterTransition(active: Boolean, closing: Boolean) {
         lsNotificationCenterActive = active
         lsNotificationCenterClosing = closing
+        if (!active && !closing) {
+            lsNotificationCenterFraction = 0f
+        } else if (active && !closing && lsNotificationCenterFraction >= 0.99f) {
+            lsNotificationCenterFraction = 1f
+        }
+        runCatching { shadeBackdropRefreshListener?.run() }
     }
+
+    @JvmStatic
+    fun updateLockscreenCenterFraction(fraction: Float) {
+        lsNotificationCenterFraction = fraction.coerceIn(0f, 1f)
+        runCatching { shadeBackdropRefreshListener?.run() }
+    }
+
+    @JvmStatic
+    fun currentLockscreenCenterFraction(): Float = lsNotificationCenterFraction
+
+    @JvmStatic
+    fun isLockscreenCenterTransitionActive(): Boolean = lsNotificationCenterActive
+
+    @JvmStatic
+    fun isLockscreenCenterClosing(): Boolean = lsNotificationCenterClosing
 
     @JvmStatic
     fun isRowOnKeyguard(row: View): Boolean {
@@ -1561,15 +1593,20 @@ object AospPanelsBridge {
                 val state = runCatching { sf?.getInt(p) }.getOrNull()
                 if (state != null) {
                     if (state == 2 && lsNotificationCenterClosing && currentQsExpansion < 0.02f) {
-                        return true
+                        return lsNotificationCenterFraction < 0.55f
                     }
-                    if (state == 1 && !lsNotificationCenterActive && currentQsExpansion < 0.02f) {
-                        if (shadeDecorCurrentlyOpen || shadeFullQsOrEditing) {
-                            shadeDecorCurrentlyOpen = false
-                            shadeFullQsOrEditing = false
-                            fullQsExitActive = false
+                    if (state == 1 && currentQsExpansion < 0.02f) {
+                        if (!lsNotificationCenterActive) {
+                            if (shadeDecorCurrentlyOpen || shadeFullQsOrEditing) {
+                                shadeDecorCurrentlyOpen = false
+                                shadeFullQsOrEditing = false
+                                fullQsExitActive = false
+                            }
+                            return true
                         }
-                        return true
+                        if (!shadeDecorCurrentlyOpen && lsNotificationCenterFraction < 0.45f) {
+                            return true
+                        }
                     }
                     if (shadeDecorCurrentlyOpen || lsNotificationCenterActive) return false
                     return state == 1
@@ -1578,11 +1615,14 @@ object AospPanelsBridge {
             }
             p = p.parent
         }
-        if (shadeDecorCurrentlyOpen || lsNotificationCenterActive) {
+        if (shadeDecorCurrentlyOpen) {
             return false
         }
         if (lsNotificationCenterClosing && currentQsExpansion < 0.02f) {
-            return true
+            return lsNotificationCenterFraction < 0.55f
+        }
+        if (lsNotificationCenterActive) {
+            return currentQsExpansion < 0.02f && lsNotificationCenterFraction < 0.45f
         }
         return runCatching { onKeyguardField?.getBoolean(row) == true }.getOrDefault(false)
     }

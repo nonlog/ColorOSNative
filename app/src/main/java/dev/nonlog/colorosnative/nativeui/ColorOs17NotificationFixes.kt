@@ -1371,6 +1371,50 @@ internal object ColorOs17NotificationFixes {
                             }
                         }
                         if (opaqueCount < (sz * sz * 46) / 100 || ((maxLuma - minLuma) <= 36 && maxSat <= 36) || maxX <= minX || maxY <= minY) {
+                            // Normalize over-full-bleed transparent monochrome icons (e.g. edge-to-edge 24dp glyphs
+                            // lacking AOSP's 2dp safe margin) down to AOSP's 20/24 (~83.3%) live-glyph proportion.
+                            if (opaqueCount < (sz * sz * 46) / 100 && maxSat <= 36) {
+                                var tx0 = sz
+                                var ty0 = sz
+                                var tx1 = -1
+                                var ty1 = -1
+                                for (y in 0 until sz) {
+                                    val rowOff = y * sz
+                                    for (x in 0 until sz) {
+                                        if ((pixels[rowOff + x] ushr 24) >= 48) {
+                                            if (x < tx0) tx0 = x
+                                            if (x > tx1) tx1 = x
+                                            if (y < ty0) ty0 = y
+                                            if (y > ty1) ty1 = y
+                                        }
+                                    }
+                                }
+                                val tw = (tx1 - tx0 + 1)
+                                val th = (ty1 - ty0 + 1)
+                                val tMax = maxOf(tw, th)
+                                if (tx1 >= tx0 && ty1 >= ty0 && tMax > (sz * 86) / 100) {
+                                    val targetSpan = sz * 0.83f
+                                    val dstW = targetSpan * tw / tMax
+                                    val dstH = targetSpan * th / tMax
+                                    val dstLeft = (sz - dstW) * 0.5f
+                                    val dstTop = (sz - dstH) * 0.5f
+                                    val scaled = android.graphics.Bitmap.createBitmap(sz, sz, android.graphics.Bitmap.Config.ARGB_8888)
+                                    val sc = Canvas(scaled)
+                                    val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+                                    sc.drawBitmap(
+                                        bmp,
+                                        Rect(tx0, ty0, tx1 + 1, ty1 + 1),
+                                        RectF(dstLeft, dstTop, dstLeft + dstW, dstTop + dstH),
+                                        paint
+                                    )
+                                    bmp.recycle()
+                                    if (!cacheKey.isNullOrEmpty()) {
+                                        if (normalizedMonoIconCache.size > 128) normalizedMonoIconCache.clear()
+                                        normalizedMonoIconCache[cacheKey] = scaled
+                                    }
+                                    return@runCatching android.graphics.drawable.BitmapDrawable(hostContext.resources, scaled)
+                                }
+                            }
                             bmp.recycle()
                             return@runCatching raw
                         }
@@ -1940,7 +1984,7 @@ internal object ColorOs17NotificationFixes {
                                     icons.layoutParams = ilp
                                 }
                             }
-                            val padH = dp(shelf, 14f)
+                            val padH = dp(shelf, 13f)
                             if (icons.paddingLeft != padH || icons.paddingRight != padH) {
                                 icons.setPadding(padH, 0, padH, 0)
                             }
@@ -2424,18 +2468,25 @@ internal object ColorOs17NotificationFixes {
                 }
 
                 fun resolvePackedShelfCloneIcon(row: View, hostContext: Context): ImageView? {
+                    val slotSize = (22f * hostContext.resources.displayMetrics.density).roundToInt()
+                    val drawSize = (15.0f * hostContext.resources.displayMetrics.density).roundToInt()
+                    val inset = ((slotSize - drawSize) / 2).coerceAtLeast(0)
                     val existing = packedShelfCloneIcons[row]
                     if (existing != null && existing.drawable != null) {
+                        if (existing.paddingLeft != inset || existing.paddingTop != inset) {
+                            existing.setPadding(inset, inset, inset, inset)
+                        }
                         return existing
                     }
                     val freshDrawable = loadRowSmallIconDrawable(row, hostContext) ?: return null
                     if (existing != null) {
+                        existing.setPadding(inset, inset, inset, inset)
                         existing.setImageDrawable(freshDrawable)
                         return existing
                     }
                     return ImageView(hostContext).apply {
                         scaleType = ImageView.ScaleType.FIT_CENTER
-                        setPadding(0, 0, 0, 0)
+                        setPadding(inset, inset, inset, inset)
                         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
                         setImageDrawable(freshDrawable)
                     }.also {
@@ -2631,8 +2682,7 @@ internal object ColorOs17NotificationFixes {
                     for (vRef in plan.viewRefs) {
                         val v = vRef.get() ?: continue
                         if (v.parent !== iconsGroup) continue
-                        val isDot = dotView != null && v === dotView
-                        requiredEnd += (if (isDot) plan.dotSize else plan.iconSize) + plan.iconGap
+                        requiredEnd += plan.iconSize + plan.iconGap
                     }
                     val minW = (requiredEnd - plan.iconGap + plan.padH).coerceAtLeast(plan.shelfH)
                     if (iconsGroup.width < minW || iconsGroup.height < plan.shelfH) {
@@ -2645,16 +2695,30 @@ internal object ColorOs17NotificationFixes {
                         iconsGroup.layout(0, 0, targetW, targetH)
                     }
                     val h = if (iconsGroup.height > 0) iconsGroup.height else plan.shelfH
+                    val drawSize = (15.0f * iconsGroup.resources.displayMetrics.density).roundToInt()
+                    val iconInset = ((plan.iconSize - drawSize) / 2).coerceAtLeast(0)
                     var curX = plan.padH
                     for (vRef in plan.viewRefs) {
                         val v = vRef.get() ?: continue
                         if (v.parent !== iconsGroup) continue
                         val isDot = dotView != null && v === dotView
-                        val sz = if (isDot) plan.dotSize else plan.iconSize
-                        val top = ((h - sz) / 2).coerceAtLeast(0)
-                        val exactSpec = View.MeasureSpec.makeMeasureSpec(sz, View.MeasureSpec.EXACTLY)
-                        v.measure(exactSpec, exactSpec)
-                        v.layout(curX, top, curX + sz, top + sz)
+                        if (isDot) {
+                            val dSz = plan.dotSize
+                            val dLeft = curX + ((plan.iconSize - dSz) / 2).coerceAtLeast(0)
+                            val dTop = ((h - dSz) / 2).coerceAtLeast(0)
+                            val dSpec = View.MeasureSpec.makeMeasureSpec(dSz, View.MeasureSpec.EXACTLY)
+                            v.measure(dSpec, dSpec)
+                            v.layout(dLeft, dTop, dLeft + dSz, dTop + dSz)
+                        } else {
+                            val sz = plan.iconSize
+                            if (v.paddingLeft != iconInset || v.paddingTop != iconInset) {
+                                v.setPadding(iconInset, iconInset, iconInset, iconInset)
+                            }
+                            val top = ((h - sz) / 2).coerceAtLeast(0)
+                            val exactSpec = View.MeasureSpec.makeMeasureSpec(sz, View.MeasureSpec.EXACTLY)
+                            v.measure(exactSpec, exactSpec)
+                            v.layout(curX, top, curX + sz, top + sz)
+                        }
                         v.translationX = 0f
                         v.translationY = 0f
                         v.scaleX = 1f
@@ -2664,7 +2728,7 @@ internal object ColorOs17NotificationFixes {
                         if (!isDot) {
                             lockShelfIconAppearance(v, iconTint)
                         }
-                        curX += sz + plan.iconGap
+                        curX += plan.iconSize + plan.iconGap
                     }
                 }
 
@@ -2818,15 +2882,15 @@ internal object ColorOs17NotificationFixes {
                             return
                         }
                         val targetShelfH = dp(shelf, 48f)
-                        val iconSize = dp(shelf, 18f)
-                        val iconGap = dp(shelf, 6f)
-                        val padH = dp(shelf, 14f)
+                        val iconSize = dp(shelf, 22f)
+                        val iconGap = 0
+                        val padH = dp(shelf, 13f)
                         val kgIconSource = if (nonAmbientOverflowIcons.isNotEmpty()) nonAmbientOverflowIcons else overflowIcons
                         val shownIcons = if (kgIconSource.size > 3) kgIconSource.subList(0, 3) else kgIconSource
                         val showDot = totalOverflowCount > shownIcons.size
-                        val dotSize = dp(shelf, 5f)
-                        val dotExtra = if (showDot) (iconGap + dotSize) else 0
-                        val compactW = (padH * 2 + shownIcons.size * iconSize + (shownIcons.size - 1).coerceAtLeast(0) * iconGap + dotExtra).coerceAtLeast(targetShelfH)
+                        val dotSize = dp(shelf, 4f)
+                        val slotCount = shownIcons.size + (if (showDot) 1 else 0)
+                        val compactW = (padH * 2 + slotCount * iconSize).coerceAtLeast(targetShelfH)
                         keyguardShelfCompactWidth[shelf] = compactW
                         val dotView = getOrCreateOverflowDot(iconsGroup, shelf)
                         val ordered = ArrayList<View>(shownIcons.size + (if (showDot) 1 else 0))
@@ -2981,10 +3045,10 @@ internal object ColorOs17NotificationFixes {
                             clearPackedShelfIcons(shelf, iconsGroup, shelfVs)
                             return@runCatching 0
                         }
-                        val iconSize = dp(shelf, 20f)
-                        val iconGap = dp(shelf, 8f)
-                        val padH = dp(shelf, 16f)
-                        val dotSize = dp(shelf, 5f)
+                        val iconSize = dp(shelf, 22f)
+                        val iconGap = 0
+                        val padH = dp(shelf, 13f)
+                        val dotSize = dp(shelf, 4f)
                         val maxIcons = 4
                         val shadeIconSource = if (nonAmbientOverflowIcons.isNotEmpty()) nonAmbientOverflowIcons else overflowIcons
                         val shownIcons = if (shadeIconSource.size > maxIcons) shadeIconSource.subList(0, maxIcons) else shadeIconSource
@@ -10388,8 +10452,43 @@ internal object ColorOs17NotificationFixes {
                 }
             }
 
-            // 3. Never stay in-place on Keyguard (shifting +280px over the 16:13 clock); always enter Locked Shade
+            // 3. Never stay in-place on Keyguard (shifting +280px over the 16:13 clock); always enter Locked Shade,
+            //    bypass StackScrollAlgorithm.updateViewWithShelf(0) clamping while mStatusBarState==1 && isAnimatingToExpand,
             //    and preserve the user's just-expanded group/card across animateLockscreenNotificationCenter(true)!
+            Reflect.findClassIfExists(
+                "com.android.systemui.statusbar.notification.stack.StackScrollAlgorithm",
+                loader
+            )?.declaredMethods?.filter {
+                it.name == "updateViewWithShelf" && it.parameterCount == 3
+            }?.forEach { method ->
+                deoptimizeSafe(method)
+                val algoHostField = runCatching {
+                    findFieldInHierarchy(method.declaringClass, "mHostView")
+                }.getOrNull()
+                var hostSbStateField: java.lang.reflect.Field? = null
+                var hostSbStateResolved = false
+                ModuleRuntime.hookFast("panels:cos17-no-ls-expand-shelf-clamp", method, XposedInterface.Hooker { chain ->
+                    if (!AospPanelsBridge.isNotificationCardsEnabled()) return@Hooker chain.proceed()
+                    if (latestLsAnimatingToExpand || latestLsAnimatingToCollapse) {
+                        return@Hooker null
+                    }
+                    val self = chain.thisObject
+                    val host = runCatching { if (self != null) algoHostField?.get(self) as? View else null }.getOrNull()
+                    if (host != null) {
+                        if (!hostSbStateResolved) {
+                            hostSbStateResolved = true
+                            hostSbStateField = runCatching { findFieldInHierarchy(host.javaClass, "mStatusBarState") }.getOrNull()
+                        }
+                        val sbState = runCatching { hostSbStateField?.getInt(host) }.getOrNull()
+                        val shelfStart = (chain.args.getOrNull(2) as? Number)?.toFloat() ?: Float.MAX_VALUE
+                        if (sbState == 1 && shelfStart <= dp(host, 160f)) {
+                            return@Hooker null
+                        }
+                    }
+                    chain.proceed()
+                })
+            }
+
             Reflect.findClassIfExists(
                 "com.oplus.systemui.notification.lockscreen.stack.algorithm.StackAlgorithmManager",
                 loader
@@ -10441,9 +10540,11 @@ internal object ColorOs17NotificationFixes {
                     ModuleRuntime.hookFast("panels:cos17-ls-raw-fraction", method, XposedInterface.Hooker { chain ->
                         val self = chain.thisObject
                         if (self != null) latestOplusLsShadeCtrlRef = WeakReference(self)
-                        val frac = (chain.args.getOrNull(0) as? Number)?.toFloat() ?: 0f
-                        latestLsCenterFraction = frac.coerceIn(0f, 1f)
-                        chain.proceed()
+                        val frac = ((chain.args.getOrNull(0) as? Number)?.toFloat() ?: 0f).coerceIn(0f, 1f)
+                        latestLsCenterFraction = frac
+                        val res = chain.proceed()
+                        AospPanelsBridge.updateLockscreenCenterFraction(frac)
+                        res
                     })
                 }
 
@@ -10499,7 +10600,20 @@ internal object ColorOs17NotificationFixes {
                                     findFieldInHierarchy(nsslView.javaClass, "mAnimateNextTopPaddingChange")?.setBoolean(nsslView, true)
                                 }
                             }
-                            return@Hooker chain.proceed()
+                            val res = chain.proceed()
+                            if (self != null && nsslView != null) {
+                                runCatching {
+                                    val kgTopPad = (cachedPublicMethod(self.javaClass, "getNtfTopPaddingInLockscreen", 0)
+                                        ?.invoke(self) as? Number)?.toInt() ?: 0
+                                    if (kgTopPad > 0) {
+                                        val updTopPad = nsslView.javaClass.methods.firstOrNull {
+                                            it.name == "updateTopPadding" && it.parameterCount == 2
+                                        }
+                                        updTopPad?.invoke(nsslView, kgTopPad.toFloat(), true)
+                                    }
+                                }
+                            }
+                            return@Hooker res
                         }
                     })
                 }
@@ -10520,12 +10634,14 @@ internal object ColorOs17NotificationFixes {
                                 latestLsAnimatingToCollapse = false
                                 latestLsCenterActive = true
                                 latestLsCenterFraction = 1f
+                                AospPanelsBridge.updateLockscreenCenterFraction(1f)
                                 AospPanelsBridge.updateLockscreenCenterTransition(active = true, closing = false)
                             } else if (endVal <= 0.01f) {
                                 latestLsAnimatingToExpand = false
                                 latestLsAnimatingToCollapse = false
                                 latestLsCenterActive = false
                                 latestLsCenterFraction = 0f
+                                AospPanelsBridge.updateLockscreenCenterFraction(0f)
                                 AospPanelsBridge.updateLockscreenCenterTransition(active = false, closing = false)
                             }
                         }
@@ -10553,6 +10669,7 @@ internal object ColorOs17NotificationFixes {
                                     latestLsAnimatingToCollapse = false
                                     latestLsCenterActive = true
                                     latestLsCenterFraction = 1f
+                                    AospPanelsBridge.updateLockscreenCenterFraction(1f)
                                     AospPanelsBridge.updateLockscreenCenterTransition(active = true, closing = false)
                                 }
                                 1, 0 -> {
@@ -10560,6 +10677,7 @@ internal object ColorOs17NotificationFixes {
                                     latestLsAnimatingToCollapse = false
                                     latestLsCenterActive = false
                                     latestLsCenterFraction = 0f
+                                    AospPanelsBridge.updateLockscreenCenterFraction(0f)
                                     AospPanelsBridge.updateLockscreenCenterTransition(active = false, closing = false)
                                 }
                             }

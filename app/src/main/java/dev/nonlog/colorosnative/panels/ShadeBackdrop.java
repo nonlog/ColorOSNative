@@ -60,6 +60,7 @@ final class ShadeBackdrop implements View.OnAttachStateChangeListener {
     private Field qsExpansion;
     private float activeExpansion;
     private Method setBlurAndScale;
+    private WeakReference<Object> knownScrimRef;
     private WeakReference<Object> releasedScrimRef;
     private WeakReference<Object> releasedDepthRef;
     private WeakReference<Object> releasedViewExtRef;
@@ -263,6 +264,31 @@ final class ShadeBackdrop implements View.OnAttachStateChangeListener {
             this.runtime.module.deoptimize(methodArr[i]);
         }
         this.ready = true;
+        AospPanelsBridge.setShadeBackdropRefreshListener(new Runnable() {
+            @Override
+            public void run() {
+                refreshForLockscreenTransition();
+            }
+        });
+    }
+
+    void refreshForLockscreenTransition() {
+        if (!this.ready || this.releasing) {
+            return;
+        }
+        Object target = this.scrim;
+        if (target == null && this.knownScrimRef != null) {
+            target = this.knownScrimRef.get();
+        }
+        if (target == null && this.releasedScrimRef != null) {
+            target = this.releasedScrimRef.get();
+        }
+        if (target != null) {
+            try {
+                update(target);
+            } catch (Throwable ignored) {
+            }
+        }
     }
 
     private boolean isUnlockedCollapsedTail(Object extTarget, Object depthTarget) {
@@ -321,6 +347,9 @@ final class ShadeBackdrop implements View.OnAttachStateChangeListener {
 
     Object onHookInstall2(XposedInterface.Chain chain) throws Throwable {
         Object thisObject = chain.getThisObject();
+        if (thisObject != null && (this.knownScrimRef == null || this.knownScrimRef.get() != thisObject)) {
+            this.knownScrimRef = new WeakReference<>(thisObject);
+        }
         Object objProceed = chain.proceed();
         if (this.ready && !this.releasing) {
             update(thisObject);
@@ -458,11 +487,20 @@ final class ShadeBackdrop implements View.OnAttachStateChangeListener {
         String stateName = ((Enum<?>) this.state.get(obj)).name();
         float panelExp = this.expansion.getFloat(obj);
         float qsExp = this.qsExpansion != null ? this.qsExpansion.getFloat(obj) : 0.0f;
+        float lsCenterFrac = AospPanelsBridge.currentLockscreenCenterFraction();
+        boolean lsCenterActive = AospPanelsBridge.isLockscreenCenterTransitionActive();
+        boolean lsCenterClosing = AospPanelsBridge.isLockscreenCenterClosing();
         boolean stateAllowed = ("UNLOCKED".equals(stateName) && this.affectsAlpha.getBoolean(obj))
-                || ("SHADE_LOCKED".equals(stateName))
-                || ("KEYGUARD".equals(stateName) && qsExp > 0.02f);
+                || ("SHADE_LOCKED".equals(stateName) && (!lsCenterClosing || lsCenterFrac > 0.004f || qsExp > 0.02f))
+                || ("KEYGUARD".equals(stateName) && (qsExp > 0.02f || (lsCenterActive && lsCenterFrac > 0.004f)));
         float prevExp = this.activeExpansion;
-        this.activeExpansion = "KEYGUARD".equals(stateName) ? qsExp : ("SHADE_LOCKED".equals(stateName) ? Math.max(panelExp, qsExp) : panelExp);
+        if ("KEYGUARD".equals(stateName)) {
+            this.activeExpansion = lsCenterActive ? Math.max(qsExp, lsCenterFrac) : qsExp;
+        } else if ("SHADE_LOCKED".equals(stateName)) {
+            this.activeExpansion = lsCenterClosing ? Math.max(qsExp, lsCenterFrac) : Math.max(panelExp, qsExp);
+        } else {
+            this.activeExpansion = panelExp;
+        }
         if ("UNLOCKED".equals(stateName) && prevExp > 0.002f && this.activeExpansion <= 0.002f) {
             this.releasedScrimRef = new WeakReference<>(obj);
             if (view != null) {
@@ -496,6 +534,9 @@ final class ShadeBackdrop implements View.OnAttachStateChangeListener {
             this.scrim = obj;
             this.depth = obj2;
             view.addOnAttachStateChangeListener(this);
+            this.updateSpring.invoke(this.depth, 0, Float.valueOf(this.activeExpansion), Float.valueOf(0.0f), false);
+            this.schedule.invoke(this.depth, new Object[0]);
+        } else if ((lsCenterActive || lsCenterClosing) && Math.abs(this.activeExpansion - prevExp) > 0.002f) {
             this.updateSpring.invoke(this.depth, 0, Float.valueOf(this.activeExpansion), Float.valueOf(0.0f), false);
             this.schedule.invoke(this.depth, new Object[0]);
         }

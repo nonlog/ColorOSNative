@@ -890,8 +890,11 @@ final class NotificationCards {
             if (isDismissingGroupChild(view) && this.rows.containsKey(view)) {
                 return false;
             }
-            if (this.groupHidesBackground.getBoolean(view) || !((Boolean) this.childrenExpanded.invoke(view2, new Object[0])).booleanValue()) {
+            if (!((Boolean) this.childrenExpanded.invoke(view2, new Object[0])).booleanValue()) {
                 return true;
+            }
+            if (this.groupHidesBackground.getBoolean(view)) {
+                this.groupHidesBackground.setBoolean(view, false);
             }
             return false;
         }
@@ -931,9 +934,6 @@ final class NotificationCards {
         Method method = this.childrenAnimating;
         if (method != null && ((Boolean) method.invoke(view, new Object[0])).booleanValue()) {
             return true;
-        }
-        if (this.enabled) {
-            return false;
         }
         Field field = this.rowExtension;
         Object obj = field == null ? null : field.get(view);
@@ -1698,11 +1698,13 @@ final class NotificationCards {
                 if (!keepDismissingPaint) {
                     View parentRow = NotificationCards.this.notificationParent == null ? null : (View) NotificationCards.this.notificationParent.invoke(this.row, new Object[0]);
                     boolean parentExpanded = parentRow != null && ((Boolean) NotificationCards.this.childrenExpanded.invoke(parentRow, new Object[0])).booleanValue();
-                    boolean hidesBg = NotificationCards.this.groupHidesBackground.getBoolean(this.row);
-                    if (!parentExpanded || hidesBg || (!NotificationCards.this.isGroupTransitionActive(parentRow) && (this.bg.getVisibility() != 0 || this.bg.getAlpha() <= 0.0f || NotificationCards.this.drawableAlpha.getInt(this.bg) <= 0))) {
+                    if (!parentExpanded) {
                         AospPanelsBridge.releaseCardBlur(this.row);
                         NotificationCards.this.lastPaint = "group background hidden";
                         return false;
+                    }
+                    if (NotificationCards.this.groupHidesBackground.getBoolean(this.row)) {
+                        NotificationCards.this.groupHidesBackground.setBoolean(this.row, false);
                     }
                 }
             }
@@ -1821,12 +1823,12 @@ final class NotificationCards {
         }
 
         boolean hasVisibleGroupBackground() throws ReflectiveOperationException {
+            View parentRow = NotificationCards.this.notificationParent == null ? null : (View) NotificationCards.this.notificationParent.invoke(this.row, new Object[0]);
+            if (parentRow != null && ((Boolean) NotificationCards.this.childrenExpanded.invoke(parentRow, new Object[0])).booleanValue()) {
+                return true;
+            }
             if (!NotificationCards.this.groupHidesBackground.getBoolean(this.row)) {
                 if (this.bg.getVisibility() == 0 && this.bg.getAlpha() > 0.0f && NotificationCards.this.drawableAlpha.getInt(this.bg) > 0) {
-                    return true;
-                }
-                View parentRow = NotificationCards.this.notificationParent == null ? null : (View) NotificationCards.this.notificationParent.invoke(this.row, new Object[0]);
-                if (parentRow != null && ((Boolean) NotificationCards.this.childrenExpanded.invoke(parentRow, new Object[0])).booleanValue() && NotificationCards.this.isGroupTransitionActive(parentRow)) {
                     return true;
                 }
             }
