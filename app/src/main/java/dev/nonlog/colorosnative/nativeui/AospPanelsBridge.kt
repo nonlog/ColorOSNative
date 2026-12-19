@@ -1534,6 +1534,18 @@ object AospPanelsBridge {
         return Color.argb(fallbackAlpha, Color.red(raw), Color.green(raw), Color.blue(raw))
     }
 
+    @Volatile
+    private var lsNotificationCenterActive: Boolean = false
+
+    @Volatile
+    private var lsNotificationCenterClosing: Boolean = false
+
+    @JvmStatic
+    fun updateLockscreenCenterTransition(active: Boolean, closing: Boolean) {
+        lsNotificationCenterActive = active
+        lsNotificationCenterClosing = closing
+    }
+
     @JvmStatic
     fun isRowOnKeyguard(row: View): Boolean {
         ensureRowHandles(row)
@@ -1547,7 +1559,10 @@ object AospPanelsBridge {
                 }.getOrNull().also { stackStatusBarStateField = it }
                 val state = runCatching { sf?.getInt(p) }.getOrNull()
                 if (state != null) {
-                    if (state == 1 && currentQsExpansion < 0.02f) {
+                    if (state == 2 && lsNotificationCenterClosing && currentQsExpansion < 0.02f) {
+                        return true
+                    }
+                    if (state == 1 && !lsNotificationCenterActive && currentQsExpansion < 0.02f) {
                         if (shadeDecorCurrentlyOpen || shadeFullQsOrEditing) {
                             shadeDecorCurrentlyOpen = false
                             shadeFullQsOrEditing = false
@@ -1555,15 +1570,18 @@ object AospPanelsBridge {
                         }
                         return true
                     }
-                    if (shadeDecorCurrentlyOpen) return false
+                    if (shadeDecorCurrentlyOpen || lsNotificationCenterActive) return false
                     return state == 1
                 }
                 break
             }
             p = p.parent
         }
-        if (shadeDecorCurrentlyOpen) {
+        if (shadeDecorCurrentlyOpen || lsNotificationCenterActive) {
             return false
+        }
+        if (lsNotificationCenterClosing && currentQsExpansion < 0.02f) {
+            return true
         }
         return runCatching { onKeyguardField?.getBoolean(row) == true }.getOrDefault(false)
     }
@@ -3266,6 +3284,8 @@ object AospPanelsBridge {
         fullQsCollapseSuppressUntilMs = 0L
         currentQsExpansion = 0f
         currentShadeExpansionFraction = 0f
+        lsNotificationCenterActive = false
+        lsNotificationCenterClosing = false
         if (wasOpen) {
             ColorOs17QsFixes.onShadeDecorOpenChanged(false)
         }

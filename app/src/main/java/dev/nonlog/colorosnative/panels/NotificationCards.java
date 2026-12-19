@@ -1319,15 +1319,25 @@ final class NotificationCards {
         this.peakSeams = Math.max(this.peakSeams, i2);
         long jUptimeMillis = SystemClock.uptimeMillis();
         boolean zAreAnimatorsEnabled = ValueAnimator.areAnimatorsEnabled();
+        boolean anyRowMoving = false;
         for (Card card4 : this.rows.values()) {
             card4.joined = card4.nextJoined;
             boolean skipJoinAnim = false;
             try {
+                if (this.animatingY != null && ((Boolean) this.animatingY.invoke(null, card4.row)).booleanValue()) {
+                    anyRowMoving = true;
+                } else if (this.animatingHeight != null && this.heightProperty != null
+                        && ((Boolean) this.animatingHeight.invoke(null, card4.row, this.heightProperty)).booleanValue()) {
+                    anyRowMoving = true;
+                } else if (isGroupTransitionActive(card4.row)) {
+                    anyRowMoving = true;
+                }
                 if (((Boolean) this.groupChild.invoke(card4.row, new Object[0])).booleanValue()) {
                     View pRow = this.notificationParent == null ? null : (View) this.notificationParent.invoke(card4.row, new Object[0]);
                     View pCont = (card4.row.getParent() instanceof View) ? (View) card4.row.getParent() : null;
                     if ((pRow != null && isGroupTransitionActive(pRow)) || (pCont != null && !isGroupHeaderActiveForExpandedGroup(pCont, null))) {
                         skipJoinAnim = true;
+                        anyRowMoving = true;
                     }
                 }
             } catch (Exception ignored) {}
@@ -1341,6 +1351,9 @@ final class NotificationCards {
             } catch (Exception e) {
                 this.problem = e.toString();
             }
+        }
+        if (anyRowMoving && this.shadeRoot != null) {
+            this.shadeRoot.postInvalidateOnAnimation();
         }
     }
 
@@ -1768,7 +1781,6 @@ final class NotificationCards {
             Code decompiled incorrectly, please refer to instructions dump.
         */
         boolean measureStackPosition(boolean isGroupChild) {
-            int i;
             try {
                 if (!isGroupChild && ((Boolean) NotificationCards.this.groupChild.invoke(this.row, new Object[0])).booleanValue()) {
                     return false;
@@ -1795,28 +1807,11 @@ final class NotificationCards {
                 if (visBeforeState <= 0 || (!isGroupChild && AospPanelsBridge.isRowOnKeyguard(this.row) && visBeforeState < dp(20))) {
                     return false;
                 }
+                // Always measure live on-screen bounds (row.getY() and actualHeight) in the same
+                // coordinate space as sortedVisibleStackChildren(), preventing target-Y ViewState
+                // lookahead from rendering sharp 4dp corners while cards are separated in flight or
+                // mixing live vs target coordinates into asymmetric 4dp-against-24dp seams.
                 this.stackTop = this.row.getY();
-                if (NotificationCards.this.rowViewState != null) {
-                    try {
-                        Object objInvoke = NotificationCards.this.rowViewState.invoke(this.row, new Object[0]);
-                        if (objInvoke != null) {
-                            float top = this.stackTop;
-                            if (((Boolean) NotificationCards.this.animatingY.invoke(null, this.row)).booleanValue()) {
-                                float fFloatValue = ((Float) NotificationCards.this.stateTranslationY.invoke(objInvoke, new Object[0])).floatValue();
-                                if (Float.isFinite(fFloatValue)) {
-                                    top = this.row.getTop() + fFloatValue;
-                                }
-                            }
-                            if (!((Boolean) NotificationCards.this.animatingHeight.invoke(null, this.row, NotificationCards.this.heightProperty)).booleanValue()
-                                    || (i = NotificationCards.this.stateHeight.getInt(objInvoke)) <= 0) {
-                                i = iIntValue;
-                            }
-                            this.stackTop = top;
-                            iIntValue = i;
-                        }
-                    } catch (Exception unused2) {
-                    }
-                }
                 this.stackBottom = this.stackTop + iIntValue;
                 this.stackX = this.row.getLeft();
                 return iIntValue > Math.max(0, this.topClip) + Math.max(0, this.bottomClip);
