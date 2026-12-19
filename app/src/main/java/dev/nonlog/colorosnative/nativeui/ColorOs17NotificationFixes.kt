@@ -1306,6 +1306,207 @@ internal object ColorOs17NotificationFixes {
 
                 val restoredShelfIcons = Collections.synchronizedMap(WeakHashMap<Any, WeakReference<ImageView>>())
                 val packedShelfCloneIcons = Collections.synchronizedMap(WeakHashMap<View, ImageView>())
+                val normalizedMonoIconCache = ConcurrentHashMap<String, android.graphics.Bitmap>()
+
+                fun buildRowIconCacheKey(sbn: android.service.notification.StatusBarNotification?): String? {
+                    if (sbn == null) return null
+                    val ic = sbn.notification?.smallIcon ?: return null
+                    val type = runCatching { ic.type }.getOrDefault(0)
+                    return when (type) {
+                        android.graphics.drawable.Icon.TYPE_RESOURCE -> {
+                            val resPkg = runCatching { ic.resPackage }.getOrNull().orEmpty().ifEmpty { sbn.packageName }
+                            val resId = runCatching { ic.resId }.getOrDefault(0)
+                            if (resId != 0) "$resPkg:$resId" else null
+                        }
+                        else -> null
+                    }
+                }
+
+                fun normalizeShelfMonochromeDrawable(
+                    raw: Drawable,
+                    hostContext: Context,
+                    cacheKey: String? = null,
+                ): Drawable {
+                    if (!cacheKey.isNullOrEmpty()) {
+                        normalizedMonoIconCache[cacheKey]?.let { cachedBmp ->
+                            if (!cachedBmp.isRecycled) {
+                                return android.graphics.drawable.BitmapDrawable(hostContext.resources, cachedBmp)
+                            }
+                        }
+                    }
+                    return runCatching {
+                        val sz = 64
+                        val probe = (raw.constantState?.newDrawable(hostContext.resources)?.mutate())
+                            ?: (raw.constantState?.newDrawable()?.mutate())
+                            ?: raw
+                        val bmp = android.graphics.Bitmap.createBitmap(sz, sz, android.graphics.Bitmap.Config.ARGB_8888)
+                        val c = Canvas(bmp)
+                        probe.setBounds(0, 0, sz, sz)
+                        probe.draw(c)
+                        val pixels = IntArray(sz * sz)
+                        bmp.getPixels(pixels, 0, sz, 0, 0, sz, sz)
+                        var opaqueCount = 0
+                        var minLuma = 255
+                        var maxLuma = 0
+                        var maxSat = 0
+                        var minX = sz
+                        var minY = sz
+                        var maxX = -1
+                        var maxY = -1
+                        for (y in 0 until sz) {
+                            val rowOff = y * sz
+                            for (x in 0 until sz) {
+                                val p = pixels[rowOff + x]
+                                val a = p ushr 24
+                                if (a >= 180) {
+                                    opaqueCount++
+                                    if (x < minX) minX = x
+                                    if (x > maxX) maxX = x
+                                    if (y < minY) minY = y
+                                    if (y > maxY) maxY = y
+                                    if (a >= 210) {
+                                        val r = (p shr 16) and 0xFF
+                                        val g = (p shr 8) and 0xFF
+                                        val b = p and 0xFF
+                                        val luma = (r * 77 + g * 150 + b * 29) shr 8
+                                        if (luma < minLuma) minLuma = luma
+                                        if (luma > maxLuma) maxLuma = luma
+                                        val hi = maxOf(r, maxOf(g, b))
+                                        val lo = minOf(r, minOf(g, b))
+                                        val sat = hi - lo
+                                        if (sat > maxSat) maxSat = sat
+                                    }
+                                }
+                            }
+                        }
+                        if (opaqueCount < (sz * sz * 46) / 100 || ((maxLuma - minLuma) <= 36 && maxSat <= 36) || maxX <= minX || maxY <= minY) {
+                            bmp.recycle()
+                            return@runCatching raw
+                        }
+                        val bw = (maxX - minX + 1).coerceAtLeast(1)
+                        val bh = (maxY - minY + 1).coerceAtLeast(1)
+                        val innerX0 = minX + (bw * 22) / 100
+                        val innerX1 = maxX - (bw * 22) / 100
+                        val innerY0 = minY + (bh * 22) / 100
+                        val innerY1 = maxY - (bh * 22) / 100
+                        val ringR = ArrayList<Int>(512)
+                        val ringG = ArrayList<Int>(512)
+                        val ringB = ArrayList<Int>(512)
+                        for (y in minY..maxY) {
+                            val rowOff = y * sz
+                            for (x in minX..maxX) {
+                                if (x in innerX0..innerX1 && y in innerY0..innerY1) continue
+                                val p = pixels[rowOff + x]
+                                if ((p ushr 24) >= 215) {
+                                    ringR.add((p shr 16) and 0xFF)
+                                    ringG.add((p shr 8) and 0xFF)
+                                    ringB.add(p and 0xFF)
+                                }
+                            }
+                        }
+                        if (ringR.size < 24) {
+                            bmp.recycle()
+                            return@runCatching raw
+                        }
+                        ringR.sort()
+                        ringG.sort()
+                        ringB.sort()
+                        val midIdx = ringR.size / 2
+                        val bgR = ringR[midIdx]
+                        val bgG = ringG[midIdx]
+                        val bgB = ringB[midIdx]
+
+                        val dists = FloatArray(sz * sz)
+                        val innerDists = ArrayList<Float>(1024)
+                        for (y in 0 until sz) {
+                            val rowOff = y * sz
+                            for (x in 0 until sz) {
+                                val p = pixels[rowOff + x]
+                                val a = p ushr 24
+                                if (a <= 16) continue
+                                val dr = ((p shr 16) and 0xFF) - bgR
+                                val dg = ((p shr 8) and 0xFF) - bgG
+                                val db = (p and 0xFF) - bgB
+                                val d = kotlin.math.sqrt((dr * dr + dg * dg + db * db).toFloat())
+                                dists[rowOff + x] = d
+                                if (a >= 180 && x in innerX0..innerX1 && y in innerY0..innerY1) {
+                                    innerDists.add(d)
+                                }
+                            }
+                        }
+                        if (innerDists.isEmpty()) {
+                            bmp.recycle()
+                            return@runCatching raw
+                        }
+                        innerDists.sort()
+                        val p95 = innerDists[((innerDists.size - 1) * 95) / 100]
+                        if (p95 < 52f) {
+                            bmp.recycle()
+                            return@runCatching raw
+                        }
+                        val low = (p95 * 0.24f).coerceIn(26f, 68f)
+                        val high = (p95 * 0.70f).coerceAtLeast(low + 26f)
+                        val outPixels = IntArray(sz * sz)
+                        var gx0 = sz
+                        var gy0 = sz
+                        var gx1 = -1
+                        var gy1 = -1
+                        var fgCount = 0
+                        for (y in 0 until sz) {
+                            val rowOff = y * sz
+                            for (x in 0 until sz) {
+                                val origA = pixels[rowOff + x] ushr 24
+                                if (origA <= 16) continue
+                                val strength = ((dists[rowOff + x] - low) / (high - low)).coerceIn(0f, 1f)
+                                val outA = (strength * origA).roundToInt().coerceIn(0, 255)
+                                if (outA >= 24) {
+                                    outPixels[rowOff + x] = (outA shl 24) or 0x00FFFFFF
+                                    if (outA >= 64) {
+                                        fgCount++
+                                        if (x < gx0) gx0 = x
+                                        if (x > gx1) gx1 = x
+                                        if (y < gy0) gy0 = y
+                                        if (y > gy1) gy1 = y
+                                    }
+                                }
+                            }
+                        }
+                        bmp.recycle()
+                        if (fgCount < 20 || fgCount > (opaqueCount * 82) / 100 || gx1 < gx0 || gy1 < gy0) {
+                            return@runCatching raw
+                        }
+                        val rawMask = android.graphics.Bitmap.createBitmap(sz, sz, android.graphics.Bitmap.Config.ARGB_8888)
+                        rawMask.setPixels(outPixels, 0, sz, 0, 0, sz, sz)
+                        val gw = (gx1 - gx0 + 1).coerceAtLeast(1)
+                        val gh = (gy1 - gy0 + 1).coerceAtLeast(1)
+                        val gMax = maxOf(gw, gh)
+                        val finalBmp = if (gMax in 10..48) {
+                            val targetSpan = (sz * 0.80f).coerceAtMost(gMax * 1.45f)
+                            val dstW = targetSpan * gw / gMax
+                            val dstH = targetSpan * gh / gMax
+                            val dstLeft = (sz - dstW) * 0.5f
+                            val dstTop = (sz - dstH) * 0.5f
+                            val scaled = android.graphics.Bitmap.createBitmap(sz, sz, android.graphics.Bitmap.Config.ARGB_8888)
+                            val sc = Canvas(scaled)
+                            val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+                            sc.drawBitmap(
+                                rawMask,
+                                Rect(gx0, gy0, gx1 + 1, gy1 + 1),
+                                RectF(dstLeft, dstTop, dstLeft + dstW, dstTop + dstH),
+                                paint
+                            )
+                            rawMask.recycle()
+                            scaled
+                        } else {
+                            rawMask
+                        }
+                        if (!cacheKey.isNullOrEmpty()) {
+                            if (normalizedMonoIconCache.size > 128) normalizedMonoIconCache.clear()
+                            normalizedMonoIconCache[cacheKey] = finalBmp
+                        }
+                        android.graphics.drawable.BitmapDrawable(hostContext.resources, finalBmp)
+                    }.getOrDefault(raw)
+                }
                 val shelfPackedPlans = Collections.synchronizedMap(WeakHashMap<ViewGroup, PackedShelfPlan>())
                 val shelfOverflowDots = Collections.synchronizedMap(WeakHashMap<ViewGroup, WeakReference<View>>())
                 var latestNotifIconMgrRef: WeakReference<Any>? = null
@@ -1525,7 +1726,12 @@ internal object ColorOs17NotificationFixes {
                                             val clonedDr = (srcDr?.constantState?.newDrawable(cloneIv.resources)?.mutate())
                                                 ?: (srcDr?.constantState?.newDrawable()?.mutate())
                                             if (clonedDr != null) {
-                                                cloneIv.setImageDrawable(clonedDr)
+                                                val sbnForKey = if (entryRow != null) runCatching {
+                                                    (cachedPublicMethod(entry.javaClass, "getSbn", 0)?.invoke(entry) as? android.service.notification.StatusBarNotification)
+                                                }.getOrNull() else null
+                                                val normDr = if (isGeminiNotifDirect(sbnForKey)) clonedDr
+                                                else normalizeShelfMonochromeDrawable(clonedDr, cloneIv.context, buildRowIconCacheKey(sbnForKey))
+                                                cloneIv.setImageDrawable(normDr)
                                                 (cloneIv.parent as? ViewGroup)?.let { p ->
                                                     if (shelfPackedPlans.containsKey(p)) {
                                                         val isNightNow = (p.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
@@ -2154,7 +2360,9 @@ internal object ColorOs17NotificationFixes {
 
                 fun loadRowSmallIconDrawable(row: View, hostContext: Context): Drawable? {
                     val sbn = extractRowSbn(row)
-                    val smallIc = (if (isGeminiNotifDirect(sbn)) getOrCreateGeminiSparkleMonoIcon() else sbn?.notification?.smallIcon)
+                    val isGem = isGeminiNotifDirect(sbn)
+                    val cacheKey = if (isGem) null else buildRowIconCacheKey(sbn)
+                    val smallIc = (if (isGem) getOrCreateGeminiSparkleMonoIcon() else sbn?.notification?.smallIcon)
                     if (smallIc != null) {
                         val loaded = runCatching {
                             val loadUserM = smallIc.javaClass.methods.firstOrNull { it.name == "loadDrawableAsUser" && it.parameterCount == 2 }
@@ -2164,13 +2372,17 @@ internal object ColorOs17NotificationFixes {
                                 smallIc.loadDrawable(hostContext)
                             }
                         }.getOrNull() ?: runCatching { smallIc.loadDrawable(hostContext) }.getOrNull()
-                        if (loaded != null) return loaded.mutate()
+                        if (loaded != null) {
+                            val mut = loaded.mutate()
+                            return if (isGem) mut else normalizeShelfMonochromeDrawable(mut, hostContext, cacheKey)
+                        }
                     }
                     val srcIv = resolveRowShelfIcon(row) as? ImageView
                     val srcDrawable = srcIv?.drawable ?: return null
-                    return (srcDrawable.constantState?.newDrawable(hostContext.resources)?.mutate())
+                    val fallbackDr = (srcDrawable.constantState?.newDrawable(hostContext.resources)?.mutate())
                         ?: (srcDrawable.constantState?.newDrawable()?.mutate())
                         ?: srcDrawable
+                    return if (isGem) fallbackDr else normalizeShelfMonochromeDrawable(fallbackDr, hostContext, cacheKey)
                 }
 
                 fun resolvePackedShelfCloneIcon(row: View, hostContext: Context): ImageView? {
