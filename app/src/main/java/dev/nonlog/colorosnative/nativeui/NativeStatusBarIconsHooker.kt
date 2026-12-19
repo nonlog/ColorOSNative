@@ -474,7 +474,7 @@ internal object NativeStatusBarIconsHooker {
 
                 if (isWifiView) {
                     trackedWifiSignals.add(imageView)
-                    if (iconsEnabled() && resId != 0) {
+                    if (iconsEnabled() && isValidResId(resId)) {
                         val key = mapWifiResId(loader, res, resId)
                         val drawable = key?.let { loadPackDrawable(imageView.context, it) }
                         if (drawable != null) {
@@ -483,7 +483,7 @@ internal object NativeStatusBarIconsHooker {
                     }
                 } else if (isMobileTypeView) {
                     trackedMobileTypes.add(imageView)
-                    if (iconsEnabled() && resId != 0) {
+                    if (iconsEnabled() && isValidResId(resId)) {
                         val entry = runCatching { res.getResourceEntryName(resId).lowercase() }.getOrNull().orEmpty()
                         val key = mapNetworkTypeEntry(entry)
                         val drawable = key?.let { loadPackDrawable(imageView.context, it) }
@@ -491,7 +491,7 @@ internal object NativeStatusBarIconsHooker {
                             imageView.setImageDrawable(drawable)
                         }
                     }
-                } else if (isModernSystemSlot && iconsEnabled() && resId != 0) {
+                } else if (isModernSystemSlot && iconsEnabled() && isValidResId(resId)) {
                     val entry = runCatching { res.getResourceEntryName(resId).lowercase() }.getOrNull().orEmpty()
                     val key = mapSystemStatusSlot("", entry)
                     val drawable = key?.let { loadPackDrawable(imageView.context, it) }
@@ -541,7 +541,7 @@ internal object NativeStatusBarIconsHooker {
                 if (wId != 0 && viewId == wId) {
                     val resId = (chain.args.getOrNull(0) as? Number)?.toInt() ?: 0
                     trackedWifiSignals.add(view)
-                    if (resId != 0) {
+                    if (isValidResId(resId)) {
                         view.setTag(TAG_LAST_RES_ID, resId)
                     }
                     var p = view.parent
@@ -553,7 +553,7 @@ internal object NativeStatusBarIconsHooker {
                         }
                         p = p.parent
                     }
-                    if (iconsEnabled() && resId != 0) {
+                    if (iconsEnabled() && isValidResId(resId)) {
                         val key = mapWifiResId(loader, res, resId)
                         val drawable = key?.let { loadPackDrawable(ctx, it) }
                         if (drawable != null) {
@@ -567,10 +567,10 @@ internal object NativeStatusBarIconsHooker {
                 if (mTypeId != 0 && viewId == mTypeId) {
                     val resId = (chain.args.getOrNull(0) as? Number)?.toInt() ?: 0
                     trackedMobileTypes.add(view)
-                    if (resId != 0) {
+                    if (isValidResId(resId)) {
                         view.setTag(TAG_LAST_RES_ID, resId)
                     }
-                    if (iconsEnabled() && resId != 0) {
+                    if (iconsEnabled() && isValidResId(resId)) {
                         val entry = runCatching { res.getResourceEntryName(resId).lowercase() }.getOrNull().orEmpty()
                         val key = mapNetworkTypeEntry(entry)
                         val drawable = key?.let { loadPackDrawable(ctx, it) }
@@ -752,7 +752,7 @@ internal object NativeStatusBarIconsHooker {
             for (i in 0 until group.childCount) {
                 val child = group.getChildAt(i) ?: continue
                 if (child === signalView) continue
-                if (child.id != View.NO_ID) {
+                if (isValidResId(child.id)) {
                     val name = runCatching { res.getResourceEntryName(child.id).lowercase() }.getOrNull().orEmpty()
                     if (name.contains("mobile_type") || name.contains("network_type")) {
                         return child
@@ -784,7 +784,7 @@ internal object NativeStatusBarIconsHooker {
         synchronized(trackedWifiSignals) {
             trackedWifiSignals.forEach { iv ->
                 val resId = (iv.getTag(TAG_LAST_RES_ID) as? Int) ?: 0
-                if (resId != 0) {
+                if (isValidResId(resId)) {
                     if (enabled) {
                         val key = mapWifiResId(loader, iv.resources, resId)
                         val d = key?.let { loadPackDrawable(iv.context, it) }
@@ -805,7 +805,7 @@ internal object NativeStatusBarIconsHooker {
         synchronized(trackedMobileTypes) {
             trackedMobileTypes.forEach { iv ->
                 val resId = (iv.getTag(TAG_LAST_RES_ID) as? Int) ?: 0
-                if (resId != 0) {
+                if (isValidResId(resId)) {
                     if (enabled) {
                         val entry = runCatching { iv.resources.getResourceEntryName(resId).lowercase() }.getOrNull().orEmpty()
                         val key = mapNetworkTypeEntry(entry)
@@ -927,11 +927,15 @@ internal object NativeStatusBarIconsHooker {
         }
     }
 
+    private fun isValidResId(id: Int): Boolean =
+        id > 0 && (id ushr 24) != 0 && (id ushr 24) != 0xff
+
     private fun resolveIconEntryName(context: Context, icon: Icon?): String {
         if (icon == null) return ""
         return runCatching {
             if (icon.type == Icon.TYPE_RESOURCE) {
                 val resId = icon.resId
+                if (!isValidResId(resId)) return ""
                 val pkg = icon.resPackage
                 val res = if (pkg.isNullOrBlank() || pkg == context.packageName) {
                     context.resources
@@ -984,6 +988,7 @@ internal object NativeStatusBarIconsHooker {
     }
 
     private fun mapWifiResId(loader: ClassLoader, res: Resources, resId: Int): String? {
+        if (!isValidResId(resId)) return null
         val levels = oplusWifiLevels ?: buildOplusWifiLevelMap(loader).also { oplusWifiLevels = it }
         val knownLevel = dynamicWifiLevels[resId] ?: levels[resId]
         val entry = runCatching { res.getResourceEntryName(resId).lowercase() }.getOrNull().orEmpty()

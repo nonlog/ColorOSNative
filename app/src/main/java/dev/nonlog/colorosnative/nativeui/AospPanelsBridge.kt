@@ -728,6 +728,10 @@ object AospPanelsBridge {
     private val hunBlurEntries = Collections.synchronizedMap(WeakHashMap<View, FrostedBlurGradientDrawable>())
     private val backdropBlurEntries = Collections.synchronizedMap(WeakHashMap<View, ShadeBackdropBlurEntry>())
     private val shadeWindow120State = Collections.synchronizedMap(WeakHashMap<View, Boolean>())
+    private val shadeWindowLpModified = Collections.synchronizedMap(WeakHashMap<View, Boolean>())
+    private val activeShadeWindows = Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap<View, Boolean>()))
+    @Volatile private var active120ShadeVriRef: WeakReference<Any>? = null
+    @Volatile private var cachedDozingState: Boolean = false
     private val trackedCardRows = Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap<View, Boolean>()))
     private val trackedShelves = Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap<View, Boolean>()))
     private val lastRowKeyguardStates = Collections.synchronizedMap(WeakHashMap<View, Boolean>())
@@ -740,8 +744,20 @@ object AospPanelsBridge {
     @Volatile private var vriGetSurfaceControlMethod: Method? = null
     @Volatile private var vriPrefRateField: Field? = null
     @Volatile private var vriLastPrefRateField: Field? = null
+    @Volatile private var vriPrefCatField: Field? = null
+    @Volatile private var vriLastPrefCatField: Field? = null
+    @Volatile private var vriCatHighCountField: Field? = null
+    @Volatile private var vriCatHighHintCountField: Field? = null
+    @Volatile private var vriCatNormalCountField: Field? = null
+    @Volatile private var vriCatLowCountField: Field? = null
     @Volatile private var vriConflictedField: Field? = null
+    @Volatile private var vriSetPrefRateMethod: Method? = null
+    @Volatile private var vriSetPrefCatMethod: Method? = null
     @Volatile private var viewSetRequestedFrameRateMethod: Method? = null
+    @Volatile private var lpSetPowerSavingsBalancedMethod: Method? = null
+    @Volatile private var lpIsPowerSavingsBalancedMethod: Method? = null
+    @Volatile private var lpMinRefreshRateField: Field? = null
+    @Volatile private var lpMaxRefreshRateField: Field? = null
     @Volatile private var createBlurDrawableMethod: Method? = null
     @Volatile private var blurSetRadiusMethod: Method? = null
     @Volatile private var blurSetColorMethod: Method? = null
@@ -1728,8 +1744,52 @@ object AospPanelsBridge {
                 vriLastPrefRateField = runCatching {
                     vriClass.getDeclaredField("mLastPreferredFrameRate").apply { isAccessible = true }
                 }.getOrNull()
+                vriPrefCatField = runCatching {
+                    vriClass.getDeclaredField("mPreferredFrameRateCategory").apply { isAccessible = true }
+                }.getOrNull()
+                vriLastPrefCatField = runCatching {
+                    vriClass.getDeclaredField("mLastPreferredFrameRateCategory").apply { isAccessible = true }
+                }.getOrNull()
+                vriCatHighCountField = runCatching {
+                    vriClass.getDeclaredField("mFrameRateCategoryHighCount").apply { isAccessible = true }
+                }.getOrNull()
+                vriCatHighHintCountField = runCatching {
+                    vriClass.getDeclaredField("mFrameRateCategoryHighHintCount").apply { isAccessible = true }
+                }.getOrNull()
+                vriCatNormalCountField = runCatching {
+                    vriClass.getDeclaredField("mFrameRateCategoryNormalCount").apply { isAccessible = true }
+                }.getOrNull()
+                vriCatLowCountField = runCatching {
+                    vriClass.getDeclaredField("mFrameRateCategoryLowCount").apply { isAccessible = true }
+                }.getOrNull()
                 vriConflictedField = runCatching {
                     vriClass.getDeclaredField("mIsFrameRateConflicted").apply { isAccessible = true }
+                }.getOrNull()
+                vriSetPrefRateMethod = runCatching {
+                    vriClass.getDeclaredMethod("setPreferredFrameRate", Float::class.javaPrimitiveType).apply { isAccessible = true }
+                }.getOrNull()
+                vriSetPrefCatMethod = runCatching {
+                    vriClass.getDeclaredMethod("setPreferredFrameRateCategory", Int::class.javaPrimitiveType).apply { isAccessible = true }
+                }.getOrNull()
+                lpSetPowerSavingsBalancedMethod = runCatching {
+                    WindowManager.LayoutParams::class.java.getMethod("setFrameRatePowerSavingsBalanced", Boolean::class.javaPrimitiveType).apply {
+                        isAccessible = true
+                    }
+                }.getOrNull()
+                lpIsPowerSavingsBalancedMethod = runCatching {
+                    WindowManager.LayoutParams::class.java.getMethod("isFrameRatePowerSavingsBalanced").apply {
+                        isAccessible = true
+                    }
+                }.getOrNull()
+                lpMinRefreshRateField = runCatching {
+                    WindowManager.LayoutParams::class.java.getDeclaredField("preferredMinDisplayRefreshRate").apply {
+                        isAccessible = true
+                    }
+                }.getOrNull()
+                lpMaxRefreshRateField = runCatching {
+                    WindowManager.LayoutParams::class.java.getDeclaredField("preferredMaxDisplayRefreshRate").apply {
+                        isAccessible = true
+                    }
                 }.getOrNull()
                 createBlurDrawableMethod = runCatching {
                     vriClass.getDeclaredMethod("createBackgroundBlurDrawable").apply { isAccessible = true }
@@ -3364,9 +3424,12 @@ object AospPanelsBridge {
                                     Intent.ACTION_SCREEN_OFF -> {
                                         cachedInteractiveState = false
                                         lastInteractiveCheckMs = SystemClock.uptimeMillis()
+                                        active120ShadeVriRef = null
+                                        clearAllShadeWindowFrameRateVotes()
                                     }
                                     Intent.ACTION_SCREEN_ON -> {
                                         cachedInteractiveState = true
+                                        cachedDozingState = false
                                         lastInteractiveCheckMs = SystemClock.uptimeMillis()
                                         forceBlurRectSyncUntilMs = SystemClock.uptimeMillis() + 1200L
                                         mainHandler.removeCallbacks(wakeRefreshTask)
@@ -3573,8 +3636,112 @@ object AospPanelsBridge {
         driveNotificationCardsInternal(frame, allowWhenCombinedQsEnabled = true)
     }
 
+    internal fun isShade120GuardActiveFor(vri: Any?): Boolean =
+        vri != null && cachedInteractiveState && !cachedDozingState && vri === active120ShadeVriRef?.get()
+
+    internal fun onDozingStateChanged(dozing: Boolean) {
+        val changed = cachedDozingState != dozing
+        cachedDozingState = dozing
+        if (dozing) {
+            active120ShadeVriRef = null
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                clearAllShadeWindowFrameRateVotes()
+            } else {
+                Handler(Looper.getMainLooper()).post { clearAllShadeWindowFrameRateVotes() }
+            }
+        } else if (changed && cachedInteractiveState) {
+            val applyWake = Runnable {
+                val windows = synchronized(activeShadeWindows) { activeShadeWindows.toList() }
+                windows.forEach { w -> if (w.isAttachedToWindow) syncShadeWindowFrameRate(w) }
+            }
+            if (Looper.myLooper() == Looper.getMainLooper()) applyWake.run()
+            else Handler(Looper.getMainLooper()).post(applyWake)
+        }
+    }
+
+    internal fun clearAllShadeWindowFrameRateVotes() {
+        active120ShadeVriRef = null
+        val windows = synchronized(activeShadeWindows) { activeShadeWindows.toList() }
+        windows.forEach { w ->
+            runCatching { syncShadeWindowFrameRate(w, forceClear = true) }
+        }
+    }
+
+    private fun resolve120DisplayModeId(windowView: View): Int {
+        return runCatching {
+            val display = windowView.display ?: return 0
+            val active = display.mode ?: return 0
+            val w = active.physicalWidth
+            val h = active.physicalHeight
+            var bestId = 0
+            var bestFps = 0f
+            for (m in display.supportedModes) {
+                if (m.physicalWidth == w && m.physicalHeight == h && m.refreshRate >= 118.5f && m.refreshRate > bestFps) {
+                    bestFps = m.refreshRate
+                    bestId = m.modeId
+                }
+            }
+            bestId
+        }.getOrDefault(0)
+    }
+
+    private fun applyShadeWindowLayoutParams120(windowView: View, enable120: Boolean) {
+        val lp = windowView.layoutParams as? WindowManager.LayoutParams ?: return
+        if (!windowView.isAttachedToWindow) {
+            if (!enable120) shadeWindowLpModified.remove(windowView)
+            return
+        }
+        if (enable120) {
+            val targetModeId = resolve120DisplayModeId(windowView)
+            val curBalanced = runCatching {
+                lpIsPowerSavingsBalancedMethod?.invoke(lp) as? Boolean
+            }.getOrNull() ?: true
+            val curMinRate = runCatching { lpMinRefreshRateField?.getFloat(lp) }.getOrNull() ?: 0f
+            val needsUpdate = shadeWindowLpModified[windowView] != true ||
+                curBalanced ||
+                (targetModeId != 0 && lp.preferredDisplayModeId != targetModeId) ||
+                lp.preferredRefreshRate < 119f ||
+                curMinRate < 119f
+            if (!needsUpdate) return
+            runCatching {
+                lpSetPowerSavingsBalancedMethod?.invoke(lp, false)
+                if (targetModeId != 0) {
+                    lp.preferredDisplayModeId = targetModeId
+                }
+                lp.preferredRefreshRate = 120.0f
+                lpMinRefreshRateField?.setFloat(lp, 120.0f)
+                lpMaxRefreshRateField?.setFloat(lp, 120.0f)
+                val wm = windowView.context.getSystemService(WindowManager::class.java)
+                wm?.updateViewLayout(windowView, lp)
+                shadeWindowLpModified[windowView] = true
+            }
+        } else {
+            if (shadeWindowLpModified[windowView] != true &&
+                lp.preferredDisplayModeId == 0 &&
+                lp.preferredRefreshRate == 0f
+            ) {
+                return
+            }
+            shadeWindowLpModified[windowView] = false
+            runCatching {
+                lpSetPowerSavingsBalancedMethod?.invoke(lp, true)
+                lp.preferredDisplayModeId = 0
+                lp.preferredRefreshRate = 0.0f
+                lpMinRefreshRateField?.setFloat(lp, 0.0f)
+                lpMaxRefreshRateField?.setFloat(lp, 0.0f)
+                val wm = windowView.context.getSystemService(WindowManager::class.java)
+                wm?.updateViewLayout(windowView, lp)
+            }
+        }
+    }
+
     internal fun syncShadeWindowFrameRate(windowView: View, forceClear: Boolean = false) {
         ensureBlurDrawableHandles()
+        if (windowView.isAttachedToWindow) {
+            activeShadeWindows.add(windowView)
+        } else if (forceClear) {
+            activeShadeWindows.remove(windowView)
+        }
         val now = SystemClock.uptimeMillis()
         val prevInteractive = cachedInteractiveState
         val interactive = if (forceClear) {
@@ -3592,6 +3759,7 @@ object AospPanelsBridge {
         }
         val want120 = !forceClear &&
             interactive &&
+            !cachedDozingState &&
             (isCombinedQsEnabled() || isNotificationCardsEnabled()) &&
             windowView.isAttachedToWindow &&
             windowView.visibility == View.VISIBLE &&
@@ -3600,16 +3768,31 @@ object AospPanelsBridge {
         val vri = runCatching { getViewRootImplMethod?.invoke(windowView) }.getOrNull()
         val prev = shadeWindow120State[windowView]
         if (want120) {
+            if (vri != null && active120ShadeVriRef?.get() !== vri) {
+                active120ShadeVriRef = WeakReference(vri)
+            }
+            applyShadeWindowLayoutParams120(windowView, enable120 = true)
             val curVriLast = runCatching {
                 if (vri != null) vriLastPrefRateField?.getFloat(vri) else null
             }.getOrNull()
-            if (prev == true && curVriLast != null && curVriLast >= 119f) {
+            val curVriCat = runCatching {
+                if (vri != null) vriLastPrefCatField?.getInt(vri) else 0
+            }.getOrNull() ?: 0
+            if (prev == true && curVriLast != null && curVriLast >= 119f && curVriCat == 0) {
                 return
             }
             shadeWindow120State[windowView] = true
             runCatching { viewSetRequestedFrameRateMethod?.invoke(windowView, 120.0f) }
             if (vri != null) {
                 runCatching { vriConflictedField?.setBoolean(vri, false) }
+                runCatching { vriCatHighCountField?.setInt(vri, 0) }
+                runCatching { vriCatHighHintCountField?.setInt(vri, 0) }
+                runCatching { vriCatNormalCountField?.setInt(vri, 0) }
+                runCatching { vriCatLowCountField?.setInt(vri, 0) }
+                runCatching { vriPrefCatField?.setInt(vri, 0) }
+                runCatching { vriLastPrefCatField?.setInt(vri, 0) }
+                runCatching { vriSetPrefCatMethod?.invoke(vri, 0) }
+                runCatching { vriSetPrefRateMethod?.invoke(vri, 120.0f) }
                 runCatching { vriPrefRateField?.setFloat(vri, 120.0f) }
                 runCatching { vriLastPrefRateField?.setFloat(vri, 120.0f) }
                 val sc = runCatching { vriGetSurfaceControlMethod?.invoke(vri) as? SurfaceControl }.getOrNull()
@@ -3625,10 +3808,16 @@ object AospPanelsBridge {
                     }
                 }
             }
-        } else if (prev == true || forceClear) {
+        } else if (prev == true || shadeWindowLpModified[windowView] == true || forceClear) {
             shadeWindow120State[windowView] = false
+            if (vri == null || active120ShadeVriRef?.get() === vri) {
+                active120ShadeVriRef = null
+            }
+            applyShadeWindowLayoutParams120(windowView, enable120 = false)
             runCatching { viewSetRequestedFrameRateMethod?.invoke(windowView, -2.0f) }
             if (vri != null) {
+                runCatching { vriPrefCatField?.setInt(vri, 0) }
+                runCatching { vriLastPrefCatField?.setInt(vri, 0) }
                 runCatching { vriPrefRateField?.setFloat(vri, 0.0f) }
                 runCatching { vriLastPrefRateField?.setFloat(vri, 0.0f) }
                 val sc = runCatching { vriGetSurfaceControlMethod?.invoke(vri) as? SurfaceControl }.getOrNull()
@@ -3900,6 +4089,7 @@ internal object AospPanelsHooker {
 
     fun hook(loader: ClassLoader) {
         installIconManagerSafetyGuard(loader)
+        installShade120FrameRateGuard(loader)
         ColorOs17NotificationFixes.install(loader)
         MediaFullCardPagerHooker.install(loader)
         ColorOs17QsFixes.install(loader)
@@ -3985,6 +4175,90 @@ internal object AospPanelsHooker {
         }
     }
 
+    private fun installShade120FrameRateGuard(loader: ClassLoader) {
+        runCatching {
+            val vriClass = Class.forName("android.view.ViewRootImpl")
+            vriClass.declaredMethods.firstOrNull {
+                it.name == "updateFrameRateFromThreadedRendererViews" && it.parameterCount == 0
+            }?.let { m ->
+                ModuleRuntime.deoptimize(m)
+            }
+            vriClass.declaredMethods.filter { it.name == "votePreferredFrameRate" }.forEach { m ->
+                ModuleRuntime.hookFast("panels:vri-vote-rate:${m.parameterCount}", m, XposedInterface.Hooker { chain ->
+                    if (!AospPanelsBridge.isShade120GuardActiveFor(chain.thisObject)) {
+                        return@Hooker chain.proceed()
+                    }
+                    val rate = (chain.args.getOrNull(0) as? Float) ?: 0f
+                    if (rate >= 119.5f) {
+                        return@Hooker chain.proceed()
+                    }
+                    val newArgs = chain.args.copyOf()
+                    newArgs[0] = 120.0f
+                    if (newArgs.size >= 2 && newArgs[1] is Int) {
+                        newArgs[1] = Surface.FRAME_RATE_COMPATIBILITY_DEFAULT
+                    }
+                    chain.proceed(newArgs)
+                })
+            }
+            vriClass.declaredMethods.filter { it.name == "setPreferredFrameRate" && it.parameterCount == 1 }.forEach { m ->
+                ModuleRuntime.hookFast("panels:vri-set-rate", m, XposedInterface.Hooker { chain ->
+                    if (!AospPanelsBridge.isShade120GuardActiveFor(chain.thisObject)) {
+                        return@Hooker chain.proceed()
+                    }
+                    val rate = (chain.args.getOrNull(0) as? Float) ?: 0f
+                    if (rate >= 119.5f) chain.proceed() else chain.proceed(arrayOf(120.0f))
+                })
+            }
+            vriClass.declaredMethods.filter { it.name == "votePreferredFrameRateCategory" }.forEach { m ->
+                ModuleRuntime.hookFast("panels:vri-vote-cat:${m.parameterCount}", m, XposedInterface.Hooker { chain ->
+                    if (!AospPanelsBridge.isShade120GuardActiveFor(chain.thisObject)) {
+                        return@Hooker chain.proceed()
+                    }
+                    // Suppress Compose/View NORMAL (60Hz) and HIGH (90Hz) category down-votes on NotificationShade
+                    null
+                })
+            }
+            vriClass.declaredMethods.filter { it.name == "setPreferredFrameRateCategory" && it.parameterCount == 1 }.forEach { m ->
+                ModuleRuntime.hookFast("panels:vri-set-cat", m, XposedInterface.Hooker { chain ->
+                    if (!AospPanelsBridge.isShade120GuardActiveFor(chain.thisObject)) {
+                        return@Hooker chain.proceed()
+                    }
+                    val cat = (chain.args.getOrNull(0) as? Int) ?: 0
+                    if (cat == 0) chain.proceed() else chain.proceed(arrayOf(0))
+                })
+            }
+        }.onFailure {
+            HookLog.w(TAG, "ViewRootImpl 120Hz guard skipped", it)
+        }
+
+        // Synchronously clear 120Hz votes upon entering Doze / AOD (zero conflict with Pixel AOD)
+        runCatching {
+            listOf(
+                "com.android.systemui.statusbar.StatusBarStateControllerImpl",
+                "com.android.systemui.statusbar.SysuiStatusBarStateController",
+            ).forEach { fqcn ->
+                val cls = Reflect.findClassIfExists(fqcn, loader) ?: return@forEach
+                cls.declaredMethods.filter {
+                    (it.name == "setIsDozing" || it.name == "setDozing") && it.parameterCount == 1
+                }.forEach { m ->
+                    ModuleRuntime.hookFast("panels:doze-120-guard:${cls.simpleName}:${m.name}", m, XposedInterface.Hooker { chain ->
+                        val dozing = (chain.args.getOrNull(0) as? Boolean) ?: false
+                        if (dozing) {
+                            AospPanelsBridge.onDozingStateChanged(true)
+                        }
+                        val res = chain.proceed()
+                        if (!dozing) {
+                            AospPanelsBridge.onDozingStateChanged(false)
+                        }
+                        res
+                    })
+                }
+            }
+        }.onFailure {
+            HookLog.w(TAG, "Doze 120Hz clear guard skipped", it)
+        }
+    }
+
     private fun installStandaloneNotificationCardsDriver(loader: ClassLoader) {
         runCatching {
             val cls = Reflect.findClassIfExists(
@@ -4040,6 +4314,21 @@ internal object AospPanelsHooker {
                 }
                 .firstOrNull()?.let { visMethod ->
                     ModuleRuntime.hookFast("panels:notif-window-vis:${cls.simpleName}", visMethod, XposedInterface.Hooker { chain ->
+                        val res = chain.proceed()
+                        val view = chain.thisObject as? View
+                        if (view != null && cls.isInstance(view)) {
+                            AospPanelsBridge.syncShadeWindowFrameRate(view)
+                        }
+                        res
+                    })
+                }
+
+            generateSequence<Class<*>>(cls) { it.superclass }
+                .mapNotNull { c ->
+                    runCatching { c.getDeclaredMethod("setVisibility", Int::class.javaPrimitiveType) }.getOrNull()
+                }
+                .firstOrNull()?.let { setVisMethod ->
+                    ModuleRuntime.hookFast("panels:notif-window-setvis:${cls.simpleName}", setVisMethod, XposedInterface.Hooker { chain ->
                         val res = chain.proceed()
                         val view = chain.thisObject as? View
                         if (view != null && cls.isInstance(view)) {

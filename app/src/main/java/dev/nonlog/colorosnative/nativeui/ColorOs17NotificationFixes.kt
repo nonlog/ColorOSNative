@@ -21,6 +21,7 @@ import android.graphics.drawable.LayerDrawable
 import android.graphics.drawable.RippleDrawable
 import android.os.Build
 import android.os.SystemClock
+import android.os.VibrationAttributes
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.provider.Settings
@@ -55,6 +56,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 /**
  * ColorOS 17 (`CPH2573_17.0.0.100`) Android 17 M3 Expressive Notification suite (Shade + Lockscreen + HUN):
@@ -7702,6 +7704,61 @@ internal object ColorOs17NotificationFixes {
                 val supportsTick = Build.VERSION.SDK_INT >= 30 && runCatching {
                     vibrator?.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_TICK) == true
                 }.getOrDefault(false)
+                val hasAmpCtrl = runCatching { vibrator?.hasAmplitudeControl() == true }.getOrDefault(false)
+
+                val touchImmediateAttrs = runCatching {
+                    VibrationAttributes.Builder()
+                        .setUsage(VibrationAttributes.USAGE_TOUCH)
+                        .build()
+                }.getOrNull()
+                val touchPipelinedAttrs = runCatching {
+                    VibrationAttributes.Builder()
+                        .setUsage(VibrationAttributes.USAGE_TOUCH)
+                        .setFlags(8, 8) // VibrationAttributes.FLAG_PIPELINED_EFFECT
+                        .build()
+                }.getOrNull() ?: touchImmediateAttrs
+
+                // 5 crisp 5ms micro-pulses at ~91Hz (49ms total) fit cleanly inside MagneticNotificationRowManagerImpl's
+                // 60ms cadence even with Legacy HAL dispatch overhead (~6-8ms), yielding uninterrupted magnetic rumble.
+                val continuousPulseTimings = longArrayOf(5L, 6L, 5L, 6L, 5L, 6L, 5L, 6L, 5L)
+                var cachedPropsCls: Class<*>? = null
+                var cachedScaleField: Field? = null
+                var cachedScaleGetter: Method? = null
+                var cachedAttrsGetter: Method? = null
+                var lastContinuousVibMs = 0L
+
+                fun readRawScale(props: Any?): Float {
+                    if (props == null) return 0f
+                    val cls = props.javaClass
+                    if (cls !== cachedPropsCls) {
+                        cachedScaleField = findFieldInHierarchy(cls, "scale")
+                        cachedScaleGetter = cls.methods.firstOrNull { it.name == "getScale" && it.parameterCount == 0 }
+                            ?.apply { isAccessible = true }
+                        cachedAttrsGetter = cls.methods.firstOrNull { it.name == "getVibrationAttributes" && it.parameterCount == 0 }
+                            ?.apply { isAccessible = true }
+                        cachedPropsCls = cls
+                    }
+                    cachedScaleField?.let { f -> runCatching { return f.getFloat(props) } }
+                    cachedScaleGetter?.let { m -> runCatching { (m.invoke(props) as? Number)?.toFloat()?.let { return it } } }
+                    return 0f
+                }
+
+                fun readVibAttrs(props: Any?, fallback: VibrationAttributes?): VibrationAttributes? {
+                    if (props != null) {
+                        cachedAttrsGetter?.let { m ->
+                            runCatching { (m.invoke(props) as? VibrationAttributes)?.let { return it } }
+                        }
+                    }
+                    return fallback
+                }
+
+                fun dispatchVibrate(v: Vibrator, eff: VibrationEffect, attrs: VibrationAttributes?) {
+                    if (attrs != null && Build.VERSION.SDK_INT >= 33) {
+                        v.vibrate(eff, attrs)
+                    } else {
+                        v.vibrate(eff)
+                    }
+                }
 
                 return Proxy.newProxyInstance(loader, arrayOf(msdlInterface)) { _, method, args ->
                     when (method.name) {
@@ -7711,34 +7768,58 @@ internal object ColorOs17NotificationFixes {
                                 runCatching {
                                     when (tokenName) {
                                         "SWIPE_THRESHOLD_INDICATOR" -> {
+                                            // Immediate flags=0 TOUCH click supersedes in-flight pipelined continuous ticks (1:1 marble)
+                                            lastContinuousVibMs = 0L
                                             val eff = if (supportsClick) {
                                                 VibrationEffect.startComposition()
-                                                    .addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, 0.78f)
+                                                    .addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, 0.72f)
                                                     .compose()
                                             } else {
                                                 VibrationEffect.createPredefined(VibrationEffect.EFFECT_CLICK)
                                             }
-                                            vibrator.vibrate(eff)
+                                            dispatchVibrate(vibrator, eff, touchImmediateAttrs)
                                         }
                                         "DRAG_INDICATOR_CONTINUOUS" -> {
                                             val props = args?.getOrNull(1)
-                                            val rawScale = (props?.let { p ->
-                                                findFieldInHierarchy(p.javaClass, "scale")?.getFloat(p)
-                                            }) ?: 0f
-                                            if (rawScale >= 0.08f) {
-                                                val amp = (rawScale * 0.45f).coerceIn(0.08f, 0.45f)
+                                            val rawScale = readRawScale(props)
+                                            // Dismissible notifications span rawScale = 0.0002f..0.0609f across 0..72dp
+                                            // (and up to ~0.16f on non-dismissible rubber-band rows), matching marble's 0.00..0.06 scale.
+                                            if (rawScale > 0.0001f) {
+                                                val attrs = readVibAttrs(props, touchPipelinedAttrs)
                                                 if (supportsLowTick) {
-                                                    vibrator.vibrate(
-                                                        VibrationEffect.startComposition()
-                                                            .addPrimitive(VibrationEffect.Composition.PRIMITIVE_LOW_TICK, amp)
-                                                            .compose()
-                                                    )
+                                                    val s = rawScale.coerceIn(0.005f, 1.0f)
+                                                    val comp = VibrationEffect.startComposition()
+                                                    repeat(5) {
+                                                        comp.addPrimitive(VibrationEffect.Composition.PRIMITIVE_LOW_TICK, s)
+                                                    }
+                                                    dispatchVibrate(vibrator, comp.compose(), attrs)
                                                 } else if (supportsTick) {
-                                                    vibrator.vibrate(
-                                                        VibrationEffect.startComposition()
-                                                            .addPrimitive(VibrationEffect.Composition.PRIMITIVE_TICK, amp * 0.75f)
-                                                            .compose()
-                                                    )
+                                                    val s = (rawScale * 0.85f).coerceIn(0.005f, 1.0f)
+                                                    val comp = VibrationEffect.startComposition()
+                                                    repeat(5) {
+                                                        comp.addPrimitive(VibrationEffect.Composition.PRIMITIVE_TICK, s)
+                                                    }
+                                                    dispatchVibrate(vibrator, comp.compose(), attrs)
+                                                } else if (hasAmpCtrl) {
+                                                    val nowMs = SystemClock.uptimeMillis()
+                                                    if (nowMs - lastContinuousVibMs >= 44L) {
+                                                        lastContinuousVibMs = nowMs
+                                                        val norm = (rawScale / 0.061f).coerceIn(0f, 1.35f)
+                                                        val amp = (56f + sqrt(norm) * 116f).roundToInt().coerceIn(56, 190)
+                                                        val amplitudes = intArrayOf(amp, 0, amp, 0, amp, 0, amp, 0, amp)
+                                                        val eff = VibrationEffect.createWaveform(continuousPulseTimings, amplitudes, -1)
+                                                        dispatchVibrate(vibrator, eff, attrs)
+                                                    }
+                                                } else {
+                                                    val nowMs = SystemClock.uptimeMillis()
+                                                    if (nowMs - lastContinuousVibMs >= 48L) {
+                                                        lastContinuousVibMs = nowMs
+                                                        dispatchVibrate(
+                                                            vibrator,
+                                                            VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK),
+                                                            attrs,
+                                                        )
+                                                    }
                                                 }
                                             }
                                         }

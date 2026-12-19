@@ -48,6 +48,10 @@ final class CombinedMedia {
     private final PanelRuntime runtime;
     private Method setState;
     private Field userEntries;
+    private volatile String cachedTransportPkg;
+    private int cachedPlayContainerId;
+    private int cachedPauseContainerId;
+    private int cachedPlayButtonId;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final MediaEntryBridge entries = new MediaEntryBridge();
     private final Runnable refresh = new Runnable() {
@@ -423,7 +427,10 @@ final class CombinedMedia {
             Object objInvoke = method.invoke(chain.getArg(0), new Object[0]);
             Icon icon = objInvoke == null ? null : (Icon) method2.invoke(objInvoke, new Object[0]);
             if (icon != null && icon.getType() == 2) {
-                map.put(method3.invoke(objProceed, new Object[0]), icon);
+                int resId = icon.getResId();
+                if (resId > 0 && (resId >>> 24) != 0 && (resId >>> 24) != 0xff) {
+                    map.put(method3.invoke(objProceed, new Object[0]), icon);
+                }
             }
         }
         return objProceed;
@@ -441,16 +448,40 @@ final class CombinedMedia {
         if (context == null) {
             return chain.proceed();
         }
+        int iconResId = icon.getResId();
+        if (iconResId <= 0 || (iconResId >>> 24) == 0 || (iconResId >>> 24) == 0xff) {
+            return chain.proceed();
+        }
         String packageName = context.getPackageName();
         if (!packageName.equals(icon.getResPackage())) {
             return chain.proceed();
         }
         Resources resources = context.getResources();
         try {
-            if (!isOosTransportContainer(resources.getResourceEntryName(icon.getResId()))) {
+            if (!packageName.equals(this.cachedTransportPkg)) {
+                int playId = resources.getIdentifier("qs_media_container_action_play", "drawable", packageName);
+                if (playId == 0) {
+                    playId = resources.getIdentifier("qs_media_container_action_play", "id", packageName);
+                }
+                int pauseId = resources.getIdentifier("qs_media_container_action_pause", "drawable", packageName);
+                if (pauseId == 0) {
+                    pauseId = resources.getIdentifier("qs_media_container_action_pause", "id", packageName);
+                }
+                this.cachedPlayContainerId = playId;
+                this.cachedPauseContainerId = pauseId;
+                this.cachedPlayButtonId = resources.getIdentifier("ic_media_play_button", "drawable", packageName);
+                this.cachedTransportPkg = packageName;
+            }
+            boolean matchesContainer;
+            if (this.cachedPlayContainerId != 0 || this.cachedPauseContainerId != 0) {
+                matchesContainer = (iconResId == this.cachedPlayContainerId || iconResId == this.cachedPauseContainerId);
+            } else {
+                matchesContainer = isOosTransportContainer(resources.getResourceEntryName(iconResId));
+            }
+            if (!matchesContainer) {
                 return chain.proceed();
             }
-            int identifier = resources.getIdentifier("ic_media_play_button", "drawable", packageName);
+            int identifier = this.cachedPlayButtonId;
             if (identifier == 0) {
                 return chain.proceed();
             }
