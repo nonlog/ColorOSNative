@@ -886,21 +886,40 @@ object AospPanelsBridge {
     const val GROUP_JOIN_TOP = 1
     const val GROUP_JOIN_BOTTOM = 2
     private val groupSummaryJoinFlags = Collections.synchronizedMap(WeakHashMap<View, Int>())
+    private val collapsingExpandedCardGroups = Collections.synchronizedMap(WeakHashMap<View, Boolean>())
     private val activeExpandedGroupHeaders = Collections.synchronizedMap(WeakHashMap<View, Pair<WeakReference<View>, WeakReference<GradientDrawable>>>())
     private val pendingRowGeometrySync = Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap<View, Boolean>()))
+
+    @JvmStatic
+    fun setGroupCollapsingWithCards(summaryRow: View?, collapsing: Boolean) {
+        if (summaryRow == null) return
+        if (collapsing) {
+            collapsingExpandedCardGroups[summaryRow] = true
+        } else {
+            collapsingExpandedCardGroups.remove(summaryRow)
+        }
+    }
+
+    @JvmStatic
+    fun isGroupCollapsingWithCards(summaryRow: View?): Boolean =
+        summaryRow != null && collapsingExpandedCardGroups[summaryRow] == true
+
+    @JvmStatic
+    fun clearAllCollapsingGroups() {
+        collapsingExpandedCardGroups.clear()
+    }
 
     @JvmStatic
     fun setGroupSummaryJoinFlags(summaryRow: View?, joinTop: Boolean, joinBottom: Boolean) {
         if (summaryRow == null) return
         val mask = (if (joinTop) GROUP_JOIN_TOP else 0) or (if (joinBottom) GROUP_JOIN_BOTTOM else 0)
-        val prev = groupSummaryJoinFlags[summaryRow] ?: 0
         if (mask == 0) {
             groupSummaryJoinFlags.remove(summaryRow)
         } else {
             groupSummaryJoinFlags[summaryRow] = mask
         }
         val active = activeExpandedGroupHeaders[summaryRow]
-        if (active != null && (prev != mask || joinTop)) {
+        if (active != null) {
             val hdr = active.first.get()
             val dr = active.second.get()
             if (hdr != null && dr != null && hdr.isAttachedToWindow) {
@@ -1031,6 +1050,19 @@ object AospPanelsBridge {
                 runCatching { cardsUpdate?.invoke(cards, root) }
             }
         }
+    }
+
+    @JvmStatic
+    fun driveCardsImmediateNow(anchorView: View?) {
+        if (anchorView == null || !isNotificationCardsEnabled()) return
+        val now = SystemClock.uptimeMillis()
+        forceBlurRectSyncUntilMs = maxOf(forceBlurRectSyncUntilMs, now + 650L)
+        lastStandaloneDriveUptimeMs = 0L
+        val root = anchorView.rootView ?: anchorView
+        if (root.isAttachedToWindow) {
+            driveNotificationCardsInternal(root, allowWhenCombinedQsEnabled = true)
+        }
+        requestImmediateCardsFrame(anchorView)
     }
 
     @JvmStatic
@@ -1570,8 +1602,12 @@ object AospPanelsBridge {
         lsNotificationCenterClosing = closing
         if (!active && !closing) {
             lsNotificationCenterFraction = 0f
-        } else if (active && !closing && lsNotificationCenterFraction >= 0.99f) {
-            lsNotificationCenterFraction = 1f
+        } else if (active && !closing) {
+            if (lsNotificationCenterFraction >= 0.99f) {
+                lsNotificationCenterFraction = 1f
+            } else if (lsNotificationCenterFraction < 0.02f) {
+                lsNotificationCenterFraction = 0.02f
+            }
         }
         runCatching { shadeBackdropRefreshListener?.run() }
     }
@@ -1616,9 +1652,7 @@ object AospPanelsBridge {
                             }
                             return true
                         }
-                        if (!shadeDecorCurrentlyOpen && lsNotificationCenterFraction < 0.45f) {
-                            return true
-                        }
+                        return false
                     }
                     if (shadeDecorCurrentlyOpen || lsNotificationCenterActive) return false
                     return state == 1
@@ -1634,7 +1668,7 @@ object AospPanelsBridge {
             return lsNotificationCenterFraction < 0.55f
         }
         if (lsNotificationCenterActive) {
-            return currentQsExpansion < 0.02f && lsNotificationCenterFraction < 0.45f
+            return false
         }
         return runCatching { onKeyguardField?.getBoolean(row) == true }.getOrDefault(false)
     }
