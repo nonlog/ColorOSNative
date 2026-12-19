@@ -452,7 +452,7 @@ final class NotificationCards {
             }
             if (activeCount == 1 && singleActive != null) {
                 View summaryRow = this.notificationParent == null ? null : (View) this.notificationParent.invoke(singleActive, new Object[0]);
-                boolean parentExpanded = summaryRow != null && ((Boolean) this.childrenExpanded.invoke(summaryRow, new Object[0])).booleanValue();
+                boolean parentExpanded = isSummaryShowingExpandedCards(summaryRow);
                 if (parentExpanded) {
                     float minHeaderClearancePx = Math.round(36f * singleActive.getResources().getDisplayMetrics().density);
                     if (singleActive.getTop() + singleActive.getTranslationY() >= minHeaderClearancePx) {
@@ -464,6 +464,14 @@ final class NotificationCards {
         } catch (Throwable ignored) {
             return true;
         }
+    }
+
+    boolean isSummaryShowingExpandedCards(View summaryRow) throws ReflectiveOperationException {
+        if (summaryRow == null) {
+            return false;
+        }
+        return ((Boolean) this.childrenExpanded.invoke(summaryRow, new Object[0])).booleanValue()
+                || AospPanelsBridge.isGroupCollapsingWithCards(summaryRow);
     }
 
     private float computeExpandedGroupChildLocalClipTop(View child) {
@@ -479,7 +487,7 @@ final class NotificationCards {
             if (parentContainer == null || summaryRow == null) {
                 return 0f;
             }
-            if (!((Boolean) this.childrenExpanded.invoke(summaryRow, new Object[0])).booleanValue()) {
+            if (!isSummaryShowingExpandedCards(summaryRow)) {
                 return 0f;
             }
             float density = child.getResources().getDisplayMetrics().density;
@@ -517,7 +525,9 @@ final class NotificationCards {
             }
             int curAh = ((Number) this.actualHeight.invoke(child, new Object[0])).intValue();
             int curH = curAh > 0 ? curAh : child.getHeight();
-            if (localClipTop >= curH - 1f) {
+            int curCb = ((Number) this.clipBottom.invoke(child, new Object[0])).intValue();
+            float visBottom = curH - Math.max(0, curCb);
+            if (localClipTop >= visBottom - Math.round(8f * density)) {
                 return Float.POSITIVE_INFINITY;
             }
             return localClipTop;
@@ -562,9 +572,9 @@ final class NotificationCards {
         this.paintedRow = null;
         int clipSave = -1;
         try {
+            int clipBottomBound = Math.max(view.getHeight(), 4096);
             if (localClipTop > 0f && canvas != null) {
                 clipSave = canvas.save();
-                int clipBottomBound = Math.max(view.getHeight(), 4096);
                 if (!canvas.clipRect(-16f, localClipTop, view.getWidth() + 16f, clipBottomBound)) {
                     return null;
                 }
@@ -579,7 +589,7 @@ final class NotificationCards {
                     this.boundPasses += JOIN_TOP;
                     this.lastPaint = "transition or restricted";
                     try {
-                        if (!restricted(view) && !((Boolean) this.gutsExposed.invoke(view, new Object[0])).booleanValue() && !((Boolean) this.launchRunning.invoke(view, new Object[0])).booleanValue() && card2.drawInRow(canvas)) {
+                        if (!restricted(view) && !((Boolean) this.gutsExposed.invoke(view, new Object[0])).booleanValue() && !((Boolean) this.launchRunning.invoke(view, new Object[0])).booleanValue() && card2.drawInRow(canvas, localClipTop)) {
                             this.lastPaint = "painted";
                             this.paintedRow = card2;
                             this.drawCount += JOIN_TOP;
@@ -588,6 +598,25 @@ final class NotificationCards {
                     } catch (Exception e) {
                         this.lastPaint = e.toString();
                     }
+                }
+            }
+            if (localClipTop > 0f && canvas != null && this.paintedRow != null) {
+                float density = view.getResources().getDisplayMetrics().density;
+                int curAh = ((Number) this.actualHeight.invoke(view, new Object[0])).intValue();
+                int curCb = ((Number) this.clipBottom.invoke(view, new Object[0])).intValue();
+                float visH = (curAh > 0 ? curAh : view.getHeight()) - Math.max(0, curCb) - localClipTop;
+                float minContentVisH = Math.round(18f * density);
+                if (visH <= minContentVisH) {
+                    return null;
+                }
+                float contentClipTop = localClipTop + Math.round(10f * density);
+                if (!canvas.clipRect(-16f, contentClipTop, view.getWidth() + 16f, clipBottomBound)) {
+                    return null;
+                }
+                float revealFrac = Math.min(1f, (visH - minContentVisH) / (26f * density));
+                if (revealFrac < 0.99f) {
+                    float layerBot = Math.min(clipBottomBound, (curAh > 0 ? curAh : view.getHeight()) + 16f);
+                    canvas.saveLayerAlpha(0f, contentClipTop, view.getWidth(), layerBot, Math.max(1, Math.round(255f * revealFrac)));
                 }
             }
             return chain.proceed();
@@ -915,7 +944,7 @@ final class NotificationCards {
             if (isDismissingGroupChild(view) && this.rows.containsKey(view)) {
                 return false;
             }
-            if (!((Boolean) this.childrenExpanded.invoke(view2, new Object[0])).booleanValue()) {
+            if (!isSummaryShowingExpandedCards(view2)) {
                 return true;
             }
             if (this.groupHidesBackground.getBoolean(view)) {
@@ -924,6 +953,9 @@ final class NotificationCards {
             return false;
         }
         if (((Boolean) this.groupSummary.invoke(view, new Object[0])).booleanValue()) {
+            if (AospPanelsBridge.isGroupCollapsingWithCards(view)) {
+                return true;
+            }
             boolean isSummaryExpanded = ((Boolean) this.childrenExpanded.invoke(view, new Object[0])).booleanValue();
             if (!isSummaryExpanded && !this.userExpanding.getBoolean(view)) {
                 if (this.groupHidesBackground.getBoolean(view)) {
@@ -943,7 +975,7 @@ final class NotificationCards {
         if (restrictedSurface(view) || ((Boolean) this.gutsExposed.invoke(view, new Object[0])).booleanValue() || ((Boolean) this.launchRunning.invoke(view, new Object[0])).booleanValue()) {
             return false;
         }
-        return ((Boolean) this.childrenExpanded.invoke(view, new Object[0])).booleanValue();
+        return isSummaryShowingExpandedCards(view);
     }
 
     boolean isGroupTransitionActive(View view) throws ReflectiveOperationException {
@@ -990,7 +1022,7 @@ final class NotificationCards {
         if (view2 == null || !safeNativeBackground(view2)) {
             return false;
         }
-        if (((Boolean) this.childrenExpanded.invoke(view2, new Object[0])).booleanValue()) {
+        if (isSummaryShowingExpandedCards(view2)) {
             return true;
         }
         return isDismissingGroupChild(view) && this.rows.containsKey(view);
@@ -1145,7 +1177,7 @@ final class NotificationCards {
                     try {
                         Card existing = this.rows.get(next);
                         boolean isRestr = restricted(next);
-                        if (isRestr && !canTintBackground(next)) {
+                        if (isRestr && !canTintBackground(next) && !isExpandedGroupSummaryForJoin(next)) {
                             if (existing != null) {
                                 existing.wasRestricted = true;
                             }
@@ -1417,7 +1449,7 @@ final class NotificationCards {
                 return -1;
             }
             Method method = this.userLocked;
-            if (!((Boolean) this.childrenExpanded.invoke(view, new Object[0])).booleanValue()
+            if (!isSummaryShowingExpandedCards(view)
                     && !((Boolean) this.expansionChanging.invoke(view, new Object[0])).booleanValue()
                     && !groupAnimationRunning(view)
                     && !this.userExpanding.getBoolean(view)
@@ -1438,8 +1470,8 @@ final class NotificationCards {
                 arrayList.sort((a, b) -> Float.compare(a.getY(), b.getY()));
                 list = arrayList;
             }
-            boolean isSummaryExpandedNow = ((Boolean) this.childrenExpanded.invoke(view, new Object[0])).booleanValue();
-            boolean isExpandingGroupNow = isSummaryExpandedNow && isGroupTransitionActive(view);
+            boolean isSummaryExpandedNow = isSummaryShowingExpandedCards(view);
+            boolean isExpandingGroupNow = isSummaryExpandedNow && (isGroupTransitionActive(view) || AospPanelsBridge.isGroupCollapsingWithCards(view));
             boolean headerActive = isGroupHeaderActiveForExpandedGroup(viewGroup, list);
             Card summaryCard = this.rows.get(view);
             int i4 = 0;
@@ -1486,7 +1518,8 @@ final class NotificationCards {
                 }
             }
             if (card != null && !AospPanelsBridge.shouldForceSwipedOuterCorners(card.row)) {
-                if (summaryCard != null && (summaryCard.nextJoined & JOIN_BOTTOM) != 0 && card.bottomClip <= card.joinGap) {
+                if (summaryCard != null && (summaryCard.nextJoined & JOIN_BOTTOM) != 0
+                        && (isSummaryExpandedNow ? summaryCard.bottomClip <= summaryCard.joinGap : card.bottomClip <= card.joinGap)) {
                     card.nextJoined |= JOIN_BOTTOM;
                     i4++;
                 }
@@ -1728,6 +1761,10 @@ final class NotificationCards {
         }
 
         boolean drawInRow(Canvas canvas) throws ReflectiveOperationException {
+            return drawInRow(canvas, 0f);
+        }
+
+        boolean drawInRow(Canvas canvas, float localClipTop) throws ReflectiveOperationException {
             int iMax;
             int iMax2;
             if (this.keepNativeFill) {
@@ -1743,7 +1780,7 @@ final class NotificationCards {
                 boolean keepDismissingPaint = NotificationCards.this.isDismissingGroupChild(this.row);
                 if (!keepDismissingPaint) {
                     View parentRow = NotificationCards.this.notificationParent == null ? null : (View) NotificationCards.this.notificationParent.invoke(this.row, new Object[0]);
-                    boolean parentExpanded = parentRow != null && ((Boolean) NotificationCards.this.childrenExpanded.invoke(parentRow, new Object[0])).booleanValue();
+                    boolean parentExpanded = NotificationCards.this.isSummaryShowingExpandedCards(parentRow);
                     if (!parentExpanded) {
                         AospPanelsBridge.releaseCardBlur(this.row);
                         NotificationCards.this.lastPaint = "group background hidden";
@@ -1780,7 +1817,7 @@ final class NotificationCards {
             int iMax3 = (view2 != this.bg || NotificationCards.this.topOverlap == null) ? 0 : Math.max(0, NotificationCards.this.topOverlap.getInt(this.bg));
             int iMax4 = (view2 != this.bg || NotificationCards.this.bottomOverlap == null) ? 0 : Math.max(0, NotificationCards.this.bottomOverlap.getInt(this.bg));
             if (zBooleanValue2) {
-                boolean summaryExpanded = ((Boolean) NotificationCards.this.childrenExpanded.invoke(this.row, new Object[0])).booleanValue();
+                boolean summaryExpanded = NotificationCards.this.isSummaryShowingExpandedCards(this.row);
                 int effBottomOverlap = summaryExpanded ? iMax4 : 0;
                 int iRound = Math.round(view2.getY());
                 int iSummaryHeight = NotificationCards.summaryHeight(iIntValue, iRound, effBottomOverlap);
@@ -1791,8 +1828,10 @@ final class NotificationCards {
                 iMax = Math.max(iIntValue4, iMax3);
                 iMax2 = Math.max(iIntValue5, iMax4);
             }
+            int localTopPx = localClipTop > 0f ? Math.max(0, Math.round(localClipTop) - view2.getTop()) : 0;
+            int effClipTop = Math.max(0, Math.max(iMax, localTopPx));
             int iMin = (zBooleanValue2 ? iIntValue3 : (iIntValue > 0 ? iIntValue : iIntValue3)) - Math.max(0, iMax2);
-            if (iIntValue2 <= 0 || iIntValue3 <= 0 || iMin <= Math.max(0, iMax)) {
+            if (iIntValue2 <= 0 || iIntValue3 <= 0 || iMin <= effClipTop) {
                 AospPanelsBridge.releaseCardBlur(this.row);
                 NotificationCards.this.lastPaint = "empty bounds";
                 return false;
@@ -1805,14 +1844,14 @@ final class NotificationCards {
                 float fCanvasLeft = AospPanelsBridge.resolveCardCanvasLeft(this.row, view2);
                 canvas.translate(fCanvasLeft, view2.getTop());
                 canvas.concat(view2.getMatrix());
-                int iMax5 = Math.max(0, iMax);
+                int iMax5 = effClipTop;
                 int i = iIntValue2 + width;
                 if (!canvas.clipRect(width, iMax5, i, iMin)) {
                     AospPanelsBridge.releaseCardBlur(this.row);
                     NotificationCards.this.lastPaint = "canvas clipped";
                     return false;
                 }
-                this.ripple.setBounds(width, 0, i, iIntValue3);
+                this.ripple.setBounds(width, localTopPx > 0 ? iMax5 : 0, i, iIntValue3);
                 AospPanelsBridge.applyCardClipBounds(this.row, width, iMax5, i, iMin, fCanvasLeft, view2.getTop() + view2.getTranslationY());
                 this.ripple.draw(canvas);
                 return true;
@@ -1876,7 +1915,7 @@ final class NotificationCards {
 
         boolean hasVisibleGroupBackground() throws ReflectiveOperationException {
             View parentRow = NotificationCards.this.notificationParent == null ? null : (View) NotificationCards.this.notificationParent.invoke(this.row, new Object[0]);
-            if (parentRow != null && ((Boolean) NotificationCards.this.childrenExpanded.invoke(parentRow, new Object[0])).booleanValue()) {
+            if (NotificationCards.this.isSummaryShowingExpandedCards(parentRow)) {
                 return true;
             }
             if (!NotificationCards.this.groupHidesBackground.getBoolean(this.row)) {
