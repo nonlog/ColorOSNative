@@ -194,7 +194,11 @@ final class NotificationStackScrim {
             }
             return Integer.valueOf(iIntValue);
         }
-        return Integer.valueOf(scrollRange(iIntValue, field.getInt(view), field2.getInt(view), this.splitLayer.scrollEnd(field3 == null ? 0 : field3.getInt(view))));
+        int splitRange = scrollRange(iIntValue, field.getInt(view), field2.getInt(view), this.splitLayer.scrollEnd(field3 == null ? 0 : field3.getInt(view)));
+        if (splitRange > 0 && AospPanelsBridge.isNotificationCardsEnabled() && !AospPanelsBridge.isRowOnKeyguard(view)) {
+            splitRange += Math.round(view.getResources().getDisplayMetrics().density * 64.0f);
+        }
+        return Integer.valueOf(splitRange);
     }
 
     static int scrollRange(int i, int i2, int i3, int i4) {

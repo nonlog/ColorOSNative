@@ -502,7 +502,7 @@ final class SplitShadeChrome {
             int width = rootView.getWidth();
             int i3 = this.stackAt[0];
             view.getWidth();
-            boolean z = !SplitShadeChrome.narrow(view.getWidth(), width) ? !SplitShadeChrome.narrow(viewQsSlot.getWidth(), width) ? !(view2.getLayoutDirection() == 1) : this.qsAt[0] + (viewQsSlot.getWidth() / 2) < width / 2 : i3 + (view.getWidth() / 2) <= width / 2;
+            boolean z = !SplitShadeChrome.narrow(view.getWidth(), width) ? !SplitShadeChrome.narrow(viewQsSlot.getWidth(), width) ? !(view2.getLayoutDirection() == 1) : this.qsAt[0] + (viewQsSlot.getWidth() / 2) < width / 2 : i3 + (view.getWidth() / 2) >= width / 2;
             int i4 = width / 2;
             int iDimension = dimension(this.gutterId, 16);
             WindowInsets rootWindowInsets = view2.getRootWindowInsets();
@@ -537,7 +537,7 @@ final class SplitShadeChrome {
                 return false;
             }
             int i6 = (i & 16777215) | (i2 << 24);
-            int iDimension2 = dimension(this.radiusId, 16);
+            int iDimension2 = Math.max(dimension(this.radiusId, 32), Math.round(32.0f * getResources().getDisplayMetrics().density));
             int scrollX = (this.origin[0] - this.stackAt[0]) + this.list.getScrollX();
             int scrollY = (this.origin[1] - this.stackAt[1]) + this.list.getScrollY();
             int i7 = iMax2 + scrollX;
