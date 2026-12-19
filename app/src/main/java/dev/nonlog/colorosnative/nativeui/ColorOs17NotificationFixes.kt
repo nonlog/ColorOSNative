@@ -307,6 +307,9 @@ internal object ColorOs17NotificationFixes {
     @Volatile private var latestLsAnimatingToCollapse: Boolean = false
     @Volatile private var latestOplusLsShadeCtrlRef: WeakReference<Any>? = null
     @Volatile private var latestFpUnlockHelperRef: WeakReference<Any>? = null
+    @Volatile private var latestUdfpsIconViewRef: WeakReference<View>? = null
+    @Volatile private var latestUdfpsPressedIconViewRef: WeakReference<View>? = null
+    @Volatile private var latestLsCapsuleActive: Boolean = false
     @Volatile private var lastPreCollapseScrollYPx: Int = 0
     @Volatile private var groupCollapseSurfaceFinalizer: ((View) -> Unit)? = null
     private val preservingExpandOnLsEnter = ThreadLocal<Boolean>()
@@ -2777,12 +2780,30 @@ internal object ColorOs17NotificationFixes {
                     }
                 }
 
+                fun isLockscreenCapsuleModeActive(nssl: ViewGroup): Boolean {
+                    if (latestLsCapsuleActive) return true
+                    return runCatching {
+                        val ext = findFieldInHierarchy(nssl.javaClass, "mExt")?.get(nssl)
+                        if (ext != null) {
+                            val m = cachedPublicMethod(ext.javaClass, "isCapsuleState", 0)
+                            if (m != null && (m.invoke(ext) as? Boolean) == true) return@runCatching true
+                        }
+                        val ctrl = latestOplusLsShadeCtrlRef?.get()
+                        if (ctrl != null) {
+                            val m2 = cachedPublicMethod(ctrl.javaClass, "isCapsuleState", 0)
+                            if (m2 != null && (m2.invoke(ctrl) as? Boolean) == true) return@runCatching true
+                        }
+                        false
+                    }.getOrDefault(false)
+                }
+
                 fun syncKeyguardOverflowShelf(shelf: View, nssl: ViewGroup, vs: Any) {
                     val iconsGroup = runCatching { shelfIconsField?.get(shelf) as? ViewGroup }.getOrNull()
                     if (iconsGroup == null ||
                         latestLsAnimatingToExpand ||
                         (latestLsCenterActive && !latestLsAnimatingToCollapse) ||
                         (latestLsAnimatingToCollapse && latestLsCenterFraction > 0.22f) ||
+                        isLockscreenCapsuleModeActive(nssl) ||
                         AospPanelsBridge.isFullQsOrEditorCoveringNotifications() ||
                         AospPanelsBridge.shouldSuppressNotificationStackDraw()
                     ) {
@@ -2798,6 +2819,8 @@ internal object ColorOs17NotificationFixes {
                         val minVisH = dp(shelf, 20f)
                         val cutoffBottom = latestKeyguardBottomBorder
                         val borderSlack = dp(shelf, 2f).toFloat()
+                        val screenH = (if (nssl.height > 400) nssl.height else shelf.resources.displayMetrics.heightPixels).toFloat()
+                        val bottomShortcutTop = screenH - dp(shelf, 132f).toFloat()
                         var visibleCount = 0
                         var lastVisibleBottom = 0f
                         var lastLiveVisibleBottom = 0f
@@ -2832,10 +2855,16 @@ internal object ColorOs17NotificationFixes {
                             val rY = (rvs?.let { runCatching { vsYField?.getFloat(it) }.getOrNull() }) ?: child.translationY
                             val rClip = (rvs?.let { runCatching { vsClipBottomField?.getInt(it) }.getOrNull() }) ?: 0
                             val wasClippedOrHidden = rHidden || (rH > 0 && rClip > 0)
-                            // Pure unclipped geometric UDFPS boundary check: NEVER feed back rHidden or rClip
-                            // (written by NotificationShelf.updateAppearance / ShelfScroll during upward PhysicalAnimation),
-                            // eliminating post-call / card-removal premature pill collapse deadlocks.
-                            val exceedsBorder = visibleCount > 0 && cutoffBottom > 200f && (rY + rH) > (cutoffBottom + borderSlack)
+                            // Pure unclipped geometric UDFPS & bottom-shortcut boundary check:
+                            // also catch Large-Clock / folded-Capsule mode where even Card #1 (visibleCount == 0)
+                            // is pushed below cutoffBottom or into the bottom Flashlight/Capsule/Camera shortcut row!
+                            val firstCardPushedToCapsuleZone = visibleCount == 0 && (
+                                (cutoffBottom > 200f && rY >= cutoffBottom - minVisH) ||
+                                    (screenH > 400f && (rY + minVisH) >= bottomShortcutTop)
+                                )
+                            val exceedsBorder = firstCardPushedToCapsuleZone ||
+                                (visibleCount > 0 && cutoffBottom > 200f && (rY + rH) > (cutoffBottom + borderSlack)) ||
+                                (screenH > 400f && (rY + rH) > bottomShortcutTop)
                             if (exceedsBorder) hitBorderOverflow = true
                             val isVis = !isSilentAgg && !hitBorderOverflow && rH >= minVisH
                             if (isVis) {
@@ -2947,7 +2976,19 @@ internal object ColorOs17NotificationFixes {
                         val gapPx = dp(shelf, 6f).toFloat()
                         val targetPillY = lastVisibleBottom + gapPx
                         val livePillY = if (lastLiveVisibleBottom > 0f) lastLiveVisibleBottom + gapPx else targetPillY
-                        keyguardShelfTargetY[shelf] = if (latestLsAnimatingToCollapse) livePillY else targetPillY
+                        val effPillY = if (latestLsAnimatingToCollapse) livePillY else targetPillY
+                        if ((cutoffBottom > 200f && effPillY > cutoffBottom + dp(shelf, 28f)) ||
+                            (screenH > 400f && effPillY + targetShelfH > screenH - dp(shelf, 88f))
+                        ) {
+                            keyguardShelfCompactWidth.remove(shelf)
+                            keyguardShelfTargetY.remove(shelf)
+                            clearPackedShelfIcons(shelf, iconsGroup, vs)
+                            runCatching { cachedPublicMethod(shelf.javaClass, "setCanInteract", 1)?.invoke(shelf, false) }
+                            shelf.visibility = View.INVISIBLE
+                            shelf.alpha = 0f
+                            return
+                        }
+                        keyguardShelfTargetY[shelf] = effPillY
                         vsHeightField?.setInt(vs, targetShelfH)
                         vsYField?.setFloat(vs, targetPillY)
                         shelf.translationY = if (latestLsAnimatingToCollapse) livePillY else targetPillY
@@ -3419,7 +3460,13 @@ internal object ColorOs17NotificationFixes {
                                 val shelf = chain.thisObject as? View
                                 if (shelf != null && AospPanelsBridge.isNotificationCardsEnabled()) {
                                     if (isShelfOnKeyguard(shelf)) {
+                                        val screenHPx = shelf.resources.displayMetrics.heightPixels
+                                        val shelfBot = shelf.top + shelf.translationY + (if (shelf.height > 0) shelf.height else dp(shelf, 48f))
+                                        val inBottomShortcutZone = screenHPx > 400 && shelfBot > (screenHPx - dp(shelf, 88f))
+                                        val capsuleNow = (shelf.parent as? ViewGroup)?.let { isLockscreenCapsuleModeActive(it) } ?: latestLsCapsuleActive
                                         if ((keyguardShelfCompactWidth[shelf] ?: 0) <= 0 ||
+                                            inBottomShortcutZone ||
+                                            capsuleNow ||
                                             countRenderableShelfIcons(shelf) == 0 ||
                                             AospPanelsBridge.isFullQsOrEditorCoveringNotifications() ||
                                             AospPanelsBridge.shouldSuppressNotificationStackDraw()
@@ -4473,6 +4520,16 @@ internal object ColorOs17NotificationFixes {
                 val hp = physAnimClassForGroup?.getDeclaredField("HEIGHT_PROPERTY")?.apply { isAccessible = true }?.get(null)
                 (hp?.let { findFieldInHierarchy(it.javaClass, "mAnimatorTag")?.getInt(it) }) ?: 0
             }.getOrDefault(0)
+            val yTransAnimTagId: Int = runCatching {
+                val yp = physAnimClassForGroup?.getDeclaredField("Y_TRANSLATION")?.apply { isAccessible = true }?.get(null)
+                (yp?.let { findFieldInHierarchy(it.javaClass, "mAnimatorTag")?.getInt(it) }) ?: 0
+            }.getOrDefault(0)
+            val vsCancelAnimsForGroup = Reflect.findClassIfExists(
+                "com.android.systemui.statusbar.notification.stack.ViewState",
+                loader
+            )?.declaredMethods?.firstOrNull {
+                it.name == "cancelAnimations" && it.parameterCount == 1
+            }?.apply { isAccessible = true }
 
             fun finalizeCollapsedGroupSurfacesNow(container: View) {
                 runCatching {
@@ -4585,10 +4642,17 @@ internal object ColorOs17NotificationFixes {
                             groupHeaderView.translationZ = (totalChildren + 1) * 0.01f
                         }
                         val minCardH = dp(container, 46f)
+                        var stackedCardY = minFirstChildY
+                        val interChildGapPx = dp(container, 2f).toFloat()
                         attached?.forEachIndexed { idx, c ->
                             val childRow = c as? View ?: return@forEachIndexed
-                            if (physAbortMethodForGroup != null && heightAnimTagId != 0) {
-                                runCatching { physAbortMethodForGroup.invoke(null, childRow, heightAnimTagId) }
+                            if (physAbortMethodForGroup != null) {
+                                if (heightAnimTagId != 0) runCatching { physAbortMethodForGroup.invoke(null, childRow, heightAnimTagId) }
+                                if (yTransAnimTagId != 0) runCatching { physAbortMethodForGroup.invoke(null, childRow, yTransAnimTagId) }
+                            }
+                            runCatching {
+                                val cvs = cachedPublicMethod(childRow.javaClass, "getViewState", 0)?.invoke(childRow)
+                                if (cvs != null && vsCancelAnimsForGroup != null) vsCancelAnimsForGroup.invoke(cvs, childRow)
                             }
                             for (lf in arrayOf("mPrivateLayout", "mPublicLayout")) {
                                 val layout = getObjectFieldInHierarchy(childRow, lf)
@@ -4600,9 +4664,6 @@ internal object ColorOs17NotificationFixes {
                             if (childRow.scaleX != 1f) childRow.scaleX = 1f
                             if (childRow.scaleY != 1f) childRow.scaleY = 1f
                             childRow.translationZ = (totalChildren - idx).coerceAtLeast(1) * 0.01f
-                            if (childRow.translationY < minFirstChildY) {
-                                childRow.translationY = minFirstChildY + idx * dp(container, 12f).toFloat()
-                            }
                             runCatching { cachedPublicMethod(childRow.javaClass, "setClipBottomAmount", 1)?.invoke(childRow, 0) }
                             var targetH = (runCatching {
                                 (cachedPublicMethod(childRow.javaClass, "getIntrinsicHeight", 0)?.invoke(childRow) as? Number)?.toInt()
@@ -4632,6 +4693,21 @@ internal object ColorOs17NotificationFixes {
                             }.getOrNull()) ?: 0
                             if (targetH > 0 && curH != targetH) {
                                 runCatching { cachedPublicMethod(childRow.javaClass, "setActualHeight", 2)?.invoke(childRow, targetH, false) }
+                            }
+                            // Anchor every child card directly at its expanded vertical slot so summaryRow.actualHeight
+                            // reveals Child 2..N purely top-down (like marble) instead of sliding bottom text lines out from y=272px!
+                            val dismissed = runCatching { findFieldInHierarchy(childRow.javaClass, "mDismissed")?.getBoolean(childRow) == true }.getOrDefault(false)
+                            val removed = runCatching { findFieldInHierarchy(childRow.javaClass, "mRemoved")?.getBoolean(childRow) == true }.getOrDefault(false)
+                            if (!dismissed && !removed) {
+                                childRow.translationY = stackedCardY
+                                runCatching {
+                                    val cvs = cachedPublicMethod(childRow.javaClass, "getViewState", 0)?.invoke(childRow)
+                                    if (cvs != null) findFieldInHierarchy(cvs.javaClass, "mYTranslation")?.setFloat(cvs, stackedCardY)
+                                }
+                                val stepH = if (targetH > 0) targetH else curH
+                                if (stepH > 0) {
+                                    stackedCardY += stepH + interChildGapPx
+                                }
                             }
                             if (childRow.alpha < 1f) childRow.alpha = 1f
                             if (childRow.visibility == View.INVISIBLE) childRow.visibility = View.VISIBLE
@@ -6795,7 +6871,8 @@ internal object ColorOs17NotificationFixes {
                                             (getObjectFieldInHierarchy(container, "mGroupHeader") as? View)?.let { gh ->
                                                 gh.translationZ = (total + 1) * 0.01f
                                             }
-                                            val tuckY = dp(container, 50f).toFloat()
+                                            var curCardY = dp(container, 50f).toFloat()
+                                            val cardGap = dp(container, 2f).toFloat()
                                             attached.forEachIndexed { idx, item ->
                                                 val childRow = item as? View ?: return@forEachIndexed
                                                 val zOrder = (total - idx).coerceAtLeast(1) * 0.01f
@@ -6810,9 +6887,12 @@ internal object ColorOs17NotificationFixes {
                                                         if (curAh > 0) {
                                                             findFieldInHierarchy(vs.javaClass, "height")?.setInt(vs, curAh)
                                                         }
-                                                        findFieldInHierarchy(vs.javaClass, "mYTranslation")?.setFloat(vs, tuckY)
-                                                        findFieldInHierarchy(vs.javaClass, "mAlpha")?.setFloat(vs, if (idx < 2) 1f else 0f)
-                                                        findFieldInHierarchy(vs.javaClass, "hidden")?.setBoolean(vs, idx >= 2)
+                                                        findFieldInHierarchy(vs.javaClass, "mYTranslation")?.setFloat(vs, curCardY)
+                                                        findFieldInHierarchy(vs.javaClass, "mAlpha")?.setFloat(vs, 1f)
+                                                        findFieldInHierarchy(vs.javaClass, "hidden")?.setBoolean(vs, false)
+                                                        if (curAh > 0) {
+                                                            curCardY += curAh + cardGap
+                                                        }
                                                     }
                                                 }
                                             }
@@ -10794,12 +10874,32 @@ internal object ColorOs17NotificationFixes {
                 }
             }
 
+            Reflect.findClassIfExists(
+                "com.oplus.systemui.notification.lockscreen.capsule.CapsuleCardControl",
+                loader
+            )?.let { capCtrlClass ->
+                capCtrlClass.declaredMethods.filter {
+                    it.name == "setCapsuleState" || it.name == "updateCapsuleVisibility" || it.name == "isCapsuleState"
+                }.forEach { m ->
+                    ModuleRuntime.hookFast("panels:cos17-track-ls-capsule:${m.name}:${m.parameterCount}", m, XposedInterface.Hooker { chain ->
+                        val res = chain.proceed()
+                        if (m.name == "isCapsuleState") {
+                            latestLsCapsuleActive = (res as? Boolean) == true
+                        } else if (m.name == "setCapsuleState" && chain.args.isNotEmpty()) {
+                            latestLsCapsuleActive = (chain.args[0] as? Boolean) == true
+                        }
+                        res
+                    })
+                }
+            }
+
             val fpHelperClass = Reflect.findClassIfExists(
                 "com.oplus.systemui.biometrics.finger.KeyguardFpUnlockHelper",
                 loader
             )
             val fpStatusBarStateField = fpHelperClass?.let { findFieldInHierarchy(it, "statusBarState") }
             val fpNotifyHideMethod = fpHelperClass?.let { cachedPublicMethod(it, "notifyHideFp", 0) }
+            val fpNotifyShowMethod = fpHelperClass?.let { cachedPublicMethod(it, "notifyShowFp", 0) }
             val fpUpdateListeningMethod = fpHelperClass?.let { cachedPublicMethod(it, "updateFingerprintListeningState", 0) }
             fpHelperClass?.declaredConstructors?.forEachIndexed { idx, ctor ->
                 ModuleRuntime.hookFast("panels:cos17-fp-helper-ctor:$idx", ctor, XposedInterface.Hooker { chain ->
@@ -10819,19 +10919,82 @@ internal object ColorOs17NotificationFixes {
                 })
             }
 
+            // OnScreenFingerprintIcon & OnScreenFingerprintPressedIcon live on OpticalUIUpdateThread (tid != UI thread);
+            // intercept setVisibility(VISIBLE -> INVISIBLE) while in/entering Locked Shade and post cross-thread hide on Frame 0
+            // (Pixel AOD hooks after OnScreenFingerprintIcon#setVisibility and automatically hides its dimmed overlay too!).
+            listOf(
+                "com.oplus.systemui.biometrics.finger.udfps.OnScreenFingerprintIcon" to true,
+                "com.oplus.systemui.biometrics.finger.udfps.OnScreenFingerprintPressedIcon" to false,
+            ).forEach { (fqcn, isPrimary) ->
+                val iconCls = Reflect.findClassIfExists(fqcn, loader) ?: return@forEach
+                iconCls.declaredConstructors.forEachIndexed { idx, ctor ->
+                    ModuleRuntime.hookFast("panels:cos17-udfps-icon-ctor:$isPrimary:$idx", ctor, XposedInterface.Hooker { chain ->
+                        val res = chain.proceed()
+                        (chain.thisObject as? View)?.let { v ->
+                            if (isPrimary) latestUdfpsIconViewRef = WeakReference(v) else latestUdfpsPressedIconViewRef = WeakReference(v)
+                        }
+                        res
+                    })
+                }
+                iconCls.declaredMethods.filter {
+                    it.name == "setVisibility" && it.parameterCount == 1
+                }.forEach { m ->
+                    deoptimizeSafe(m)
+                    ModuleRuntime.hookFast("panels:cos17-udfps-icon-vis:$isPrimary", m, XposedInterface.Hooker { chain ->
+                        val v = chain.thisObject as? View
+                        if (v != null) {
+                            if (isPrimary) {
+                                if (latestUdfpsIconViewRef?.get() !== v) latestUdfpsIconViewRef = WeakReference(v)
+                            } else {
+                                if (latestUdfpsPressedIconViewRef?.get() !== v) latestUdfpsPressedIconViewRef = WeakReference(v)
+                            }
+                        }
+                        val reqVis = (chain.args.getOrNull(0) as? Number)?.toInt() ?: View.VISIBLE
+                        val suppressInLockedShade = AospPanelsBridge.isNotificationCardsEnabled() &&
+                            (latestLsAnimatingToExpand || (latestLsCenterActive && !latestLsAnimatingToCollapse))
+                        if (suppressInLockedShade && reqVis == View.VISIBLE) {
+                            chain.proceed(arrayOf<Any?>(View.INVISIBLE))
+                        } else {
+                            chain.proceed()
+                        }
+                    })
+                }
+            }
+
             fun syncUdfpsForLockedShade(inLockedShade: Boolean) {
-                val fp = latestFpUnlockHelperRef?.get() ?: return
+                val fp = latestFpUnlockHelperRef?.get()
                 runCatching {
                     if (inLockedShade) {
-                        if (fpStatusBarStateField?.getInt(fp) != 2) {
-                            fpStatusBarStateField?.setInt(fp, 2)
-                        }
-                        fpNotifyHideMethod?.invoke(fp)
-                        fpUpdateListeningMethod?.invoke(fp)
-                    } else {
-                        if (fpStatusBarStateField?.getInt(fp) == 2) {
-                            fpStatusBarStateField.setInt(fp, 1)
+                        if (fp != null) {
+                            if (fpStatusBarStateField?.getInt(fp) != 2) {
+                                fpStatusBarStateField?.setInt(fp, 2)
+                            }
+                            fpNotifyHideMethod?.invoke(fp)
                             fpUpdateListeningMethod?.invoke(fp)
+                        }
+                        listOfNotNull(latestUdfpsIconViewRef?.get(), latestUdfpsPressedIconViewRef?.get()).forEach { iconView ->
+                            iconView.post {
+                                if (latestLsAnimatingToExpand || (latestLsCenterActive && !latestLsAnimatingToCollapse)) {
+                                    if (iconView.visibility == View.VISIBLE) {
+                                        iconView.visibility = View.INVISIBLE
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        if (fp != null) {
+                            if (fpStatusBarStateField?.getInt(fp) == 2) {
+                                fpStatusBarStateField.setInt(fp, 1)
+                            }
+                            fpNotifyShowMethod?.invoke(fp)
+                            fpUpdateListeningMethod?.invoke(fp)
+                        }
+                        latestUdfpsIconViewRef?.get()?.let { iconView ->
+                            iconView.post {
+                                if (!latestLsAnimatingToExpand && !latestLsCenterActive && fp != null) {
+                                    runCatching { fpNotifyShowMethod?.invoke(fp) }
+                                }
+                            }
                         }
                     }
                 }
