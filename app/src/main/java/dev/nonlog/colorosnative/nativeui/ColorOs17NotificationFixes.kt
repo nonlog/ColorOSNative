@@ -7693,139 +7693,163 @@ internal object ColorOs17NotificationFixes {
             val roundnessField = ctrlClass.getDeclaredField("mNotificationRoundnessManager").apply { isAccessible = true }
             val loggerField = ctrlClass.getDeclaredField("mLogger").apply { isAccessible = true }
 
+            val msdlImplClass = Reflect.findClassIfExists(
+                "com.google.android.msdl.domain.MSDLPlayerImpl",
+                loader
+            )
+            val msdlPlayerFieldOnMag = runCatching {
+                magImplClass.getDeclaredField("msdlPlayer").apply { isAccessible = true }
+            }.getOrNull()
+
+            val touchImmediateAttrs = runCatching {
+                VibrationAttributes.Builder()
+                    .setUsage(VibrationAttributes.USAGE_TOUCH)
+                    .build()
+            }.getOrNull()
+            val touchPipelinedAttrs = runCatching {
+                VibrationAttributes.Builder()
+                    .setUsage(VibrationAttributes.USAGE_TOUCH)
+                    .setFlags(8, 8) // VibrationAttributes.FLAG_PIPELINED_EFFECT
+                    .build()
+            }.getOrNull() ?: touchImmediateAttrs
+
+            var cachedVibCapsFor: Vibrator? = null
+            var cachedSupportsClick = false
+            var cachedSupportsLowTick = false
+            var cachedSupportsTick = false
+            var cachedHasAmpCtrl = false
+            var cachedPropsCls: Class<*>? = null
+            var cachedScaleField: Field? = null
+            var cachedScaleGetter: Method? = null
+            var cachedAttrsGetter: Method? = null
+            @Volatile var lastContinuousVibMs = 0L
+
+            fun ensureVibCaps(v: Vibrator) {
+                if (v === cachedVibCapsFor) return
+                cachedSupportsClick = Build.VERSION.SDK_INT >= 30 && runCatching {
+                    v.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_CLICK)
+                }.getOrDefault(false)
+                cachedSupportsLowTick = Build.VERSION.SDK_INT >= 31 && runCatching {
+                    v.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_LOW_TICK)
+                }.getOrDefault(false)
+                cachedSupportsTick = Build.VERSION.SDK_INT >= 30 && runCatching {
+                    v.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_TICK)
+                }.getOrDefault(false)
+                cachedHasAmpCtrl = runCatching { v.hasAmplitudeControl() }.getOrDefault(false)
+                cachedVibCapsFor = v
+            }
+
+            fun readRawScale(props: Any?): Float {
+                if (props == null) return 0f
+                val cls = props.javaClass
+                if (cls !== cachedPropsCls) {
+                    cachedScaleField = findFieldInHierarchy(cls, "scale")
+                    cachedScaleGetter = cls.methods.firstOrNull { it.name == "getScale" && it.parameterCount == 0 }
+                        ?.apply { isAccessible = true }
+                    cachedAttrsGetter = cls.methods.firstOrNull { it.name == "getVibrationAttributes" && it.parameterCount == 0 }
+                        ?.apply { isAccessible = true }
+                    cachedPropsCls = cls
+                }
+                cachedScaleField?.let { f -> runCatching { return f.getFloat(props) } }
+                cachedScaleGetter?.let { m -> runCatching { (m.invoke(props) as? Number)?.toFloat()?.let { return it } } }
+                return 0f
+            }
+
+            fun readVibAttrs(props: Any?, fallback: VibrationAttributes?): VibrationAttributes? {
+                if (props != null) {
+                    cachedAttrsGetter?.let { m ->
+                        runCatching { (m.invoke(props) as? VibrationAttributes)?.let { return it } }
+                    }
+                }
+                return fallback
+            }
+
+            fun dispatchVibrate(v: Vibrator, eff: VibrationEffect, attrs: VibrationAttributes?) {
+                if (attrs != null && Build.VERSION.SDK_INT >= 33) {
+                    v.vibrate(eff, attrs)
+                } else {
+                    v.vibrate(eff)
+                }
+            }
+
+            fun playMagneticTokenHaptic(vibrator: Vibrator?, tokenName: String, props: Any?): Boolean {
+                if (vibrator == null || !AospPanelsBridge.isNotificationCardsEnabled()) return false
+                return when (tokenName) {
+                    "SWIPE_THRESHOLD_INDICATOR" -> {
+                        runCatching {
+                            ensureVibCaps(vibrator)
+                            lastContinuousVibMs = 0L
+                            val eff = if (cachedSupportsClick) {
+                                VibrationEffect.startComposition()
+                                    .addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, 0.72f)
+                                    .compose()
+                            } else {
+                                VibrationEffect.createPredefined(VibrationEffect.EFFECT_CLICK)
+                            }
+                            dispatchVibrate(vibrator, eff, touchImmediateAttrs)
+                        }
+                        true
+                    }
+                    "DRAG_INDICATOR_CONTINUOUS" -> {
+                        runCatching {
+                            ensureVibCaps(vibrator)
+                            val rawScale = readRawScale(props)
+                            // Dismissible notifications span rawScale = 0.0002f..0.0609f across 0..72dp
+                            // (and up to ~0.16f on non-dismissible rubber-band rows), matching marble's 0.00..0.06 scale.
+                            if (rawScale > 0.0001f) {
+                                if (cachedSupportsLowTick) {
+                                    val s = rawScale.coerceIn(0.005f, 1.0f)
+                                    val comp = VibrationEffect.startComposition()
+                                    repeat(5) {
+                                        comp.addPrimitive(VibrationEffect.Composition.PRIMITIVE_LOW_TICK, s)
+                                    }
+                                    dispatchVibrate(vibrator, comp.compose(), readVibAttrs(props, touchPipelinedAttrs))
+                                } else if (cachedSupportsTick) {
+                                    val s = (rawScale * 0.85f).coerceIn(0.005f, 1.0f)
+                                    val comp = VibrationEffect.startComposition()
+                                    repeat(5) {
+                                        comp.addPrimitive(VibrationEffect.Composition.PRIMITIVE_TICK, s)
+                                    }
+                                    dispatchVibrate(vibrator, comp.compose(), readVibAttrs(props, touchPipelinedAttrs))
+                                } else if (cachedHasAmpCtrl) {
+                                    // On ColorOS 17 OP12 (supportedPrimitives=[]), VibratorManagerServiceExtImpl translates
+                                    // an 8ms amplitude-scaled one-shot StepSegment into OplusPrebakedSegment{mEffectId=68,
+                                    // mWaveformId=7, mDuration=30} (~39ms total hardware duration), fitting cleanly inside
+                                    // MagneticNotificationRowManagerImpl's 60ms cadence with zero ignored_for_ongoing drops.
+                                    val nowMs = SystemClock.uptimeMillis()
+                                    if (nowMs - lastContinuousVibMs >= 42L) {
+                                        lastContinuousVibMs = nowMs
+                                        val norm = (rawScale / 0.061f).coerceIn(0f, 1.35f)
+                                        val amp = (58f + sqrt(norm) * 136f).roundToInt().coerceIn(58, 215)
+                                        val eff = VibrationEffect.createOneShot(8L, amp)
+                                        dispatchVibrate(vibrator, eff, touchImmediateAttrs)
+                                    }
+                                } else {
+                                    val nowMs = SystemClock.uptimeMillis()
+                                    if (nowMs - lastContinuousVibMs >= 45L) {
+                                        lastContinuousVibMs = nowMs
+                                        dispatchVibrate(
+                                            vibrator,
+                                            VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK),
+                                            touchImmediateAttrs,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        true
+                    }
+                    else -> false
+                }
+            }
+
             fun createMsdlProxy(ctx: Context): Any {
                 val vibrator = runCatching { ctx.getSystemService(Vibrator::class.java) }.getOrNull()
-                val supportsClick = Build.VERSION.SDK_INT >= 30 && runCatching {
-                    vibrator?.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_CLICK) == true
-                }.getOrDefault(false)
-                val supportsLowTick = Build.VERSION.SDK_INT >= 31 && runCatching {
-                    vibrator?.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_LOW_TICK) == true
-                }.getOrDefault(false)
-                val supportsTick = Build.VERSION.SDK_INT >= 30 && runCatching {
-                    vibrator?.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_TICK) == true
-                }.getOrDefault(false)
-                val hasAmpCtrl = runCatching { vibrator?.hasAmplitudeControl() == true }.getOrDefault(false)
-
-                val touchImmediateAttrs = runCatching {
-                    VibrationAttributes.Builder()
-                        .setUsage(VibrationAttributes.USAGE_TOUCH)
-                        .build()
-                }.getOrNull()
-                val touchPipelinedAttrs = runCatching {
-                    VibrationAttributes.Builder()
-                        .setUsage(VibrationAttributes.USAGE_TOUCH)
-                        .setFlags(8, 8) // VibrationAttributes.FLAG_PIPELINED_EFFECT
-                        .build()
-                }.getOrNull() ?: touchImmediateAttrs
-
-                // 5 crisp 5ms micro-pulses at ~91Hz (49ms total) fit cleanly inside MagneticNotificationRowManagerImpl's
-                // 60ms cadence even with Legacy HAL dispatch overhead (~6-8ms), yielding uninterrupted magnetic rumble.
-                val continuousPulseTimings = longArrayOf(5L, 6L, 5L, 6L, 5L, 6L, 5L, 6L, 5L)
-                var cachedPropsCls: Class<*>? = null
-                var cachedScaleField: Field? = null
-                var cachedScaleGetter: Method? = null
-                var cachedAttrsGetter: Method? = null
-                var lastContinuousVibMs = 0L
-
-                fun readRawScale(props: Any?): Float {
-                    if (props == null) return 0f
-                    val cls = props.javaClass
-                    if (cls !== cachedPropsCls) {
-                        cachedScaleField = findFieldInHierarchy(cls, "scale")
-                        cachedScaleGetter = cls.methods.firstOrNull { it.name == "getScale" && it.parameterCount == 0 }
-                            ?.apply { isAccessible = true }
-                        cachedAttrsGetter = cls.methods.firstOrNull { it.name == "getVibrationAttributes" && it.parameterCount == 0 }
-                            ?.apply { isAccessible = true }
-                        cachedPropsCls = cls
-                    }
-                    cachedScaleField?.let { f -> runCatching { return f.getFloat(props) } }
-                    cachedScaleGetter?.let { m -> runCatching { (m.invoke(props) as? Number)?.toFloat()?.let { return it } } }
-                    return 0f
-                }
-
-                fun readVibAttrs(props: Any?, fallback: VibrationAttributes?): VibrationAttributes? {
-                    if (props != null) {
-                        cachedAttrsGetter?.let { m ->
-                            runCatching { (m.invoke(props) as? VibrationAttributes)?.let { return it } }
-                        }
-                    }
-                    return fallback
-                }
-
-                fun dispatchVibrate(v: Vibrator, eff: VibrationEffect, attrs: VibrationAttributes?) {
-                    if (attrs != null && Build.VERSION.SDK_INT >= 33) {
-                        v.vibrate(eff, attrs)
-                    } else {
-                        v.vibrate(eff)
-                    }
-                }
-
                 return Proxy.newProxyInstance(loader, arrayOf(msdlInterface)) { _, method, args ->
                     when (method.name) {
                         "playToken" -> {
                             val tokenName = args?.getOrNull(0)?.toString().orEmpty()
-                            if (vibrator != null && AospPanelsBridge.isNotificationCardsEnabled()) {
-                                runCatching {
-                                    when (tokenName) {
-                                        "SWIPE_THRESHOLD_INDICATOR" -> {
-                                            // Immediate flags=0 TOUCH click supersedes in-flight pipelined continuous ticks (1:1 marble)
-                                            lastContinuousVibMs = 0L
-                                            val eff = if (supportsClick) {
-                                                VibrationEffect.startComposition()
-                                                    .addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, 0.72f)
-                                                    .compose()
-                                            } else {
-                                                VibrationEffect.createPredefined(VibrationEffect.EFFECT_CLICK)
-                                            }
-                                            dispatchVibrate(vibrator, eff, touchImmediateAttrs)
-                                        }
-                                        "DRAG_INDICATOR_CONTINUOUS" -> {
-                                            val props = args?.getOrNull(1)
-                                            val rawScale = readRawScale(props)
-                                            // Dismissible notifications span rawScale = 0.0002f..0.0609f across 0..72dp
-                                            // (and up to ~0.16f on non-dismissible rubber-band rows), matching marble's 0.00..0.06 scale.
-                                            if (rawScale > 0.0001f) {
-                                                val attrs = readVibAttrs(props, touchPipelinedAttrs)
-                                                if (supportsLowTick) {
-                                                    val s = rawScale.coerceIn(0.005f, 1.0f)
-                                                    val comp = VibrationEffect.startComposition()
-                                                    repeat(5) {
-                                                        comp.addPrimitive(VibrationEffect.Composition.PRIMITIVE_LOW_TICK, s)
-                                                    }
-                                                    dispatchVibrate(vibrator, comp.compose(), attrs)
-                                                } else if (supportsTick) {
-                                                    val s = (rawScale * 0.85f).coerceIn(0.005f, 1.0f)
-                                                    val comp = VibrationEffect.startComposition()
-                                                    repeat(5) {
-                                                        comp.addPrimitive(VibrationEffect.Composition.PRIMITIVE_TICK, s)
-                                                    }
-                                                    dispatchVibrate(vibrator, comp.compose(), attrs)
-                                                } else if (hasAmpCtrl) {
-                                                    val nowMs = SystemClock.uptimeMillis()
-                                                    if (nowMs - lastContinuousVibMs >= 44L) {
-                                                        lastContinuousVibMs = nowMs
-                                                        val norm = (rawScale / 0.061f).coerceIn(0f, 1.35f)
-                                                        val amp = (56f + sqrt(norm) * 116f).roundToInt().coerceIn(56, 190)
-                                                        val amplitudes = intArrayOf(amp, 0, amp, 0, amp, 0, amp, 0, amp)
-                                                        val eff = VibrationEffect.createWaveform(continuousPulseTimings, amplitudes, -1)
-                                                        dispatchVibrate(vibrator, eff, attrs)
-                                                    }
-                                                } else {
-                                                    val nowMs = SystemClock.uptimeMillis()
-                                                    if (nowMs - lastContinuousVibMs >= 48L) {
-                                                        lastContinuousVibMs = nowMs
-                                                        dispatchVibrate(
-                                                            vibrator,
-                                                            VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK),
-                                                            attrs,
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                            playMagneticTokenHaptic(vibrator, tokenName, args?.getOrNull(1))
                             null
                         }
                         "getHistory" -> emptyList<Any>()
@@ -7834,6 +7858,40 @@ internal object ColorOs17NotificationFixes {
                         "toString" -> "ColorOSNativeMSDLPlayer"
                         else -> null
                     }
+                }
+            }
+
+            // Intercept stock MSDLPlayerImpl.playToken directly as well: on ColorOS 17 OP12, Dagger injects a real
+            // MagneticNotificationRowManagerImpl bound to Google's MSDLPlayerImpl, whose DRAG_INDICATOR_CONTINUOUS
+            // token has no fallback when supportedPrimitives=[] and frequencyProfile=NaN.
+            magImplClass.declaredMethods.filter {
+                it.name == "pullTargets" || it.name == "setMagneticRowTranslation"
+            }.forEach { deoptimizeSafe(it) }
+
+            if (msdlImplClass != null) {
+                val implVibField = findFieldInHierarchy(msdlImplClass, "vibrator")
+                msdlImplClass.declaredMethods.filter {
+                    it.name == "playToken" && it.parameterCount == 2
+                }.forEach { playMethod ->
+                    deoptimizeSafe(playMethod)
+                    ModuleRuntime.hookFast("panels:cos17-msdl-play-token", playMethod, XposedInterface.Hooker { chain ->
+                        if (!AospPanelsBridge.isNotificationCardsEnabled()) {
+                            return@Hooker chain.proceed()
+                        }
+                        val tokenName = chain.args.getOrNull(0)?.toString().orEmpty()
+                        if (tokenName != "DRAG_INDICATOR_CONTINUOUS" && tokenName != "SWIPE_THRESHOLD_INDICATOR") {
+                            return@Hooker chain.proceed()
+                        }
+                        val self = chain.thisObject
+                        val vib = (self?.let { runCatching { implVibField?.get(it) as? Vibrator }.getOrNull() })
+                            ?: runCatching {
+                                AospPanelsBridge.hostApplicationContext()?.getSystemService(Vibrator::class.java)
+                            }.getOrNull()
+                        if (playMagneticTokenHaptic(vib, tokenName, chain.args.getOrNull(1))) {
+                            return@Hooker null
+                        }
+                        chain.proceed()
+                    })
                 }
             }
 
@@ -7862,6 +7920,9 @@ internal object ColorOs17NotificationFixes {
                         val origMag = magField.get(ctrl)
                         if (origMag != null && magImplClass.isInstance(origMag)) {
                             activeMagneticRowManager = origMag
+                            runCatching {
+                                msdlPlayerFieldOnMag?.set(origMag, createMsdlProxy(nsslView.context))
+                            }
                             return@runCatching
                         }
                         val targetsHelper = (targetsField?.get(ctrl))
