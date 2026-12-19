@@ -2230,6 +2230,36 @@ object AospPanelsBridge {
     }
 
     @JvmStatic
+    fun releaseShelfBlur(shelf: View?) {
+        if (shelf == null) return
+        shelfBlurEntries.remove(shelf)?.let { old ->
+            runCatching { shelf.removeOnAttachStateChangeListener(old.attachListener) }
+            runCatching { old.release() }
+            runCatching { (shelf.parent as? View)?.invalidate() }
+        }
+    }
+
+    @JvmStatic
+    fun pruneHiddenSurfaceBlurs() {
+        if (shelfBlurEntries.isNotEmpty()) {
+            val shelves = synchronized(shelfBlurEntries) { shelfBlurEntries.keys.toList() }
+            for (shelf in shelves) {
+                if (!shelf.isAttachedToWindow || !shelf.isShown || shelf.visibility != View.VISIBLE || !isRowOnKeyguard(shelf) || effectiveWindowAlpha(shelf) <= 0.01f) {
+                    releaseShelfBlur(shelf)
+                }
+            }
+        }
+        if (expandedHeaderBlurEntries.isNotEmpty()) {
+            val headers = synchronized(expandedHeaderBlurEntries) { expandedHeaderBlurEntries.keys.toList() }
+            for (hdr in headers) {
+                if (!hdr.isAttachedToWindow || !hdr.isShown || hdr.visibility != View.VISIBLE || !isRowOnKeyguard(hdr) || effectiveWindowAlpha(hdr) <= 0.01f) {
+                    releaseExpandedGroupHeaderSurface(hdr)
+                }
+            }
+        }
+    }
+
+    @JvmStatic
     fun releaseAllTransientRowBlurs() {
         val cards = synchronized(blurCardEntries) { blurCardEntries.keys.toList() }
         for (row in cards) {
@@ -2240,10 +2270,7 @@ object AospPanelsBridge {
         val shelves = synchronized(shelfBlurEntries) { shelfBlurEntries.keys.toList() }
         for (shelf in shelves) {
             if (!isRowOnKeyguard(shelf) || effectiveWindowAlpha(shelf) <= 0.01f) {
-                shelfBlurEntries.remove(shelf)?.let { old ->
-                    runCatching { shelf.removeOnAttachStateChangeListener(old.attachListener) }
-                    runCatching { old.release() }
-                }
+                releaseShelfBlur(shelf)
             }
         }
         val headers = synchronized(expandedHeaderBlurEntries) { expandedHeaderBlurEntries.keys.toList() }
@@ -2501,6 +2528,8 @@ object AospPanelsBridge {
         val targetSurface = resolveCardColorForSurface(ctx, onKg)
 
         val wantKgBlur = onKg &&
+            shelf.visibility == View.VISIBLE &&
+            shelf.isShown &&
             isLockscreenCardTransparencyEnabled() &&
             isCrossWindowBlurActive(ctx) &&
             shelf.isAttachedToWindow &&
@@ -2548,10 +2577,7 @@ object AospPanelsBridge {
                 cap
             }
         } else {
-            shelfBlurEntries.remove(shelf)?.let { old ->
-                runCatching { shelf.removeOnAttachStateChangeListener(old.attachListener) }
-                old.release()
-            }
+            releaseShelfBlur(shelf)
             val cap = extractExistingCapsuleDrawable(rawDrawable) ?: TrueCapsuleGradientDrawable(baseGrad)
             cap.cornerRadii = targetRadii
             cap.setColor(targetSurface)
