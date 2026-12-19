@@ -360,6 +360,40 @@ final class SplitShadeChrome {
         private int targetPadding;
         private final Method updatePadding;
         private boolean writingPadding;
+        private java.lang.reflect.Field stackAlgoField;
+        private java.lang.reflect.Field algoScrimPadField;
+        private boolean algoScrimPadResolved;
+
+        private int resolveAlgoScrimPadding(View nsslView) {
+            if (!this.algoScrimPadResolved) {
+                this.algoScrimPadResolved = true;
+                try {
+                    this.stackAlgoField = Reflect.optionalField(nsslView.getClass(), "mStackScrollAlgorithm");
+                    if (this.stackAlgoField != null) {
+                        Object algo = this.stackAlgoField.get(nsslView);
+                        if (algo != null) {
+                            this.algoScrimPadField = Reflect.optionalField(algo.getClass(), "mNotificationScrimPadding");
+                        }
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+            try {
+                if (this.stackAlgoField != null) {
+                    Object algo = this.stackAlgoField.get(nsslView);
+                    if (algo != null) {
+                        if (this.algoScrimPadField == null) {
+                            this.algoScrimPadField = Reflect.optionalField(algo.getClass(), "mNotificationScrimPadding");
+                        }
+                        if (this.algoScrimPadField != null) {
+                            return Math.max(0, Math.round(((Number) this.algoScrimPadField.get(algo)).floatValue()));
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+            return 0;
+        }
 
         Surface(ViewGroup viewGroup, View view) {
             super(viewGroup.getContext());
@@ -527,7 +561,9 @@ final class SplitShadeChrome {
             int iMax = Math.max(iBarHeight, iLayoutCoordinate);
             int iMin = Math.min(height, iLayoutCoordinate + view.getHeight());
             this.gutterPx = iDimension;
-            setRowTop(Math.max(0, (iBarHeight + iDimension) - SplitShadeChrome.layoutCoordinate(view, false)));
+            int algoScrimPad = resolveAlgoScrimPadding(view);
+            int extraTopPad = Math.max(0, iDimension - algoScrimPad);
+            setRowTop(Math.max(0, (iBarHeight + extraTopPad) - SplitShadeChrome.layoutCoordinate(view, false)));
             int iMax2 = Math.max(0, i5 - this.origin[0]);
             int iMin2 = Math.min(getWidth(), i4 - this.origin[0]);
             int iMax3 = Math.max(0, iMax - this.origin[1]);

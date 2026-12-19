@@ -51,8 +51,12 @@ final class FlashlightPanel {
     }
 
     public /* synthetic */ Object lambda$install$1(XposedInterface.Chain chain) throws Throwable {
+        int reqLevel = ((Integer) chain.getArg(0)).intValue();
+        if (reqLevel > 0) {
+            markUserFlashlightInteraction(true);
+        }
         Dialog dialog = this.active.get();
-        if (dialog == null || !dialog.isShowing() || ((Integer) chain.getArg(0)).intValue() == 0) {
+        if (dialog == null || !dialog.isShowing() || reqLevel == 0) {
             return chain.proceed();
         }
         if (this.r.locked() || restricted()) {
@@ -61,6 +65,16 @@ final class FlashlightPanel {
             return null;
         }
         return chain.proceed();
+    }
+
+    private void markUserFlashlightInteraction(boolean z) {
+        try {
+            Object fc = this.r.provider("flashlightControllerImplProvider");
+            if (fc != null) {
+                Reflect.field(fc.getClass(), "mUserInteraction").setBoolean(fc, z);
+            }
+        } catch (Throwable ignored) {
+        }
     }
 
     public /* synthetic */ Object lambda$install$3(Class cls, XposedInterface.Chain chain) throws Throwable {
@@ -140,6 +154,7 @@ final class FlashlightPanel {
             this.active = new WeakReference<>(dialog2);
             if (z) {
                 try {
+                    markUserFlashlightInteraction(true);
                     Object objProvider3 = this.r.provider("flashlightInteractorProvider");
                     Reflect.invoke(Reflect.method(objProvider3.getClass(), "setEnabled", Boolean.TYPE), objProvider3, true);
                 } catch (Throwable th) {
