@@ -815,7 +815,7 @@ internal object NativeClipboardHooker {
                         if (enabled()) {
                             val ctrl = chain.thisObject
                             val insets = chain.args.getOrNull(0) as? WindowInsets
-                            val wasMin = runCatching { fIsMinimized?.getBoolean(ctrl) }.getOrDefault(false)
+                            val wasMin = runCatching { fIsMinimized?.getBoolean(ctrl) == true }.getOrDefault(false)
                             if (ctrl != null && insets != null && wasMin &&
                                 insets.getInsets(WindowInsets.Type.ime()).bottom <= 0
                             ) {
