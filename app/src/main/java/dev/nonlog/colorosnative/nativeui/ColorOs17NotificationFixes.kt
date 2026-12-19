@@ -7778,7 +7778,9 @@ internal object ColorOs17NotificationFixes {
                     "SWIPE_THRESHOLD_INDICATOR" -> {
                         runCatching {
                             ensureVibCaps(vibrator)
-                            lastContinuousVibMs = 0L
+                            // Guard 42ms after detach/re-attach click so the 35ms CLICK completes crisply
+                            // before continuous magnetic ticks resume on the next VSync after <56dp re-adsorption.
+                            lastContinuousVibMs = SystemClock.uptimeMillis()
                             val eff = if (cachedSupportsClick) {
                                 VibrationEffect.startComposition()
                                     .addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, 0.72f)
