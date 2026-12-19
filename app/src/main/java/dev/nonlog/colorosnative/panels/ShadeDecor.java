@@ -696,7 +696,7 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
             public boolean onTouchEvent(MotionEvent motionEvent) {
                 if (motionEvent != null && motionEvent.getActionMasked() == 0) {
                     int maxHitX = ShadeDecor.this.dateTextHitWidth(this);
-                    if (isLayoutRtl()) {
+                    if (getLayoutDirection() == 1) {
                         if (motionEvent.getX() < getWidth() - maxHitX) {
                             return false;
                         }
@@ -866,7 +866,7 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
             return false;
         }
         int hitW = dateTextHitWidth(this.date);
-        if (this.date.isLayoutRtl()) {
+        if (this.date.getLayoutDirection() == 1) {
             this.dateBounds.left = Math.max(this.dateBounds.left, this.dateBounds.right - hitW);
         } else {
             this.dateBounds.right = Math.min(this.dateBounds.right, this.dateBounds.left + hitW);
