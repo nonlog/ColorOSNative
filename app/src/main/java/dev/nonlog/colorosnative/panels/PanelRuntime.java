@@ -329,6 +329,10 @@ final class PanelRuntime {
 
     Object provider(String str) throws ReflectiveOperationException {
         Object obj = this.graph;
+        if (obj == null && this.app != null) {
+            obj = AospPanelsBridge.resolveSysUiGraph(this.app, this.loader);
+            this.graph = obj;
+        }
         if (obj == null) {
             throw new IllegalStateException(text(PanelIds.string.graph_missing, new Object[0]));
         }

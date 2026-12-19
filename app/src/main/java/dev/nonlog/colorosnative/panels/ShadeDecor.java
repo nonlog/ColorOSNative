@@ -63,6 +63,7 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
     private boolean brightnessWritable;
     Object buttonFactory;
     private final TextClock clock;
+    private boolean actionsBound;
     private Object clockGraph;
     private float clockScale;
     private final Context context;
@@ -572,7 +573,7 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
         }
         this.header.setVisibility(0);
         PanelRuntime panelRuntime = this.runtime;
-        if (panelRuntime != null && this.clockGraph != panelRuntime.graph) {
+        if (panelRuntime != null && (!this.actionsBound || this.clockGraph != panelRuntime.graph)) {
             bindClockAction();
         }
         boolean z = this.open && fChromeAlpha > 0.0f && !this.preview.visible();
@@ -621,6 +622,10 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
         if (this.frame.isAttachedToWindow()) {
             onViewAttachedToWindow(this.frame);
         }
+    }
+
+    FrameLayout headerHost() {
+        return this.headerHost;
     }
 
     FrameLayout createHeaderHost(Context context) {
@@ -726,9 +731,16 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
     }
 
     private void bindClockAction() {
-        View.OnClickListener onClickListener;
-        View.OnClickListener dateClickListener;
+        View.OnClickListener onClickListener = null;
         Object obj = this.runtime.graph;
+        if (obj == null) {
+            try {
+                this.runtime.provider("activityStarterImplProvider");
+                obj = this.runtime.graph;
+            } catch (Throwable unused) {
+            }
+        }
+        this.actionsBound = true;
         this.clockGraph = obj;
         if (obj != null) {
             try {
@@ -744,16 +756,21 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
                 this.layout.warn(th);
                 onClickListener = null;
             }
-            dateClickListener = new View.OnClickListener() {
+        }
+        if (onClickListener == null) {
+            onClickListener = new View.OnClickListener() {
                 @Override // android.view.View.OnClickListener
                 public final void onClick(View view) {
-                    launchCalendarActivity(view);
+                    launchClockFallback(view);
                 }
             };
-        } else {
-            onClickListener = null;
-            dateClickListener = null;
         }
+        View.OnClickListener dateClickListener = new View.OnClickListener() {
+            @Override // android.view.View.OnClickListener
+            public final void onClick(View view) {
+                launchCalendarActivity(view);
+            }
+        };
         this.clock.setOnClickListener(onClickListener);
         this.expandedClock.setOnClickListener(onClickListener);
         this.date.setOnClickListener(dateClickListener);
@@ -806,12 +823,8 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
     }
 
-    private void launchCalendarActivity(View view) {
-        if (!this.open || this.disposed || !view.isShown() || !view.isClickable() || this.preview.visible()) {
-            return;
-        }
+    private void collapseShadeAndStartExternalIntent(Intent intent) {
         try {
-            Intent intent = resolveCalendarIntent();
             Object starter = this.runtime.provider("activityStarterImplProvider");
             if (this.runtime.locked() || !this.layout.active()) {
                 Method postStart = Reflect.method(starter.getClass(), "postStartActivityDismissingKeyguard", Intent.class, Integer.TYPE);
@@ -822,14 +835,66 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
                 AospPanelsBridge.setFullQsExitActive(true);
             }
             AospPanelsBridge.notifyQsDialogActivityLaunch();
-            Object shadeCtrl = this.runtime.provider("shadeControllerImplProvider");
-            Method collapse = Reflect.method(shadeCtrl.getClass(), "animateCollapseShade", Float.TYPE, Integer.TYPE, Boolean.TYPE, Boolean.TYPE);
-            Reflect.invoke(collapse, shadeCtrl, Float.valueOf(1.0f), 2, true, false);
+            try {
+                Object shadeCtrl = this.runtime.provider("shadeControllerImplProvider");
+                Method collapse = Reflect.method(shadeCtrl.getClass(), "animateCollapseShade", Float.TYPE, Integer.TYPE, Boolean.TYPE, Boolean.TYPE);
+                Reflect.invoke(collapse, shadeCtrl, Float.valueOf(1.0f), 2, true, false);
+            } catch (Throwable unused) {
+                collapsePanelsFallback();
+            }
             Method start = Reflect.method(starter.getClass(), "startActivity", Intent.class, Boolean.TYPE);
             Reflect.invoke(start, starter, intent, false);
+            return;
         } catch (Throwable th) {
             this.layout.warn(th);
         }
+        try {
+            if (this.layout.sceneFraction() >= 0.80f) {
+                AospPanelsBridge.setFullQsExitActive(true);
+            }
+            AospPanelsBridge.notifyQsDialogActivityLaunch();
+            collapsePanelsFallback();
+            this.context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        } catch (Throwable th2) {
+            this.layout.warn(th2);
+        }
+    }
+
+    private void collapsePanelsFallback() {
+        try {
+            Object sbm = this.context.getSystemService("statusbar");
+            if (sbm != null) {
+                Method m = Reflect.method(sbm.getClass(), "collapsePanels", new Class[0]);
+                Reflect.invoke(m, sbm, new Object[0]);
+            }
+        } catch (Throwable unused) {
+        }
+    }
+
+    private void launchClockFallback(View view) {
+        if (!this.open || this.disposed || !view.isShown() || !view.isClickable() || this.preview.visible()) {
+            return;
+        }
+        Intent intent = new Intent("android.intent.action.SHOW_ALARMS").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        PackageManager pm = this.context.getPackageManager();
+        if (pm.resolveActivity(intent, 0) == null) {
+            String[] pkgs = {"com.oneplus.deskclock", "com.coloros.alarmclock", "com.google.android.deskclock", "com.android.deskclock"};
+            for (String p : pkgs) {
+                Intent launch = pm.getLaunchIntentForPackage(p);
+                if (launch != null) {
+                    intent = launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    break;
+                }
+            }
+        }
+        collapseShadeAndStartExternalIntent(intent);
+    }
+
+    private void launchCalendarActivity(View view) {
+        if (!this.open || this.disposed || !view.isShown() || !view.isClickable() || this.preview.visible()) {
+            return;
+        }
+        collapseShadeAndStartExternalIntent(resolveCalendarIntent());
     }
 
     public /* synthetic */ void lambda$bindClockAction$0(Method method, Object obj, View view) throws Throwable {

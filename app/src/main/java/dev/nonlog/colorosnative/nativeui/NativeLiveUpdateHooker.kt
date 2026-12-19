@@ -375,7 +375,11 @@ internal object NativeLiveUpdateHooker {
             val sbn = runCatching {
                 Reflect.callMethod(entry, "getSbn") as? StatusBarNotification
             }.getOrNull() ?: return false
-            if (sbn.packageName == "com.oplus.screenrecorder" || sbn.packageName == "com.oplus.cast") {
+            if (sbn.packageName == "com.oplus.screenrecorder") {
+                scheduleOplusScreenRecordSync()
+                return true
+            }
+            if (sbn.packageName == "com.oplus.cast") {
                 return true
             }
             val notif = sbn.notification ?: return false
@@ -598,6 +602,7 @@ internal object NativeLiveUpdateHooker {
 
         private fun bootstrap() {
             val app = Reflect.callStaticMethod(Reflect.findClass("android.app.ActivityThread", loader), "currentApplication") ?: return
+            (app as? android.content.Context)?.let { ensureOplusScreenRecordObserver(it) }
             val comp = Reflect.getObjectField(app, "mSysUIComponent") ?: return
             val dump = Reflect.callMethod(comp, "createDumpManager") ?: return
             val entries = Reflect.callMethod(dump, "getDumpables") as? Collection<*> ?: return
@@ -608,6 +613,7 @@ internal object NativeLiveUpdateHooker {
                     controllerType.isInstance(owner) -> rememberController(owner)
                 }
             }
+            scheduleOplusScreenRecordSync()
         }
 
         private fun applyViews(suppress: Boolean) {
@@ -960,8 +966,167 @@ internal object NativeLiveUpdateHooker {
             }
         }
 
+        @Volatile private var recordingControllerRef = WeakReference<Any>(null)
+        @Volatile private var srObserverRegistered = false
+        @Volatile private var bridgedOplusRecording = false
+
+        private val syncOplusScreenRecordRunnable = Runnable {
+            syncOplusScreenRecordState()
+        }
+
+        private fun scheduleOplusScreenRecordSync() {
+            main.removeCallbacks(syncOplusScreenRecordRunnable)
+            main.post(syncOplusScreenRecordRunnable)
+            main.postDelayed(syncOplusScreenRecordRunnable, 350L)
+        }
+
+        private fun resolveSystemUiContext(): android.content.Context? {
+            return AospPanelsBridge.hostApplicationContext()
+                ?: runCatching {
+                    Reflect.callStaticMethod(
+                        Reflect.findClass("android.app.ActivityThread", loader),
+                        "currentApplication"
+                    ) as? android.content.Context
+                }.getOrNull()
+        }
+
+        private fun ensureOplusScreenRecordObserver(ctx: android.content.Context) {
+            if (srObserverRegistered) return
+            runCatching {
+                val observer = object : android.database.ContentObserver(main) {
+                    override fun onChange(selfChange: Boolean) {
+                        scheduleOplusScreenRecordSync()
+                    }
+                }
+                val cr = ctx.contentResolver
+                cr.registerContentObserver(
+                    android.provider.Settings.System.getUriFor("record_tile_service_state"),
+                    false,
+                    observer
+                )
+                cr.registerContentObserver(
+                    android.provider.Settings.System.getUriFor("recorder_status"),
+                    false,
+                    observer
+                )
+                srObserverRegistered = true
+            }
+        }
+
+        private fun queryOplusScreenRecorderRunning(ctx: android.content.Context): Boolean {
+            if (!active()) return false
+            val cr = ctx.contentResolver
+            val tileState = runCatching {
+                android.provider.Settings.System.getInt(cr, "record_tile_service_state", 0)
+            }.getOrDefault(0)
+            val recStatus = runCatching {
+                android.provider.Settings.System.getInt(cr, "recorder_status", 3)
+            }.getOrDefault(3)
+            if (tileState != 1 && recStatus != 2) return false
+            val providerRunning = runCatching {
+                val uri = android.net.Uri.parse("content://com.oplus.screenrecorder.CommandRecorderProvider/call")
+                val res = cr.call(uri, "isRunning", null as String?, Bundle())
+                res?.getBoolean("isRunning", false)
+            }.getOrNull()
+            if (providerRunning != null) {
+                return providerRunning
+            }
+            val am = ctx.getSystemService(android.app.ActivityManager::class.java)
+            val alive = runCatching {
+                am?.runningAppProcesses?.any { it.processName == "com.oplus.screenrecorder" } == true
+            }.getOrDefault(false)
+            return alive && (recStatus == 2 || tileState == 1)
+        }
+
+        private fun stopOplusScreenRecorderFromNativeDialog() {
+            val ctx = resolveSystemUiContext()
+            if (ctx != null) {
+                runCatching {
+                    val uri = android.net.Uri.parse("content://com.oplus.screenrecorder.CommandRecorderProvider/call")
+                    val stopBundle = Bundle().apply {
+                        putString("recorder_entrance", "SystemUIControl")
+                    }
+                    ctx.contentResolver.call(uri, "stopScreenRecord", null as String?, stopBundle)
+                }
+            }
+            applyRecordingControllerState(false)
+        }
+
+        private fun applyRecordingControllerState(isRecordingNow: Boolean) {
+            val rc = recordingControllerRef.get() ?: return
+            runCatching {
+                val isRecField = rc.javaClass.getDeclaredField("mIsRecording").apply { isAccessible = true }
+                val stopField = rc.javaClass.getDeclaredField("mStop").apply { isAccessible = true }
+                val listenersField = rc.javaClass.getDeclaredField("mListeners").apply { isAccessible = true }
+                var changed = false
+                val listenersSnapshot: List<Any?>
+                synchronized(rc) {
+                    val prev = isRecField.getBoolean(rc)
+                    if (isRecordingNow) {
+                        stopField.set(rc, Runnable { stopOplusScreenRecorderFromNativeDialog() })
+                    }
+                    if (prev != isRecordingNow) {
+                        if (isRecordingNow || bridgedOplusRecording) {
+                            isRecField.setBoolean(rc, isRecordingNow)
+                            bridgedOplusRecording = isRecordingNow
+                            changed = true
+                        }
+                    }
+                    listenersSnapshot = (listenersField.get(rc) as? Collection<*>)?.toList().orEmpty()
+                }
+                if (changed) {
+                    for (cb in listenersSnapshot) {
+                        if (cb == null) continue
+                        runCatching {
+                            Reflect.callMethod(cb, if (isRecordingNow) "onRecordingStart" else "onRecordingEnd")
+                        }
+                    }
+                }
+            }
+        }
+
+        private fun syncOplusScreenRecordState() {
+            val ctx = resolveSystemUiContext() ?: return
+            ensureOplusScreenRecordObserver(ctx)
+            val running = queryOplusScreenRecorderRunning(ctx)
+            applyRecordingControllerState(running)
+        }
+
         private fun installScreenRecordNativeChipBridge(loader: ClassLoader) {
             runCatching {
+                // 0) Bridge ColorOS 17 com.oplus.screenrecorder (which uses SurfaceControl + Settings.System["record_tile_service_state"/"recorder_status"]
+                //    + CommandRecorderProvider instead of MediaProjectionManager) directly into AOSP RecordingController!
+                Reflect.findClassIfExists(
+                    "com.android.systemui.screenrecord.RecordingController",
+                    loader
+                )?.let { rcCls ->
+                    ModuleRuntime.hookAllConstructors(rcCls, object : MethodHook() {
+                        override fun after(param: Param) {
+                            if (param.throwable == null && param.thisObject != null) {
+                                recordingControllerRef = WeakReference(param.thisObject)
+                                scheduleOplusScreenRecordSync()
+                            }
+                        }
+                    })
+                }
+                Reflect.findClassIfExists(
+                    "com.android.systemui.screenrecord.ScreenRecordLegacyUxControllerImpl",
+                    loader
+                )?.let { uxCls ->
+                    ModuleRuntime.hookAllConstructors(uxCls, object : MethodHook() {
+                        override fun after(param: Param) {
+                            if (param.throwable == null && param.thisObject != null) {
+                                runCatching {
+                                    Reflect.getObjectField(param.thisObject, "recordingController")?.let { rc ->
+                                        recordingControllerRef = WeakReference(rc)
+                                        scheduleOplusScreenRecordSync()
+                                    }
+                                }
+                            }
+                        }
+                    })
+                }
+
                 // 1) ColorOS 17 blacklists com.oplus.screenrecorder & com.oplus.cast in
                 //    MediaProjectionManagerRepository.access$notFlowOplusSharingAndRecorder, dropping MediaProjectionState!
                 Reflect.findClassIfExists(
@@ -1077,41 +1242,65 @@ internal object NativeLiveUpdateHooker {
                     })
                 }
 
-                // 5) Wire native EndScreenRecordingDialogDelegate "Stop recording" action to stop com.oplus.screenrecorder's MediaProjection
+                // 5) Wire native EndScreenRecordingDialogDelegate "Stop recording" action to stop com.oplus.screenrecorder
+                //    via ColorOS CommandRecorderProvider ("stopScreenRecord") as well as MediaProjection fallback.
                 Reflect.findClassIfExists(
                     "com.android.systemui.screenrecord.data.repository.ScreenRecordRepositoryImpl",
                     loader
-                )?.declaredMethods?.firstOrNull {
-                    it.name == "stopRecording" && it.parameterCount == 1
-                }?.let { stopRecM ->
-                    ModuleRuntime.hookMethod(stopRecM, object : MethodHook() {
+                )?.let { repoCls ->
+                    ModuleRuntime.hookAllConstructors(repoCls, object : MethodHook() {
                         override fun after(param: Param) {
-                            if (!active()) return
-                            runCatching {
-                                val ctx = AospPanelsBridge.hostApplicationContext() ?: return@runCatching
-                                val mpm = ctx.getSystemService(MediaProjectionManager::class.java) ?: return@runCatching
-                                val activeInfo = mpm.javaClass.methods.firstOrNull {
-                                    it.name == "getActiveProjectionInfo" && it.parameterCount == 0
-                                }?.invoke(mpm)
-                                val activePkg = activeInfo?.let {
-                                    runCatching { Reflect.callMethod(it, "getPackageName") as? String }.getOrNull()
-                                }
-                                if (activeInfo == null || activePkg == "com.oplus.screenrecorder") {
-                                    val stopReason = (param.args.getOrNull(0) as? Int) ?: 4
-                                    val stopWithReason = mpm.javaClass.methods.firstOrNull {
-                                        it.name == "stopActiveProjection" && it.parameterCount == 1
-                                    }
-                                    if (stopWithReason != null) {
-                                        stopWithReason.invoke(mpm, stopReason)
-                                    } else {
-                                        mpm.javaClass.methods.firstOrNull {
-                                            it.name == "stopActiveProjection" && it.parameterCount == 0
-                                        }?.invoke(mpm)
+                            if (param.throwable == null && param.thisObject != null && recordingControllerRef.get() == null) {
+                                runCatching {
+                                    val ux = Reflect.getObjectField(param.thisObject, "screenRecordUxController")
+                                    val rc = ux?.let { Reflect.getObjectField(it, "recordingController") }
+                                    if (rc != null) {
+                                        recordingControllerRef = WeakReference(rc)
+                                        scheduleOplusScreenRecordSync()
                                     }
                                 }
                             }
                         }
                     })
+                    repoCls.declaredMethods.firstOrNull {
+                        it.name == "stopRecording" && it.parameterCount == 1
+                    }?.let { stopRecM ->
+                        ModuleRuntime.hookMethod(stopRecM, object : MethodHook() {
+                            override fun before(param: Param) {
+                                if (!active()) return
+                                if (bridgedOplusRecording) {
+                                    stopOplusScreenRecorderFromNativeDialog()
+                                }
+                            }
+
+                            override fun after(param: Param) {
+                                if (!active()) return
+                                runCatching {
+                                    val ctx = resolveSystemUiContext() ?: return@runCatching
+                                    val mpm = ctx.getSystemService(MediaProjectionManager::class.java) ?: return@runCatching
+                                    val activeInfo = mpm.javaClass.methods.firstOrNull {
+                                        it.name == "getActiveProjectionInfo" && it.parameterCount == 0
+                                    }?.invoke(mpm)
+                                    val activePkg = activeInfo?.let {
+                                        runCatching { Reflect.callMethod(it, "getPackageName") as? String }.getOrNull()
+                                    }
+                                    if (activePkg == "com.oplus.screenrecorder") {
+                                        val stopReason = (param.args.getOrNull(0) as? Int) ?: 4
+                                        val stopWithReason = mpm.javaClass.methods.firstOrNull {
+                                            it.name == "stopActiveProjection" && it.parameterCount == 1
+                                        }
+                                        if (stopWithReason != null) {
+                                            stopWithReason.invoke(mpm, stopReason)
+                                        } else {
+                                            mpm.javaClass.methods.firstOrNull {
+                                                it.name == "stopActiveProjection" && it.parameterCount == 0
+                                            }?.invoke(mpm)
+                                        }
+                                    }
+                                }
+                            }
+                        })
+                    }
                 }
 
                 HookLog.i(TAG, "Installed ColorOS 17 com.oplus.screenrecorder -> native red ScreenRecord Live Update capsule bridge")
