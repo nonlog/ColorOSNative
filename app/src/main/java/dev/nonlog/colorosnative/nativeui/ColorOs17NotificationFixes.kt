@@ -301,6 +301,12 @@ internal object ColorOs17NotificationFixes {
     private val knownGeminiGroupKeys = Collections.synchronizedSet(HashSet<String>())
     @Volatile private var latestKeyguardBottomBorder: Float = 0f
     @Volatile private var latestKeyguardDragAmount: Float = 0f
+    @Volatile private var latestLsCenterFraction: Float = 0f
+    @Volatile private var latestLsCenterActive: Boolean = false
+    @Volatile private var latestLsAnimatingToExpand: Boolean = false
+    @Volatile private var latestLsAnimatingToCollapse: Boolean = false
+    @Volatile private var latestOplusLsShadeCtrlRef: WeakReference<Any>? = null
+    private val preservingExpandOnLsEnter = ThreadLocal<Boolean>()
     private val keyguardOverflowSuppressedRows = Collections.synchronizedMap(WeakHashMap<View, Boolean>())
 
     private fun extractNotificationSbn(row: View?): android.service.notification.StatusBarNotification? {
@@ -536,6 +542,7 @@ internal object ColorOs17NotificationFixes {
         installNativeFooterAndHideOplusClearAll(loader)
         installFluidCloudStatusBarAvoidanceFix(loader)
         installNativeLockscreenMediaAndWaveformFix(loader)
+        installLockscreenGroupExpandAndMotionFix(loader)
     }
 
     private fun deoptimizeSafe(executable: Executable) {
@@ -1000,15 +1007,19 @@ internal object ColorOs17NotificationFixes {
                             (m?.invoke(ctrl) as? Number)?.toFloat() ?: 0f
                         }.getOrDefault(0f)
                         val list = chain.args.getOrNull(1) as? Iterable<*>
-                        val hideHdr = dragAmount < 0.35f
+                        val hideHdr = latestLsAnimatingToCollapse || (!latestLsAnimatingToExpand && !latestLsCenterActive) || latestLsCenterFraction < 0.60f
+                        val hdrFade = if (hideHdr) 0f else ((latestLsCenterFraction - 0.60f) / 0.40f).coerceIn(0f, 1f)
                         list?.forEach { item ->
                             val v = item as? View ?: return@forEach
                             if (v.javaClass.simpleName.contains("SectionHeader")) {
                                 syncSectionHeaderKeyguardVisibility(v, hideHdr)
                                 runCatching {
                                     val vs = cachedPublicMethod(v.javaClass, "getViewState", 0)?.invoke(v)
-                                    if (hideHdr && vs != null) {
-                                        setViewStateAlpha(vs, 0f)
+                                    if (hideHdr) {
+                                        if (vs != null) setViewStateAlpha(vs, 0f)
+                                    } else if (latestLsAnimatingToExpand) {
+                                        v.alpha = hdrFade
+                                        if (vs != null) setViewStateAlpha(vs, hdrFade)
                                     }
                                 }
                             }
@@ -1074,7 +1085,8 @@ internal object ColorOs17NotificationFixes {
                                 latestKeyguardDragAmount = dragAmount
 
                                 val list = chain.args.getOrNull(0) as? Iterable<*>
-                                if (list != null && bottomBorder > 100f && dragAmount < 0.95f) {
+                                val activeKeyguardClip = latestLsAnimatingToCollapse || (!latestLsAnimatingToExpand && !latestLsCenterActive)
+                                if (list != null && bottomBorder > 100f && activeKeyguardClip) {
                                     var visibleCardCount = 0
                                     for (item in list) {
                                         val view = item as? View ?: continue
@@ -1083,11 +1095,8 @@ internal object ColorOs17NotificationFixes {
                                         val vs = cachedPublicMethod(view.javaClass, "getViewState", 0)?.invoke(view)
                                             ?: continue
                                         if (simple.contains("SectionHeader")) {
-                                            val hideHdr = dragAmount < 0.35f
-                                            syncSectionHeaderKeyguardVisibility(view, hideHdr)
-                                            if (hideHdr) {
-                                                setViewStateAlpha(vs, 0f)
-                                            }
+                                            syncSectionHeaderKeyguardVisibility(view, true)
+                                            setViewStateAlpha(vs, 0f)
                                             continue
                                         }
                                         val hiddenField = findFieldInHierarchy(vs.javaClass, "hidden")
@@ -1096,14 +1105,9 @@ internal object ColorOs17NotificationFixes {
                                             ?.invoke(vs) as? Number)?.toFloat() ?: 0f
                                         val h = (findFieldInHierarchy(vs.javaClass, "height")?.getInt(vs) ?: view.height).toFloat()
                                         if (visibleCardCount > 0 && (yTrans + h) > bottomBorder) {
-                                            if (dragAmount < 0.08f) {
-                                                hiddenField?.setBoolean(vs, true)
-                                                setViewStateAlpha(vs, 0f)
-                                                AospPanelsBridge.releaseCardBlur(view)
-                                            } else {
-                                                val fade = ((dragAmount - 0.08f) / 0.55f).coerceIn(0f, 1f)
-                                                setViewStateAlpha(vs, fade)
-                                            }
+                                            hiddenField?.setBoolean(vs, true)
+                                            setViewStateAlpha(vs, 0f)
+                                            AospPanelsBridge.releaseCardBlur(view)
                                         }
                                         visibleCardCount++
                                     }
@@ -1279,7 +1283,11 @@ internal object ColorOs17NotificationFixes {
                     if (ambient == null) return false
                     ensureAmbientFields(ambient)
                     val state = runCatching { ambSbStateField?.getInt(ambient) }.getOrNull()
-                    if (state != null) return state == 1
+                    if (state != null) {
+                        if (state == 2 && latestLsAnimatingToCollapse) return true
+                        if (state == 1 && latestLsAnimatingToExpand) return false
+                        return state == 1
+                    }
                     return runCatching {
                         cachedPublicMethod(ambient.javaClass, "isOnKeyguard", 0)?.invoke(ambient) as? Boolean
                     }.getOrNull() ?: false
@@ -1797,8 +1805,13 @@ internal object ColorOs17NotificationFixes {
                 var continuousClippingTagId = -1
 
                 fun computeUnlockedShelfFade(shadeExp: Float): Float {
-                    if (shadeExp < 0.88f) return 0f
-                    return ((shadeExp - 0.88f) / 0.12f).coerceIn(0f, 1f)
+                    val eff = when {
+                        latestLsAnimatingToExpand -> latestLsCenterFraction
+                        latestLsCenterActive && !latestLsAnimatingToCollapse -> maxOf(shadeExp, latestLsCenterFraction, 1f)
+                        else -> shadeExp
+                    }
+                    if (eff < 0.88f) return 0f
+                    return ((eff - 0.88f) / 0.12f).coerceIn(0f, 1f)
                 }
 
                 fun clearContinuousClippingOnIcon(v: View) {
@@ -2658,9 +2671,8 @@ internal object ColorOs17NotificationFixes {
 
                 fun syncKeyguardOverflowShelf(shelf: View, nssl: ViewGroup, vs: Any) {
                     val iconsGroup = runCatching { shelfIconsField?.get(shelf) as? ViewGroup }.getOrNull()
-                    val dragAmt = latestKeyguardDragAmount
                     if (iconsGroup == null ||
-                        dragAmt > 0.14f ||
+                        latestLsAnimatingToExpand ||
                         AospPanelsBridge.isFullQsOrEditorCoveringNotifications() ||
                         AospPanelsBridge.shouldSuppressNotificationStackDraw()
                     ) {
@@ -2678,6 +2690,7 @@ internal object ColorOs17NotificationFixes {
                         val borderSlack = dp(shelf, 2f).toFloat()
                         var visibleCount = 0
                         var lastVisibleBottom = 0f
+                        var lastLiveVisibleBottom = 0f
                         var firstOverflowRow: View? = null
                         var totalOverflowCount = 0
                         var hitBorderOverflow = false
@@ -2731,11 +2744,14 @@ internal object ColorOs17NotificationFixes {
                                 if (child.visibility == View.INVISIBLE) {
                                     child.visibility = View.VISIBLE
                                 }
-                                if ((wasClippedOrHidden || child.alpha <= 0.01f) && dragAmt < 0.05f) {
+                                if (wasClippedOrHidden || child.alpha <= 0.01f) {
                                     child.alpha = 1f
                                 }
                                 visibleCount++
                                 if (rY + rH > lastVisibleBottom) lastVisibleBottom = rY + rH
+                                val liveH = if (child.height > 0) child.height else rH
+                                val liveBot = child.top + child.translationY + liveH
+                                if (liveBot > lastLiveVisibleBottom) lastLiveVisibleBottom = liveBot
                             } else {
                                 if (firstOverflowRow == null) firstOverflowRow = child
                                 keyguardOverflowSuppressedRows[child] = true
@@ -2814,11 +2830,13 @@ internal object ColorOs17NotificationFixes {
                         }
                         shelfPackedPlans[iconsGroup] = PackedShelfPlan(ordered, dotView, padH, iconSize, iconGap, dotSize, targetShelfH)
                         applyPackedShelfLayout(iconsGroup)
-                        val targetPillY = lastVisibleBottom + dp(shelf, 6f)
-                        keyguardShelfTargetY[shelf] = targetPillY
+                        val gapPx = dp(shelf, 6f).toFloat()
+                        val targetPillY = lastVisibleBottom + gapPx
+                        val livePillY = if (lastLiveVisibleBottom > 0f) lastLiveVisibleBottom + gapPx else targetPillY
+                        keyguardShelfTargetY[shelf] = if (latestLsAnimatingToCollapse) livePillY else targetPillY
                         vsHeightField?.setInt(vs, targetShelfH)
                         vsYField?.setFloat(vs, targetPillY)
-                        shelf.translationY = targetPillY
+                        shelf.translationY = if (latestLsAnimatingToCollapse) livePillY else targetPillY
                         vsGoneField?.setBoolean(vs, false)
                         vsHiddenField?.setBoolean(vs, false)
                         setViewStateAlpha(vs, 1f)
@@ -2830,14 +2848,22 @@ internal object ColorOs17NotificationFixes {
                             shelf.setOnClickListener { clickedView ->
                                 if (isShelfOnKeyguard(clickedView) && (keyguardShelfCompactWidth[clickedView] ?: 0) > 0) {
                                     runCatching {
-                                        val lstc = latestLsShadeTransitionRef?.get()
-                                        if (lstc != null) {
-                                            val m2 = goToLockedShade2Method
-                                            val m1 = goToLockedShade1Method
-                                            if (m2 != null) {
-                                                m2.invoke(lstc, null, true)
-                                            } else if (m1 != null) {
-                                                m1.invoke(lstc, *arrayOf<Any?>(null))
+                                        val oplusCtrl = latestOplusLsShadeCtrlRef?.get()
+                                        val gotoShadeLock = oplusCtrl?.let {
+                                            cachedPublicMethod(it.javaClass, "gotoShadeLockState", 3)
+                                        }
+                                        if (oplusCtrl != null && gotoShadeLock != null) {
+                                            gotoShadeLock.invoke(oplusCtrl, true, "shelfClick", 0f)
+                                        } else {
+                                            val lstc = latestLsShadeTransitionRef?.get()
+                                            if (lstc != null) {
+                                                val m2 = goToLockedShade2Method
+                                                val m1 = goToLockedShade1Method
+                                                if (m2 != null) {
+                                                    m2.invoke(lstc, null, true)
+                                                } else if (m1 != null) {
+                                                    m1.invoke(lstc, *arrayOf<Any?>(null))
+                                                }
                                             }
                                         }
                                     }
@@ -3429,6 +3455,22 @@ internal object ColorOs17NotificationFixes {
                                 nssl is ViewGroup
                             ) {
                                 runCatching {
+                                    if (keyguardOverflowSuppressedRows.isNotEmpty()) {
+                                        val suppressedSnapshot = synchronized(keyguardOverflowSuppressedRows) {
+                                            keyguardOverflowSuppressedRows.keys.toList().also { keyguardOverflowSuppressedRows.clear() }
+                                        }
+                                        for (sRow in suppressedSnapshot) {
+                                            val srvs = getViewStateMethod?.invoke(sRow)
+                                            if (srvs != null) {
+                                                runCatching { vsClipBottomField?.setInt(srvs, 0) }
+                                                runCatching { vsHiddenField?.setBoolean(srvs, false) }
+                                                setViewStateAlpha(srvs, 1f)
+                                            }
+                                            runCatching { setClipBottomMethod?.invoke(sRow, 0) }
+                                            if (sRow.visibility == View.INVISIBLE) sRow.visibility = View.VISIBLE
+                                            if (sRow.alpha < 1f) sRow.alpha = 1f
+                                        }
+                                    }
                                     val tol = 4f * cachedDensity
                                     val absStackEnd = resolveUnlockedAbsStackEnd(nssl, ambient, cachedStackEnd, cachedNsslHeight, cachedDensity)
                                     val shadeExp = AospPanelsBridge.currentShadeExpansionFraction()
@@ -3445,6 +3487,8 @@ internal object ColorOs17NotificationFixes {
                                         val child = nssl.getChildAt(i) ?: continue
                                         val simple = child.javaClass.simpleName
                                         if (simple.endsWith("NotificationShelf")) {
+                                            keyguardShelfCompactWidth.remove(child)
+                                            keyguardShelfTargetY.remove(child)
                                             ensureUnlockedShelfFlags(child)
                                             syncShelfHorizontalAlignment(child)
                                             runCatching { cachedPublicMethod(child.javaClass, "setCanInteract", 1)?.invoke(child, false) }
@@ -3470,6 +3514,8 @@ internal object ColorOs17NotificationFixes {
                                                         unlockedShelfOverflowActive[child] = false
                                                         clearPackedShelfIcons(child, iconsGroup, vs)
                                                     } else {
+                                                        vsYField?.setFloat(vs, targetTop)
+                                                        child.translationY = targetTop
                                                         vsHiddenField?.setBoolean(vs, true)
                                                         setViewStateAlpha(vs, 0f)
                                                         runCatching { shelfSetHasStableMethod?.invoke(child, false) }
@@ -3490,6 +3536,7 @@ internal object ColorOs17NotificationFixes {
                                                     }
                                                 } else {
                                                     vsYField?.setFloat(vs, targetTop)
+                                                    child.translationY = targetTop
                                                     vsGoneField?.setBoolean(vs, false)
                                                     vsHiddenField?.setBoolean(vs, false)
                                                     setViewStateAlpha(vs, shelfFade)
@@ -3507,19 +3554,32 @@ internal object ColorOs17NotificationFixes {
                                                 }
                                             }
                                         } else if (simple.contains("SectionHeader")) {
-                                            keyguardHiddenHeaders[child] = false
+                                            val hdrAlpha = if (latestLsAnimatingToExpand) {
+                                                ((latestLsCenterFraction - 0.60f) / 0.40f).coerceIn(0f, 1f)
+                                            } else {
+                                                1f
+                                            }
+                                            keyguardHiddenHeaders[child] = hdrAlpha <= 0.01f
                                             val contents = getObjectFieldInHierarchy(child, "mContents") as? View
-                                            if (contents?.visibility == View.INVISIBLE) {
-                                                contents.visibility = View.VISIBLE
-                                            }
-                                            if ((contents?.alpha ?: 1f) < 1f) {
-                                                contents?.alpha = 1f
-                                            }
-                                            val vs = getViewStateMethod?.invoke(child)
-                                            val vsHidden = vs?.let { vsHiddenField?.getBoolean(it) } ?: false
-                                            if (!vsHidden) {
-                                                if (vs != null) setViewStateAlpha(vs, 1f)
-                                                if (child.alpha < 1f) child.alpha = 1f
+                                            if (hdrAlpha <= 0.01f) {
+                                                contents?.visibility = View.INVISIBLE
+                                                contents?.alpha = 0f
+                                                child.alpha = 0f
+                                                val vs = getViewStateMethod?.invoke(child)
+                                                if (vs != null) setViewStateAlpha(vs, 0f)
+                                            } else {
+                                                if (contents?.visibility == View.INVISIBLE) {
+                                                    contents.visibility = View.VISIBLE
+                                                }
+                                                if ((contents?.alpha ?: 1f) < 1f) {
+                                                    contents?.alpha = 1f
+                                                }
+                                                val vs = getViewStateMethod?.invoke(child)
+                                                val vsHidden = vs?.let { vsHiddenField?.getBoolean(it) } ?: false
+                                                if (!vsHidden) {
+                                                    if (vs != null) setViewStateAlpha(vs, hdrAlpha)
+                                                    child.alpha = hdrAlpha
+                                                }
                                             }
                                         }
                                     }
@@ -6789,24 +6849,26 @@ internal object ColorOs17NotificationFixes {
                     })
                 }
 
-            Reflect.findClassIfExists(
+            listOf(
+                "com.oplus.systemui.notification.row.click.NotificationClickEffectControllerImpl",
                 "com.oplus.systemui.notification.clickeffect.NotificationClickEffectControllerImpl",
-                loader
-            )?.declaredMethods?.filter {
-                it.name == "startClickAnimation" && it.parameterCount >= 2
-            }?.forEach { method ->
-                deoptimizeSafe(method)
-                ModuleRuntime.hookFast("panels:cos17-click-ripple-bridge:${method.parameterCount}", method, XposedInterface.Hooker { chain ->
-                    val res = chain.proceed()
-                    if (AospPanelsBridge.isNotificationCardsEnabled()) {
-                        val target = chain.args.getOrNull(0) as? View
-                        val reverse = chain.args.getOrNull(1) as? Boolean
-                        if (target != null && reverse != null && rowClass.isInstance(target)) {
-                            AospPanelsBridge.onSystemClickAnimation(target, reverse)
+            ).forEach { clickCtrlFqcn ->
+                Reflect.findClassIfExists(clickCtrlFqcn, loader)?.declaredMethods?.filter {
+                    it.name == "startClickAnimation" && it.parameterCount >= 2
+                }?.forEach { method ->
+                    deoptimizeSafe(method)
+                    ModuleRuntime.hookFast("panels:cos17-click-ripple-bridge:${method.declaringClass.simpleName}:${method.parameterCount}", method, XposedInterface.Hooker { chain ->
+                        val res = chain.proceed()
+                        if (AospPanelsBridge.isNotificationCardsEnabled()) {
+                            val target = chain.args.getOrNull(0) as? View
+                            val reverse = chain.args.getOrNull(1) as? Boolean
+                            if (target != null && reverse != null && rowClass.isInstance(target)) {
+                                AospPanelsBridge.onSystemClickAnimation(target, reverse)
+                            }
                         }
-                    }
-                    res
-                })
+                        res
+                    })
+                }
             }
 
             HookLog.i(TAG, "Installed ColorOS 17 touch bounce suppression + M3 touch ripple bridge")
@@ -8855,38 +8917,80 @@ internal object ColorOs17NotificationFixes {
                 }
             }
 
-            Reflect.findClassIfExists(
+            listOf(
+                "com.oplus.systemui.statusbar.notification.OplusCloseAllController",
                 "com.oplus.systemui.notification.closeall.OplusCloseAllController",
-                loader
-            )?.let { closeClass ->
-                val allFields = closeClass.declaredFields.onEach { it.isAccessible = true }
-                closeClass.declaredMethods.filter {
-                    it.name.contains("Visible", ignoreCase = true) ||
-                        it.name.contains("bind", ignoreCase = true) ||
-                        it.name.contains("update", ignoreCase = true) ||
-                        it.name.contains("show", ignoreCase = true) ||
-                        it.name.contains("init", ignoreCase = true)
-                }.forEach { method ->
-                    deoptimizeSafe(method)
-                    ModuleRuntime.hookFast("panels:cos17-hide-closeall:${method.name}:${method.parameterCount}", method, XposedInterface.Hooker { chain ->
-                        val res = chain.proceed()
-                        if (AospPanelsBridge.isNotificationCardsEnabled()) {
-                            val self = chain.thisObject ?: return@Hooker res
-                            allFields.forEach { f ->
-                                runCatching {
-                                    val raw = f.get(self)
-                                    val v = (raw as? View)
-                                        ?: ((raw as? Lazy<*>)?.takeIf { it.isInitialized() }?.value as? View)
-                                    if (v != null) {
-                                        v.alpha = 0f
-                                        v.visibility = View.GONE
-                                        v.isClickable = false
-                                        suppressOplusCloseAllView(v)
+            ).forEach { closeCtrlFqcn ->
+                Reflect.findClassIfExists(closeCtrlFqcn, loader)?.let { closeClass ->
+                    val allFields = closeClass.declaredFields.onEach { it.isAccessible = true }
+                    closeClass.declaredMethods.filter {
+                        it.name.contains("Visible", ignoreCase = true) ||
+                            it.name.contains("bind", ignoreCase = true) ||
+                            it.name.contains("update", ignoreCase = true) ||
+                            it.name.contains("show", ignoreCase = true) ||
+                            it.name.contains("init", ignoreCase = true)
+                    }.forEach { method ->
+                        deoptimizeSafe(method)
+                        ModuleRuntime.hookFast("panels:cos17-hide-closeall:${closeClass.simpleName}:${method.name}:${method.parameterCount}", method, XposedInterface.Hooker { chain ->
+                            val res = chain.proceed()
+                            if (AospPanelsBridge.isNotificationCardsEnabled()) {
+                                val self = chain.thisObject ?: chain.args.firstOrNull() ?: return@Hooker res
+                                allFields.forEach { f ->
+                                    runCatching {
+                                        val raw = f.get(self)
+                                        val v = (raw as? View)
+                                            ?: ((raw as? Lazy<*>)?.takeIf { it.isInitialized() }?.value as? View)
+                                        if (v != null) {
+                                            v.alpha = 0f
+                                            v.visibility = View.GONE
+                                            v.isClickable = false
+                                            suppressOplusCloseAllView(v)
+                                        }
                                     }
                                 }
                             }
+                            res
+                        })
+                    }
+                }
+            }
+
+            // Permanently suppress OplusCloseAllButton ("Show less") even when OplusCloseAllController$bindView$2
+            // coroutine collects notificationCenterAnimFraction per frame and calls setVisibility(0) / setAlpha(f).
+            Reflect.findClassIfExists(
+                "com.oplus.systemui.statusbar.notification.view.OplusCloseAllButton",
+                loader
+            )?.let { closeBtnClass ->
+                generateSequence<Class<*>>(closeBtnClass) { it.superclass }
+                    .mapNotNull { c ->
+                        c.declaredMethods.firstOrNull {
+                            it.name == "setVisibility" && it.parameterCount == 1 && it.parameterTypes[0] == Int::class.javaPrimitiveType
                         }
-                        res
+                    }
+                    .firstOrNull()?.let { setVisMethod ->
+                        ModuleRuntime.hookFast("panels:cos17-closeall-btn-vis", setVisMethod, XposedInterface.Hooker { chain ->
+                            val self = chain.thisObject
+                            if (self != null && closeBtnClass.isInstance(self) && AospPanelsBridge.isNotificationCardsEnabled()) {
+                                return@Hooker chain.proceed(arrayOf<Any?>(View.GONE))
+                            }
+                            chain.proceed()
+                        })
+                    }
+
+                closeBtnClass.declaredMethods.firstOrNull {
+                    it.name == "draw" && it.parameterCount == 1
+                }?.let { drawMethod ->
+                    deoptimizeSafe(drawMethod)
+                    ModuleRuntime.hookFast("panels:cos17-closeall-btn-nodraw", drawMethod, XposedInterface.Hooker { chain ->
+                        if (AospPanelsBridge.isNotificationCardsEnabled()) {
+                            (chain.thisObject as? View)?.let { btn ->
+                                if (btn.alpha != 0f) btn.alpha = 0f
+                                if (btn.isClickable) btn.isClickable = false
+                            }
+                            null
+                        } else {
+                            chain.proceed()
+                        }
                     })
                 }
             }
@@ -10048,6 +10152,417 @@ internal object ColorOs17NotificationFixes {
             HookLog.i(TAG, "Installed native Lockscreen Media Card & EvoX Waveform Seekbar hooks")
         }.onFailure {
             HookLog.w(TAG, "Native Lockscreen Media / Waveform hook skipped", it)
+        }
+    }
+
+    /**
+     * Fixes ColorOS 17 Lockscreen notification group expansion, card corner join continuity,
+     * Y-axis spring convulsion, upward stack jump over the Lockscreen clock, and collapse bleed:
+     * 1. Unifies `OplusStackStateAnimatorExImpl` & `ExtStateAnimSinkingParams$LevelParam` to a
+     *    zero-delay critically-damped `OplusPhysicsInterpolator(0.0, 0.28, null)` and disables
+     *    `OplusMergedAnimator` (`initMergedAnimator`), eliminating per-card index accordion tearing
+     *    (`180-220px` gaps) and the `currProgress -> 0.0f` mid-flight Y snap-back reversal.
+     * 2. Unblocks `OplusExpandableNotificationRowExImpl.shouldSkipExpandBtnOnClick()` on Lockscreen
+     *    (where `isCapsuleState` or `disablePullStatusBar` previously ate `[3 v]` / `[v]` clicks) and
+     *    routes collapsed `GroupSummary` body taps on Keyguard (and intent-null summaries anywhere)
+     *    directly to `mExpandClickListener`.
+     * 3. Forces `StackAlgorithmManager.canStayInPlaceOnExpand -> false` so expanding a card or group on
+     *    Lockscreen never shifts the stack `+280px` up over the `16:13` clock on unblurred Keyguard, and
+     *    preserves `GroupExpansionManager` / `isUserExpanded` across `animateLockscreenNotificationCenter(true)`
+     *    while tracking `rawFraction` 1:1 for clean `KEYGUARD <-> SHADE_LOCKED` shelf & overflow transitions.
+     */
+    private fun installLockscreenGroupExpandAndMotionFix(loader: ClassLoader) {
+        runCatching {
+            val physInterpClass = Reflect.findClassIfExists(
+                "com.android.systemui.statusbar.notification.OplusPhysicsInterpolator",
+                loader
+            )
+            val physInterpCtor = physInterpClass?.declaredConstructors?.firstOrNull { ctor ->
+                ctor.parameterCount == 3 &&
+                    ctor.parameterTypes[0] == Double::class.javaPrimitiveType &&
+                    ctor.parameterTypes[1] == Double::class.javaPrimitiveType
+            }?.apply { isAccessible = true }
+
+            fun newCohesiveInterpolator(): Any? =
+                runCatching { physInterpCtor?.newInstance(0.0, 0.28, null) }.getOrNull()
+
+            val animPropsClass = Reflect.findClassIfExists(
+                "com.android.systemui.statusbar.notification.stack.AnimationProperties",
+                loader
+            )
+            val animDelayField = animPropsClass?.let { findFieldInHierarchy(it, "delay") }
+            val setCustomInterpMethod = animPropsClass?.declaredMethods?.firstOrNull {
+                it.name == "setCustomInterpolator" && it.parameterCount == 2
+            }?.apply { isAccessible = true }
+
+            val expViewClass = Reflect.findClassIfExists(
+                "com.android.systemui.statusbar.notification.row.ExpandableView",
+                loader
+            )
+            val heightAndroidProperty: android.util.Property<*, *>? = runCatching {
+                val hpObj = expViewClass?.getDeclaredField("HEIGHT_PROPERTY")?.apply { isAccessible = true }?.get(null)
+                if (hpObj is android.util.Property<*, *>) {
+                    hpObj
+                } else if (hpObj != null) {
+                    cachedPublicMethod(hpObj.javaClass, "getProperty", 0)?.invoke(hpObj) as? android.util.Property<*, *>
+                } else null
+            }.getOrNull()
+
+            // 1. Cohesive zero-bounce stack motion without OplusMergedAnimator mid-flight reset or per-index stagger
+            Reflect.findClassIfExists(
+                "com.oplus.systemui.notification.lockscreen.effect.ExtStateAnimSinkingParams\$LevelParam",
+                loader
+            )?.declaredMethods?.filter {
+                it.name == "getSpringLevelInterpolator"
+            }?.forEach { method ->
+                deoptimizeSafe(method)
+                ModuleRuntime.hookFast("panels:cos17-cohesive-level-spring:${method.parameterCount}", method, XposedInterface.Hooker { chain ->
+                    if (!AospPanelsBridge.isNotificationCardsEnabled()) return@Hooker chain.proceed()
+                    newCohesiveInterpolator() ?: chain.proceed()
+                })
+            }
+
+            Reflect.findClassIfExists(
+                "com.oplus.systemui.notification.stackednotification.NotificationGroupSplitExImpl",
+                loader
+            )?.declaredMethods?.filter {
+                it.name == "initGroupChildCustomDelay" || it.name == "getExpandGroupMaxDelay"
+            }?.forEach { method ->
+                deoptimizeSafe(method)
+                val returnsLong = method.returnType == Long::class.javaPrimitiveType
+                ModuleRuntime.hookFast("panels:cos17-no-group-stagger:${method.name}:${method.parameterCount}", method, XposedInterface.Hooker { chain ->
+                    if (!AospPanelsBridge.isNotificationCardsEnabled()) return@Hooker chain.proceed()
+                    if (returnsLong) 0L else null
+                })
+            }
+
+            Reflect.findClassIfExists(
+                "com.oplus.systemui.statusbar.notification.stack.OplusStackStateAnimatorExImpl",
+                loader
+            )?.let { ssaExClass ->
+                ssaExClass.declaredMethods.filter {
+                    it.name == "initMergedAnimator"
+                }.forEach { method ->
+                    deoptimizeSafe(method)
+                    ModuleRuntime.hookFast("panels:cos17-disable-merged-animator:${method.parameterCount}", method, XposedInterface.Hooker { chain ->
+                        if (AospPanelsBridge.isNotificationCardsEnabled()) null else chain.proceed()
+                    })
+                }
+
+                ssaExClass.declaredMethods.filter {
+                    it.name == "calculateChildAnimationDelayEx" || it.name == "calculateChildAnimationDelayForStacked"
+                }.forEach { method ->
+                    deoptimizeSafe(method)
+                    ModuleRuntime.hookFast("panels:cos17-no-stack-stagger:${method.name}:${method.parameterCount}", method, XposedInterface.Hooker { chain ->
+                        if (AospPanelsBridge.isNotificationCardsEnabled()) 0L else chain.proceed()
+                    })
+                }
+
+                ssaExClass.declaredMethods.filter {
+                    it.name == "initAnimationCustomInterpolator" && it.parameterCount == 4
+                }.forEach { method ->
+                    deoptimizeSafe(method)
+                    ModuleRuntime.hookFast("panels:cos17-cohesive-stack-interp", method, XposedInterface.Hooker { chain ->
+                        val res = chain.proceed()
+                        if (AospPanelsBridge.isNotificationCardsEnabled()) {
+                            val props = chain.args.getOrNull(1)
+                            val interp = newCohesiveInterpolator()
+                            if (props != null && interp != null && setCustomInterpMethod != null) {
+                                runCatching { animDelayField?.setLong(props, 0L) }
+                                runCatching { setCustomInterpMethod.invoke(props, View.TRANSLATION_Y, interp) }
+                                if (heightAndroidProperty != null) {
+                                    runCatching { setCustomInterpMethod.invoke(props, heightAndroidProperty, interp) }
+                                }
+                            }
+                        }
+                        res
+                    })
+                }
+            }
+
+            // 2. Unblock [3 v] / [v] expand clicks & collapsed GroupSummary body taps on Lockscreen
+            val rowClass = Reflect.findClassIfExists(
+                "com.android.systemui.statusbar.notification.row.ExpandableNotificationRow",
+                loader
+            )
+            val isSummaryField = rowClass?.let { findFieldInHierarchy(it, "mIsSummaryWithChildren") }
+            val isBundleField = rowClass?.let { findFieldInHierarchy(it, "mIsBundle") }
+            val childrenExpandedField = rowClass?.let { findFieldInHierarchy(it, "mChildrenExpanded") }
+            val expandClickListenerField = rowClass?.let { findFieldInHierarchy(it, "mExpandClickListener") }
+            val onKeyguardField = rowClass?.let { findFieldInHierarchy(it, "mOnKeyguard") }
+            val userExpandedField = rowClass?.let { findFieldInHierarchy(it, "mUserExpanded") }
+            val setUserExpanded1Method = rowClass?.let { cachedPublicMethod(it, "setUserExpanded", 1) }
+
+            Reflect.findClassIfExists(
+                "com.oplus.systemui.statusbar.notification.row.OplusExpandableNotificationRowExImpl",
+                loader
+            )?.let { rowExClass ->
+                val getViewMethod = generateSequence<Class<*>>(rowExClass) { it.superclass }
+                    .mapNotNull { c -> c.declaredMethods.firstOrNull { it.name == "getView" && it.parameterCount == 0 } }
+                    .firstOrNull()?.apply { isAccessible = true }
+
+                rowExClass.declaredMethods.filter {
+                    it.name == "shouldSkipExpandBtnOnClick" && it.parameterCount == 0
+                }.forEach { method ->
+                    deoptimizeSafe(method)
+                    ModuleRuntime.hookFast("panels:cos17-unblock-expand-btn", method, XposedInterface.Hooker { chain ->
+                        if (!AospPanelsBridge.isNotificationCardsEnabled()) return@Hooker chain.proceed()
+                        val self = chain.thisObject ?: return@Hooker false
+                        val row = runCatching { getViewMethod?.invoke(self) as? View }.getOrNull() ?: return@Hooker false
+                        val isSummary = runCatching { isSummaryField?.getBoolean(row) == true }.getOrDefault(false)
+                        if (isSummary) {
+                            val children = runCatching {
+                                cachedPublicMethod(row.javaClass, "getAttachedChildren", 0)?.invoke(row) as? Collection<*>
+                            }.getOrNull()
+                            if (children != null && children.size == 1) {
+                                return@Hooker true
+                            }
+                        }
+                        false
+                    })
+                }
+            }
+
+            Reflect.findClassIfExists(
+                "com.android.systemui.statusbar.notification.NotificationClicker",
+                loader
+            )?.let { clickerClass ->
+                val isMenuVisMethod = clickerClass.declaredMethods.firstOrNull {
+                    it.name == "isMenuVisible" && it.parameterCount == 1
+                }?.apply { isAccessible = true }
+
+                clickerClass.declaredMethods.filter {
+                    it.name == "onClick" && it.parameterCount == 1
+                }.forEach { method ->
+                    deoptimizeSafe(method)
+                    ModuleRuntime.hookFast("panels:cos17-collapsed-group-body-expand", method, XposedInterface.Hooker { chain ->
+                        if (!AospPanelsBridge.isNotificationCardsEnabled()) return@Hooker chain.proceed()
+                        val view = chain.args.getOrNull(0) as? View ?: return@Hooker chain.proceed()
+                        if (rowClass == null || !rowClass.isInstance(view)) return@Hooker chain.proceed()
+                        val isSummary = runCatching { isSummaryField?.getBoolean(view) == true }.getOrDefault(false)
+                        val isBundle = runCatching { isBundleField?.getBoolean(view) == true }.getOrDefault(false)
+                        val isExpanded = runCatching { childrenExpandedField?.getBoolean(view) == true }.getOrDefault(false)
+                        if ((isSummary || isBundle) && !isExpanded) {
+                            val menuVis = runCatching {
+                                if (isMenuVisMethod != null && Modifier.isStatic(isMenuVisMethod.modifiers)) {
+                                    isMenuVisMethod.invoke(null, view) as? Boolean
+                                } else {
+                                    val prov = cachedPublicMethod(view.javaClass, "getProvider", 0)?.invoke(view)
+                                    if (prov != null) cachedPublicMethod(prov.javaClass, "isMenuVisible", 0)?.invoke(prov) as? Boolean else false
+                                }
+                            }.getOrNull() ?: false
+                            val gutsVis = runCatching {
+                                cachedPublicMethod(view.javaClass, "areGutsExposed", 0)?.invoke(view) as? Boolean
+                            }.getOrNull() ?: false
+                            if (!menuVis && !gutsVis) {
+                                val rowOnKg = AospPanelsBridge.isRowOnKeyguard(view) ||
+                                    runCatching { onKeyguardField?.getBoolean(view) == true }.getOrDefault(false) ||
+                                    latestLsCenterActive
+                                val sbn = extractNotificationSbn(view)
+                                val notif = sbn?.notification
+                                val hasLaunchIntent = notif != null && (notif.contentIntent != null || notif.fullScreenIntent != null)
+                                if (rowOnKg || isBundle || !hasLaunchIntent) {
+                                    val expandListener = runCatching {
+                                        expandClickListenerField?.get(view) as? View.OnClickListener
+                                    }.getOrNull()
+                                    if (expandListener != null) {
+                                        expandListener.onClick(view)
+                                        return@Hooker null
+                                    }
+                                }
+                            }
+                        }
+                        chain.proceed()
+                    })
+                }
+            }
+
+            // 3. Never stay in-place on Keyguard (shifting +280px over the 16:13 clock); always enter Locked Shade
+            //    and preserve the user's just-expanded group/card across animateLockscreenNotificationCenter(true)!
+            Reflect.findClassIfExists(
+                "com.oplus.systemui.notification.lockscreen.stack.algorithm.StackAlgorithmManager",
+                loader
+            )?.declaredMethods?.filter {
+                it.name == "canStayInPlaceOnExpand" && it.parameterCount == 1
+            }?.forEach { method ->
+                deoptimizeSafe(method)
+                ModuleRuntime.hookFast("panels:cos17-no-inplace-clock-overlap", method, XposedInterface.Hooker { chain ->
+                    if (AospPanelsBridge.isNotificationCardsEnabled()) false else chain.proceed()
+                })
+            }
+
+            listOf(
+                "com.android.systemui.statusbar.notification.collection.render.GroupExpansionManagerImpl",
+                "com.android.systemui.statusbar.phone.NotificationGroupManagerLegacy",
+            ).forEach { gemFqcn ->
+                Reflect.findClassIfExists(gemFqcn, loader)?.declaredMethods?.filter {
+                    it.name == "collapseGroups" && it.parameterCount == 0
+                }?.forEach { method ->
+                    deoptimizeSafe(method)
+                    ModuleRuntime.hookFast("panels:cos17-preserve-ls-group-expand:${method.declaringClass.simpleName}", method, XposedInterface.Hooker { chain ->
+                        if (AospPanelsBridge.isNotificationCardsEnabled() && preservingExpandOnLsEnter.get() == true) {
+                            null
+                        } else {
+                            chain.proceed()
+                        }
+                    })
+                }
+            }
+
+            Reflect.findClassIfExists(
+                "com.oplus.systemui.notification.lockscreen.stack.OplusLockscreenShadeTransitionControllerExImpl",
+                loader
+            )?.let { lsCtrlClass ->
+                val nsslCtrlField = findFieldInHierarchy(lsCtrlClass, "nsslController")
+
+                lsCtrlClass.declaredConstructors.forEachIndexed { idx, ctor ->
+                    ModuleRuntime.hookFast("panels:cos17-oplus-lstc-ctor:$idx", ctor, XposedInterface.Hooker { chain ->
+                        val res = chain.proceed()
+                        chain.thisObject?.let { latestOplusLsShadeCtrlRef = WeakReference(it) }
+                        res
+                    })
+                }
+
+                lsCtrlClass.declaredMethods.filter {
+                    it.name == "setRawFraction" && it.parameterCount == 1
+                }.forEach { method ->
+                    deoptimizeSafe(method)
+                    ModuleRuntime.hookFast("panels:cos17-ls-raw-fraction", method, XposedInterface.Hooker { chain ->
+                        val self = chain.thisObject
+                        if (self != null) latestOplusLsShadeCtrlRef = WeakReference(self)
+                        val frac = (chain.args.getOrNull(0) as? Number)?.toFloat() ?: 0f
+                        latestLsCenterFraction = frac.coerceIn(0f, 1f)
+                        chain.proceed()
+                    })
+                }
+
+                lsCtrlClass.declaredMethods.filter {
+                    it.name == "animateLockscreenNotificationCenter" && it.parameterCount == 1
+                }.forEach { method ->
+                    deoptimizeSafe(method)
+                    ModuleRuntime.hookFast("panels:cos17-ls-animate-ntf-center", method, XposedInterface.Hooker { chain ->
+                        val self = chain.thisObject
+                        if (self != null) latestOplusLsShadeCtrlRef = WeakReference(self)
+                        val expand = (chain.args.getOrNull(0) as? Boolean) == true
+                        if (!AospPanelsBridge.isNotificationCardsEnabled()) {
+                            return@Hooker chain.proceed()
+                        }
+                        val nsslView = runCatching {
+                            val nc = if (self != null) nsslCtrlField?.get(self) else null
+                            if (nc != null) (findFieldInHierarchy(nc.javaClass, "mView")?.get(nc) as? ViewGroup) else null
+                        }.getOrNull()
+
+                        if (expand) {
+                            latestLsAnimatingToExpand = true
+                            latestLsAnimatingToCollapse = false
+                            latestLsCenterActive = true
+                            AospPanelsBridge.updateLockscreenCenterTransition(active = true, closing = false)
+                            val preExpandedRows = ArrayList<View>(4)
+                            if (nsslView != null && rowClass != null && userExpandedField != null) {
+                                for (i in 0 until nsslView.childCount) {
+                                    val c = nsslView.getChildAt(i) ?: continue
+                                    if (rowClass.isInstance(c)) {
+                                        val isSummary = runCatching { isSummaryField?.getBoolean(c) == true }.getOrDefault(false)
+                                        val uExp = runCatching { userExpandedField.getBoolean(c) }.getOrDefault(false)
+                                        if (!isSummary && uExp) preExpandedRows.add(c)
+                                    }
+                                }
+                            }
+                            preservingExpandOnLsEnter.set(true)
+                            try {
+                                val res = chain.proceed()
+                                for (r in preExpandedRows) {
+                                    runCatching { setUserExpanded1Method?.invoke(r, true) }
+                                }
+                                return@Hooker res
+                            } finally {
+                                preservingExpandOnLsEnter.set(false)
+                            }
+                        } else {
+                            latestLsAnimatingToExpand = false
+                            latestLsAnimatingToCollapse = true
+                            latestLsCenterActive = false
+                            AospPanelsBridge.updateLockscreenCenterTransition(active = false, closing = true)
+                            if (nsslView != null) {
+                                runCatching {
+                                    findFieldInHierarchy(nsslView.javaClass, "mAnimateNextTopPaddingChange")?.setBoolean(nsslView, true)
+                                }
+                            }
+                            return@Hooker chain.proceed()
+                        }
+                    })
+                }
+
+                Reflect.findClassIfExists(
+                    "com.oplus.systemui.notification.lockscreen.stack.OplusLockscreenShadeTransitionControllerExImpl\$rawFractionAnimation\$1\$2",
+                    loader
+                )?.declaredMethods?.filter {
+                    it.name == "onAnimationEnd"
+                }?.forEach { method ->
+                    deoptimizeSafe(method)
+                    ModuleRuntime.hookFast("panels:cos17-ls-raw-anim-end", method, XposedInterface.Hooker { chain ->
+                        val endVal = (chain.args.getOrNull(2) as? Number)?.toFloat()
+                        val res = chain.proceed()
+                        if (endVal != null) {
+                            if (endVal >= 0.99f) {
+                                latestLsAnimatingToExpand = false
+                                latestLsAnimatingToCollapse = false
+                                latestLsCenterActive = true
+                                latestLsCenterFraction = 1f
+                                AospPanelsBridge.updateLockscreenCenterTransition(active = true, closing = false)
+                            } else if (endVal <= 0.01f) {
+                                latestLsAnimatingToExpand = false
+                                latestLsAnimatingToCollapse = false
+                                latestLsCenterActive = false
+                                latestLsCenterFraction = 0f
+                                AospPanelsBridge.updateLockscreenCenterTransition(active = false, closing = false)
+                            }
+                        }
+                        res
+                    })
+                }
+
+                Reflect.findClassIfExists(
+                    "com.oplus.systemui.notification.lockscreen.stack.OplusLockscreenShadeTransitionControllerExImpl\$2",
+                    loader
+                )?.declaredMethods?.filter {
+                    it.name == "onStateChanged" && it.parameterCount == 1
+                }?.forEach { method ->
+                    deoptimizeSafe(method)
+                    ModuleRuntime.hookFast("panels:cos17-ls-sb-state-sync", method, XposedInterface.Hooker { chain ->
+                        val newState = (chain.args.getOrNull(0) as? Number)?.toInt() ?: 0
+                        if (newState == 2) {
+                            preservingExpandOnLsEnter.set(true)
+                        }
+                        try {
+                            val res = chain.proceed()
+                            when (newState) {
+                                2 -> {
+                                    latestLsAnimatingToExpand = false
+                                    latestLsAnimatingToCollapse = false
+                                    latestLsCenterActive = true
+                                    latestLsCenterFraction = 1f
+                                    AospPanelsBridge.updateLockscreenCenterTransition(active = true, closing = false)
+                                }
+                                1, 0 -> {
+                                    latestLsAnimatingToExpand = false
+                                    latestLsAnimatingToCollapse = false
+                                    latestLsCenterActive = false
+                                    latestLsCenterFraction = 0f
+                                    AospPanelsBridge.updateLockscreenCenterTransition(active = false, closing = false)
+                                }
+                            }
+                            return@Hooker res
+                        } finally {
+                            preservingExpandOnLsEnter.set(false)
+                        }
+                    })
+                }
+            }
+
+            HookLog.i(TAG, "Installed ColorOS 17 Lockscreen group expand, cohesive zero-bounce motion & collapse transition fix")
+        }.onFailure {
+            HookLog.w(TAG, "Lockscreen group expand & motion fix skipped", it)
         }
     }
 }
