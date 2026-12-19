@@ -4192,7 +4192,7 @@ internal object AospPanelsHooker {
                     if (rate >= 119.5f) {
                         return@Hooker chain.proceed()
                     }
-                    val newArgs = chain.args.copyOf()
+                    val newArgs = chain.args.toTypedArray()
                     newArgs[0] = 120.0f
                     if (newArgs.size >= 2 && newArgs[1] is Int) {
                         newArgs[1] = Surface.FRAME_RATE_COMPATIBILITY_DEFAULT
