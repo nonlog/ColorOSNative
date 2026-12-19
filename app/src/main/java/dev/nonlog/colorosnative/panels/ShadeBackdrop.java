@@ -495,9 +495,9 @@ final class ShadeBackdrop implements View.OnAttachStateChangeListener {
                 || ("KEYGUARD".equals(stateName) && (qsExp > 0.02f || (lsCenterActive && lsCenterFrac > 0.004f)));
         float prevExp = this.activeExpansion;
         if ("KEYGUARD".equals(stateName)) {
-            this.activeExpansion = lsCenterActive ? Math.max(qsExp, lsCenterFrac) : qsExp;
+            this.activeExpansion = lsCenterActive ? 1.0f : qsExp;
         } else if ("SHADE_LOCKED".equals(stateName)) {
-            this.activeExpansion = lsCenterClosing ? Math.max(qsExp, lsCenterFrac) : Math.max(panelExp, qsExp);
+            this.activeExpansion = lsCenterClosing ? qsExp : Math.max(panelExp, qsExp);
         } else {
             this.activeExpansion = panelExp;
         }
@@ -548,11 +548,17 @@ final class ShadeBackdrop implements View.OnAttachStateChangeListener {
             this.paletteDensityDpi = configuration.densityDpi;
             this.paletteHasBlur = zBooleanValue;
         }
-        applyTint();
+        float tintExp = this.activeExpansion;
+        if ("KEYGUARD".equals(stateName) && lsCenterActive && qsExp < 0.02f) {
+            tintExp = Math.min(1.0f, 0.36f + 0.64f * lsCenterFrac);
+        } else if ("SHADE_LOCKED".equals(stateName) && lsCenterClosing && qsExp < 0.02f) {
+            tintExp = lsCenterFrac;
+        }
+        applyTint(tintExp);
     }
 
-    private void applyTint() throws ReflectiveOperationException {
-        int iTintAtExpansion = tintAtExpansion(this.panelColor, this.activeExpansion);
+    private void applyTint(float tintExpansion) throws ReflectiveOperationException {
+        int iTintAtExpansion = tintAtExpansion(this.panelColor, tintExpansion);
         this.behindTint.setInt(this.scrim, this.panelColor);
         this.behindAlpha.setFloat(this.scrim, (iTintAtExpansion >>> 24) / 255.0f);
         if (iTintAtExpansion != this.paintedColor) {

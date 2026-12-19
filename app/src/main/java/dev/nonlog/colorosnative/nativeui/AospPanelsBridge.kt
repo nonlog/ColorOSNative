@@ -1570,7 +1570,16 @@ object AospPanelsBridge {
             return p.opaqueSurface
         }
         if (isCrossWindowBlurActive(context)) {
-            return if (onKeyguard) p.frostedKeyguard else p.frostedShade
+            if (onKeyguard) return p.frostedKeyguard
+            val baseShade = p.frostedShade
+            if (lsNotificationCenterActive && !lsNotificationCenterClosing && currentQsExpansion < 0.02f && lsNotificationCenterFraction < 0.40f) {
+                val t = (lsNotificationCenterFraction / 0.40f).coerceIn(0f, 1f)
+                val shadeA = Color.alpha(baseShade)
+                val startA = maxOf(shadeA, 242)
+                val effA = (startA + (shadeA - startA) * t).roundToInt().coerceIn(shadeA, 255)
+                return Color.argb(effA, Color.red(baseShade), Color.green(baseShade), Color.blue(baseShade))
+            }
+            return baseShade
         }
         val isDark = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
             Configuration.UI_MODE_NIGHT_YES
@@ -1652,6 +1661,10 @@ object AospPanelsBridge {
                             }
                             return true
                         }
+                        if (!shadeDecorCurrentlyOpen && !lsNotificationCenterClosing && lsNotificationCenterFraction < 0.26f) {
+                            val hasWarmBlur = synchronized(blurCardEntries) { blurCardEntries.containsKey(row) }
+                            if (hasWarmBlur) return true
+                        }
                         return false
                     }
                     if (shadeDecorCurrentlyOpen || lsNotificationCenterActive) return false
@@ -1668,6 +1681,10 @@ object AospPanelsBridge {
             return lsNotificationCenterFraction < 0.55f
         }
         if (lsNotificationCenterActive) {
+            if (!lsNotificationCenterClosing && currentQsExpansion < 0.02f && lsNotificationCenterFraction < 0.26f) {
+                val hasWarmBlur = synchronized(blurCardEntries) { blurCardEntries.containsKey(row) }
+                if (hasWarmBlur) return true
+            }
             return false
         }
         return runCatching { onKeyguardField?.getBoolean(row) == true }.getOrDefault(false)
