@@ -7867,8 +7867,51 @@ internal object ColorOs17NotificationFixes {
             // MagneticNotificationRowManagerImpl bound to Google's MSDLPlayerImpl, whose DRAG_INDICATOR_CONTINUOUS
             // token has no fallback when supportedPrimitives=[] and frequencyProfile=NaN.
             magImplClass.declaredMethods.filter {
-                it.name == "pullTargets" || it.name == "setMagneticRowTranslation"
+                it.name == "pullTargets" || it.name == "setMagneticRowTranslation" || it.name == "setCurrentState"
             }.forEach { deoptimizeSafe(it) }
+
+            val currentListenersField = findFieldInHierarchy(magImplClass, "currentMagneticListeners")
+            val swipedListenerMethod = magImplClass.declaredMethods.firstOrNull {
+                it.name == "swipedListener" && it.parameterCount == 1
+            }?.apply { isAccessible = true }
+            var cachedListenerOuterField: Field? = null
+
+            fun resolveSwipedRow(mgr: Any): View? {
+                val list = runCatching { currentListenersField?.get(mgr) as? List<*> }.getOrNull() ?: return null
+                val listener = runCatching { swipedListenerMethod?.invoke(mgr, list) }.getOrNull() ?: return null
+                val f = cachedListenerOuterField ?: runCatching {
+                    listener.javaClass.declaredFields.firstOrNull {
+                        it.name == "this$0" || View::class.java.isAssignableFrom(it.type)
+                    }?.apply { isAccessible = true }
+                }.getOrNull().also { cachedListenerOuterField = it }
+                return runCatching { f?.get(listener) as? View }.getOrNull()
+            }
+
+            magImplClass.declaredMethods.filter {
+                it.name == "setCurrentState" && it.parameterCount == 1
+            }.forEach { stateMethod ->
+                ModuleRuntime.hookFast("panels:cos17-magnetic-state-corners", stateMethod, XposedInterface.Hooker { chain ->
+                    val res = chain.proceed()
+                    val mgr = chain.thisObject ?: return@Hooker res
+                    val stateName = chain.args.getOrNull(0)?.toString().orEmpty()
+                    AospPanelsBridge.setMagneticManagerActive(true)
+                    if (stateName == "DETACHED") {
+                        AospPanelsBridge.setMagneticDetachedRow(resolveSwipedRow(mgr))
+                    } else {
+                        AospPanelsBridge.setMagneticDetachedRow(null)
+                    }
+                    res
+                })
+            }
+
+            magImplClass.declaredMethods.filter {
+                it.name == "reset" && it.parameterCount == 0
+            }.forEach { resetMethod ->
+                ModuleRuntime.hookFast("panels:cos17-magnetic-reset-corners", resetMethod, XposedInterface.Hooker { chain ->
+                    AospPanelsBridge.setMagneticDetachedRow(null)
+                    chain.proceed()
+                })
+            }
 
             if (msdlImplClass != null) {
                 val implVibField = findFieldInHierarchy(msdlImplClass, "vibrator")
@@ -7922,6 +7965,7 @@ internal object ColorOs17NotificationFixes {
                         val origMag = magField.get(ctrl)
                         if (origMag != null && magImplClass.isInstance(origMag)) {
                             activeMagneticRowManager = origMag
+                            AospPanelsBridge.setMagneticManagerActive(true)
                             runCatching {
                                 msdlPlayerFieldOnMag?.set(origMag, createMsdlProxy(nsslView.context))
                             }
@@ -7949,6 +7993,7 @@ internal object ColorOs17NotificationFixes {
                         }
                         onDensityChangeMethod?.invoke(realMag, nsslView.resources.displayMetrics.density)
                         activeMagneticRowManager = realMag
+                        AospPanelsBridge.setMagneticManagerActive(true)
 
                         val dynamicMag = Proxy.newProxyInstance(loader, arrayOf(magInterface)) { _, method, args ->
                             val safeArgs = args ?: emptyArray()

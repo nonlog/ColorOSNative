@@ -12,33 +12,14 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.FontDownload
-import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.RestartAlt
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.rounded.FontDownload
 import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarDuration
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.SnackbarResult
-import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -47,23 +28,34 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.nonlog.colorosnative.font.SystemFontStore
 import dev.nonlog.colorosnative.ui.ColorOSNativeTheme
 import dev.nonlog.colorosnative.ui.NativeUiScreen
 import dev.nonlog.colorosnative.ui.SystemFontsScreen
-import dev.nonlog.colorosnative.ui.VersionPill
 import dev.nonlog.colorosnative.ui.navBarSurfaceColor
 import dev.nonlog.colorosnative.ui.pageBackgroundColor
 import dev.nonlog.colorosnative.xposed.AppPrefStore
 import kotlinx.coroutines.launch
+import top.yukonga.miuix.kmp.basic.DropdownImpl
+import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.IconButton
+import top.yukonga.miuix.kmp.basic.ListPopupColumn
+import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
+import top.yukonga.miuix.kmp.basic.NavigationBar
+import top.yukonga.miuix.kmp.basic.NavigationBarItem
+import top.yukonga.miuix.kmp.basic.PopupPositionProvider
+import top.yukonga.miuix.kmp.basic.Scaffold
+import top.yukonga.miuix.kmp.basic.SnackbarDuration
+import top.yukonga.miuix.kmp.basic.SnackbarHost
+import top.yukonga.miuix.kmp.basic.SnackbarHostState
+import top.yukonga.miuix.kmp.basic.SnackbarResult
+import top.yukonga.miuix.kmp.basic.TopAppBar
+import top.yukonga.miuix.kmp.overlay.OverlayListPopup
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -94,10 +86,6 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /**
-     * Requests the highest refresh-rate display mode (120Hz on OnePlus 12) matching current
-     * physical resolution so ColorOS Auto Refresh Rate does not cap the module UI at 60Hz.
-     */
     private fun requestHighRefreshRate() {
         runCatching {
             val disp = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) display else {
@@ -118,13 +106,12 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ColorOSNativeApp() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
-    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
+    val scrollBehavior = MiuixScrollBehavior()
     val serviceState by AppPrefStore.serviceState.collectAsState()
     var tab by remember { mutableIntStateOf(0) }
     var menuExpanded by remember { mutableStateOf(false) }
@@ -161,7 +148,7 @@ private fun ColorOSNativeApp() {
 
     fun showInfoSnackbar(message: String) {
         scope.launch {
-            snackbarHostState.currentSnackbarData?.dismiss()
+            snackbarHostState.newestSnackbarData()?.dismiss()
             snackbarHostState.showSnackbar(
                 message = message,
                 duration = SnackbarDuration.Short,
@@ -171,7 +158,7 @@ private fun ColorOSNativeApp() {
 
     fun showRebootHint(message: String, restartZygote: Boolean) {
         scope.launch {
-            snackbarHostState.currentSnackbarData?.dismiss()
+            snackbarHostState.newestSnackbarData()?.dismiss()
             val actionLabel = context.getString(
                 if (restartZygote) R.string.snackbar_action_soft_reboot else R.string.snackbar_action_restart_ui
             )
@@ -186,138 +173,77 @@ private fun ColorOSNativeApp() {
         }
     }
 
-    val bgColor = pageBackgroundColor()
+    val titleText = stringResource(if (tab == 0) R.string.app_name else R.string.nav_system_fonts)
 
     Scaffold(
-        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
-        containerColor = bgColor,
+        containerColor = pageBackgroundColor(),
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
+                title = titleText,
+                largeTitle = titleText,
+                subtitle = "v${BuildConfig.VERSION_NAME}",
                 scrollBehavior = scrollBehavior,
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = bgColor,
-                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                ),
-                title = {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Text(
-                            text = stringResource(if (tab == 0) R.string.app_name else R.string.nav_system_fonts),
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false),
-                        )
-                        VersionPill(versionName = BuildConfig.VERSION_NAME)
-                    }
-                },
                 actions = {
-                    IconButton(onClick = { menuExpanded = true }) {
-                        Icon(
-                            imageVector = Icons.Outlined.RestartAlt,
-                            contentDescription = stringResource(R.string.action_restart_menu),
-                        )
-                    }
-                    DropdownMenu(
-                        expanded = menuExpanded,
-                        onDismissRequest = { menuExpanded = false },
-                    ) {
-                        DropdownMenuItem(
-                            leadingIcon = { Icon(Icons.Outlined.Refresh, contentDescription = null) },
-                            text = {
-                                Column {
-                                    Text(
-                                        text = stringResource(R.string.action_restart_systemui),
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                    )
-                                    Text(
-                                        text = stringResource(R.string.action_restart_systemui_desc),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            },
-                            onClick = {
-                                menuExpanded = false
-                                triggerRestartSystemUi()
-                            },
-                        )
-                        DropdownMenuItem(
-                            leadingIcon = { Icon(Icons.Outlined.RestartAlt, contentDescription = null) },
-                            text = {
-                                Column {
-                                    Text(
-                                        text = stringResource(R.string.action_soft_reboot),
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                    )
-                                    Text(
-                                        text = stringResource(R.string.action_soft_reboot_desc),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            },
-                            onClick = {
-                                menuExpanded = false
-                                triggerSoftReboot()
-                            },
-                        )
+                    Box(modifier = Modifier.padding(end = 6.dp)) {
+                        IconButton(
+                            onClick = { menuExpanded = true },
+                            holdDownState = menuExpanded,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.RestartAlt,
+                                contentDescription = stringResource(R.string.action_restart_menu),
+                                tint = MiuixTheme.colorScheme.onBackground,
+                            )
+                        }
+                        OverlayListPopup(
+                            show = menuExpanded,
+                            alignment = PopupPositionProvider.Align.TopEnd,
+                            onDismissRequest = { menuExpanded = false },
+                        ) {
+                            ListPopupColumn {
+                                DropdownImpl(
+                                    text = stringResource(R.string.action_restart_systemui),
+                                    optionSize = 2,
+                                    isSelected = false,
+                                    index = 0,
+                                    onSelectedIndexChange = {
+                                        menuExpanded = false
+                                        triggerRestartSystemUi()
+                                    },
+                                )
+                                DropdownImpl(
+                                    text = stringResource(R.string.action_soft_reboot),
+                                    optionSize = 2,
+                                    isSelected = false,
+                                    index = 1,
+                                    onSelectedIndexChange = {
+                                        menuExpanded = false
+                                        triggerSoftReboot()
+                                    },
+                                )
+                            }
+                        }
                     }
                 },
             )
         },
         bottomBar = {
             NavigationBar(
-                containerColor = navBarSurfaceColor(),
-                tonalElevation = 0.dp,
+                color = navBarSurfaceColor(),
+                showDivider = true,
             ) {
                 NavigationBarItem(
                     selected = tab == 0,
                     onClick = { tab = 0 },
-                    colors = NavigationBarItemDefaults.colors(
-                        indicatorColor = MaterialTheme.colorScheme.primaryContainer,
-                        selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                        selectedTextColor = MaterialTheme.colorScheme.primary,
-                    ),
-                    icon = {
-                        Icon(
-                            imageVector = if (tab == 0) Icons.Rounded.Tune else Icons.Outlined.Tune,
-                            contentDescription = null,
-                        )
-                    },
-                    label = {
-                        Text(
-                            text = stringResource(R.string.nav_native_ui),
-                            fontWeight = if (tab == 0) FontWeight.SemiBold else FontWeight.Normal,
-                        )
-                    },
+                    icon = if (tab == 0) Icons.Rounded.Tune else Icons.Outlined.Tune,
+                    label = stringResource(R.string.nav_native_ui),
                 )
                 NavigationBarItem(
                     selected = tab == 1,
                     onClick = { tab = 1 },
-                    colors = NavigationBarItemDefaults.colors(
-                        indicatorColor = MaterialTheme.colorScheme.primaryContainer,
-                        selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                        selectedTextColor = MaterialTheme.colorScheme.primary,
-                    ),
-                    icon = {
-                        Icon(
-                            imageVector = if (tab == 1) Icons.Rounded.FontDownload else Icons.Outlined.FontDownload,
-                            contentDescription = null,
-                        )
-                    },
-                    label = {
-                        Text(
-                            text = stringResource(R.string.nav_system_fonts),
-                            fontWeight = if (tab == 1) FontWeight.SemiBold else FontWeight.Normal,
-                        )
-                    },
+                    icon = if (tab == 1) Icons.Rounded.FontDownload else Icons.Outlined.FontDownload,
+                    label = stringResource(R.string.nav_system_fonts),
                 )
             }
         },
@@ -325,6 +251,7 @@ private fun ColorOSNativeApp() {
         if (tab == 0) {
             NativeUiScreen(
                 padding = padding,
+                scrollBehavior = scrollBehavior,
                 serviceState = serviceState,
                 onRestartSystemUi = ::triggerRestartSystemUi,
                 onSoftReboot = ::triggerSoftReboot,
@@ -333,6 +260,7 @@ private fun ColorOSNativeApp() {
         } else {
             SystemFontsScreen(
                 padding = padding,
+                scrollBehavior = scrollBehavior,
                 serviceState = serviceState,
                 onFontApplied = { msg -> showRebootHint(msg, restartZygote = true) },
             )

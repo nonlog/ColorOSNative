@@ -1344,10 +1344,8 @@ final class NotificationCards {
                                 && card3.topClip <= clipLimit) {
                             boolean c2Swiped = AospPanelsBridge.shouldForceSwipedOuterCorners(card2.row);
                             boolean c3Swiped = AospPanelsBridge.shouldForceSwipedOuterCorners(view);
-                            if (!c2Swiped) {
+                            if (!c2Swiped && !c3Swiped) {
                                 card2.nextJoined |= JOIN_BOTTOM;
-                            }
-                            if (!c3Swiped) {
                                 card3.nextJoined |= JOIN_TOP;
                             }
                             i2++;
@@ -1495,10 +1493,9 @@ final class NotificationCards {
                                             && card2.stackTop <= (card.stackBottom + gap + card2.alignmentTolerance);
                                     if ((sameSeam(card.stackBottom, card2.stackTop, card.stackX, card2.stackX, card.row.getWidth(), view2.getWidth(), gap, card2.alignmentTolerance)
                                             && card.bottomClip <= gap && card2.topClip <= gap) || expandingOverlapSeam) {
-                                        if (!AospPanelsBridge.shouldForceSwipedOuterCorners(card.row)) {
+                                        boolean c1Swiped = AospPanelsBridge.shouldForceSwipedOuterCorners(card.row);
+                                        if (!c1Swiped && !c2Swiped) {
                                             card.nextJoined |= JOIN_BOTTOM;
-                                        }
-                                        if (!c2Swiped) {
                                             card2.nextJoined |= JOIN_TOP;
                                         }
                                         i4++;

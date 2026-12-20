@@ -2,9 +2,7 @@ package dev.nonlog.colorosnative.ui
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,31 +16,16 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.RestartAlt
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
-import androidx.compose.material3.Text
-import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -52,71 +35,68 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.nonlog.colorosnative.R
 import dev.nonlog.colorosnative.xposed.AppPrefStore
-
-internal enum class SegmentPosition { Single, Top, Middle, Bottom }
-
-private val ShapeSingle = RoundedCornerShape(UiTokens.OuterCardRadius)
-private val ShapeTop = RoundedCornerShape(
-    topStart = UiTokens.OuterCardRadius,
-    topEnd = UiTokens.OuterCardRadius,
-    bottomStart = UiTokens.InnerCardRadius,
-    bottomEnd = UiTokens.InnerCardRadius,
-)
-private val ShapeMiddle = RoundedCornerShape(UiTokens.InnerCardRadius)
-private val ShapeBottom = RoundedCornerShape(
-    topStart = UiTokens.InnerCardRadius,
-    topEnd = UiTokens.InnerCardRadius,
-    bottomStart = UiTokens.OuterCardRadius,
-    bottomEnd = UiTokens.OuterCardRadius,
-)
-
-internal fun segmentShape(position: SegmentPosition): Shape = when (position) {
-    SegmentPosition.Single -> ShapeSingle
-    SegmentPosition.Top -> ShapeTop
-    SegmentPosition.Middle -> ShapeMiddle
-    SegmentPosition.Bottom -> ShapeBottom
-}
+import top.yukonga.miuix.kmp.basic.Button
+import top.yukonga.miuix.kmp.basic.ButtonDefaults
+import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.CardDefaults
+import top.yukonga.miuix.kmp.basic.HorizontalDivider
+import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.SmallTitle
+import top.yukonga.miuix.kmp.basic.Switch
+import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.basic.VerticalDivider
+import top.yukonga.miuix.kmp.squircle.squircleSurface
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
 internal fun VersionPill(versionName: String) {
-    Surface(
-        shape = CircleShape,
-        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
+    Box(
+        modifier = Modifier
+            .squircleSurface(
+                color = MiuixTheme.colorScheme.secondaryContainer,
+                cornerRadius = 10.dp,
+            )
+            .padding(horizontal = 8.dp, vertical = 3.dp),
     ) {
         Text(
             text = "v$versionName",
-            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+            style = MiuixTheme.textStyles.footnote2.copy(fontFeatureSettings = "tnum"),
             fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSecondaryContainer,
+            color = MiuixTheme.colorScheme.onSecondaryContainer,
             maxLines = 1,
             softWrap = false,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
         )
     }
 }
 
 @Composable
 internal fun DisconnectedWarningBanner() {
-    Surface(
-        shape = RoundedCornerShape(UiTokens.HeroCardRadius),
-        color = MaterialTheme.colorScheme.errorContainer,
+    Card(
         modifier = Modifier.fillMaxWidth(),
+        cornerRadius = UiTokens.HeroCardRadius,
+        insideMargin = PaddingValues(16.dp),
+        colors = CardDefaults.defaultColors(
+            color = MiuixTheme.colorScheme.errorContainer,
+            contentColor = MiuixTheme.colorScheme.onErrorContainer,
+        ),
     ) {
         Row(
-            modifier = Modifier.padding(18.dp),
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
                 modifier = Modifier
                     .size(42.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(MaterialTheme.colorScheme.error),
+                    .squircleSurface(
+                        color = MiuixTheme.colorScheme.error,
+                        cornerRadius = 13.dp,
+                    ),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     imageVector = Icons.Outlined.ErrorOutline,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onError,
+                    tint = MiuixTheme.colorScheme.onError,
                     modifier = Modifier.size(22.dp),
                 )
             }
@@ -124,15 +104,15 @@ internal fun DisconnectedWarningBanner() {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = stringResource(R.string.status_inactive_title),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onErrorContainer,
+                    style = MiuixTheme.textStyles.headline1,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MiuixTheme.colorScheme.onErrorContainer,
                 )
-                Spacer(Modifier.height(3.dp))
+                Spacer(Modifier.height(2.dp))
                 Text(
                     text = stringResource(R.string.status_inactive_subtitle),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.88f),
+                    style = MiuixTheme.textStyles.body2,
+                    color = MiuixTheme.colorScheme.onErrorContainer.copy(alpha = 0.85f),
                 )
             }
         }
@@ -150,7 +130,7 @@ internal fun RuntimeStatusHeroCard(
     if (serviceState == AppPrefStore.ServiceState.INACTIVE) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             DisconnectedWarningBanner()
-            QuickActionPillRow(
+            QuickActionRow(
                 onRestartSystemUi = onRestartSystemUi,
                 onSoftReboot = onSoftReboot,
                 inPrimaryHero = false,
@@ -159,24 +139,16 @@ internal fun RuntimeStatusHeroCard(
         return
     }
 
-    val dark = isSystemInDarkTheme()
-    val heroBg = if (dark) {
-        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f)
-    } else {
-        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.68f)
-    }
-    val titleColor = MaterialTheme.colorScheme.onSurface
-    val subColor = MaterialTheme.colorScheme.onSurfaceVariant
-
-    Surface(
-        shape = RoundedCornerShape(UiTokens.HeroCardRadius),
-        color = heroBg,
+    Card(
         modifier = Modifier.fillMaxWidth(),
+        cornerRadius = UiTokens.HeroCardRadius,
+        insideMargin = PaddingValues(16.dp),
+        colors = CardDefaults.defaultColors(
+            color = MiuixTheme.colorScheme.tertiaryContainer,
+            contentColor = MiuixTheme.colorScheme.onTertiaryContainer,
+        ),
     ) {
-        Column(
-            modifier = Modifier.padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
+        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -184,14 +156,16 @@ internal fun RuntimeStatusHeroCard(
                 Box(
                     modifier = Modifier
                         .size(44.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(MaterialTheme.colorScheme.primary),
+                        .squircleSurface(
+                            color = MiuixTheme.colorScheme.primary,
+                            cornerRadius = 14.dp,
+                        ),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.CheckCircle,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onPrimary,
+                        tint = MiuixTheme.colorScheme.onPrimary,
                         modifier = Modifier.size(24.dp),
                     )
                 }
@@ -199,23 +173,23 @@ internal fun RuntimeStatusHeroCard(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = stringResource(R.string.status_active_title),
-                        style = MaterialTheme.typography.titleMedium,
+                        style = MiuixTheme.textStyles.title4,
                         fontWeight = FontWeight.Bold,
-                        color = titleColor,
+                        color = MiuixTheme.colorScheme.onSurface,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
                     Spacer(Modifier.height(2.dp))
                     Text(
                         text = stringResource(R.string.status_active_subtitle, enabledCount, totalCount),
-                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                        color = subColor,
+                        style = MiuixTheme.textStyles.body2.copy(fontFeatureSettings = "tnum"),
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
-            QuickActionPillRow(
+            QuickActionRow(
                 onRestartSystemUi = onRestartSystemUi,
                 onSoftReboot = onSoftReboot,
                 inPrimaryHero = true,
@@ -225,70 +199,72 @@ internal fun RuntimeStatusHeroCard(
 }
 
 @Composable
-private fun QuickActionPillRow(
+private fun QuickActionRow(
     onRestartSystemUi: () -> Unit,
     onSoftReboot: () -> Unit,
     inPrimaryHero: Boolean,
 ) {
     val btnBg = if (inPrimaryHero) {
-        cardSurfaceColor().copy(alpha = if (isSystemInDarkTheme()) 0.82f else 0.92f)
+        MiuixTheme.colorScheme.surfaceContainer.copy(alpha = 0.88f)
     } else {
-        cardSurfaceColor()
+        MiuixTheme.colorScheme.surfaceContainer
     }
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        FilledTonalButton(
+        Button(
             onClick = onRestartSystemUi,
-            shape = CircleShape,
-            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 9.dp),
-            colors = ButtonDefaults.filledTonalButtonColors(
-                containerColor = btnBg,
-                contentColor = MaterialTheme.colorScheme.primary,
+            cornerRadius = 13.dp,
+            minHeight = 42.dp,
+            insideMargin = PaddingValues(horizontal = 12.dp, vertical = 9.dp),
+            colors = ButtonDefaults.buttonColors(
+                color = btnBg,
+                contentColor = MiuixTheme.colorScheme.primary,
             ),
-            modifier = Modifier
-                .weight(1f)
-                .defaultMinSize(minHeight = 40.dp),
+            modifier = Modifier.weight(1f),
         ) {
             Icon(
                 imageVector = Icons.Outlined.Refresh,
                 contentDescription = null,
+                tint = MiuixTheme.colorScheme.primary,
                 modifier = Modifier.size(17.dp),
             )
             Spacer(Modifier.width(6.dp))
             Text(
                 text = stringResource(R.string.action_restart_systemui_short),
-                style = MaterialTheme.typography.labelLarge,
+                style = MiuixTheme.textStyles.body2,
                 fontWeight = FontWeight.SemiBold,
-                maxLines = 2,
+                color = MiuixTheme.colorScheme.primary,
+                maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        FilledTonalButton(
+        Button(
             onClick = onSoftReboot,
-            shape = CircleShape,
-            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 9.dp),
-            colors = ButtonDefaults.filledTonalButtonColors(
-                containerColor = btnBg,
-                contentColor = MaterialTheme.colorScheme.onSurface,
+            cornerRadius = 13.dp,
+            minHeight = 42.dp,
+            insideMargin = PaddingValues(horizontal = 12.dp, vertical = 9.dp),
+            colors = ButtonDefaults.buttonColors(
+                color = btnBg,
+                contentColor = MiuixTheme.colorScheme.onSurface,
             ),
-            modifier = Modifier
-                .weight(1f)
-                .defaultMinSize(minHeight = 40.dp),
+            modifier = Modifier.weight(1f),
         ) {
             Icon(
                 imageVector = Icons.Outlined.RestartAlt,
                 contentDescription = null,
+                tint = MiuixTheme.colorScheme.onSurface,
                 modifier = Modifier.size(17.dp),
             )
             Spacer(Modifier.width(6.dp))
             Text(
                 text = stringResource(R.string.action_soft_reboot_short),
-                style = MaterialTheme.typography.labelLarge,
+                style = MiuixTheme.textStyles.body2,
                 fontWeight = FontWeight.SemiBold,
-                maxLines = 2,
+                color = MiuixTheme.colorScheme.onSurface,
+                maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
         }
@@ -304,27 +280,30 @@ internal fun SectionHeader(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 8.dp, end = 6.dp, bottom = 6.dp),
+            .padding(start = 4.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
+        SmallTitle(
             text = title,
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.primary,
+            textColor = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            insideMargin = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
         )
         if (activeCount != null && totalCount != null) {
-            Surface(
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+            Box(
+                modifier = Modifier
+                    .padding(end = 8.dp)
+                    .squircleSurface(
+                        color = MiuixTheme.colorScheme.secondaryContainer,
+                        cornerRadius = 8.dp,
+                    )
+                    .padding(horizontal = 8.dp, vertical = 2.dp),
             ) {
                 Text(
                     text = stringResource(R.string.status_enabled_count, activeCount, totalCount),
-                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                    style = MiuixTheme.textStyles.footnote2.copy(fontFeatureSettings = "tnum"),
                     fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                    color = MiuixTheme.colorScheme.onSecondaryContainer,
                 )
             }
         }
@@ -332,38 +311,27 @@ internal fun SectionHeader(
 }
 
 @Composable
-internal fun SegmentedItem(
-    position: SegmentPosition,
+internal fun MiuixCardGroup(
+    modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    Surface(
-        shape = segmentShape(position),
-        color = cardSurfaceColor(),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(content = content)
-    }
+    Card(
+        modifier = modifier.fillMaxWidth(),
+        cornerRadius = UiTokens.CardRadius,
+        insideMargin = PaddingValues(0.dp),
+        colors = CardDefaults.defaultColors(
+            color = cardSurfaceColor(),
+            contentColor = MiuixTheme.colorScheme.onSurfaceContainer,
+        ),
+        content = content,
+    )
 }
 
 @Composable
-internal fun ExpressiveSwitch(
-    checked: Boolean,
-    onCheckedChange: ((Boolean) -> Unit)?,
-) {
-    Switch(
-        checked = checked,
-        onCheckedChange = onCheckedChange,
-        thumbContent = if (checked) {
-            {
-                Icon(
-                    imageVector = Icons.Rounded.Check,
-                    contentDescription = null,
-                    modifier = Modifier.size(SwitchDefaults.IconSize),
-                )
-            }
-        } else {
-            null
-        },
+internal fun InsetDivider() {
+    HorizontalDivider(
+        modifier = Modifier.padding(start = 66.dp, end = 16.dp),
+        color = MiuixTheme.colorScheme.dividerLine,
     )
 }
 
@@ -372,33 +340,29 @@ private fun LeadingIconBadge(
     icon: ImageVector,
     active: Boolean,
 ) {
-    val dark = isSystemInDarkTheme()
     val badgeBg by animateColorAsState(
         targetValue = if (active) {
-            MaterialTheme.colorScheme.primaryContainer
-        } else if (dark) {
-            MaterialTheme.colorScheme.surfaceContainerHighest
+            MiuixTheme.colorScheme.tertiaryContainer
         } else {
-            MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f)
+            MiuixTheme.colorScheme.secondaryContainer
         },
         animationSpec = tween(180),
-        label = "iconBadgeBg",
+        label = "miuixIconBg",
     )
     val iconTint by animateColorAsState(
         targetValue = if (active) {
-            MaterialTheme.colorScheme.onPrimaryContainer
+            MiuixTheme.colorScheme.primary
         } else {
-            MaterialTheme.colorScheme.onSurfaceVariant
+            MiuixTheme.colorScheme.onSurfaceVariantSummary
         },
         animationSpec = tween(180),
-        label = "iconBadgeTint",
+        label = "miuixIconTint",
     )
 
     Box(
         modifier = Modifier
             .size(UiTokens.IconBoxSize)
-            .clip(UiTokens.IconBoxShape)
-            .background(badgeBg),
+            .squircleSurface(color = badgeBg, cornerRadius = UiTokens.IconBoxRadius),
         contentAlignment = Alignment.Center,
     ) {
         Icon(
@@ -422,10 +386,10 @@ internal fun SettingSwitchRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .defaultMinSize(minHeight = 68.dp)
+            .defaultMinSize(minHeight = 64.dp)
             .clickable(role = Role.Switch) { onCheckedChange(!checked) }
             .semantics(mergeDescendants = true) {}
-            .padding(horizontal = 16.dp, vertical = 13.dp),
+            .padding(horizontal = UiTokens.RowHorizontalPadding, vertical = UiTokens.RowVerticalPadding),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         LeadingIconBadge(icon = icon, active = checked)
@@ -437,35 +401,30 @@ internal fun SettingSwitchRow(
         ) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface,
+                style = MiuixTheme.textStyles.headline1,
+                fontWeight = FontWeight.Medium,
+                color = MiuixTheme.colorScheme.onSurface,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
             Spacer(Modifier.height(2.dp))
             Text(
                 text = summary,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MiuixTheme.textStyles.body2,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
             )
         }
         if (trailingAction != null) {
             trailingAction()
-            Spacer(Modifier.width(4.dp))
+            Spacer(Modifier.width(8.dp))
         }
-        ExpressiveSwitch(
+        Switch(
             checked = checked,
             onCheckedChange = null,
         )
     }
 }
 
-/**
- * Authentic Android 17 Pixel Settings Two-Target Row:
- * - Tapping the left section opens a dedicated ModalBottomSheet for sub-options.
- * - Tapping the right section toggles the feature Switch independently.
- */
 @Composable
 internal fun SettingTwoTargetRow(
     icon: ImageVector,
@@ -478,14 +437,14 @@ internal fun SettingTwoTargetRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .defaultMinSize(minHeight = 68.dp),
+            .defaultMinSize(minHeight = 64.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(
             modifier = Modifier
                 .weight(1f)
                 .clickable(role = Role.Button, onClick = onOpenDetails)
-                .padding(start = 16.dp, top = 13.dp, bottom = 13.dp, end = 8.dp),
+                .padding(start = UiTokens.RowHorizontalPadding, top = UiTokens.RowVerticalPadding, bottom = UiTokens.RowVerticalPadding, end = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             LeadingIconBadge(icon = icon, active = checked)
@@ -493,20 +452,20 @@ internal fun SettingTwoTargetRow(
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = title,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface,
+                    style = MiuixTheme.textStyles.headline1,
+                    fontWeight = FontWeight.Medium,
+                    color = MiuixTheme.colorScheme.onSurface,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
                     text = summary,
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MiuixTheme.textStyles.body2,
                     color = if (checked) {
-                        MaterialTheme.colorScheme.primary
+                        MiuixTheme.colorScheme.primary
                     } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
+                        MiuixTheme.colorScheme.onSurfaceVariantSummary
                     },
                 )
             }
@@ -514,21 +473,21 @@ internal fun SettingTwoTargetRow(
             Icon(
                 imageVector = Icons.Outlined.ChevronRight,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                tint = MiuixTheme.colorScheme.onSurfaceVariantActions,
                 modifier = Modifier.size(18.dp),
             )
         }
         VerticalDivider(
-            modifier = Modifier.height(28.dp),
-            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
+            modifier = Modifier.height(26.dp),
+            color = MiuixTheme.colorScheme.dividerLine,
         )
         Box(
             modifier = Modifier
                 .clickable(role = Role.Switch) { onCheckedChange(!checked) }
-                .padding(horizontal = 14.dp, vertical = 13.dp),
+                .padding(horizontal = 14.dp, vertical = 14.dp),
             contentAlignment = Alignment.Center,
         ) {
-            ExpressiveSwitch(
+            Switch(
                 checked = checked,
                 onCheckedChange = null,
             )
@@ -550,89 +509,76 @@ internal fun SheetHeaderBlock(
     ) {
         Box(
             modifier = Modifier
-                .size(42.dp)
-                .clip(RoundedCornerShape(14.dp))
-                .background(MaterialTheme.colorScheme.primaryContainer),
+                .size(40.dp)
+                .squircleSurface(
+                    color = MiuixTheme.colorScheme.tertiaryContainer,
+                    cornerRadius = 13.dp,
+                ),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                modifier = Modifier.size(22.dp),
+                tint = MiuixTheme.colorScheme.primary,
+                modifier = Modifier.size(21.dp),
             )
         }
-        Spacer(Modifier.width(14.dp))
+        Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.titleLarge,
+                style = MiuixTheme.textStyles.title4,
                 fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface,
+                color = MiuixTheme.colorScheme.onSurface,
             )
             Spacer(Modifier.height(2.dp))
             Text(
                 text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MiuixTheme.textStyles.body2,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
             )
         }
     }
 }
 
 @Composable
-internal fun SheetSwitchCard(
+internal fun SheetSwitchRow(
     title: String,
     summary: String,
     checked: Boolean,
-    position: SegmentPosition = SegmentPosition.Single,
     onCheckedChange: (Boolean) -> Unit,
 ) {
-    Surface(
-        shape = segmentShape(position),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        modifier = Modifier.fillMaxWidth(),
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 60.dp)
+            .clickable(role = Role.Switch) { onCheckedChange(!checked) }
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(
+        Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .defaultMinSize(minHeight = 62.dp)
-                .clickable(role = Role.Switch) { onCheckedChange(!checked) }
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
+                .weight(1f)
+                .padding(end = 12.dp),
         ) {
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(end = 12.dp),
-            ) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    text = summary,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            ExpressiveSwitch(
-                checked = checked,
-                onCheckedChange = null,
+            Text(
+                text = title,
+                style = MiuixTheme.textStyles.headline1,
+                fontWeight = FontWeight.Medium,
+                color = MiuixTheme.colorScheme.onSurface,
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = summary,
+                style = MiuixTheme.textStyles.body2,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
             )
         }
+        Switch(
+            checked = checked,
+            onCheckedChange = null,
+        )
     }
-}
-
-@Composable
-internal fun InsetDivider() {
-    HorizontalDivider(
-        modifier = Modifier.padding(horizontal = 16.dp),
-        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
-    )
 }
 
 @Composable
@@ -644,31 +590,30 @@ internal fun FontSlotTile(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val dark = isSystemInDarkTheme()
-    val container = cardSurfaceColor()
     val badgeBg = if (isCustom) {
-        MaterialTheme.colorScheme.primaryContainer
-    } else if (dark) {
-        MaterialTheme.colorScheme.surfaceContainerHighest
+        MiuixTheme.colorScheme.tertiaryContainer
     } else {
-        MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f)
+        MiuixTheme.colorScheme.secondaryContainer
     }
     val glyphColor = if (isCustom) {
-        MaterialTheme.colorScheme.onPrimaryContainer
+        MiuixTheme.colorScheme.primary
     } else {
-        MaterialTheme.colorScheme.onSurfaceVariant
+        MiuixTheme.colorScheme.onSurfaceVariantSummary
     }
 
-    Surface(
-        shape = RoundedCornerShape(UiTokens.BentoCardRadius),
-        color = container,
+    Card(
         modifier = modifier
-            .defaultMinSize(minHeight = 132.dp)
-            .clip(RoundedCornerShape(UiTokens.BentoCardRadius))
-            .clickable(role = Role.Button, onClick = onClick),
+            .defaultMinSize(minHeight = 128.dp),
+        cornerRadius = UiTokens.BentoCardRadius,
+        insideMargin = PaddingValues(15.dp),
+        colors = CardDefaults.defaultColors(
+            color = cardSurfaceColor(),
+            contentColor = MiuixTheme.colorScheme.onSurfaceContainer,
+        ),
+        onClick = onClick,
     ) {
         Column(
-            modifier = Modifier.padding(16.dp),
+            modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
             Row(
@@ -678,56 +623,58 @@ internal fun FontSlotTile(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(40.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(badgeBg),
+                        .size(38.dp)
+                        .squircleSurface(color = badgeBg, cornerRadius = 11.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
                         text = glyph,
-                        style = MaterialTheme.typography.titleMedium,
+                        style = MiuixTheme.textStyles.headline1,
                         fontWeight = FontWeight.Bold,
                         color = glyphColor,
                     )
                 }
                 if (isCustom) {
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                    Box(
+                        modifier = Modifier
+                            .squircleSurface(
+                                color = MiuixTheme.colorScheme.tertiaryContainer,
+                                cornerRadius = 8.dp,
+                            )
+                            .padding(horizontal = 8.dp, vertical = 3.dp),
                     ) {
                         Text(
                             text = stringResource(R.string.font_slot_customized),
-                            style = MaterialTheme.typography.labelSmall,
+                            style = MiuixTheme.textStyles.footnote2,
                             fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                            color = MiuixTheme.colorScheme.primary,
                         )
                     }
                 } else {
                     Icon(
                         imageVector = Icons.Outlined.ChevronRight,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                        tint = MiuixTheme.colorScheme.onSurfaceVariantActions,
                         modifier = Modifier.size(18.dp),
                     )
                 }
             }
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(14.dp))
             Column {
                 Text(
                     text = title,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface,
+                    style = MiuixTheme.textStyles.headline1,
+                    fontWeight = FontWeight.Medium,
+                    color = MiuixTheme.colorScheme.onSurface,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
                     text = currentValue,
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MiuixTheme.textStyles.body2,
                     fontWeight = if (isCustom) FontWeight.Medium else FontWeight.Normal,
-                    color = if (isCustom) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (isCustom) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurfaceVariantSummary,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )

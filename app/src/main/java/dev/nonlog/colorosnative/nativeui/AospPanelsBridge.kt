@@ -808,6 +808,8 @@ object AospPanelsBridge {
     @Volatile private var hasOplusBlurFramework: Boolean = false
     @Volatile private var headerMediumTypeface: Typeface? = null
     @Volatile private var activeSwipedRowRef: WeakReference<View>? = null
+    @Volatile private var magneticDetachedRowRef: WeakReference<View>? = null
+    @Volatile private var magneticManagerBound: Boolean = false
     @Volatile private var statBatteryTransXMethod: Method? = null
     @Volatile private var statBatteryTransXResolved = false
 
@@ -1152,20 +1154,45 @@ object AospPanelsBridge {
     }
 
     @JvmStatic
-    fun shouldForceSwipedOuterCorners(row: View?): Boolean {
+    fun setMagneticManagerActive(active: Boolean) {
+        magneticManagerBound = active
+        if (!active) {
+            magneticDetachedRowRef = null
+        }
+    }
+
+    @JvmStatic
+    fun setMagneticDetachedRow(row: View?) {
+        val prev = magneticDetachedRowRef?.get()
+        if (prev === row) return
+        magneticDetachedRowRef = if (row != null) WeakReference(row) else null
+        prev?.let {
+            it.invalidate()
+            (it.parent as? View)?.invalidate()
+        }
+        row?.let {
+            it.invalidate()
+            (it.parent as? View)?.invalidate()
+        }
+    }
+
+    @JvmStatic
+    fun isRowSwiping(row: View?): Boolean {
         if (row == null) return false
         val density = row.resources.displayMetrics.density
         val absTx = maxOf(abs(computeInnerContentSwipeTx(row)), abs(row.translationX))
-        // 20dp threshold + primary touched row check keeps magnetic neighbors (0.12x / 0.04x) connected at 4dp
-        if (absTx <= 20f * density) return false
-        val active = activeSwipedRowRef?.get()
-        if (active != null && active !== row && active.isAttachedToWindow) {
-            val activeTx = maxOf(abs(computeInnerContentSwipeTx(active)), abs(active.translationX))
-            if (activeTx > 2f * density && absTx < 46f * density) {
-                return false
-            }
-        }
-        return true
+        return absTx > 6f * density
+    }
+
+    @JvmStatic
+    fun shouldForceSwipedOuterCorners(row: View?): Boolean {
+        if (row == null) return false
+        if (row === magneticDetachedRowRef?.get()) return true
+        val density = row.resources.displayMetrics.density
+        val absTx = maxOf(abs(computeInnerContentSwipeTx(row)), abs(row.translationX))
+        // Native Android 17 keeps 4dp connected seams throughout magnetic adsorption (PULLING, visual <= 36dp)
+        // and only transitions to 24dp outer rounded corners once detached (>= 72dp detach threshold or DETACHED state).
+        return absTx >= 72f * density
     }
 
     @JvmStatic
@@ -2915,7 +2942,7 @@ object AospPanelsBridge {
         }
 
         val touch = cardTouchStates[row]
-        val swiping = shouldForceSwipedOuterCorners(row)
+        val swiping = isRowSwiping(row)
         if (touch != null && touch.pressed && !touch.suppressed && !swiping) {
             ripple.setHotspot(touch.localX, touch.localY)
             ripple.state = PRESSED_ENABLED_STATE
@@ -3146,7 +3173,7 @@ object AospPanelsBridge {
                 state.localY = ev.y
                 if (state.pressed) {
                     val slop = ViewConfiguration.get(row.context).scaledTouchSlop * 1.25f
-                    if (abs(ev.x - state.downX) > slop || abs(ev.y - state.downY) > slop || shouldForceSwipedOuterCorners(row)) {
+                    if (abs(ev.x - state.downX) > slop || abs(ev.y - state.downY) > slop || isRowSwiping(row)) {
                         state.pressed = false
                         updateHunForegroundRipple(row, state)
                         row.invalidate()
@@ -3177,7 +3204,7 @@ object AospPanelsBridge {
             )
         }
         if (state.suppressed) return
-        val nextPressed = !reverse && !shouldForceSwipedOuterCorners(row)
+        val nextPressed = !reverse && !isRowSwiping(row)
         if (state.pressed != nextPressed) {
             state.pressed = nextPressed
             updateHunForegroundRipple(row, state)
