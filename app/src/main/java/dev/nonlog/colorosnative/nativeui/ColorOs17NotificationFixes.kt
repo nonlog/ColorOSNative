@@ -9199,8 +9199,8 @@ internal object ColorOs17NotificationFixes {
                 val outerCtrlField = runCatching { cbCls.getDeclaredField("this\$0").apply { isAccessible = true } }.getOrNull()
                 var cachedCtrlSwipeHelperField: Field? = null
                 var cachedMenuExposedViewField: Field? = null
-                @Volatile var pinnedChildDownTime = -1L
-                @Volatile var pinnedChildRef: WeakReference<View>? = null
+                var pinnedChildDownTime = -1L
+                var pinnedChildRef: WeakReference<View>? = null
 
                 val canDismissMethod = runCatching {
                     cbCls.getDeclaredMethod("canChildBeDismissed", View::class.java).apply { isAccessible = true }

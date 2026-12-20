@@ -98,7 +98,7 @@ internal object NativeFrameworkHooker {
                         val groupKey = Reflect.callMethod(rec, "getGroupKey") as? String
                         if (groupKey.isNullOrEmpty()) return@synchronized
                         val mapKey = "$userId|$pkg|$groupKey"
-                        val isSummary = notif.isGroupSummary
+                        val isSummary = (notif.flags and Notification.FLAG_GROUP_SUMMARY) != 0
                         when (reason) {
                             2 -> {
                                 if (!isSummary) {
@@ -126,7 +126,7 @@ internal object NativeFrameworkHooker {
                                                 val item = list[idx] ?: continue
                                                 if (item === rec) continue
                                                 val cNotif = Reflect.callMethod(item, "getNotification") as? Notification ?: continue
-                                                if (cNotif.isGroupSummary) continue
+                                                if ((cNotif.flags and Notification.FLAG_GROUP_SUMMARY) != 0) continue
                                                 val cGroupKey = Reflect.callMethod(item, "getGroupKey") as? String ?: continue
                                                 if (cGroupKey != groupKey) continue
                                                 val cSbn = Reflect.callMethod(item, "getSbn") ?: continue
