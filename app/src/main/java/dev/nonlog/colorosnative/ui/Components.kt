@@ -33,6 +33,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import dev.nonlog.colorosnative.R
 import dev.nonlog.colorosnative.xposed.AppPrefStore
 import top.yukonga.miuix.kmp.basic.Button
@@ -218,26 +219,27 @@ private fun QuickActionRow(
             onClick = onRestartSystemUi,
             cornerRadius = 13.dp,
             minHeight = 42.dp,
-            insideMargin = PaddingValues(horizontal = 12.dp, vertical = 9.dp),
+            insideMargin = PaddingValues(horizontal = 8.dp, vertical = 9.dp),
             colors = ButtonDefaults.buttonColors(
                 color = btnBg,
                 contentColor = MiuixTheme.colorScheme.primary,
             ),
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.weight(1.15f),
         ) {
             Icon(
                 imageVector = Icons.Outlined.Refresh,
                 contentDescription = null,
                 tint = MiuixTheme.colorScheme.primary,
-                modifier = Modifier.size(17.dp),
+                modifier = Modifier.size(16.dp),
             )
-            Spacer(Modifier.width(6.dp))
+            Spacer(Modifier.width(5.dp))
             Text(
                 text = stringResource(R.string.action_restart_systemui_short),
-                style = MiuixTheme.textStyles.body2,
+                style = MiuixTheme.textStyles.body2.copy(fontSize = 13.sp),
                 fontWeight = FontWeight.SemiBold,
                 color = MiuixTheme.colorScheme.primary,
                 maxLines = 1,
+                softWrap = false,
                 overflow = TextOverflow.Ellipsis,
             )
         }
@@ -245,26 +247,27 @@ private fun QuickActionRow(
             onClick = onSoftReboot,
             cornerRadius = 13.dp,
             minHeight = 42.dp,
-            insideMargin = PaddingValues(horizontal = 12.dp, vertical = 9.dp),
+            insideMargin = PaddingValues(horizontal = 8.dp, vertical = 9.dp),
             colors = ButtonDefaults.buttonColors(
                 color = btnBg,
                 contentColor = MiuixTheme.colorScheme.onSurface,
             ),
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.weight(0.85f),
         ) {
             Icon(
                 imageVector = Icons.Outlined.RestartAlt,
                 contentDescription = null,
                 tint = MiuixTheme.colorScheme.onSurface,
-                modifier = Modifier.size(17.dp),
+                modifier = Modifier.size(16.dp),
             )
-            Spacer(Modifier.width(6.dp))
+            Spacer(Modifier.width(5.dp))
             Text(
                 text = stringResource(R.string.action_soft_reboot_short),
-                style = MiuixTheme.textStyles.body2,
+                style = MiuixTheme.textStyles.body2.copy(fontSize = 13.sp),
                 fontWeight = FontWeight.SemiBold,
                 color = MiuixTheme.colorScheme.onSurface,
                 maxLines = 1,
+                softWrap = false,
                 overflow = TextOverflow.Ellipsis,
             )
         }
