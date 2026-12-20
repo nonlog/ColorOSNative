@@ -9537,7 +9537,7 @@ internal object ColorOs17NotificationFixes {
     private var cachedNsslStatusBarStateField: Field? = null
 
     private fun isFooterOnRestingKeyguard(footer: View): Boolean {
-        if (latestLsCenterActive || AospPanelsBridge.isShadeDecorOpen() || AospPanelsBridge.currentQsExpansion() >= 0.02f) {
+        if (latestLsCenterActive || AospPanelsBridge.isShadeDecorOpen() || AospPanelsBridge.currentQsExpansion >= 0.02f) {
             return false
         }
         val parent = footer.parent as? View ?: return false
