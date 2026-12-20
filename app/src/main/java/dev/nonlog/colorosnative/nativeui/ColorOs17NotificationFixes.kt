@@ -3341,6 +3341,13 @@ internal object ColorOs17NotificationFixes {
                                 AospPanelsBridge.isNotificationCardsEnabled() &&
                                 !isShelfOnKeyguard(shelf)
                             ) {
+                                if (AospPanelsBridge.isMidQsExpansion() && AospPanelsBridge.currentQsExpansionFraction() > 0.18f) {
+                                    if (AospPanelsBridge.currentQsExpansionFraction() >= 0.45f) {
+                                        if (shelf.visibility == View.VISIBLE) shelf.visibility = View.INVISIBLE
+                                        if (shelf.alpha != 0f) shelf.alpha = 0f
+                                    }
+                                    return@let
+                                }
                                 syncShelfHorizontalAlignment(shelf)
                                 val allowOverflow = unlockedShelfOverflowActive[shelf] == true
                                 val packedCount = syncVisibleRowShelfIcons(

@@ -64,7 +64,9 @@ final class NotificationCards {
     private int boundPasses;
     private Method childrenAnimating;
     private Method childrenContainer;
+    private Class<?> childrenContainerType;
     private Method childrenExpanded;
+    private long lastMidQsUpdateMs;
     private Method clipBottom;
     private Method clipTop;
     private int collapsedLayout;
@@ -272,6 +274,10 @@ final class NotificationCards {
         this.corners = Reflect.field(type, "mCornerRadii");
         this.drawableAlpha = Reflect.field(type, "mDrawableAlpha");
         this.actualHeight = this.rowType.getMethod("getActualHeight", new Class[0]);
+        try {
+            this.childrenContainerType = panelRuntime.type("com.android.systemui.statusbar.notification.stack.NotificationChildrenContainer");
+        } catch (Throwable ignored) {
+        }
         this.actualHeight.setAccessible(true);
         this.rowTranslation = optional(this.rowType, "getTranslation");
         installStackMotion(panelRuntime);
@@ -777,7 +783,6 @@ final class NotificationCards {
                 this.nativeBlurProxy = Reflect.method(panelRuntime.type("com.oplus.systemui.statusbar.notification.row.NotificationBackgroundViewExtImp"), "getViewBlurProxy", new Class[0]);
             } catch (Exception unused) {
             }
-            deoptimizeOverlayMethod(panelRuntime, method);
             try {
                 deoptimizeOverlayMethod(panelRuntime, Reflect.method(panelRuntime.type("com.android.systemui.statusbar.notification.row.ActivatableNotificationView"), "applyRoundnessAndInvalidate", new Class[0]));
             } catch (Exception unused2) {
@@ -1164,6 +1169,16 @@ final class NotificationCards {
                     this.darkToken = resources.getIdentifier("system_surface_container_dark", "color", "android");
                     this.lightToken = resources.getIdentifier("system_surface_container_light", "color", "android");
                     this.outerMargin = resources.getIdentifier("notification_2025_margin", "dimen", "android");
+                } else if (AospPanelsBridge.isMidQsExpansion() && !this.rows.isEmpty()) {
+                    float qsFrac = AospPanelsBridge.currentQsExpansionFraction();
+                    if (qsFrac >= 0.48f) {
+                        return;
+                    }
+                    long nowMs = SystemClock.uptimeMillis();
+                    if (nowMs - this.lastMidQsUpdateMs < 40L) {
+                        return;
+                    }
+                    this.lastMidQsUpdateMs = nowMs;
                 }
                 Context context = view.getContext();
                 int i2 = 0;
@@ -1338,6 +1353,9 @@ final class NotificationCards {
     }
 
     private boolean isGroupContainer(ViewGroup viewGroup) {
+        if (this.childrenContainerType != null) {
+            return this.childrenContainerType.isInstance(viewGroup);
+        }
         try {
             for (int idx = 0; idx < viewGroup.getChildCount(); idx++) {
                 View ch = viewGroup.getChildAt(idx);

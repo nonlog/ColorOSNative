@@ -88,10 +88,7 @@ final class ShadePullMotion {
                 return lambda$install$1(method3, field3, field2, chain);
             }
         });
-        String[] strArr = {"updateExpansion", "setClippingBounds"};
-        for (int i = 0; i < 2; i++) {
-            this.runtime.module.deoptimize(cls.getDeclaredMethod(strArr[i], new Class[0]));
-        }
+        this.runtime.module.deoptimize(cls.getDeclaredMethod("setClippingBounds", new Class[0]));
         this.runtime.module.deoptimize(cls.getDeclaredMethod("calculateBottomPosition", Float.TYPE));
         try {
             this.runtime.module.hook(Reflect.method(clsType, "setIsExpanded", Boolean.TYPE)).setId("native-panels:compact-shade-opening-scroll").setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(openingScrollHook(clsType));

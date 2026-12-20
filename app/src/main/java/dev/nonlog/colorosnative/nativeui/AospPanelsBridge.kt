@@ -1056,13 +1056,22 @@ object AospPanelsBridge {
     @JvmStatic
     fun requestImmediateCardsFrame(anchorView: View?) {
         if (anchorView == null || !isNotificationCardsEnabled()) return
-        lastStandaloneDriveUptimeMs = 0L
         val root = anchorView.rootView ?: anchorView
         if (!root.isAttachedToWindow) return
+        // When ShadeDecor is open, ShadeDecor.onPreDraw already runs NotificationCards.update(frame)
+        // on every traversal; avoid scheduling a duplicate CALLBACK_ANIMATION cardsUpdate pass!
+        if (shadeDecorCurrentlyOpen && isCombinedQsEnabled()) {
+            root.postInvalidateOnAnimation()
+            return
+        }
+        lastStandaloneDriveUptimeMs = 0L
         if (!pendingRowGeometrySync.add(root)) return
         root.postOnAnimation {
             pendingRowGeometrySync.remove(root)
             if (root.isAttachedToWindow && isNotificationCardsEnabled()) {
+                if (shadeDecorCurrentlyOpen && isCombinedQsEnabled()) {
+                    return@postOnAnimation
+                }
                 val nssl = resolveNsslInWindow(root)
                 if (nssl != null && (nssl.visibility != View.VISIBLE || nssl.alpha <= 0.01f)) {
                     return@postOnAnimation
