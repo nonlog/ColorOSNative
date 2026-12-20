@@ -86,12 +86,14 @@ internal object ColorOs17NotificationFixes {
     private val touchScaleAnimators = Collections.synchronizedMap(WeakHashMap<Any, Boolean>())
     private val surfaceOwners = Collections.synchronizedMap(WeakHashMap<View, WeakReference<View>>())
     private val hunStyledRows = Collections.synchronizedMap(WeakHashMap<View, Boolean>())
+    private val hunStyledDark = Collections.synchronizedMap(WeakHashMap<View, Boolean>())
     private val savedHunOutlines = Collections.synchronizedMap(WeakHashMap<View, Pair<WeakReference<ViewOutlineProvider>?, Boolean>>())
     private val swipeThresholdArmed = Collections.synchronizedMap(WeakHashMap<View, Boolean>())
     private val watchedTimeViews = Collections.synchronizedMap(WeakHashMap<TextView, Boolean>())
     private val recordedDateTimeMillis = Collections.synchronizedMap(WeakHashMap<TextView, Long>())
     private val keyguardHiddenHeaders = Collections.synchronizedMap(WeakHashMap<View, Boolean>())
     private val groupChildClearedSlotTriggered = Collections.synchronizedMap(WeakHashMap<View, Boolean>())
+    private val rowContrastStamps = Collections.synchronizedMap(WeakHashMap<View, Long>())
     private val drawingHunBg = ThreadLocal<Boolean>()
     @Volatile private var cachedExpandableRowClass: Class<*>? = null
     @Volatile private var cachedOplusCustomRowClass: Class<*>? = null
@@ -305,6 +307,7 @@ internal object ColorOs17NotificationFixes {
         val headerlessRow: Int = res.getIdentifier("notification_headerless_view_row", "id", "android")
         val appNameText: Int = res.getIdentifier("app_name_text", "id", "android")
         val convText: Int = res.getIdentifier("conversation_text", "id", "android")
+        val messageName: Int = res.getIdentifier("message_name", "id", "android")
         val expandPill: Int = res.getIdentifier("expand_button_pill", "id", "android")
         val expandBtn: Int = res.getIdentifier("expand_button", "id", "android")
         val expandNum: Int = res.getIdentifier("expand_button_number", "id", "android")
@@ -363,7 +366,7 @@ internal object ColorOs17NotificationFixes {
     @Volatile private var dateTimeMillisField: Field? = null
     @Volatile private var geminiSummarySyncer: ((View) -> Unit)? = null
     @Volatile private var geminiSingleRowHeaderSyncer: ((View) -> Unit)? = null
-    @Volatile private var hunContrastSyncer: ((View) -> Unit)? = null
+    @Volatile private var hunContrastSyncer: ((View, Boolean) -> Unit)? = null
     @Volatile private var dateTimeFieldResolved = false
     @Volatile private var activeMagneticRowManager: Any? = null
     @Volatile private var magneticIsDismissibleMethod: Method? = null
@@ -730,10 +733,16 @@ internal object ColorOs17NotificationFixes {
                 loader
             ) ?: return
             val modeClass = Reflect.findClassIfExists(
+                "com.oplus.systemui.notification.row.material.MaterialColorMode",
+                loader
+            ) ?: Reflect.findClassIfExists(
                 "com.oplus.systemui.notification.row.material.NotificationMaterialColorMode",
                 loader
             )
             val blurClass = Reflect.findClassIfExists(
+                "com.oplus.systemui.notification.row.material.NotificationBlurMode",
+                loader
+            ) ?: Reflect.findClassIfExists(
                 "com.oplus.systemui.notification.row.material.NotificationMaterialBlurMode",
                 loader
             )
@@ -756,6 +765,32 @@ internal object ColorOs17NotificationFixes {
                         "com.oplus.systemui.notification.row.material.NotificationMaterialColorConfig",
                         loader
                     ) ?: return
+                    val instance = runCatching {
+                        configClass.getDeclaredField("INSTANCE").apply { isAccessible = true }.get(null)
+                    }.getOrNull()
+                    if (instance != null) {
+                        val lightField = runCatching {
+                            configClass.getDeclaredField("couiColorPrimaryNeutralLight").apply { isAccessible = true }
+                        }.getOrNull()
+                        val darkField = runCatching {
+                            configClass.getDeclaredField("couiColorPrimaryNeutralDark").apply { isAccessible = true }
+                        }.getOrNull()
+                        val l0 = runCatching { lightField?.getInt(null) ?: 0 }.getOrDefault(0)
+                        val d0 = runCatching { darkField?.getInt(null) ?: 0 }.getOrDefault(0)
+                        if (l0 == 0 || d0 == 0 || l0 == d0) {
+                            runCatching {
+                                configClass.getDeclaredMethod("loadConfig", String::class.java)
+                                    .apply { isAccessible = true }
+                                    .invoke(instance, "cosnative")
+                            }
+                        }
+                        val l1 = runCatching { lightField?.getInt(null) ?: 0 }.getOrDefault(0)
+                        val d1 = runCatching { darkField?.getInt(null) ?: 0 }.getOrDefault(0)
+                        if (l1 != 0 && d1 != 0 && l1 != d1) {
+                            palettesInitialized.set(true)
+                        }
+                        return
+                    }
                     val companionField = configClass.getDeclaredField("Companion").apply { isAccessible = true }
                     val companion = companionField.get(null) ?: return
                     val getNormalLight = companion.javaClass.getMethod("getNORMAL_LIGHT")
@@ -814,16 +849,22 @@ internal object ColorOs17NotificationFixes {
                 })
             }
 
+            colorExImplClass?.declaredMethods?.filter {
+                it.name == "getColorModeForRow" ||
+                    it.name == "getBlurModeForRow" ||
+                    (it.name == "updateNotificationColorMode" && it.parameterCount == 1)
+            }?.forEach { deoptimizeSafe(it) }
+
             ctrlClass.declaredMethods.firstOrNull {
                 it.name == "getMaterialColorModeForRow" && it.parameterCount == 2
             }?.let { method ->
-                deoptimizeSafe(method)
                 ModuleRuntime.hookFast("panels:cos17-notif-row-colormode", method, XposedInterface.Hooker { chain ->
                     val res = chain.proceed()
                     val row = chain.args.getOrNull(0) as? View
                     if (!AospPanelsBridge.isNotificationCardsEnabled() || res == null) return@Hooker res
                     val modeAod = enumConst(modeClass, "PANORAMIC_AOD")
-                    if (res !== modeAod) {
+                    val modeColorNotif = enumConst(modeClass, "COLOR_NOTIFICATION")
+                    if (res !== modeAod && res !== modeColorNotif) {
                         ensureNormalPalettesLoaded()
                         val target = if (isNightContext(chain.thisObject, ctrlContextField, row)) {
                             enumConst(modeClass, "NORMAL_DARK")
@@ -840,7 +881,6 @@ internal object ColorOs17NotificationFixes {
             ctrlClass.declaredMethods.firstOrNull {
                 it.name == "getMaterialBlurModeForRow" && it.parameterCount == 2
             }?.let { method ->
-                deoptimizeSafe(method)
                 ModuleRuntime.hookFast("panels:cos17-notif-row-blurmode", method, XposedInterface.Hooker { chain ->
                     val res = chain.proceed()
                     val row = chain.args.getOrNull(0) as? View
@@ -859,16 +899,17 @@ internal object ColorOs17NotificationFixes {
                 })
             }
 
-            colorExImplClass?.declaredMethods?.firstOrNull {
+            val applyColorModeForRowMethod = colorExImplClass?.declaredMethods?.firstOrNull {
                 it.name == "applyColorModeForRow" && it.parameterCount == 2
-            }?.let { method ->
-                deoptimizeSafe(method)
+            }
+            applyColorModeForRowMethod?.let { method ->
                 ModuleRuntime.hookFast("panels:cos17-apply-row-colormode", method, XposedInterface.Hooker { chain ->
                     val row = chain.args.getOrNull(0) as? View
                     if (!AospPanelsBridge.isNotificationCardsEnabled()) return@Hooker chain.proceed()
                     val mode = chain.args.getOrNull(1)
                     val modeAod = enumConst(modeClass, "PANORAMIC_AOD")
-                    if (mode != null && mode !== modeAod) {
+                    val modeColorNotif = enumConst(modeClass, "COLOR_NOTIFICATION")
+                    if (mode != null && mode !== modeAod && mode !== modeColorNotif) {
                         ensureNormalPalettesLoaded()
                         val replacement = if (isNightContext(chain.thisObject, exContextField, row)) {
                             enumConst(modeClass, "NORMAL_DARK")
@@ -884,7 +925,7 @@ internal object ColorOs17NotificationFixes {
                                     geminiSummarySyncer?.invoke(it)
                                 }
                                 geminiSingleRowHeaderSyncer?.invoke(row)
-                                hunContrastSyncer?.invoke(row)
+                                hunContrastSyncer?.invoke(row, true)
                                 syncRowTimestampDividers(row)
                             }
                             return@Hooker out
@@ -896,8 +937,50 @@ internal object ColorOs17NotificationFixes {
                             geminiSummarySyncer?.invoke(it)
                         }
                         geminiSingleRowHeaderSyncer?.invoke(row)
-                        hunContrastSyncer?.invoke(row)
+                        hunContrastSyncer?.invoke(row, true)
                         syncRowTimestampDividers(row)
+                    }
+                    out
+                })
+            }
+
+            colorExImplClass?.declaredMethods?.firstOrNull {
+                it.name == "applyColorModeForHeadsUp" && it.parameterCount == 2
+            }?.let { method ->
+                ModuleRuntime.hookFast("panels:cos17-apply-hun-colormode", method, XposedInterface.Hooker { chain ->
+                    val out = chain.proceed()
+                    if (!AospPanelsBridge.isNotificationCardsEnabled()) return@Hooker out
+                    val row = chain.args.getOrNull(0) as? View ?: return@Hooker out
+                    val isColorized = runCatching {
+                        extractNotificationSbn(row)?.notification?.isColorized == true
+                    }.getOrDefault(false)
+                    if (!isColorized) {
+                        ensureNormalPalettesLoaded()
+                        val target = if (isNightContext(chain.thisObject, exContextField, row)) {
+                            enumConst(modeClass, "NORMAL_DARK")
+                        } else {
+                            enumConst(modeClass, "NORMAL_LIGHT")
+                        }
+                        if (target != null && chain.thisObject != null && applyColorModeForRowMethod != null) {
+                            runCatching { applyColorModeForRowMethod.invoke(chain.thisObject, row, target) }
+                        }
+                        hunContrastSyncer?.invoke(row, true)
+                        syncRowTimestampDividers(row)
+                    }
+                    out
+                })
+            }
+
+            colorExImplClass?.declaredMethods?.firstOrNull {
+                it.name == "updateColorOnModeChanged" && it.parameterCount == 1
+            }?.let { method ->
+                ModuleRuntime.hookFast("panels:cos17-update-row-uimode", method, XposedInterface.Hooker { chain ->
+                    val out = chain.proceed()
+                    if (AospPanelsBridge.isNotificationCardsEnabled()) {
+                        (chain.args.getOrNull(0) as? View)?.let { row ->
+                            hunContrastSyncer?.invoke(row, true)
+                            syncRowTimestampDividers(row)
+                        }
                     }
                     out
                 })
@@ -4172,6 +4255,101 @@ internal object ColorOs17NotificationFixes {
                     }
                     runCatching { tintColorField?.setInt(t, surfaceColor) }
                 }
+                hunContrastSyncer?.invoke(row, false)
+            }
+
+            fun hasOpaqueCustomContentBackground(v: View, rootStop: View): Boolean {
+                var cur: View? = v
+                var depth = 0
+                while (cur != null && depth < 14) {
+                    depth++
+                    val cName = cur.javaClass.name
+                    if (cName.endsWith("NotificationContentView") ||
+                        cName.endsWith("ExpandableNotificationRow") ||
+                        cName.endsWith("GroupOverlayContainerView")
+                    ) {
+                        break
+                    }
+                    val bg = cur.background
+                    if (bg != null && bg !is RippleDrawable) {
+                        val opaque = when (bg) {
+                            is ColorDrawable -> Color.alpha(bg.color) >= 40
+                            is GradientDrawable -> (bg.color?.defaultColor?.let { Color.alpha(it) } ?: 0) >= 40
+                            is LayerDrawable -> false
+                            else -> bg.alpha >= 40
+                        }
+                        if (opaque) return true
+                    }
+                    if (cur === rootStop) break
+                    cur = cur.parent as? View
+                }
+                return false
+            }
+
+            fun normalizeNeutralSpansIfNeeded(tv: TextView, isDark: Boolean, primaryColor: Int) {
+                val cs = tv.text as? android.text.Spanned ?: return
+                val len = cs.length
+                if (len <= 0) return
+                val fgSpans = cs.getSpans(0, len, android.text.style.ForegroundColorSpan::class.java)
+                val taSpans = cs.getSpans(0, len, android.text.style.TextAppearanceSpan::class.java)
+                if (fgSpans.isNullOrEmpty() && taSpans.isNullOrEmpty()) return
+                var ssb: android.text.SpannableStringBuilder? = null
+                if (!fgSpans.isNullOrEmpty()) {
+                    for (sp in fgSpans) {
+                        val c = sp.foregroundColor
+                        if (Color.alpha(c) < 32) continue
+                        val r = Color.red(c)
+                        val g = Color.green(c)
+                        val b = Color.blue(c)
+                        val luma = (0.2126f * r + 0.7152f * g + 0.0722f * b) / 255f
+                        val chroma = (maxOf(r, maxOf(g, b)) - minOf(r, minOf(g, b))) / 255f
+                        if (chroma <= 0.25f && ((isDark && luma < 0.50f) || (!isDark && luma > 0.58f))) {
+                            val builder = ssb ?: android.text.SpannableStringBuilder(cs).also { ssb = it }
+                            val st = builder.getSpanStart(sp)
+                            val en = builder.getSpanEnd(sp)
+                            val fl = builder.getSpanFlags(sp)
+                            if (st >= 0 && en > st) {
+                                builder.removeSpan(sp)
+                                builder.setSpan(android.text.style.ForegroundColorSpan(primaryColor), st, en, fl)
+                            }
+                        }
+                    }
+                }
+                if (!taSpans.isNullOrEmpty()) {
+                    for (sp in taSpans) {
+                        val c = sp.textColor?.defaultColor ?: continue
+                        if (Color.alpha(c) < 32) continue
+                        val r = Color.red(c)
+                        val g = Color.green(c)
+                        val b = Color.blue(c)
+                        val luma = (0.2126f * r + 0.7152f * g + 0.0722f * b) / 255f
+                        val chroma = (maxOf(r, maxOf(g, b)) - minOf(r, minOf(g, b))) / 255f
+                        if (chroma <= 0.25f && ((isDark && luma < 0.50f) || (!isDark && luma > 0.58f))) {
+                            val builder = ssb ?: android.text.SpannableStringBuilder(cs).also { ssb = it }
+                            val st = builder.getSpanStart(sp)
+                            val en = builder.getSpanEnd(sp)
+                            val fl = builder.getSpanFlags(sp)
+                            if (st >= 0 && en > st) {
+                                builder.removeSpan(sp)
+                                builder.setSpan(
+                                    android.text.style.TextAppearanceSpan(
+                                        sp.family,
+                                        sp.textStyle,
+                                        sp.textSize,
+                                        ColorStateList.valueOf(primaryColor),
+                                        sp.linkTextColor,
+                                    ),
+                                    st,
+                                    en,
+                                    fl,
+                                )
+                            }
+                        }
+                    }
+                }
+                if (ssb != null) {
+                    tv.text = ssb
+                }
             }
 
             fun normalizeHunSubtreeTextContrast(hunRoot: View, row: View, isDark: Boolean) {
@@ -4179,10 +4357,10 @@ internal object ColorOs17NotificationFixes {
                 val primaryColor = if (isDark) 0xFFE1E3E3.toInt() else 0xFF191C1C.toInt()
                 val secondaryColor = if (isDark) 0xFFBFC8C9.toInt() else 0xFF40484C.toInt()
                 val accentColor = resolvePrimaryAccentColor(row.context)
-                val stack = ArrayDeque<View>(24)
+                val stack = ArrayDeque<View>(28)
                 stack.add(hunRoot)
                 var visited = 0
-                while (stack.isNotEmpty() && visited < 140) {
+                while (stack.isNotEmpty() && visited < 180) {
                     val v = stack.removeFirst()
                     visited++
                     val vId = v.id
@@ -4194,7 +4372,11 @@ internal object ColorOs17NotificationFixes {
                         continue
                     }
                     if (v is TextView && v !is Button) {
+                        if (hasOpaqueCustomContentBackground(v, hunRoot)) continue
                         v.isForceDarkAllowed = false
+                        if (v.shadowRadius > 0f) {
+                            v.setShadowLayer(0f, 0f, 0f, Color.TRANSPARENT)
+                        }
                         val cur = v.currentTextColor
                         val a = Color.alpha(cur)
                         if (a >= 32) {
@@ -4203,7 +4385,9 @@ internal object ColorOs17NotificationFixes {
                             val b = Color.blue(cur)
                             val luma = (0.2126f * r + 0.7152f * g + 0.0722f * b) / 255f
                             val chroma = (maxOf(r, maxOf(g, b)) - minOf(r, minOf(g, b))) / 255f
-                            val isTitle = vId == android.R.id.title || (ids.convText != 0 && vId == ids.convText)
+                            val isTitle = vId == android.R.id.title ||
+                                (ids.convText != 0 && vId == ids.convText) ||
+                                (ids.messageName != 0 && vId == ids.messageName)
                             if (chroma > 0.25f) {
                                 if ((isDark && luma < 0.34f) || (!isDark && luma > 0.76f)) {
                                     v.setTextColor(accentColor)
@@ -4212,6 +4396,7 @@ internal object ColorOs17NotificationFixes {
                                 v.setTextColor(if (isTitle) primaryColor else secondaryColor)
                             }
                         }
+                        normalizeNeutralSpansIfNeeded(v, isDark, primaryColor)
                     } else if (v is ViewGroup) {
                         for (i in 0 until v.childCount) {
                             v.getChildAt(i)?.let { stack.add(it) }
@@ -4223,23 +4408,54 @@ internal object ColorOs17NotificationFixes {
                 syncRowTimestampDividers(hunRoot)
             }
 
-            fun syncHunContentContrast(row: View) {
+            fun syncHunContentContrast(row: View, force: Boolean = false) {
                 if (!AospPanelsBridge.isNotificationCardsEnabled()) return
                 runCatching {
+                    if (extractNotificationSbn(row)?.notification?.isColorized == true) return
                     val isDark = (row.context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
                         Configuration.UI_MODE_NIGHT_YES
                     val currentlyHun = isHeadsUpRow(row)
-                    for (lf in arrayOf("mPrivateLayout", "mPublicLayout")) {
-                        val layout = getObjectFieldInHierarchy(row, lf) ?: continue
-                        val hunChild = getObjectFieldInHierarchy(layout, "mHeadsUpChild") as? View
-                        if (hunChild != null) {
-                            normalizeHunSubtreeTextContrast(hunChild, row, isDark)
-                        } else if (currentlyHun) {
-                            (getObjectFieldInHierarchy(layout, "mContractedChild") as? View)?.let {
-                                normalizeHunSubtreeTextContrast(it, row, isDark)
-                            }
-                            (getObjectFieldInHierarchy(layout, "mExpandedChild") as? View)?.let {
-                                normalizeHunSubtreeTextContrast(it, row, isDark)
+                    val priv = getObjectFieldInHierarchy(row, "mPrivateLayout")
+                    val pub = getObjectFieldInHierarchy(row, "mPublicLayout")
+                    val privHun = priv?.let { getObjectFieldInHierarchy(it, "mHeadsUpChild") as? View }
+                    val privCon = priv?.let { getObjectFieldInHierarchy(it, "mContractedChild") as? View }
+                    val privExp = priv?.let { getObjectFieldInHierarchy(it, "mExpandedChild") as? View }
+                    val privSl = (getObjectFieldInHierarchy(row, "mSingleLineView") as? View)
+                        ?: priv?.let { getObjectFieldInHierarchy(it, "mSingleLineView") as? View }
+                    val pubHun = pub?.let { getObjectFieldInHierarchy(it, "mHeadsUpChild") as? View }
+                    val pubCon = pub?.let { getObjectFieldInHierarchy(it, "mContractedChild") as? View }
+                    val pubExp = pub?.let { getObjectFieldInHierarchy(it, "mExpandedChild") as? View }
+                    val cc = getObjectFieldInHierarchy(row, "mChildrenContainer") as? ViewGroup
+                    val grpHdr = cc?.let {
+                        (getObjectFieldInHierarchy(it, "mGroupHeader") as? View)
+                            ?: (getObjectFieldInHierarchy(it, "mNotificationHeader") as? View)
+                    }
+                    val minHdr = cc?.let {
+                        (getObjectFieldInHierarchy(it, "mMinimizedGroupHeader") as? View)
+                            ?: (getObjectFieldInHierarchy(it, "mNotificationHeaderLowPriority") as? View)
+                    }
+                    var stamp = if (isDark) 0x5A17_0001L else 0x5A17_0002L
+                    if (currentlyHun) stamp = stamp xor 0x1000_0000L
+                    for (v in arrayOf(privHun, privCon, privExp, privSl, pubHun, pubCon, pubExp, grpHdr, minHdr)) {
+                        stamp = stamp * 31L + (if (v != null) (System.identityHashCode(v).toLong() * 7L + v.visibility) else 0L)
+                    }
+                    if (cc != null) {
+                        stamp = stamp * 31L + cc.childCount
+                    }
+                    if (!force && rowContrastStamps[row] == stamp) return
+                    rowContrastStamps[row] = stamp
+
+                    for (root in arrayOf(privHun, privCon, privExp, privSl, pubHun, pubCon, pubExp, grpHdr, minHdr)) {
+                        if (root != null) {
+                            normalizeHunSubtreeTextContrast(root, row, isDark)
+                        }
+                    }
+                    if (cc != null) {
+                        val attached = getObjectFieldInHierarchy(cc, "mAttachedChildren") as? List<*>
+                        if (attached != null) {
+                            for (item in attached) {
+                                val childRow = item as? View ?: continue
+                                if (childRow !== row) syncHunContentContrast(childRow, force)
                             }
                         }
                     }
@@ -4251,6 +4467,7 @@ internal object ColorOs17NotificationFixes {
                 if (!AospPanelsBridge.isNotificationCardsEnabled()) return false
                 if (!isHeadsUpRow(row)) {
                     if (hunStyledRows.remove(row) == true) {
+                        hunStyledDark.remove(row)
                         AospPanelsBridge.releaseHunBlur(row)
                         row.elevation = 0f
                         if (row.foreground is RippleDrawable) {
@@ -4282,7 +4499,7 @@ internal object ColorOs17NotificationFixes {
                 }
                 val isDark = (ctx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
                     Configuration.UI_MODE_NIGHT_YES
-                if (hunStyledRows[row] != true || row.foreground !is RippleDrawable) {
+                if (hunStyledRows[row] != true || hunStyledDark[row] != isDark || row.foreground !is RippleDrawable) {
                     val savedOutline = savedHunOutlines.getOrPut(row) {
                         (row.outlineProvider?.let { WeakReference(it) }) to row.clipToOutline
                     }
@@ -4319,6 +4536,7 @@ internal object ColorOs17NotificationFixes {
                     val rippleColor = ColorStateList.valueOf(if (isDark) 0x33FFFFFF else 0x22000000)
                     row.foreground = RippleDrawable(rippleColor, null, mask)
                     hunStyledRows[row] = true
+                    hunStyledDark[row] = isDark
                 } else {
                     row.invalidateOutline()
                 }
@@ -5646,6 +5864,7 @@ internal object ColorOs17NotificationFixes {
                 ModuleRuntime.hookFast("panels:cos17-hun-state:${method.name}:${method.parameterCount}", method, XposedInterface.Hooker { chain ->
                     val res = chain.proceed()
                     (chain.thisObject as? View)?.let {
+                        syncHunContentContrast(it, true)
                         if (!styleHunRowAndBackground(it)) {
                             ensureFallbackRowSurfaceFill(it)
                         }
@@ -5764,7 +5983,7 @@ internal object ColorOs17NotificationFixes {
                         }
                         (chain.thisObject as? View)?.let { cv ->
                             findOwningRow(cv)?.let { row ->
-                                syncHunContentContrast(row)
+                                syncHunContentContrast(row, true)
                                 geminiSingleRowHeaderSyncer?.invoke(row)
                                 styleHunRowAndBackground(row)
                             }
@@ -5783,14 +6002,20 @@ internal object ColorOs17NotificationFixes {
                         it.parameterTypes[1] == Boolean::class.javaPrimitiveType
                 }?.let { selectMethod ->
                     ModuleRuntime.hookFast("panels:cos17-ncv-no-singleline-crossfade", selectMethod, XposedInterface.Hooker { chain ->
+                        val cv = chain.thisObject
+                        val row = runCatching { ncvContainingField?.get(cv) as? View }.getOrNull()
+                        fun finishSelect(result: Any?): Any? {
+                            if (row != null && AospPanelsBridge.isNotificationCardsEnabled()) {
+                                syncHunContentContrast(row, isHeadsUpRow(row))
+                            }
+                            return result
+                        }
                         val animate = (chain.args.getOrNull(0) as? Boolean) ?: false
                         if (animate && AospPanelsBridge.isNotificationCardsEnabled()) {
                             if (latestLsAnimatingToExpand || latestLsAnimatingToCollapse) {
                                 val force = (chain.args.getOrNull(1) as? Boolean) ?: false
-                                return@Hooker chain.proceed(arrayOf<Any?>(false, force))
+                                return@Hooker finishSelect(chain.proceed(arrayOf<Any?>(false, force)))
                             }
-                            val cv = chain.thisObject
-                            val row = runCatching { ncvContainingField?.get(cv) as? View }.getOrNull()
                             if (row != null) {
                                 val isChild = runCatching {
                                     (cachedPublicMethod(row.javaClass, "isChildInGroup", 0)?.invoke(row) as? Boolean) == true
@@ -5810,12 +6035,12 @@ internal object ColorOs17NotificationFixes {
                                     }.getOrDefault(false))
                                     if (visType == 3 || !parentExp || isGroupTransitioning(parentRow, null)) {
                                         val force = (chain.args.getOrNull(1) as? Boolean) ?: false
-                                        return@Hooker chain.proceed(arrayOf<Any?>(false, force))
+                                        return@Hooker finishSelect(chain.proceed(arrayOf<Any?>(false, force)))
                                     }
                                 }
                             }
                         }
-                        chain.proceed()
+                        finishSelect(chain.proceed())
                     })
                 }
             }

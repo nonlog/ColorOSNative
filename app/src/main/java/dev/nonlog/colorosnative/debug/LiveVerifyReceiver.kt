@@ -4,6 +4,7 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.app.Person
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -110,6 +111,50 @@ class LiveVerifyReceiver : BroadcastReceiver() {
                     .setContentIntent(pi)
                     .addAction(actMark)
                     .addAction(actReply)
+                    .build()
+                nm.notify(ID_HUN, notif)
+            }
+            "hun_conv_test" -> {
+                val ch = NotificationChannel(
+                    CH_HUN,
+                    "Heads-Up Contrast Check",
+                    NotificationManager.IMPORTANCE_HIGH,
+                ).apply {
+                    setSound(null, null)
+                    enableVibration(false)
+                }
+                nm.createNotificationChannel(ch)
+                val pi = PendingIntent.getActivity(
+                    context,
+                    104,
+                    Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+                )
+                val actView = Notification.Action.Builder(
+                    null,
+                    "查看",
+                    pi,
+                ).build()
+                val convTitle = intent.getStringExtra("title") ?: "Conversation"
+                val senderName = intent.getStringExtra("sender") ?: "开发环境运行验证完成"
+                val body = intent.getStringExtra("text")
+                    ?: "暗色模式下浅色前台页面弹出悬浮横幅与展开对话卡片对比度验证。"
+                val selfPerson = Person.Builder().setName("Me").build()
+                val senderPerson = Person.Builder().setName(senderName).build()
+                val msgStyle = Notification.MessagingStyle(selfPerson)
+                    .setConversationTitle(convTitle)
+                    .addMessage(body, System.currentTimeMillis(), senderPerson)
+                val notif = Notification.Builder(context, CH_HUN)
+                    .setSmallIcon(Icon.createWithResource("android", android.R.drawable.stat_notify_chat))
+                    .setContentTitle(convTitle)
+                    .setContentText(body)
+                    .setStyle(msgStyle)
+                    .setShowWhen(true)
+                    .setWhen(System.currentTimeMillis())
+                    .setCategory(Notification.CATEGORY_MESSAGE)
+                    .setAutoCancel(true)
+                    .setContentIntent(pi)
+                    .addAction(actView)
                     .build()
                 nm.notify(ID_HUN, notif)
             }
