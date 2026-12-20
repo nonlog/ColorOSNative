@@ -563,8 +563,7 @@ final class NotificationCards {
             if (!this.enabled || row == null || this.shadeRoot == null || row.getRootView() != this.shadeRoot) {
                 return false;
             }
-            if (((Boolean) this.groupChild.invoke(row, new Object[0])).booleanValue()
-                    || AospPanelsBridge.isRowOnKeyguard(row)) {
+            if (AospPanelsBridge.isRowOnKeyguard(row)) {
                 return false;
             }
             int cb = ((Integer) this.clipBottom.invoke(row, new Object[0])).intValue();
@@ -1846,11 +1845,12 @@ final class NotificationCards {
                 return false;
             }
             boolean keepDismissingPaint = false;
+            View groupParentRow = null;
             if (zBooleanValue) {
+                groupParentRow = NotificationCards.this.notificationParent == null ? null : (View) NotificationCards.this.notificationParent.invoke(this.row, new Object[0]);
                 keepDismissingPaint = NotificationCards.this.isDismissingGroupChild(this.row);
                 if (!keepDismissingPaint) {
-                    View parentRow = NotificationCards.this.notificationParent == null ? null : (View) NotificationCards.this.notificationParent.invoke(this.row, new Object[0]);
-                    boolean parentExpanded = NotificationCards.this.isSummaryShowingExpandedCards(parentRow);
+                    boolean parentExpanded = NotificationCards.this.isSummaryShowingExpandedCards(groupParentRow);
                     if (!parentExpanded) {
                         AospPanelsBridge.releaseCardBlur(this.row);
                         NotificationCards.this.lastPaint = "group background hidden";
@@ -1861,7 +1861,12 @@ final class NotificationCards {
                     }
                 }
             }
-            boolean swipingGroupChild = zBooleanValue && (keepDismissingPaint || Math.abs(this.row.getTranslationX()) > dp(6));
+            // Never use mPrivateLayout.getHeight() (which is maxContentHeight = 880px expanded height!) for swiping or
+            // magnetically pulled group children; only bypass summary-collapse clipBottom during active 2->1 / collapsing dismiss.
+            boolean unclipCollapsingDismissChild = zBooleanValue
+                    && keepDismissingPaint
+                    && groupParentRow != null
+                    && AospPanelsBridge.isGroupCollapsingWithCards(groupParentRow);
             boolean zBooleanValue2 = ((Boolean) NotificationCards.this.groupSummary.invoke(this.row, new Object[0])).booleanValue();
             View view = zBooleanValue2 ? (View) NotificationCards.this.childrenContainer.invoke(this.row, new Object[0]) : null;
             if (view == null || !view.isShown() || view.getAlpha() <= 0.0f) {
@@ -1874,25 +1879,19 @@ final class NotificationCards {
                 return false;
             }
             int iIntValue = ((Integer) NotificationCards.this.actualHeight.invoke(this.row, new Object[0])).intValue();
-            if (swipingGroupChild) {
-                int contentH = viewResolveVisibleCardContentLayout.getHeight();
-                if (contentH > iIntValue) {
-                    iIntValue = contentH;
-                }
-            }
             int iIntValue2 = ((Integer) NotificationCards.this.bgWidth.invoke(this.bg, new Object[0])).intValue();
             int iIntValue3 = ((Integer) NotificationCards.this.bgHeight.invoke(this.bg, new Object[0])).intValue();
             View view2 = (this.bg.getWidth() <= 0 || this.bg.getVisibility() != 0) ? viewResolveVisibleCardContentLayout : this.bg;
             if (view2 == viewResolveVisibleCardContentLayout || iIntValue2 <= 0) {
                 iIntValue2 = view2.getWidth();
             }
-            if (view2 == viewResolveVisibleCardContentLayout || iIntValue3 <= 0 || swipingGroupChild) {
+            if (view2 == viewResolveVisibleCardContentLayout || iIntValue3 <= 0 || unclipCollapsingDismissChild) {
                 iIntValue3 = iIntValue;
             }
-            int iIntValue4 = swipingGroupChild ? 0 : ((Integer) NotificationCards.this.clipTop.invoke(this.row, new Object[0])).intValue();
-            int iIntValue5 = swipingGroupChild ? 0 : ((Integer) NotificationCards.this.clipBottom.invoke(this.row, new Object[0])).intValue();
-            int iMax3 = (swipingGroupChild || view2 != this.bg || NotificationCards.this.topOverlap == null) ? 0 : Math.max(0, NotificationCards.this.topOverlap.getInt(this.bg));
-            int iMax4 = (swipingGroupChild || view2 != this.bg || NotificationCards.this.bottomOverlap == null) ? 0 : Math.max(0, NotificationCards.this.bottomOverlap.getInt(this.bg));
+            int iIntValue4 = unclipCollapsingDismissChild ? 0 : ((Integer) NotificationCards.this.clipTop.invoke(this.row, new Object[0])).intValue();
+            int iIntValue5 = unclipCollapsingDismissChild ? 0 : ((Integer) NotificationCards.this.clipBottom.invoke(this.row, new Object[0])).intValue();
+            int iMax3 = (unclipCollapsingDismissChild || view2 != this.bg || NotificationCards.this.topOverlap == null) ? 0 : Math.max(0, NotificationCards.this.topOverlap.getInt(this.bg));
+            int iMax4 = (unclipCollapsingDismissChild || view2 != this.bg || NotificationCards.this.bottomOverlap == null) ? 0 : Math.max(0, NotificationCards.this.bottomOverlap.getInt(this.bg));
             if (zBooleanValue2) {
                 boolean summaryExpanded = NotificationCards.this.isSummaryShowingExpandedCards(this.row);
                 int effBottomOverlap = summaryExpanded ? iMax4 : 0;

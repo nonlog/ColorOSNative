@@ -304,6 +304,10 @@ internal object ColorOs17NotificationFixes {
         val time: Int = res.getIdentifier("time", "id", "android")
         val timeDivider: Int = res.getIdentifier("time_divider", "id", "android")
         val headerTextDivider: Int = res.getIdentifier("header_text_divider", "id", "android")
+        val headerTextSecondaryDivider: Int = res.getIdentifier("header_text_secondary_divider", "id", "android")
+        val appNameDivider: Int = res.getIdentifier("app_name_divider", "id", "android")
+        val headerText: Int = res.getIdentifier("header_text", "id", "android")
+        val headerTextSecondary: Int = res.getIdentifier("header_text_secondary", "id", "android")
         val headerlessRow: Int = res.getIdentifier("notification_headerless_view_row", "id", "android")
         val appNameText: Int = res.getIdentifier("app_name_text", "id", "android")
         val convText: Int = res.getIdentifier("conversation_text", "id", "android")
@@ -5055,21 +5059,25 @@ internal object ColorOs17NotificationFixes {
                             if (targetH > 0 && curH != targetH) {
                                 runCatching { cachedPublicMethod(childRow.javaClass, "setActualHeight", 2)?.invoke(childRow, targetH, false) }
                             }
-                            // Anchor every child card directly at its expanded vertical slot so summaryRow.actualHeight
-                            // reveals Child 2..N purely top-down (like marble) instead of sliding bottom text lines out from y=272px!
-                            if (isChildVisuallyOccupyingGroupSlot(childRow, container)) {
+                            // Restore visibility & alpha BEFORE slot check so collapsed overflow children 2..N (which had alpha=0f)
+                            // are anchored at their true expanded slots on Frame 0 instead of piling up at collapsed y=88dp!
+                            if (!isGroupChildRemovedOrDismissedFlag(childRow)) {
+                                if (childRow.visibility == View.INVISIBLE) childRow.visibility = View.VISIBLE
+                                if (childRow.alpha < 1f) childRow.alpha = 1f
                                 childRow.translationY = stackedCardY
                                 runCatching {
                                     val cvs = cachedPublicMethod(childRow.javaClass, "getViewState", 0)?.invoke(childRow)
-                                    if (cvs != null) findFieldInHierarchy(cvs.javaClass, "mYTranslation")?.setFloat(cvs, stackedCardY)
+                                    if (cvs != null) {
+                                        findFieldInHierarchy(cvs.javaClass, "mYTranslation")?.setFloat(cvs, stackedCardY)
+                                        findFieldInHierarchy(cvs.javaClass, "mAlpha")?.setFloat(cvs, 1f)
+                                        findFieldInHierarchy(cvs.javaClass, "hidden")?.setBoolean(cvs, false)
+                                    }
                                 }
                                 val stepH = if (targetH > 0) targetH else curH
                                 if (stepH > 0) {
                                     stackedCardY += stepH + interChildGapPx
                                 }
                             }
-                            if (childRow.alpha < 1f) childRow.alpha = 1f
-                            if (childRow.visibility == View.INVISIBLE) childRow.visibility = View.VISIBLE
                             runCatching { findFieldInHierarchy(childRow.javaClass, "mShowNoBackground")?.setBoolean(childRow, false) }
                             (getObjectFieldInHierarchy(childRow, "mBackgroundNormal") as? View)?.let { cBg ->
                                 if (cBg.visibility != View.VISIBLE) cBg.visibility = View.VISIBLE
@@ -5140,6 +5148,19 @@ internal object ColorOs17NotificationFixes {
                             curSummaryH > collapsedH + dp(container, 12f)
                         if (ungroupingSingleSurvivor || keepExpandedCardsDuringCollapse) {
                             AospPanelsBridge.setGroupCollapsingWithCards(summaryRow, true)
+                            if (keepExpandedCardsDuringCollapse) {
+                                // Safety watchdog so an interrupted/scrolled group collapse never stays stuck in collapsingWithCards
+                                container.postDelayed({
+                                    val stillCollapsed = !(runCatching { nccExpandedField?.getBoolean(container) == true }.getOrDefault(false))
+                                    if (stillCollapsed &&
+                                        AospPanelsBridge.isGroupCollapsingWithCards(summaryRow) &&
+                                        countNonDismissedGroupChildren(container) >= 2 &&
+                                        !isGroupTransitioning(summaryRow, container)
+                                    ) {
+                                        finalizeCollapsedGroupSurfacesNow(container)
+                                    }
+                                }, 380L)
+                            }
                             val totalChildren = attached?.size ?: 0
                             if (groupHeaderView != null) {
                                 groupHeaderView.translationZ = (totalChildren + 1) * 0.01f
@@ -6179,7 +6200,11 @@ internal object ColorOs17NotificationFixes {
                                         val colH = (runCatching {
                                             (cachedPublicMethod(container.javaClass, "getCollapsedHeight", 0)?.invoke(container) as? Number)?.toInt()
                                         }.getOrNull()) ?: 0
-                                        if (colH > 0 && h <= colH + dp(row, 8f)) {
+                                        val intrColH = (runCatching {
+                                            (rowIntrinsicHeightMethod?.invoke(row) as? Number)?.toInt()
+                                        }.getOrNull()) ?: 0
+                                        val targetColH = maxOf(colH, intrColH)
+                                        if (targetColH > 0 && h <= targetColH + dp(row, 12f)) {
                                             finalizeCollapsedGroupSurfacesNow(container)
                                         }
                                     }
@@ -6746,9 +6771,34 @@ internal object ColorOs17NotificationFixes {
 
                 fun applyLockedColorfulGeminiHeader(hdr: View?, appNameId: Int, coloredDrawable: Drawable?, res: Resources) {
                     if (hdr == null) return
+                    val ids = resIds(res)
+                    val convTv = if (ids.convText != 0) hdr.findViewById<View>(ids.convText) as? TextView else null
+                    val hasGeminiConvTitle = convTv != null &&
+                        convTv.visibility == View.VISIBLE &&
+                        convTv.text?.toString()?.trim()?.equals("Gemini", ignoreCase = true) == true
                     if (appNameId != 0) {
                         (hdr.findViewById<View>(appNameId) as? TextView)?.let { tv ->
-                            if (tv.text?.toString() != "Gemini") tv.text = "Gemini"
+                            if (hasGeminiConvTitle && tv !== convTv) {
+                                if (tv.visibility != View.GONE) tv.visibility = View.GONE
+                            } else if (tv.text?.toString() != "Gemini") {
+                                tv.text = "Gemini"
+                            }
+                        }
+                    }
+                    if (hasGeminiConvTitle) {
+                        for (dupId in intArrayOf(ids.headerText, ids.headerTextSecondary)) {
+                            if (dupId == 0) continue
+                            val dupTv = hdr.findViewById<View>(dupId) as? TextView ?: continue
+                            if (dupTv !== convTv && dupTv.text?.toString()?.trim()?.equals("Gemini", ignoreCase = true) == true) {
+                                if (dupTv.visibility != View.GONE) dupTv.visibility = View.GONE
+                            }
+                        }
+                        for (divId in intArrayOf(ids.appNameDivider, ids.headerTextDivider, ids.headerTextSecondaryDivider)) {
+                            if (divId == 0) continue
+                            val divV = hdr.findViewById<View>(divId) ?: continue
+                            if (divV.tag != "cosnative_time_divider" && divV.visibility != View.GONE) {
+                                divV.visibility = View.GONE
+                            }
                         }
                     }
                     if (coloredDrawable != null) {
@@ -7101,50 +7151,28 @@ internal object ColorOs17NotificationFixes {
                                 }
                             }
                         } else {
-                            if (summaryRow != null) {
-                                runCatching { findFieldInHierarchy(summaryRow.javaClass, "mShowNoBackground")?.setBoolean(summaryRow, false) }
-                                runCatching { cachedPublicMethod(summaryRow.javaClass, "setBottomOverlap", 1)?.invoke(summaryRow, 0) }
-                                (getObjectFieldInHierarchy(summaryRow, "mBackgroundNormal") as? View)?.let { sBg ->
-                                    runCatching { findFieldInHierarchy(sBg.javaClass, "mBottomOverlap")?.setInt(sBg, 0) }
-                                    if (sBg.visibility != View.VISIBLE) sBg.visibility = View.VISIBLE
-                                    if (sBg.alpha < 0.99f) sBg.alpha = 1f
-                                }
-                                cachedPublicMethod(summaryRow.javaClass, "updateBackgroundForGroupState", 0)?.invoke(summaryRow)
-                            }
-                            attached?.forEach { c ->
-                                val childRow = c as? View ?: return@forEach
-                                if (isGroupChildRemovedOrDismissedFlag(childRow)) {
-                                    return@forEach
-                                }
-                                if (activeNonDismissed >= 2) {
-                                    for (lf in arrayOf("mPrivateLayout", "mPublicLayout")) {
-                                        val layout = getObjectFieldInHierarchy(childRow, lf)
-                                        if (layout != null) {
-                                            cachedPublicMethod(layout.javaClass, "selectLayout", 2)?.invoke(layout, false, true)
-                                        }
+                            if (activeNonDismissed >= 2) {
+                                finalizeCollapsedGroupSurfacesNow(container)
+                            } else {
+                                if (summaryRow != null) {
+                                    runCatching { findFieldInHierarchy(summaryRow.javaClass, "mShowNoBackground")?.setBoolean(summaryRow, false) }
+                                    runCatching { cachedPublicMethod(summaryRow.javaClass, "setBottomOverlap", 1)?.invoke(summaryRow, 0) }
+                                    (getObjectFieldInHierarchy(summaryRow, "mBackgroundNormal") as? View)?.let { sBg ->
+                                        runCatching { findFieldInHierarchy(sBg.javaClass, "mBottomOverlap")?.setInt(sBg, 0) }
+                                        if (sBg.visibility != View.VISIBLE) sBg.visibility = View.VISIBLE
+                                        if (sBg.alpha < 0.99f) sBg.alpha = 1f
                                     }
-                                    runCatching { cachedPublicMethod(childRow.javaClass, "updateBackgroundForGroupState", 0)?.invoke(childRow) }
-                                    runCatching { findFieldInHierarchy(childRow.javaClass, "mShowNoBackground")?.setBoolean(childRow, true) }
-                                    (getObjectFieldInHierarchy(childRow, "mBackgroundNormal") as? View)?.let { cBg ->
-                                        if (cBg.visibility == View.VISIBLE) cBg.visibility = View.INVISIBLE
-                                    }
-                                } else {
+                                    cachedPublicMethod(summaryRow.javaClass, "updateBackgroundForGroupState", 0)?.invoke(summaryRow)
+                                }
+                                attached?.forEach { c ->
+                                    val childRow = c as? View ?: return@forEach
+                                    if (isGroupChildRemovedOrDismissedFlag(childRow)) return@forEach
                                     // 2 -> 1 ungrouping: preserve the lone surviving child's full card layout and background
-                                    // so it promotes to a top-level standalone card without a 1-line contraction blink!
                                     runCatching { findFieldInHierarchy(childRow.javaClass, "mShowNoBackground")?.setBoolean(childRow, false) }
                                     (getObjectFieldInHierarchy(childRow, "mBackgroundNormal") as? View)?.let { cBg ->
                                         if (cBg.visibility != View.VISIBLE) cBg.visibility = View.VISIBLE
                                         if (cBg.alpha < 0.99f) cBg.alpha = 1f
                                     }
-                                }
-                            }
-                            if (summaryRow != null) {
-                                val parentState = runCatching {
-                                    cachedPublicMethod(summaryRow.javaClass, "getViewState", 0)?.invoke(summaryRow)
-                                }.getOrNull()
-                                val updateState1 = cachedPublicMethod(container.javaClass, "updateState", 1)
-                                if (parentState != null && updateState1 != null) {
-                                    runCatching { updateState1.invoke(container, parentState) }
                                 }
                             }
                         }
@@ -7316,6 +7344,8 @@ internal object ColorOs17NotificationFixes {
 
                     cls.declaredMethods.filter {
                         it.name == "addNotification" ||
+                            it.name == "removeNotification" ||
+                            it.name == "updateChildrenHeaderAppearance" ||
                             it.name == "setUntruncatedChildCount" ||
                             it.name == "updateGroupOverflow" ||
                             it.name == "onNotificationUpdated" ||
@@ -7324,17 +7354,43 @@ internal object ColorOs17NotificationFixes {
                             it.name == "setChildrenExpanded"
                     }.forEach { method ->
                         val isSetExpanded = method.name == "setChildrenExpanded"
+                        val isRemoveChild = method.name == "removeNotification"
+                        val isHdrApp = method.name == "updateChildrenHeaderAppearance"
                         ModuleRuntime.hookFast(
                             "panels:cos17-group-expander-count:${cls.simpleName}:${method.name}:${method.parameterCount}",
                             method,
                             XposedInterface.Hooker { chain ->
-                                (chain.thisObject as? View)?.let { applyGroupSpacing(it) }
+                                if (!isHdrApp) {
+                                    (chain.thisObject as? View)?.let { applyGroupSpacing(it) }
+                                }
                                 val res = chain.proceed()
                                 (chain.thisObject as? View)?.let { container ->
+                                    if (isHdrApp && AospPanelsBridge.isNotificationCardsEnabled()) {
+                                        (getObjectFieldInHierarchy(container, "mAttachedChildren") as? List<*>)?.forEach { item ->
+                                            (item as? View)?.let { cRow ->
+                                                geminiChildSyncStamps.remove(cRow)
+                                                syncGeminiConversationChildIconVisibility(cRow)
+                                            }
+                                        }
+                                        return@Hooker res
+                                    }
                                     val summaryRowForCheck = getObjectFieldInHierarchy(container, "mContainingNotification") as? View
                                     val transitioning = isRowGroupExpansionChanging(summaryRowForCheck, container)
-                                    if (!transitioning) {
-                                        syncContainerExpanderCount(container)
+                                    syncContainerExpanderCount(container)
+                                    if (isRemoveChild && AospPanelsBridge.isNotificationCardsEnabled() && summaryRowForCheck != null) {
+                                        val isExpNow = runCatching { findFieldInHierarchy(container.javaClass, "mChildrenExpanded")?.getBoolean(container) == true }.getOrDefault(false)
+                                        if (isExpNow && countNonDismissedGroupChildren(container) >= 2) {
+                                            runCatching {
+                                                cachedPublicMethod(summaryRowForCheck.javaClass, "notifyHeightChanged", 1)?.invoke(summaryRowForCheck, true)
+                                                (summaryRowForCheck.parent as? View)?.let { nssl ->
+                                                    findFieldInHierarchy(nssl.javaClass, "mNeedsAnimation")?.setBoolean(nssl, true)
+                                                    nssl.javaClass.methods.firstOrNull {
+                                                        (it.name == "requestChildrenUpdate\$1" || it.name == "requestChildrenUpdate") && it.parameterCount == 0
+                                                    }?.invoke(nssl)
+                                                }
+                                                AospPanelsBridge.driveCardsImmediateNow(summaryRowForCheck)
+                                            }
+                                        }
                                     }
                                     if (isSetExpanded && AospPanelsBridge.isNotificationCardsEnabled()) {
                                         val expanded = (chain.args.getOrNull(0) as? Boolean) ?: false
@@ -7410,6 +7466,7 @@ internal object ColorOs17NotificationFixes {
                     val uRowIntrinsicHMethod = uEnrClass?.let { cachedPublicMethod(it, "getIntrinsicHeight", 0) }
                     val uRowSingleLineField = uEnrClass?.let { findFieldInHierarchy(it, "mSingleLineView") }
                     val uRowPrivLayoutField = uEnrClass?.let { findFieldInHierarchy(it, "mPrivateLayout") }
+                    val uRowRemovedField = uEnrClass?.let { findFieldInHierarchy(it, "mRemoved") }
                     val uNcvSingleLineField = uNcvClass?.let { findFieldInHierarchy(it, "mSingleLineView") }
                     var uVsResolvedClass: Class<*>? = null
                     var uVsAlphaField: Field? = null
@@ -7552,6 +7609,16 @@ internal object ColorOs17NotificationFixes {
                                                         if (effH > 0) {
                                                             curCardY += effH + cardGap
                                                         }
+                                                    } else {
+                                                        childRow.translationZ = 0f
+                                                        val colW = (container.width.takeIf { it > 0 } ?: childRow.width.takeIf { it > 0 } ?: dp(container, 328f)).toFloat()
+                                                        val offScreen = abs(childRow.translationX) >= colW * 0.95f ||
+                                                            runCatching { uRowRemovedField?.getBoolean(childRow) == true }.getOrDefault(false)
+                                                        if (offScreen) {
+                                                            uVsAlphaField?.setFloat(vs, 0f)
+                                                            uVsHiddenField?.setBoolean(vs, true)
+                                                            if (childRow.alpha != 0f) childRow.alpha = 0f
+                                                        }
                                                     }
                                                 }
                                             }
@@ -7595,9 +7662,19 @@ internal object ColorOs17NotificationFixes {
                         val row = chain.thisObject as? View
                         if (row != null && AospPanelsBridge.isNotificationCardsEnabled()) {
                             val expanded = (chain.args.getOrNull(0) as? Boolean) ?: false
-                            if (!expanded) {
-                                runCatching {
-                                    cachedPublicMethod(row.javaClass, "notifyHeightChanged", 1)?.invoke(row, false)
+                            runCatching {
+                                if (!expanded) {
+                                    cachedPublicMethod(row.javaClass, "notifyHeightChanged", 1)?.invoke(row, true)
+                                }
+                                val parentRow = cachedPublicMethod(row.javaClass, "getNotificationParent", 0)?.invoke(row) as? View
+                                if (parentRow != null) {
+                                    cachedPublicMethod(parentRow.javaClass, "notifyHeightChanged", 1)?.invoke(parentRow, true)
+                                    (parentRow.parent as? View)?.let { nssl ->
+                                        findFieldInHierarchy(nssl.javaClass, "mNeedsAnimation")?.setBoolean(nssl, true)
+                                        nssl.javaClass.methods.firstOrNull {
+                                            (it.name == "requestChildrenUpdate\$1" || it.name == "requestChildrenUpdate") && it.parameterCount == 0
+                                        }?.invoke(nssl)
+                                    }
                                 }
                             }
                             AospPanelsBridge.onRowGeometryChanged(row)
