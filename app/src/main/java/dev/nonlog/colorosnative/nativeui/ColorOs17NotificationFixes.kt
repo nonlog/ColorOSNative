@@ -420,6 +420,14 @@ internal object ColorOs17NotificationFixes {
         }.getOrNull()
     }
 
+    private fun isNotificationColorized(row: View?): Boolean {
+        val notif = extractNotificationSbn(row)?.notification ?: return false
+        return runCatching {
+            (cachedPublicMethod(notif.javaClass, "isColorized", 0)?.invoke(notif) as? Boolean)
+                ?: (notif.extras?.getBoolean(android.app.Notification.EXTRA_COLORIZED, false) == true && notif.color != 0)
+        }.getOrDefault(false)
+    }
+
     private fun tightenCallLayoutActionButtons(callRoot: View) {
         if (!AospPanelsBridge.isNotificationCardsEnabled()) return
         runCatching {
@@ -951,10 +959,7 @@ internal object ColorOs17NotificationFixes {
                     val out = chain.proceed()
                     if (!AospPanelsBridge.isNotificationCardsEnabled()) return@Hooker out
                     val row = chain.args.getOrNull(0) as? View ?: return@Hooker out
-                    val isColorized = runCatching {
-                        extractNotificationSbn(row)?.notification?.isColorized == true
-                    }.getOrDefault(false)
-                    if (!isColorized) {
+                    if (!isNotificationColorized(row)) {
                         ensureNormalPalettesLoaded()
                         val target = if (isNightContext(chain.thisObject, exContextField, row)) {
                             enumConst(modeClass, "NORMAL_DARK")
@@ -4411,7 +4416,7 @@ internal object ColorOs17NotificationFixes {
             fun syncHunContentContrast(row: View, force: Boolean = false) {
                 if (!AospPanelsBridge.isNotificationCardsEnabled()) return
                 runCatching {
-                    if (extractNotificationSbn(row)?.notification?.isColorized == true) return
+                    if (isNotificationColorized(row)) return
                     val isDark = (row.context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
                         Configuration.UI_MODE_NIGHT_YES
                     val currentlyHun = isHeadsUpRow(row)
