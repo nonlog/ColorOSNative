@@ -930,23 +930,35 @@ internal object NativeStatusBarIconsHooker {
     private fun isValidResId(id: Int): Boolean =
         id > 0 && (id ushr 24) != 0 && (id ushr 24) != 0xff
 
+    private val cachedAppResources = ConcurrentHashMap<String, Resources>()
+    private val cachedIconEntryNames = ConcurrentHashMap<String, String>()
+
     private fun resolveIconEntryName(context: Context, icon: Icon?): String {
-        if (icon == null) return ""
+        if (icon == null || icon.type != Icon.TYPE_RESOURCE) return ""
+        val resId = icon.resId
+        if (!isValidResId(resId)) return ""
+        val rawPkg = icon.resPackage
+        val pkgKey = if (rawPkg.isNullOrBlank()) context.packageName else rawPkg
+        val cacheKey = "$pkgKey:$resId"
+        cachedIconEntryNames[cacheKey]?.let { return it }
         return runCatching {
-            if (icon.type == Icon.TYPE_RESOURCE) {
-                val resId = icon.resId
-                if (!isValidResId(resId)) return ""
-                val pkg = icon.resPackage
-                val res = if (pkg.isNullOrBlank() || pkg == context.packageName) {
-                    context.resources
-                } else {
-                    context.packageManager.getResourcesForApplication(pkg)
-                }
-                res.getResourceEntryName(resId).lowercase()
+            val res = if (pkgKey == context.packageName) {
+                context.resources
             } else {
-                ""
+                cachedAppResources[pkgKey] ?: context.packageManager.getResourcesForApplication(pkgKey).also {
+                    if (cachedAppResources.size > 128) cachedAppResources.clear()
+                    cachedAppResources[pkgKey] = it
+                }
             }
-        }.getOrDefault("")
+            res.getResourceEntryName(resId).lowercase().also {
+                if (cachedIconEntryNames.size > 1024) cachedIconEntryNames.clear()
+                cachedIconEntryNames[cacheKey] = it
+            }
+        }.getOrDefault("").also {
+            if (it.isEmpty() && cachedIconEntryNames.size < 1024) {
+                cachedIconEntryNames[cacheKey] = ""
+            }
+        }
     }
 
     private fun mapSystemStatusSlot(slot: String, entry: String): String? {

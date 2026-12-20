@@ -732,6 +732,10 @@ object AospPanelsBridge {
     private val activeShadeWindows = Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap<View, Boolean>()))
     @Volatile private var active120ShadeVriRef: WeakReference<Any>? = null
     @Volatile private var cachedDozingState: Boolean = false
+    @Volatile private var lastResolved120ModeId: Int = 0
+    @Volatile private var lastVri120AssertMs: Long = 0L
+    @Volatile private var shadeWindowCtrlRef: WeakReference<Any>? = null
+    @Volatile private var shadeWindowCtrlLpChangedField: Field? = null
     private val trackedCardRows = Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap<View, Boolean>()))
     private val trackedShelves = Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap<View, Boolean>()))
     private val lastRowKeyguardStates = Collections.synchronizedMap(WeakHashMap<View, Boolean>())
@@ -3534,12 +3538,22 @@ object AospPanelsBridge {
 
     @JvmStatic
     fun updateCurrentQsExpansion(fraction: Float) {
-        currentQsExpansion = if (fraction.isFinite()) fraction.coerceIn(0f, 1f) else 0f
+        val clamped = if (fraction.isFinite()) fraction.coerceIn(0f, 1f) else 0f
+        currentQsExpansion = clamped
+        if (clamped > 0.005f && clamped < 0.995f) {
+            reassertActiveShadeVri120IfNeeded()
+        }
     }
 
     @JvmStatic
     fun currentQsExpansionFraction(): Float =
         if (shadeDecorCurrentlyOpen && isCombinedQsEnabled()) currentQsExpansion else 0f
+
+    @JvmStatic
+    fun isMidQsExpansion(): Boolean {
+        val f = currentQsExpansionFraction()
+        return f > 0.04f && f < 0.94f
+    }
 
     @JvmStatic
     fun setFullQsExitActive(active: Boolean) {
@@ -3704,10 +3718,11 @@ object AospPanelsBridge {
         }
     }
 
-    private fun resolve120DisplayModeId(windowView: View): Int {
+    private fun resolve120DisplayModeId(windowView: View?): Int {
+        if (windowView == null) return lastResolved120ModeId
         return runCatching {
-            val display = windowView.display ?: return 0
-            val active = display.mode ?: return 0
+            val display = windowView.display ?: return lastResolved120ModeId
+            val active = display.mode ?: return lastResolved120ModeId
             val w = active.physicalWidth
             val h = active.physicalHeight
             var bestId = 0
@@ -3718,8 +3733,92 @@ object AospPanelsBridge {
                     bestId = m.modeId
                 }
             }
+            if (bestId != 0) {
+                lastResolved120ModeId = bestId
+            }
             bestId
-        }.getOrDefault(0)
+        }.getOrDefault(lastResolved120ModeId)
+    }
+
+    private fun stampShadeLayoutParamsFields(
+        lp: WindowManager.LayoutParams?,
+        windowView: View?,
+        enable120: Boolean,
+    ) {
+        if (lp == null) return
+        ensureBlurDrawableHandles()
+        runCatching {
+            if (enable120) {
+                val targetModeId = resolve120DisplayModeId(windowView)
+                lpSetPowerSavingsBalancedMethod?.invoke(lp, false)
+                if (targetModeId != 0) {
+                    lp.preferredDisplayModeId = targetModeId
+                }
+                lp.preferredRefreshRate = 120.0f
+                lpMinRefreshRateField?.setFloat(lp, 120.0f)
+                lpMaxRefreshRateField?.setFloat(lp, 120.0f)
+            } else {
+                lpSetPowerSavingsBalancedMethod?.invoke(lp, true)
+                lp.preferredDisplayModeId = 0
+                lp.preferredRefreshRate = 0.0f
+                lpMinRefreshRateField?.setFloat(lp, 0.0f)
+                lpMaxRefreshRateField?.setFloat(lp, 0.0f)
+            }
+        }
+    }
+
+    internal fun onShadeWindowControllerApplyPre(
+        controller: Any,
+        lp: WindowManager.LayoutParams?,
+        lpChanged: WindowManager.LayoutParams?,
+        lpChangedField: Field?,
+        windowView: View?,
+        stateDozing: Boolean,
+    ) {
+        shadeWindowCtrlRef = WeakReference(controller)
+        if (lpChangedField != null) {
+            shadeWindowCtrlLpChangedField = lpChangedField
+        }
+        val want120 = !stateDozing &&
+            cachedInteractiveState &&
+            !cachedDozingState &&
+            (isCombinedQsEnabled() || isNotificationCardsEnabled())
+        stampShadeLayoutParamsFields(lpChanged, windowView, want120)
+        stampShadeLayoutParamsFields(lp, windowView, want120)
+        if (windowView != null) {
+            shadeWindowLpModified[windowView] = want120
+        }
+    }
+
+    private fun syncControllerLpChanged(windowView: View?, enable120: Boolean) {
+        val ctrl = shadeWindowCtrlRef?.get() ?: return
+        val field = shadeWindowCtrlLpChangedField ?: return
+        val lpChanged = runCatching { field.get(ctrl) as? WindowManager.LayoutParams }.getOrNull() ?: return
+        stampShadeLayoutParamsFields(lpChanged, windowView, enable120)
+    }
+
+    private fun reassertActiveShadeVri120IfNeeded() {
+        if (!cachedInteractiveState || cachedDozingState) return
+        val vri = active120ShadeVriRef?.get() ?: return
+        val now = SystemClock.uptimeMillis()
+        val curPref = runCatching { vriPrefRateField?.getFloat(vri) }.getOrNull() ?: 120f
+        val curLast = runCatching { vriLastPrefRateField?.getFloat(vri) }.getOrNull() ?: 120f
+        val curCat = runCatching { vriLastPrefCatField?.getInt(vri) }.getOrNull() ?: 0
+        if (curPref >= 119f && curLast >= 119f && curCat == 0 && now - lastVri120AssertMs < 180L) {
+            return
+        }
+        lastVri120AssertMs = now
+        runCatching { vriConflictedField?.setBoolean(vri, false) }
+        runCatching { vriCatHighCountField?.setInt(vri, 0) }
+        runCatching { vriCatHighHintCountField?.setInt(vri, 0) }
+        runCatching { vriCatNormalCountField?.setInt(vri, 0) }
+        runCatching { vriCatLowCountField?.setInt(vri, 0) }
+        runCatching { vriPrefCatField?.setInt(vri, 0) }
+        runCatching { vriLastPrefCatField?.setInt(vri, 0) }
+        runCatching { vriSetPrefCatMethod?.invoke(vri, 0) }
+        runCatching { vriSetPrefRateMethod?.invoke(vri, 120.0f) }
+        runCatching { vriPrefRateField?.setFloat(vri, 120.0f) }
+        runCatching { vriLastPrefRateField?.setFloat(vri, 120.0f) }
     }
 
     private fun applyShadeWindowLayoutParams120(windowView: View, enable120: Boolean) {
@@ -3739,20 +3838,21 @@ object AospPanelsBridge {
                 (targetModeId != 0 && lp.preferredDisplayModeId != targetModeId) ||
                 lp.preferredRefreshRate < 119f ||
                 curMinRate < 119f
+            syncControllerLpChanged(windowView, true)
             if (!needsUpdate) return
+            // Avoid synchronous relayoutWindow(params=true) Binder IPC stall mid-gesture if already armed
+            if (shadeWindowLpModified[windowView] == true && (isMidQsExpansion() || isShadePullingDown())) {
+                stampShadeLayoutParamsFields(lp, windowView, true)
+                return
+            }
             runCatching {
-                lpSetPowerSavingsBalancedMethod?.invoke(lp, false)
-                if (targetModeId != 0) {
-                    lp.preferredDisplayModeId = targetModeId
-                }
-                lp.preferredRefreshRate = 120.0f
-                lpMinRefreshRateField?.setFloat(lp, 120.0f)
-                lpMaxRefreshRateField?.setFloat(lp, 120.0f)
+                stampShadeLayoutParamsFields(lp, windowView, true)
                 val wm = windowView.context.getSystemService(WindowManager::class.java)
                 wm?.updateViewLayout(windowView, lp)
                 shadeWindowLpModified[windowView] = true
             }
         } else {
+            syncControllerLpChanged(windowView, false)
             if (shadeWindowLpModified[windowView] != true &&
                 lp.preferredDisplayModeId == 0 &&
                 lp.preferredRefreshRate == 0f
@@ -3761,11 +3861,7 @@ object AospPanelsBridge {
             }
             shadeWindowLpModified[windowView] = false
             runCatching {
-                lpSetPowerSavingsBalancedMethod?.invoke(lp, true)
-                lp.preferredDisplayModeId = 0
-                lp.preferredRefreshRate = 0.0f
-                lpMinRefreshRateField?.setFloat(lp, 0.0f)
-                lpMaxRefreshRateField?.setFloat(lp, 0.0f)
+                stampShadeLayoutParamsFields(lp, windowView, false)
                 val wm = windowView.context.getSystemService(WindowManager::class.java)
                 wm?.updateViewLayout(windowView, lp)
             }
@@ -3809,16 +3905,25 @@ object AospPanelsBridge {
                 active120ShadeVriRef = WeakReference(vri)
             }
             applyShadeWindowLayoutParams120(windowView, enable120 = true)
+            val curVriPref = runCatching {
+                if (vri != null) vriPrefRateField?.getFloat(vri) else null
+            }.getOrNull()
             val curVriLast = runCatching {
                 if (vri != null) vriLastPrefRateField?.getFloat(vri) else null
             }.getOrNull()
             val curVriCat = runCatching {
                 if (vri != null) vriLastPrefCatField?.getInt(vri) else 0
             }.getOrNull() ?: 0
-            if (prev == true && curVriLast != null && curVriLast >= 119f && curVriCat == 0) {
+            if (prev == true &&
+                (curVriPref == null || curVriPref >= 119f) &&
+                curVriLast != null &&
+                curVriLast >= 119f &&
+                curVriCat == 0
+            ) {
                 return
             }
             shadeWindow120State[windowView] = true
+            lastVri120AssertMs = now
             runCatching { viewSetRequestedFrameRateMethod?.invoke(windowView, 120.0f) }
             if (vri != null) {
                 runCatching { vriConflictedField?.setBoolean(vri, false) }
@@ -3837,7 +3942,7 @@ object AospPanelsBridge {
                     runCatching {
                         val tx = SurfaceControl.Transaction()
                         try {
-                            tx.setFrameRate(sc, 120.0f, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)
+                            tx.setFrameRate(sc, 120.0f, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE)
                             tx.apply()
                         } finally {
                             tx.close()

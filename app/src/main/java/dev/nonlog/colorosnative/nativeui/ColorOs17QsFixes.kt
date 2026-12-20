@@ -195,7 +195,6 @@ internal object ColorOs17QsFixes {
                 it.name == "getCurrentState" && it.parameterCount == 0
             } ?: return
 
-            deoptimizeSafe(getCurrentStateMethod)
             ModuleRuntime.hookFast("panels:cos17-qs-stamp-spec", getCurrentStateMethod, XposedInterface.Hooker { chain ->
                 val state = chain.proceed() ?: return@Hooker null
                 if (!AospPanelsBridge.isCombinedQsEnabled()) return@Hooker state
@@ -262,7 +261,6 @@ internal object ColorOs17QsFixes {
             )?.declaredMethods?.filter { it.name == "emit" }?.forEach { deoptimizeSafe(it) }
 
             val cachedProviders = ConcurrentHashMap<Int, Any>()
-            deoptimizeSafe(toIconProvider)
             ModuleRuntime.hookFast("panels:cos17-qs-tile-icons", toIconProvider, XposedInterface.Hooker { chain ->
                 if (!AospPanelsBridge.isCombinedQsEnabled()) return@Hooker chain.proceed()
                 val rawState = chain.args.getOrNull(0) ?: return@Hooker chain.proceed()
@@ -355,7 +353,6 @@ internal object ColorOs17QsFixes {
                 it.name == "invoke" && it.parameterCount == 1 && Context::class.java.isAssignableFrom(it.parameterTypes[0])
             }?.let { invokeMethod ->
                 if (effect1Field != null && effect2Field != null) {
-                    deoptimizeSafe(invokeMethod)
                     companionHooked = ModuleRuntime.hookFast("panels:cos17-qs-scheme-invoke", invokeMethod, XposedInterface.Hooker { chain ->
                         val scheme = chain.proceed() ?: return@Hooker null
                         if (!AospPanelsBridge.isCombinedQsEnabled()) return@Hooker scheme
@@ -378,7 +375,6 @@ internal object ColorOs17QsFixes {
                 schemeClass.declaredMethods.firstOrNull {
                     it.name.startsWith("getSurfaceEffect1") && it.parameterCount == 0 && it.returnType == Long::class.javaPrimitiveType
                 }?.let { getter1 ->
-                    deoptimizeSafe(getter1)
                     ModuleRuntime.hookFast("panels:cos17-qs-surface-effect1", getter1, XposedInterface.Hooker { chain ->
                         if (!AospPanelsBridge.isCombinedQsEnabled()) return@Hooker chain.proceed()
                         val ctx = AospPanelsBridge.hostApplicationContext() ?: return@Hooker chain.proceed()
@@ -389,7 +385,6 @@ internal object ColorOs17QsFixes {
                 schemeClass.declaredMethods.firstOrNull {
                     it.name.startsWith("getSurfaceEffect2") && it.parameterCount == 0 && it.returnType == Long::class.javaPrimitiveType
                 }?.let { getter2 ->
-                    deoptimizeSafe(getter2)
                     ModuleRuntime.hookFast("panels:cos17-qs-surface-effect2", getter2, XposedInterface.Hooker { chain ->
                         if (!AospPanelsBridge.isCombinedQsEnabled()) return@Hooker chain.proceed()
                         val ctx = AospPanelsBridge.hostApplicationContext() ?: return@Hooker chain.proceed()
@@ -443,7 +438,6 @@ internal object ColorOs17QsFixes {
                 it.name == "toUiState" && it.parameterCount == 2 && it.parameterTypes[0] == stateClass
             } ?: return@runCatching
 
-            deoptimizeSafe(toUiState)
             ModuleRuntime.hookFast("panels:cos17-qs-dual-target-whitelist", toUiState, XposedInterface.Hooker { chain ->
                 if (!AospPanelsBridge.isCombinedQsEnabled()) return@Hooker chain.proceed()
                 val rawState = chain.args.getOrNull(0) ?: return@Hooker chain.proceed()
@@ -530,7 +524,6 @@ internal object ColorOs17QsFixes {
                 it.name == "handleUpdateState" && it.parameterCount == 2
             } ?: return@runCatching
 
-            deoptimizeSafe(handleUpdateState)
             ModuleRuntime.hookFast("panels:cos17-qs-cellular-two-line", handleUpdateState, XposedInterface.Hooker { chain ->
                 val res = chain.proceed()
                 if (!AospPanelsBridge.isCombinedQsEnabled()) return@Hooker res
@@ -672,7 +665,6 @@ internal object ColorOs17QsFixes {
                 loader
             )?.declaredMethods?.filter { it.name.startsWith("BuildNumber") }?.forEach { deoptimizeSafe(it) }
 
-            deoptimizeSafe(getBuildNumber)
             ModuleRuntime.hookFast("panels:cos17-qs-hide-build-number", getBuildNumber, XposedInterface.Hooker { chain ->
                 if (AospPanelsBridge.isQsHideBuildTextEnabled()) {
                     null
@@ -694,7 +686,6 @@ internal object ColorOs17QsFixes {
             )?.declaredMethods?.firstOrNull {
                 it.name == "isBlurCurrentlySupported" && it.parameterCount == 0
             }?.let { blurSupportedMethod ->
-                deoptimizeSafe(blurSupportedMethod)
                 ModuleRuntime.hookFast("panels:cos17-scrim-blur-supported", blurSupportedMethod, XposedInterface.Hooker { chain ->
                     val res = chain.proceed() as? Boolean ?: false
                     if (res || (!AospPanelsBridge.isCombinedQsEnabled() && !AospPanelsBridge.isNotificationCardsEnabled())) {
@@ -716,7 +707,6 @@ internal object ColorOs17QsFixes {
                         it.parameterCount == 0 &&
                         it.returnType == Boolean::class.javaPrimitiveType
                 }.forEach { method ->
-                    deoptimizeSafe(method)
                     ModuleRuntime.hookFast("panels:cos17-blur-utils-supported:${method.name}", method, XposedInterface.Hooker { chain ->
                         val res = chain.proceed() as? Boolean ?: false
                         if (res || (!AospPanelsBridge.isCombinedQsEnabled() && !AospPanelsBridge.isNotificationCardsEnabled())) {
@@ -738,7 +728,6 @@ internal object ColorOs17QsFixes {
                         it.parameterCount >= 2 &&
                         it.parameterTypes[1] == Int::class.javaPrimitiveType
                 }.forEach { applyMethod ->
-                    deoptimizeSafe(applyMethod)
                     ModuleRuntime.hookFast("panels:cos17-dedupe-shade-window-blur:${applyMethod.parameterCount}", applyMethod, XposedInterface.Hooker { chain ->
                         val radius = (chain.args.getOrNull(1) as? Number)?.toInt() ?: 0
                         if (radius > 0 && AospPanelsBridge.isCombinedQsEnabled()) {
@@ -777,7 +766,6 @@ internal object ColorOs17QsFixes {
                     it.name == "applyBlur" && it.parameterCount == 1
                 }?.let { applyBlurMethod ->
                     if (wasScheduledField != null && lastEffectField != null) {
-                        deoptimizeSafe(applyBlurMethod)
                         ModuleRuntime.hookFast("panels:cos17-coalesce-blur-choreographer", applyBlurMethod, XposedInterface.Hooker { chain ->
                             val self = chain.thisObject
                             val effect = chain.args.getOrNull(0)
@@ -790,6 +778,57 @@ internal object ColorOs17QsFixes {
                             chain.proceed()
                         })
                     }
+                }
+            }
+
+            // Stamp 120Hz preferredDisplayModeId/preferredRefreshRate on BOTH mLpChanged and mLp inside
+            // NotificationShadeWindowControllerImpl.apply(NotificationShadeWindowState) so mLp.copyFrom(mLpChanged)
+            // never resets mLp back to 0Hz or triggers 12-32ms synchronous relayoutWindow(params=true) ping-pong
+            // during Control Center (QQS <-> Full QS) expand/collapse!
+            Reflect.findClassIfExists(
+                "com.android.systemui.shade.NotificationShadeWindowControllerImpl",
+                loader
+            )?.let { ctrlClass ->
+                val lpField = runCatching {
+                    ctrlClass.getDeclaredField("mLp").apply { isAccessible = true }
+                }.getOrNull()
+                val lpChangedField = runCatching {
+                    ctrlClass.getDeclaredField("mLpChanged").apply { isAccessible = true }
+                }.getOrNull()
+                val windowRootField = runCatching {
+                    ctrlClass.getDeclaredField("mWindowRootView").apply { isAccessible = true }
+                }.getOrNull()
+                var stateDozingField: Field? = null
+                ctrlClass.declaredMethods.firstOrNull {
+                    it.name == "apply" && it.parameterCount == 1 &&
+                        it.parameterTypes[0].simpleName == "NotificationShadeWindowState"
+                }?.let { applyStateMethod ->
+                    ModuleRuntime.hookFast("panels:cos17-shade-window-lp-120", applyStateMethod, XposedInterface.Hooker { chain ->
+                        val ctrl = chain.thisObject
+                        val state = chain.args.getOrNull(0)
+                        if (ctrl != null) {
+                            runCatching {
+                                val dozing = if (state != null) {
+                                    val df = stateDozingField ?: state.javaClass.getDeclaredField("dozing").apply {
+                                        isAccessible = true
+                                    }.also { stateDozingField = it }
+                                    df.getBoolean(state)
+                                } else false
+                                val lp = lpField?.get(ctrl) as? WindowManager.LayoutParams
+                                val lpChanged = lpChangedField?.get(ctrl) as? WindowManager.LayoutParams
+                                val winView = windowRootField?.get(ctrl) as? View
+                                AospPanelsBridge.onShadeWindowControllerApplyPre(
+                                    controller = ctrl,
+                                    lp = lp,
+                                    lpChanged = lpChanged,
+                                    lpChangedField = lpChangedField,
+                                    windowView = winView,
+                                    stateDozing = dozing,
+                                )
+                            }
+                        }
+                        chain.proceed()
+                    })
                 }
             }
             HookLog.i(TAG, "Installed ColorOS 17 ShadeBackdrop & BlurUtils hardware blur unlock")
@@ -806,7 +845,6 @@ internal object ColorOs17QsFixes {
             )?.declaredMethods?.firstOrNull {
                 it.name == "draw" && it.parameterCount == 1
             }?.let { method ->
-                deoptimizeSafe(method)
                 ModuleRuntime.hookFast("panels:cos17-hide-notif-bar-handle", method, XposedInterface.Hooker { chain ->
                     if (AospPanelsBridge.isCombinedQsEnabled()) null else chain.proceed()
                 })
@@ -903,7 +941,6 @@ internal object ColorOs17QsFixes {
                     it.name == "updateFraction" && it.parameterCount == 2
                 }
                 if (updateFracMethod != null) {
-                    deoptimizeSafe(updateFracMethod)
                     ModuleRuntime.hookFast("panels:cos17-frac-1to1", updateFracMethod, XposedInterface.Hooker { chain ->
                         if (!AospPanelsBridge.isCombinedQsEnabled()) return@Hooker chain.proceed()
                         val modified = chain.args.toTypedArray()
@@ -915,7 +952,6 @@ internal object ColorOs17QsFixes {
                 fracClass.declaredMethods.firstOrNull {
                     it.name == "expandedTo" && it.parameterCount == 1
                 }?.let { method ->
-                    deoptimizeSafe(method)
                     ModuleRuntime.hookFast("panels:cos17-frac-no-120f-lag", method, XposedInterface.Hooker { chain ->
                         if (!AospPanelsBridge.isCombinedQsEnabled()) return@Hooker chain.proceed()
                         val target = (chain.args.getOrNull(0) as? Number)?.toFloat() ?: return@Hooker null
@@ -974,7 +1010,6 @@ internal object ColorOs17QsFixes {
                 }
 
                 findHierarchyMethod(panelAnimClass, "getUseLayeredAnimation", 0)?.let { method ->
-                    deoptimizeSafe(method)
                     ModuleRuntime.hookFast("panels:cos17-panel-use-layered", method, XposedInterface.Hooker { chain ->
                         val self = chain.thisObject
                         if (self != null &&
@@ -992,7 +1027,6 @@ internal object ColorOs17QsFixes {
                 panelAnimClass.declaredMethods.firstOrNull {
                     it.name == "isSeamlessRunning" && it.parameterCount == 0
                 }?.let { method ->
-                    deoptimizeSafe(method)
                     ModuleRuntime.hookFast("panels:cos17-no-seamless-350ms", method, XposedInterface.Hooker { chain ->
                         if (AospPanelsBridge.isCombinedQsEnabled()) false else chain.proceed()
                     })
@@ -1002,7 +1036,6 @@ internal object ColorOs17QsFixes {
                 panelAnimClass.declaredMethods.firstOrNull {
                     it.name == "expandedForKeyguardQs" && it.parameterCount == 6
                 }?.let { method ->
-                    deoptimizeSafe(method)
                     ModuleRuntime.hookFast("panels:cos17-kg-qs-no-spring-fight", method, XposedInterface.Hooker { chain ->
                         if (!AospPanelsBridge.isCombinedQsEnabled()) return@Hooker chain.proceed()
                         val self = chain.thisObject ?: return@Hooker null
@@ -1016,7 +1049,6 @@ internal object ColorOs17QsFixes {
                 panelAnimClass.declaredMethods.firstOrNull {
                     it.name == "expandedForKeyguardQsImmediate" && it.parameterCount == 6
                 }?.let { method ->
-                    deoptimizeSafe(method)
                     ModuleRuntime.hookFast("panels:cos17-kg-qs-imm-no-spring", method, XposedInterface.Hooker { chain ->
                         if (!AospPanelsBridge.isCombinedQsEnabled()) return@Hooker chain.proceed()
                         val self = chain.thisObject ?: return@Hooker null
@@ -1031,7 +1063,6 @@ internal object ColorOs17QsFixes {
                 panelAnimClass.declaredMethods.firstOrNull {
                     it.name == "onTouchMoveForKeyguardQs" && it.parameterCount == 4
                 }?.let { method ->
-                    deoptimizeSafe(method)
                     ModuleRuntime.hookFast("panels:cos17-kg-qs-touch4", method, XposedInterface.Hooker { chain ->
                         if (!AospPanelsBridge.isCombinedQsEnabled()) return@Hooker chain.proceed()
                         val self = chain.thisObject
@@ -1046,7 +1077,6 @@ internal object ColorOs17QsFixes {
                     it.name == "onTouchMoveForKeyguardQs" && it.parameterCount == 2
                 }?.let { method ->
                     var fn2InvokeMethod: Method? = null
-                    deoptimizeSafe(method)
                     ModuleRuntime.hookFast("panels:cos17-kg-qs-direct-drag", method, XposedInterface.Hooker { chain ->
                         if (!AospPanelsBridge.isCombinedQsEnabled()) return@Hooker chain.proceed()
                         val self = chain.thisObject ?: return@Hooker chain.proceed()
@@ -1066,7 +1096,6 @@ internal object ColorOs17QsFixes {
                 panelAnimClass.declaredMethods.firstOrNull {
                     it.name == "getAdjustExpandedHeight" && it.parameterCount == 2
                 }?.let { method ->
-                    deoptimizeSafe(method)
                     ModuleRuntime.hookFast("panels:cos17-1to1-drag-height", method, XposedInterface.Hooker { chain ->
                         if (!AospPanelsBridge.isCombinedQsEnabled()) return@Hooker chain.proceed()
                         val rawHeight = (chain.args.getOrNull(0) as? Number)?.toFloat() ?: return@Hooker chain.proceed()
@@ -1080,7 +1109,6 @@ internal object ColorOs17QsFixes {
                 panelAnimClass.declaredMethods.firstOrNull {
                     it.name == "shouldExpandedWhenNoFling" && it.parameterCount == 1
                 }?.let { method ->
-                    deoptimizeSafe(method)
                     ModuleRuntime.hookFast("panels:cos17-no-fling-threshold", method, XposedInterface.Hooker { chain ->
                         if (!AospPanelsBridge.isCombinedQsEnabled()) return@Hooker chain.proceed()
                         val fraction = (chain.args.getOrNull(0) as? Number)?.toFloat() ?: 0f
@@ -1092,7 +1120,6 @@ internal object ColorOs17QsFixes {
                 panelAnimClass.declaredMethods.firstOrNull {
                     it.name == "getHeightAnimator" && it.parameterCount == 5
                 }?.let { method ->
-                    deoptimizeSafe(method)
                     ModuleRuntime.hookFast("panels:cos17-aosp-height-animator", method, XposedInterface.Hooker { chain ->
                         if (!AospPanelsBridge.isCombinedQsEnabled()) return@Hooker chain.proceed()
                         val current = (chain.args.getOrNull(0) as? Number)?.toFloat() ?: return@Hooker chain.proceed()
@@ -1113,7 +1140,6 @@ internal object ColorOs17QsFixes {
                 panelAnimClass.declaredMethods.firstOrNull {
                     it.name == "setupPanelCloseAnimationDuration" && it.parameterCount == 1
                 }?.let { method ->
-                    deoptimizeSafe(method)
                     ModuleRuntime.hookFast("panels:cos17-shade-close-dur", method, XposedInterface.Hooker { chain ->
                         if (AospPanelsBridge.isCombinedQsEnabled()) null else chain.proceed()
                     })
@@ -1122,7 +1148,6 @@ internal object ColorOs17QsFixes {
                 panelAnimClass.declaredMethods.firstOrNull {
                     it.name == "isNotInterceptTouchEvent" && it.parameterCount == 1
                 }?.let { method ->
-                    deoptimizeSafe(method)
                     ModuleRuntime.hookFast("panels:cos17-panel-allow-intercept", method, XposedInterface.Hooker { chain ->
                         if (AospPanelsBridge.isCombinedQsEnabled()) false else chain.proceed()
                     })
@@ -1134,7 +1159,6 @@ internal object ColorOs17QsFixes {
                 loader
             )?.let { rowShowAnimClass ->
                 findHierarchyMethod(rowShowAnimClass, "getUseLayeredAnimation", 0)?.let { method ->
-                    deoptimizeSafe(method)
                     ModuleRuntime.hookFast("panels:cos17-row-no-layered-pad", method, XposedInterface.Hooker { chain ->
                         if (AospPanelsBridge.isCombinedQsEnabled()) false else chain.proceed()
                     })
@@ -1146,7 +1170,6 @@ internal object ColorOs17QsFixes {
                 loader
             )?.let { nsslExtClass ->
                 findHierarchyMethod(nsslExtClass, "getShouldNsslAlphaAnimation", 0)?.let { method ->
-                    deoptimizeSafe(method)
                     ModuleRuntime.hookFast("panels:cos17-nssl-no-stock-alpha", method, XposedInterface.Hooker { chain ->
                         if (AospPanelsBridge.isCombinedQsEnabled()) false else chain.proceed()
                     })
@@ -1161,7 +1184,6 @@ internal object ColorOs17QsFixes {
                 npvcExClass.declaredMethods.firstOrNull {
                     it.name == "getSuitableSpeed" && it.parameterCount == 4
                 }?.let { method ->
-                    deoptimizeSafe(method)
                     ModuleRuntime.hookFast("panels:cos17-unclamped-fling-speed", method, XposedInterface.Hooker { chain ->
                         if (!AospPanelsBridge.isCombinedQsEnabled()) return@Hooker chain.proceed()
                         (chain.args.getOrNull(0) as? Number)?.toFloat() ?: chain.proceed()
@@ -1171,7 +1193,6 @@ internal object ColorOs17QsFixes {
                 npvcExClass.declaredMethods.firstOrNull {
                     it.name == "setFlingToHeightInterpolatorIfNeeded" && it.parameterCount == 1
                 }?.let { method ->
-                    deoptimizeSafe(method)
                     ModuleRuntime.hookFast("panels:cos17-keep-fling-interp", method, XposedInterface.Hooker { chain ->
                         if (AospPanelsBridge.isCombinedQsEnabled()) null else chain.proceed()
                     })
@@ -1181,7 +1202,6 @@ internal object ColorOs17QsFixes {
                 npvcExClass.declaredMethods.firstOrNull {
                     it.name == "handleQsTouch" && it.parameterCount == 1 && it.parameterTypes[0] == MotionEvent::class.java
                 }?.let { method ->
-                    deoptimizeSafe(method)
                     ModuleRuntime.hookFast("panels:cos17-bypass-oplus-handle-qs-touch", method, XposedInterface.Hooker { chain ->
                         if (AospPanelsBridge.isCombinedQsEnabled()) false else chain.proceed()
                     })
@@ -1223,7 +1243,6 @@ internal object ColorOs17QsFixes {
             flingUtilsClass?.declaredMethods?.firstOrNull {
                 it.name == "apply" && it.parameterCount == 4
             }?.let { apply4 ->
-                deoptimizeSafe(apply4)
                 ModuleRuntime.hookFast("panels:cos17-qs-fling-apply4-unclamped", apply4, XposedInterface.Hooker { chain ->
                     val overrideVel = pendingUnclampedQsVel.get()
                     if (overrideVel != null && AospPanelsBridge.isCombinedQsEnabled()) {
@@ -1347,7 +1366,7 @@ internal object ColorOs17QsFixes {
                 }.getOrNull()
 
                 qsCtrlClass.declaredMethods.filter {
-                    it.name == "flingQs"
+                    it.name == "flingQs" && it.parameterCount != 4
                 }.forEach { deoptimizeSafe(it) }
 
                 // Pre-start fix for OnePlus 12 QuickSettingsControllerImpl.flingQs:
@@ -1848,7 +1867,6 @@ internal object ColorOs17QsFixes {
             defaultsClass?.declaredMethods?.firstOrNull {
                 it.name.contains("getTileLabelBlurWidth") && it.returnType == Float::class.javaPrimitiveType
             }?.let { m ->
-                deoptimizeSafe(m)
                 ModuleRuntime.hookFast("panels:cos17-qs-label-blur-width", m, XposedInterface.Hooker { chain ->
                     if (AospPanelsBridge.isCombinedQsEnabled()) 2.0f else chain.proceed()
                 })
@@ -1856,7 +1874,6 @@ internal object ColorOs17QsFixes {
             defaultsClass?.declaredMethods?.firstOrNull {
                 it.name.contains("getTileEndPadding") && it.returnType == Float::class.javaPrimitiveType
             }?.let { m ->
-                deoptimizeSafe(m)
                 ModuleRuntime.hookFast("panels:cos17-qs-tile-end-pad", m, XposedInterface.Hooker { chain ->
                     if (AospPanelsBridge.isCombinedQsEnabled()) 8.0f else chain.proceed()
                 })
@@ -1864,7 +1881,6 @@ internal object ColorOs17QsFixes {
             defaultsClass?.declaredMethods?.firstOrNull {
                 it.name == "getStartPadding" && it.returnType == Float::class.javaPrimitiveType
             }?.let { m ->
-                deoptimizeSafe(m)
                 ModuleRuntime.hookFast("panels:cos17-qs-tile-start-pad", m, XposedInterface.Hooker { chain ->
                     val orig = (chain.proceed() as? Float) ?: return@Hooker 12.0f
                     if (!AospPanelsBridge.isCombinedQsEnabled()) return@Hooker orig
@@ -1874,7 +1890,6 @@ internal object ColorOs17QsFixes {
             defaultsClass?.declaredMethods?.firstOrNull {
                 it.name == "getDualTargetEndPadding" && it.returnType == Float::class.javaPrimitiveType
             }?.let { m ->
-                deoptimizeSafe(m)
                 ModuleRuntime.hookFast("panels:cos17-qs-dual-end-pad", m, XposedInterface.Hooker { chain ->
                     val orig = (chain.proceed() as? Float) ?: return@Hooker 8.0f
                     if (!AospPanelsBridge.isCombinedQsEnabled()) return@Hooker orig
@@ -1884,7 +1899,6 @@ internal object ColorOs17QsFixes {
             defaultsClass?.declaredMethods?.firstOrNull {
                 it.name == "getToggleTargetSize" && it.returnType == Float::class.javaPrimitiveType
             }?.let { m ->
-                deoptimizeSafe(m)
                 ModuleRuntime.hookFast("panels:cos17-qs-toggle-target-size", m, XposedInterface.Hooker { chain ->
                     val orig = (chain.proceed() as? Float) ?: return@Hooker 56.0f
                     if (!AospPanelsBridge.isCombinedQsEnabled()) return@Hooker orig
