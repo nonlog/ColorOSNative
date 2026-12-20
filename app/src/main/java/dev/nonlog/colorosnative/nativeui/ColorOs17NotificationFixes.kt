@@ -7152,7 +7152,7 @@ internal object ColorOs17NotificationFixes {
                             }
                         } else {
                             if (activeNonDismissed >= 2) {
-                                finalizeCollapsedGroupSurfacesNow(container)
+                                groupCollapseSurfaceFinalizer?.invoke(container)
                             } else {
                                 if (summaryRow != null) {
                                     runCatching { findFieldInHierarchy(summaryRow.javaClass, "mShowNoBackground")?.setBoolean(summaryRow, false) }
