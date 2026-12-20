@@ -2236,7 +2236,7 @@ internal object ColorOs17NotificationFixes {
                             cumHeight += intrinsicH + (if (itemCount > 0) rowGap else 0f)
                             rowCount++
                             itemCount++
-                        } else if (sName.contains("SectionHeader")) {
+                        } else if (child.javaClass.name.contains("SectionHeader")) {
                             val vs = runCatching { getViewStateMethod?.invoke(child) }.getOrNull()
                             val isGone = (vs?.let { runCatching { vsGoneField?.getBoolean(it) }.getOrNull() }) ?: false
                             if (isGone) continue
@@ -4931,7 +4931,7 @@ internal object ColorOs17NotificationFixes {
                                     val curExp = runCatching { nccExpandedField?.getBoolean(ncc) == true }.getOrDefault(false)
                                     val sumRow = (runCatching { nccContainingField?.get(ncc) as? View }.getOrNull())
                                         ?: (getObjectFieldInHierarchy(ncc, "mContainingNotification") as? View)
-                                    val expChanging = isRowGroupExpansionChanging(sumRow, ncc)
+                                    val expChanging = isGroupTransitioning(sumRow, ncc)
                                     if (curExp) {
                                         if (isPrepareExp || expChanging) {
                                             // Override prepareExpansionChanged / active group-expand startAnimationToState resetting
@@ -6727,7 +6727,6 @@ internal object ColorOs17NotificationFixes {
                                 if (cBg.visibility != View.VISIBLE) cBg.visibility = View.VISIBLE
                                 if (cBg.alpha < 0.99f) cBg.alpha = 1f
                             }
-                            syncExpandedGroupHeaderCardSurface(container)
                             if (summaryRow != null) {
                                 AospPanelsBridge.driveCardsImmediateNow(summaryRow)
                                 summaryRow.invalidate()
@@ -6905,11 +6904,11 @@ internal object ColorOs17NotificationFixes {
                                                 cachedPublicMethod(layout.javaClass, "selectLayout", 2)?.invoke(layout, false, true)
                                             }
                                         }
-                                        (getObjectFieldInHierarchy(row, "mBackgroundNormal") as? View)?.let { bg ->
+                                        val bg = getObjectFieldInHierarchy(row, "mBackgroundNormal") as? View
+                                        if (bg != null) {
                                             if (bg.visibility != View.VISIBLE) bg.visibility = View.VISIBLE
                                             if (bg.alpha < 0.99f) bg.alpha = 1f
                                             findFieldInHierarchy(bg.javaClass, "mDrawableAlpha")?.setInt(bg, 255)
-                                            ensureFallbackRowSurfaceFill(row, bg)
                                         }
                                         val intrH = (cachedPublicMethod(row.javaClass, "getIntrinsicHeight", 0)?.invoke(row) as? Number)?.toInt() ?: 0
                                         val curAh = (cachedPublicMethod(row.javaClass, "getActualHeight", 0)?.invoke(row) as? Number)?.toInt() ?: 0
@@ -6917,6 +6916,7 @@ internal object ColorOs17NotificationFixes {
                                             cachedPublicMethod(row.javaClass, "setActualHeight", 2)?.invoke(row, intrH, false)
                                         }
                                         AospPanelsBridge.onRowGeometryChanged(row)
+                                        AospPanelsBridge.driveCardsImmediateNow(row)
                                     }
                                 }
                             }
