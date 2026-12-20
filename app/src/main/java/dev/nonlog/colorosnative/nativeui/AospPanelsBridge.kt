@@ -1106,7 +1106,9 @@ object AospPanelsBridge {
     @JvmStatic
     fun portraitQsPullAlpha(progress: Float): Float {
         if (!progress.isFinite()) return 1f
-        return ((progress - 0.08f) / 0.62f).coerceIn(0f, 1f)
+        // Align 1:1 with AOSP ShadeInterpolation.getContentAlpha(progress) ([0.30..1.0] ramp, 0f below 0.30f)
+        // so QQS, ShadeHeader, and NotificationStackScrollLayout fade cleanly together without ghosting over Launcher.
+        return ((progress - 0.30f) / 0.58f).coerceIn(0f, 1f)
     }
 
     @JvmStatic

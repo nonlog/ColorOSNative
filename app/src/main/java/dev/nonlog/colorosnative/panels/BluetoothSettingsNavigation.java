@@ -79,77 +79,53 @@ final class BluetoothSettingsNavigation {
     }
 
     static Intent redirect(Context context, Intent intent, boolean z) {
-        Bundle bundleExtra;
-        String string;
-        BluetoothAdapter adapter = null;
-        Intent intentPutExtra;
         if (intent == null) {
             return null;
         }
         String action = intent.getAction();
-        if ((LIST.equals(action) || DEVICE.equals(action) || "android.settings.BLUETOOTH_SETTINGS".equals(action)) && (!DEVICE.equals(action) || BluetoothDetailsIntents.isNativeDetails(intent))) {
-            Intent flags = new Intent("android.settings.BLUETOOTH_SETTINGS").setPackage("com.oplus.wirelesssettings").setFlags(intent.getFlags());
-            if (DEVICE.equals(action)) {
-                if (z) {
-                    Intent intentFromNative = BluetoothDetailsIntents.fromNative(context, intent, true);
-                    if (intentFromNative != intent) {
-                        return intentFromNative;
-                    }
-                    if (BluetoothDetailsIntents.selectedNativeAddress(intent) != null) {
-                        bundleExtra = intent.getBundleExtra(":settings:show_fragment_args");
-                        if (bundleExtra == null) {
-                            string = null;
-                        } else {
-                            string = bundleExtra.getString("device_address");
-                        }
-                        if (BluetoothAdapter.checkBluetoothAddress(string)) {
-                            BluetoothManager bluetoothManager = (BluetoothManager) context.getSystemService(BluetoothManager.class);
-                            if (bluetoothManager != null) {
-                            }
-                            if (adapter != null) {
-                                Bundle bundle = new Bundle();
-                                bundle.putParcelable("device", adapter.getRemoteDevice(string));
-                                intentPutExtra = new Intent(PROFILES).setPackage("com.oplus.wirelesssettings").setFlags(intent.getFlags()).putExtra(":settings:show_fragment_args", bundle);
-                                if (intentPutExtra.resolveActivity(context.getPackageManager()) != null) {
-                                    return intentPutExtra;
-                                }
-                            }
-                        }
-                        if (!z) {
-                            if (flags.resolveActivity(context.getPackageManager()) != null) {
-                                return flags;
-                            }
-                        }
-                    }
-                } else {
-                    bundleExtra = intent.getBundleExtra(":settings:show_fragment_args");
-                    if (bundleExtra == null) {
-                        string = null;
-                    } else {
-                        string = bundleExtra.getString("device_address");
-                    }
-                    if (BluetoothAdapter.checkBluetoothAddress(string)) {
-                        BluetoothManager bluetoothManager2 = (BluetoothManager) context.getSystemService(BluetoothManager.class);
-                        adapter = bluetoothManager2 != null ? bluetoothManager2.getAdapter() : null;
-                        if (adapter != null) {
-                            Bundle bundle2 = new Bundle();
-                            bundle2.putParcelable("device", adapter.getRemoteDevice(string));
-                            intentPutExtra = new Intent(PROFILES).setPackage("com.oplus.wirelesssettings").setFlags(intent.getFlags()).putExtra(":settings:show_fragment_args", bundle2);
-                            if (intentPutExtra.resolveActivity(context.getPackageManager()) != null) {
-                                return intentPutExtra;
-                            }
-                        }
-                    }
-                    if (!z) {
-                        if (flags.resolveActivity(context.getPackageManager()) != null) {
-                            return flags;
-                        }
+        if (!LIST.equals(action) && !DEVICE.equals(action) && !"android.settings.BLUETOOTH_SETTINGS".equals(action)) {
+            return intent;
+        }
+        if (DEVICE.equals(action) && !BluetoothDetailsIntents.isNativeDetails(intent)) {
+            return intent;
+        }
+        Intent listIntent = new Intent("android.settings.BLUETOOTH_SETTINGS")
+                .setPackage("com.oplus.wirelesssettings")
+                .setFlags(intent.getFlags());
+        if (DEVICE.equals(action)) {
+            if (z) {
+                Intent intentFromNative = BluetoothDetailsIntents.fromNative(context, intent, true);
+                if (intentFromNative != intent) {
+                    return intentFromNative;
+                }
+                if (BluetoothDetailsIntents.selectedNativeAddress(intent) == null) {
+                    return intent;
+                }
+            }
+            Bundle bundleExtra = intent.getBundleExtra(":settings:show_fragment_args");
+            String address = bundleExtra == null ? null : bundleExtra.getString("device_address");
+            if (address == null || address.isEmpty()) {
+                address = intent.getStringExtra("device_address");
+            }
+            if (BluetoothAdapter.checkBluetoothAddress(address)) {
+                BluetoothManager bluetoothManager = (BluetoothManager) context.getSystemService(BluetoothManager.class);
+                BluetoothAdapter adapter = bluetoothManager != null ? bluetoothManager.getAdapter() : null;
+                if (adapter != null) {
+                    Bundle selected = new Bundle();
+                    selected.putParcelable("device", adapter.getRemoteDevice(address));
+                    Intent details = new Intent(PROFILES)
+                            .setPackage("com.oplus.wirelesssettings")
+                            .setFlags(intent.getFlags())
+                            .putExtra(":settings:show_fragment_args", selected);
+                    if (details.resolveActivity(context.getPackageManager()) != null) {
+                        return details;
                     }
                 }
-            } else if (flags.resolveActivity(context.getPackageManager()) != null) {
-                return flags;
+            }
+            if (z) {
+                return intent;
             }
         }
-        return intent;
+        return listIntent.resolveActivity(context.getPackageManager()) != null ? listIntent : intent;
     }
 }

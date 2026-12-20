@@ -955,6 +955,38 @@ internal object NativeSettingsHooker {
 
     private fun hookActivitySurfacesAndSearchBar(loader: ClassLoader) {
         runCatching {
+            fun redirectStubBluetoothDetailIfNeeded(activity: Activity): Boolean {
+                if (activity.packageName != "com.android.settings") return false
+                val clsName = activity.javaClass.name
+                val rawIntent = activity.intent ?: return false
+                if (!clsName.endsWith("BluetoothDeviceDetailActivity") &&
+                    rawIntent.action != "com.android.settings.BLUETOOTH_DEVICE_DETAIL_SETTINGS"
+                ) {
+                    return false
+                }
+                return runCatching {
+                    val fragArgs = rawIntent.getBundleExtra(":settings:show_fragment_args")
+                    val addr = (fragArgs?.getString("device_address") ?: rawIntent.getStringExtra("device_address"))
+                        ?.trim().orEmpty()
+                    if (!android.bluetooth.BluetoothAdapter.checkBluetoothAddress(addr)) return@runCatching false
+                    val bm = activity.getSystemService(android.bluetooth.BluetoothManager::class.java)
+                    val adapter = bm?.adapter ?: return@runCatching false
+                    val targetArgs = Bundle().apply {
+                        putParcelable("device", adapter.getRemoteDevice(addr))
+                    }
+                    val target = android.content.Intent("wireless.settings.DEVICE_PROFILES_SETTINGS")
+                        .setPackage("com.oplus.wirelesssettings")
+                        .addFlags(rawIntent.flags and android.content.Intent.FLAG_ACTIVITY_NEW_TASK.inv())
+                        .putExtra(":settings:show_fragment_args", targetArgs)
+                    if (target.resolveActivity(activity.packageManager) == null) return@runCatching false
+                    activity.startActivity(target)
+                    activity.finish()
+                    @Suppress("DEPRECATION")
+                    activity.overridePendingTransition(0, 0)
+                    true
+                }.getOrDefault(false)
+            }
+
             fun applyActivitySurface(activity: Activity) {
                 if (!isThemeEnabled()) return
                 val pkg = activity.packageName
@@ -981,8 +1013,14 @@ internal object NativeSettingsHooker {
                 it.name == "onCreate" && it.parameterCount == 1 && it.parameterTypes[0] == Bundle::class.java
             }?.let { m ->
                 ModuleRuntime.hookFast("settings:activity-onCreate", m, XposedInterface.Hooker { chain ->
+                    val act = chain.thisObject as? Activity
                     val res = chain.proceed()
-                    (chain.thisObject as? Activity)?.let { applyActivitySurface(it) }
+                    if (act != null) {
+                        if (redirectStubBluetoothDetailIfNeeded(act)) {
+                            return@Hooker res
+                        }
+                        applyActivitySurface(act)
+                    }
                     res
                 })
             }

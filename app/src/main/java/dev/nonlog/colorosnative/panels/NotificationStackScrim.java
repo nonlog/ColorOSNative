@@ -42,6 +42,7 @@ final class NotificationStackScrim {
     private int rawTop;
     private Field screenCorner;
     private int scrimId;
+    private int lastStackScrollY;
     private float shadeFraction;
     private SplitShadeChrome.Surface splitLayer;
     private boolean splitShade;
@@ -157,7 +158,7 @@ final class NotificationStackScrim {
             if (AospPanelsBridge.shouldSuppressNotificationStackDraw()) {
                 return null;
             }
-            if (!AospPanelsBridge.isLockscreenCenterClosing() && this.panel != null && view.getRootView() == this.panel.getRootView() && this.visible && !this.shape.isEmpty()) {
+            if (!AospPanelsBridge.isLockscreenCenterClosing() && (this.shadeFraction >= 0.96f || this.lastStackScrollY > 0) && this.panel != null && view.getRootView() == this.panel.getRootView() && this.visible && !this.shape.isEmpty()) {
                 Canvas canvas2 = (Canvas) chain.getArg(0);
                 view.getLocationInWindow(this.nsslPos);
                 int iSave2 = canvas2.save();
@@ -468,6 +469,7 @@ final class NotificationStackScrim {
                     stackScrollY = Math.max(0, this.stack.getScrollY());
                 }
             }
+            this.lastStackScrollY = stackScrollY;
             if (rect != null && !rect.isEmpty() && (view3 = this.nativeScrim) != null) {
                 view3.getLocationInWindow(this.scrimPos);
                 int i3 = this.scrimPos[0] - this.hostPos[0];
@@ -475,16 +477,10 @@ final class NotificationStackScrim {
                 width = rect.right + i3;
                 height = Math.max((rect.bottom + this.scrimPos[1]) - this.hostPos[1], rootView != null ? rootView.getHeight() - this.hostPos[1] : 0);
                 iRound = Math.max(0, rect.top + this.scrimPos[1]);
-                if (i2 > 0 && f < 0.90f && stackScrollY <= 0) {
-                    float qqsShiftY = (view != null && view instanceof ViewGroup && ((ViewGroup) view).getChildCount() > 0) ? Math.min(0.0f, ((ViewGroup) view).getChildAt(0).getTranslationY()) : 0.0f;
-                    int qqsMinTop = Math.max(0, i2 + Math.round(qqsShiftY));
-                    iRound = Math.max(iRound, qqsMinTop);
-                }
             } else if (i2 > 0 && view7.getWidth() > 0 && rootView.getHeight() > 0) {
                 width = view7.getWidth();
                 height = rootView.getHeight() - this.hostPos[1];
-                float qqsShiftY2 = (view != null && view instanceof ViewGroup && ((ViewGroup) view).getChildCount() > 0) ? Math.min(0.0f, ((ViewGroup) view).getChildAt(0).getTranslationY()) : 0.0f;
-                iRound = Math.max(0, i2 + Math.round(qqsShiftY2) - stackScrollY);
+                iRound = Math.max(0, Math.round(ShadePullMotion.revealEdge(i2, i2, f)) - stackScrollY);
                 i = 0;
             } else {
                 hide();
@@ -492,7 +488,7 @@ final class NotificationStackScrim {
                 return;
             }
             this.rawTop = iRound;
-            if (this.stack instanceof ViewGroup && f >= 0.50f) {
+            if (this.stack instanceof ViewGroup && (f >= 0.96f || stackScrollY > 0)) {
                 int clampedStackTop = resolveFirstStackItemScrimTop((ViewGroup) this.stack, iRound, stackScrollY);
                 if (clampedStackTop > iRound) {
                     iRound = clampedStackTop;

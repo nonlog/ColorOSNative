@@ -324,10 +324,12 @@ internal object ColorOs17NotificationFixes {
             res.getIdentifier("action3", "id", "android"),
             res.getIdentifier("action4", "id", "android"),
         )
+        val historyButton: Int = res.getIdentifier("history_button", "id", "com.android.systemui")
+        val settingsButton: Int = res.getIdentifier("settings_button", "id", "com.android.systemui")
         val footerIds: IntArray = intArrayOf(
             res.getIdentifier("manage_text", "id", "com.android.systemui"),
-            res.getIdentifier("history_button", "id", "com.android.systemui"),
-            res.getIdentifier("settings_button", "id", "com.android.systemui"),
+            historyButton,
+            settingsButton,
             res.getIdentifier("dismiss_text", "id", "com.android.systemui"),
         )
         val closeAll: Int = res.getIdentifier("close_all", "id", "com.android.systemui")
@@ -1418,6 +1420,18 @@ internal object ColorOs17NotificationFixes {
             }
             findFieldInHierarchy(viewState.javaClass, "mAlpha")?.setFloat(viewState, alpha)
         }
+    }
+
+    private fun getViewStateAlpha(viewState: Any): Float? {
+        return runCatching {
+            val getter = cachedPublicMethod(viewState.javaClass, "getAlpha", 0)
+            if (getter != null) {
+                (getter.invoke(viewState) as? Number)?.toFloat()
+            } else {
+                findFieldInHierarchy(viewState.javaClass, "mAlpha")?.getFloat(viewState)
+                    ?: findFieldInHierarchy(viewState.javaClass, "alpha")?.getFloat(viewState)
+            }
+        }.getOrNull()
     }
 
     /**
@@ -3928,18 +3942,67 @@ internal object ColorOs17NotificationFixes {
                                                 }
                                             }
                                         } else if (simple.contains("SectionHeader")) {
-                                            val hdrAlpha = if (latestLsAnimatingToExpand) {
-                                                ((latestLsCenterFraction - 0.60f) / 0.40f).coerceIn(0f, 1f)
-                                            } else {
-                                                1f
+                                            val vs = getViewStateMethod?.invoke(child)
+                                            val vsGone = vs?.let { vsGoneField?.getBoolean(it) } ?: (child.visibility == View.GONE)
+                                            val vsHidden = vs?.let { vsHiddenField?.getBoolean(it) } ?: false
+                                            val algoAlpha = (vs?.let { getViewStateAlpha(it) } ?: child.alpha).coerceIn(0f, 1f)
+                                            val wasKgHidden = keyguardHiddenHeaders[child] == true
+                                            val liveTopPad = runCatching {
+                                                if (ambient != null) {
+                                                    ensureAmbientFields(ambient)
+                                                    (ambTopPadField?.get(ambient) as? Number)?.toFloat()
+                                                } else null
+                                            }.getOrNull() ?: 0f
+                                            val liveRelEnd = runCatching {
+                                                if (ambient != null) {
+                                                    (cachedPublicMethod(ambient.javaClass, "getStackEndHeight", 0)?.invoke(ambient) as? Number)?.toFloat()
+                                                } else null
+                                            }.getOrNull() ?: 0f
+                                            val liveStackBottom = when {
+                                                rawOverflow -> (absStackEnd - effMargin) - dp(child, 48f)
+                                                shadeExp < 0.98f && liveRelEnd > 0f -> liveTopPad + liveRelEnd
+                                                else -> absStackEnd
                                             }
-                                            keyguardHiddenHeaders[child] = hdrAlpha <= 0.01f
+                                            val hdrY = (vs?.let { vsYField?.getFloat(it) } ?: child.translationY)
+                                            val hdrH = ((vs?.let { vsHeightField?.getInt(it) } ?: child.height)).coerceAtLeast(0)
+                                            var hasVisibleRowBelow = false
+                                            if (!vsGone && !vsHidden && hdrY + hdrH <= liveStackBottom + tol) {
+                                                for (nextIdx in (i + 1) until nssl.childCount) {
+                                                    val nextChild = nssl.getChildAt(nextIdx) ?: continue
+                                                    if (nextChild.visibility == View.GONE) continue
+                                                    val nextSimple = nextChild.javaClass.simpleName
+                                                    if (nextSimple.contains("SectionHeader") || nextSimple.endsWith("FooterView")) {
+                                                        break
+                                                    }
+                                                    if (!isCustomOrExpandableRowFast(nextChild)) continue
+                                                    val nvs = getViewStateMethod?.invoke(nextChild)
+                                                    val nGone = nvs?.let { vsGoneField?.getBoolean(it) } ?: false
+                                                    val nHidden = nvs?.let { vsHiddenField?.getBoolean(it) } ?: false
+                                                    if (nGone || nHidden) continue
+                                                    val nAlpha = (nvs?.let { getViewStateAlpha(it) } ?: nextChild.alpha)
+                                                    val nY = (nvs?.let { vsYField?.getFloat(it) } ?: nextChild.translationY)
+                                                    if (nAlpha > 0.02f && nY < liveStackBottom - dp(child, 8f)) {
+                                                        hasVisibleRowBelow = true
+                                                        break
+                                                    }
+                                                }
+                                            }
+                                            val pullAlpha = if (shadeExp >= 0.98f) 1f else ((shadeExp - 0.30f) / 0.58f).coerceIn(0f, 1f)
+                                            val baseDesired = if (latestLsAnimatingToExpand) {
+                                                ((latestLsCenterFraction - 0.60f) / 0.40f).coerceIn(0f, 1f)
+                                            } else if (wasKgHidden) {
+                                                pullAlpha
+                                            } else {
+                                                minOf(algoAlpha, pullAlpha)
+                                            }
+                                            val hdrAlpha = if (!hasVisibleRowBelow || vsGone || vsHidden) 0f else baseDesired
+                                            if (wasKgHidden && shadeExp >= 0.35f) {
+                                                keyguardHiddenHeaders[child] = false
+                                            }
                                             val contents = getObjectFieldInHierarchy(child, "mContents") as? View
                                             if (hdrAlpha <= 0.01f) {
-                                                contents?.visibility = View.INVISIBLE
                                                 contents?.alpha = 0f
                                                 child.alpha = 0f
-                                                val vs = getViewStateMethod?.invoke(child)
                                                 if (vs != null) setViewStateAlpha(vs, 0f)
                                             } else {
                                                 if (contents?.visibility == View.INVISIBLE) {
@@ -3948,12 +4011,8 @@ internal object ColorOs17NotificationFixes {
                                                 if ((contents?.alpha ?: 1f) < 1f) {
                                                     contents?.alpha = 1f
                                                 }
-                                                val vs = getViewStateMethod?.invoke(child)
-                                                val vsHidden = vs?.let { vsHiddenField?.getBoolean(it) } ?: false
-                                                if (!vsHidden) {
-                                                    if (vs != null) setViewStateAlpha(vs, hdrAlpha)
-                                                    child.alpha = hdrAlpha
-                                                }
+                                                if (vs != null) setViewStateAlpha(vs, hdrAlpha)
+                                                child.alpha = hdrAlpha
                                             }
                                         }
                                     }
@@ -3983,7 +4042,8 @@ internal object ColorOs17NotificationFixes {
                                 } else null
                             }.getOrNull() ?: 0f
                             val effMargin = resolveUnlockedStackBottomMargin(nssl, ambient, cachedMarginBottom, cachedDensity)
-                            val fullRelEnd = if (absStackEnd > topPad + 120f) maxOf(relStackEnd, absStackEnd - topPad - effMargin) else relStackEnd
+                            val shadeAtRest = AospPanelsBridge.currentShadeExpansionFraction() >= 0.98f
+                            val fullRelEnd = if (shadeAtRest && absStackEnd > topPad + 120f) maxOf(relStackEnd, absStackEnd - topPad - effMargin) else relStackEnd
                             cachedStackEnd = fullRelEnd
                             val effShelfH = maxOf(shelfIntrinsicH.toFloat(), 48f * cachedDensity)
                             if (!doesUnlockedStackOverflow(nssl, ambient, absStackEnd, 0, tol)) {
@@ -7863,7 +7923,9 @@ internal object ColorOs17NotificationFixes {
                     it.name == "updateViewStateAlpha" && it.parameterCount == 3
                 }?.let { method ->
                     ModuleRuntime.hookFast("panels:cos17-show-anim-clamp-alpha", method, XposedInterface.Hooker { chain ->
-                        if (AospPanelsBridge.isNotificationCardsEnabled() || AospPanelsBridge.isCombinedQsEnabled()) {
+                        if ((AospPanelsBridge.isNotificationCardsEnabled() || AospPanelsBridge.isCombinedQsEnabled()) &&
+                            AospPanelsBridge.currentShadeExpansionFraction() >= 0.98f
+                        ) {
                             val args = chain.args.toTypedArray()
                             args[1] = 1.0f
                             chain.proceed(args)
@@ -10268,15 +10330,42 @@ internal object ColorOs17NotificationFixes {
                         if (isDark) android.R.color.system_neutral1_100 else android.R.color.system_neutral1_900
                     )
                     val ids = resIds(footer.resources)
+                    val minBtnH = dp(footer, 48f)
+                    val iconMinW = dp(footer, 68f)
+                    val iconPadH = dp(footer, 24f)
+                    val textPadH = dp(footer, 20f)
+                    val defaultPadV = dp(footer, 12f)
+                    val fgCsl = ColorStateList.valueOf(fgColor)
                     for (id in ids.footerIds) {
                         val btn = (if (id != 0) footer.findViewById<View>(id) else null) ?: continue
                         if (btn.clipToOutline) btn.clipToOutline = false
+                        val isIconPill = id == ids.historyButton || id == ids.settingsButton ||
+                            (btn is TextView && btn.text.isNullOrEmpty())
+                        val prePadStart = btn.paddingStart
+                        val prePadEnd = btn.paddingEnd
+                        val prePadTop = btn.paddingTop
+                        val prePadBot = btn.paddingBottom
                         val fill = PillGradientDrawable().apply { setColor(pillBg) }
                         val mask = PillGradientDrawable().apply { setColor(Color.WHITE) }
                         val ripple = ColorStateList.valueOf(if (isDark) 0x33FFFFFF else 0x22000000)
                         btn.background = RippleDrawable(ripple, fill, mask)
+                        val targetPadH = if (isIconPill) iconPadH else textPadH
+                        val padStart = maxOf(prePadStart, targetPadH)
+                        val padEnd = maxOf(prePadEnd, targetPadH)
+                        val padTop = if (prePadTop > 0) prePadTop else defaultPadV
+                        val padBot = if (prePadBot > 0) prePadBot else defaultPadV
+                        btn.minimumHeight = minBtnH
+                        if (isIconPill) {
+                            btn.minimumWidth = iconMinW
+                        }
+                        btn.setPaddingRelative(padStart, padTop, padEnd, padBot)
                         if (btn is TextView) {
                             btn.setTextColor(fgColor)
+                            btn.compoundDrawableTintList = fgCsl
+                            btn.compoundDrawablesRelative.forEach { d -> d?.mutate()?.setTint(fgColor) }
+                            btn.compoundDrawables.forEach { d -> d?.mutate()?.setTint(fgColor) }
+                        } else if (btn is ImageView) {
+                            btn.imageTintList = fgCsl
                         }
                     }
                 }

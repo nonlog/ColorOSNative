@@ -12,7 +12,9 @@ final class BluetoothDetailsSettings {
     static final String WIRELESS_PACKAGE = "com.oplus.wirelesssettings";
 
     static boolean readEnabled(Context context) {
-        return AospPanelsBridge.isNativeSettingsThemeEnabled();
+        // ColorOS stripped Bluetooth profiles/codecs/battery out of com.android.settings's stub
+        // BluetoothDeviceDetailActivity; always route to com.oplus.wirelesssettings (themed by NativeSettingsHooker).
+        return false;
     }
 
     private BluetoothDetailsSettings() {
