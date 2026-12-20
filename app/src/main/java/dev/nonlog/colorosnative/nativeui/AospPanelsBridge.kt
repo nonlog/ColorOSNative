@@ -1643,9 +1643,17 @@ object AospPanelsBridge {
     @Volatile
     private var shadeBackdropRefreshListener: Runnable? = null
 
+    @Volatile
+    private var notificationScrimRefreshListener: Runnable? = null
+
     @JvmStatic
     fun setShadeBackdropRefreshListener(listener: Runnable?) {
         shadeBackdropRefreshListener = listener
+    }
+
+    @JvmStatic
+    fun setNotificationScrimRefreshListener(listener: Runnable?) {
+        notificationScrimRefreshListener = listener
     }
 
     @JvmStatic
@@ -1662,12 +1670,14 @@ object AospPanelsBridge {
             }
         }
         runCatching { shadeBackdropRefreshListener?.run() }
+        runCatching { notificationScrimRefreshListener?.run() }
     }
 
     @JvmStatic
     fun updateLockscreenCenterFraction(fraction: Float) {
         lsNotificationCenterFraction = fraction.coerceIn(0f, 1f)
         runCatching { shadeBackdropRefreshListener?.run() }
+        runCatching { notificationScrimRefreshListener?.run() }
     }
 
     @JvmStatic

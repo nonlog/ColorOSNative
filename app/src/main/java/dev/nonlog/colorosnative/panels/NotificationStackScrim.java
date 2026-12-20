@@ -121,6 +121,15 @@ final class NotificationStackScrim {
                 }
             });
         }
+        AospPanelsBridge.setNotificationScrimRefreshListener(new Runnable() {
+            @Override // java.lang.Runnable
+            public void run() {
+                View host = NotificationStackScrim.this.drawHost;
+                if (host != null) {
+                    host.postInvalidateOnAnimation();
+                }
+            }
+        });
         this.installed = true;
     }
 
@@ -148,7 +157,7 @@ final class NotificationStackScrim {
             if (AospPanelsBridge.shouldSuppressNotificationStackDraw()) {
                 return null;
             }
-            if (this.panel != null && view.getRootView() == this.panel.getRootView() && this.visible && !this.shape.isEmpty()) {
+            if (!AospPanelsBridge.isLockscreenCenterClosing() && this.panel != null && view.getRootView() == this.panel.getRootView() && this.visible && !this.shape.isEmpty()) {
                 Canvas canvas2 = (Canvas) chain.getArg(0);
                 view.getLocationInWindow(this.nsslPos);
                 int iSave2 = canvas2.save();
@@ -244,6 +253,9 @@ final class NotificationStackScrim {
 
     public void drawSurface(Canvas canvas) {
         if (this.visible) {
+            if (AospPanelsBridge.isLockscreenCenterClosing()) {
+                return;
+            }
             canvas.drawPath(this.shape, this.paint);
             this.draws++;
             if (!this.tracking) {

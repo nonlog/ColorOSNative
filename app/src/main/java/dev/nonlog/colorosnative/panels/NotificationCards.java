@@ -1850,7 +1850,7 @@ final class NotificationCards {
                     return false;
                 }
                 this.ripple.setBounds(width, localTopPx > 0 ? iMax5 : 0, i, iIntValue3);
-                AospPanelsBridge.applyCardClipBounds(this.row, width, iMax5, i, iMin, fCanvasLeft, view2.getTop() + view2.getTranslationY());
+                AospPanelsBridge.applyCardClipBounds(this.row, width, iMax5, i, iMin, fCanvasLeft + view2.getTranslationX(), view2.getTop() + view2.getTranslationY());
                 this.ripple.draw(canvas);
                 return true;
             } finally {

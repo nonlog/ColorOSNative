@@ -5670,6 +5670,10 @@ internal object ColorOs17NotificationFixes {
                     ModuleRuntime.hookFast("panels:cos17-ncv-no-singleline-crossfade", selectMethod, XposedInterface.Hooker { chain ->
                         val animate = (chain.args.getOrNull(0) as? Boolean) ?: false
                         if (animate && AospPanelsBridge.isNotificationCardsEnabled()) {
+                            if (latestLsAnimatingToExpand || latestLsAnimatingToCollapse) {
+                                val force = (chain.args.getOrNull(1) as? Boolean) ?: false
+                                return@Hooker chain.proceed(arrayOf<Any?>(false, force))
+                            }
                             val cv = chain.thisObject
                             val row = runCatching { ncvContainingField?.get(cv) as? View }.getOrNull()
                             if (row != null) {
@@ -7575,6 +7579,72 @@ internal object ColorOs17NotificationFixes {
                 (row.parent as? View)?.invalidate()
             }
 
+            val setDismissRowTxMethod = runCatching {
+                rowClass.getDeclaredMethod(
+                    "setDismissUsingRowTranslationX",
+                    Boolean::class.javaPrimitiveType,
+                    Boolean::class.javaPrimitiveType,
+                ).apply { isAccessible = true }
+            }.getOrNull()
+
+            if (setDismissRowTxMethod != null) {
+                deoptimizeSafe(setDismissRowTxMethod)
+                ModuleRuntime.hookFast(
+                    "panels:cos17-force-row-tx-dismiss",
+                    setDismissRowTxMethod,
+                    XposedInterface.Hooker { chain ->
+                        if (AospPanelsBridge.isNotificationCardsEnabled() && (chain.args.getOrNull(0) as? Boolean) == false) {
+                            val args = chain.args.toTypedArray()
+                            args[0] = true
+                            return@Hooker chain.proceed(args)
+                        }
+                        chain.proceed()
+                    }
+                )
+            }
+
+            Reflect.findClassIfExists(
+                "com.android.systemui.statusbar.notification.stack.NotificationStackScrollLayout",
+                loader
+            )?.let { nsslCls ->
+                val nsslDismissRowTxField = runCatching {
+                    nsslCls.getDeclaredField("mDismissUsingRowTranslationX").apply { isAccessible = true }
+                }.getOrNull()
+                val nsslExtField = runCatching {
+                    nsslCls.getDeclaredField("mExt").apply { isAccessible = true }
+                }.getOrNull()
+                val nsslSectionsField = runCatching {
+                    nsslCls.getDeclaredField("mSectionsManager").apply { isAccessible = true }
+                }.getOrNull()
+                nsslCls.declaredMethods.firstOrNull {
+                    it.name == "updateDismissBehavior" && it.parameterCount == 0
+                }?.let { updDismissMethod ->
+                    deoptimizeSafe(updDismissMethod)
+                    ModuleRuntime.hookFast(
+                        "panels:cos17-nssl-qs-clip-dismiss",
+                        updDismissMethod,
+                        XposedInterface.Hooker { chain ->
+                            val nssl = chain.thisObject as? ViewGroup
+                            if (nssl != null && AospPanelsBridge.isNotificationCardsEnabled()) {
+                                runCatching { nsslDismissRowTxField?.setBoolean(nssl, true) }
+                                val ext = runCatching { nsslExtField?.get(nssl) }.getOrNull()
+                                val sec = runCatching { nsslSectionsField?.get(nssl) }.getOrNull()
+                                val extSetChild = ext?.let { cachedPublicMethod(it.javaClass, "setChildDismissUsingRowTranslationX", 3) }
+                                for (idx in 0 until nssl.childCount) {
+                                    val child = nssl.getChildAt(idx) ?: continue
+                                    if (rowClass.isInstance(child)) {
+                                        runCatching { setDismissRowTxMethod?.invoke(child, true, false) }
+                                    }
+                                    runCatching { extSetChild?.invoke(ext, child, true, sec) }
+                                }
+                                return@Hooker null
+                            }
+                            chain.proceed()
+                        }
+                    )
+                }
+            }
+
             listOf(
                 rowClass,
                 Reflect.findClassIfExists("com.oplus.systemui.statusbar.notification.customcard.OplusCustomRow", loader),
@@ -7585,12 +7655,19 @@ internal object ColorOs17NotificationFixes {
                         it.name == "setDismissUsingRowTranslationXInner"
                 }.forEach { method ->
                     deoptimizeSafe(method)
+                    val isSetTx = method.name == "setTranslation"
                     ModuleRuntime.hookFast(
                         "panels:cos17-swipe:${cls.simpleName}:${method.name}:${method.parameterCount}",
                         method,
                         XposedInterface.Hooker { chain ->
-                            val res = chain.proceed()
                             val row = chain.thisObject as? View
+                            if (isSetTx && row != null && rowClass.isInstance(row) && AospPanelsBridge.isNotificationCardsEnabled()) {
+                                val curUsesRowTx = runCatching { dismissRowTxField?.getBoolean(row) == true }.getOrDefault(true)
+                                if (!curUsesRowTx && abs(row.translationX) < 0.05f) {
+                                    runCatching { setDismissRowTxMethod?.invoke(row, true, false) }
+                                }
+                            }
+                            val res = chain.proceed()
                             if (row != null) {
                                 syncRowSwipeState(row)
                             }
@@ -9453,6 +9530,50 @@ internal object ColorOs17NotificationFixes {
         }
     }
 
+    @Volatile
+    private var latestFooterViewRef: WeakReference<View>? = null
+
+    @Volatile
+    private var cachedNsslStatusBarStateField: Field? = null
+
+    private fun isFooterOnRestingKeyguard(footer: View): Boolean {
+        if (latestLsCenterActive || AospPanelsBridge.isShadeDecorOpen() || AospPanelsBridge.currentQsExpansion() >= 0.02f) {
+            return false
+        }
+        val parent = footer.parent as? View ?: return false
+        if (!parent.javaClass.name.endsWith("NotificationStackScrollLayout")) return false
+        val field = cachedNsslStatusBarStateField ?: findFieldInHierarchy(parent.javaClass, "mStatusBarState")?.also {
+            cachedNsslStatusBarStateField = it
+        } ?: return false
+        val sbState = runCatching { field.getInt(parent) }.getOrNull() ?: return false
+        return sbState == 1
+    }
+
+    private fun syncFooterForLockscreenTransition(footer: View?) {
+        if (footer == null || !AospPanelsBridge.isNotificationCardsEnabled()) return
+        if (latestFooterViewRef?.get() !== footer) {
+            latestFooterViewRef = WeakReference(footer)
+        }
+        val targetAlpha = when {
+            latestLsAnimatingToCollapse -> 0f
+            latestLsAnimatingToExpand -> ((latestLsCenterFraction - 0.65f) / 0.35f).coerceIn(0f, 1f)
+            isFooterOnRestingKeyguard(footer) -> 0f
+            else -> 1f
+        }
+        if (abs(footer.transitionAlpha - targetAlpha) > 0.004f) {
+            footer.transitionAlpha = targetAlpha
+            footer.invalidate()
+        }
+    }
+
+    private fun syncNsslFooter(nsslView: ViewGroup?) {
+        if (nsslView == null || !AospPanelsBridge.isNotificationCardsEnabled()) return
+        val footer = runCatching { getObjectFieldInHierarchy(nsslView, "mFooterView") as? View }.getOrNull()
+        if (footer != null) {
+            syncFooterForLockscreenTransition(footer)
+        }
+    }
+
     /**
      * Un-hides native AOSP `FooterView` (`History` + `Settings` + `Clear all` pills at the bottom of
      * the notification list, matching `marble`) while hiding ColorOS's floating bottom-center round `×`
@@ -9521,12 +9642,30 @@ internal object ColorOs17NotificationFixes {
                 }
 
                 footerClass.declaredMethods.filter {
-                    it.name == "onFinishInflate" || it.name == "updateColors"
+                    it.name == "onFinishInflate" || it.name.startsWith("updateColors")
                 }.forEach { method ->
                     deoptimizeSafe(method)
                     ModuleRuntime.hookFast("panels:cos17-footer-style:${method.name}:${method.parameterCount}", method, XposedInterface.Hooker { chain ->
                         val res = chain.proceed()
-                        (chain.thisObject as? View)?.let { styleFooterButtons(it) }
+                        (chain.thisObject as? View)?.let {
+                            styleFooterButtons(it)
+                            syncFooterForLockscreenTransition(it)
+                        }
+                        res
+                    })
+                }
+
+                Reflect.findClassIfExists(
+                    "com.android.systemui.statusbar.notification.footer.ui.view.FooterView\$FooterViewState",
+                    loader
+                )?.declaredMethods?.filter {
+                    (it.name == "applyToView" && it.parameterCount == 1) ||
+                        (it.name == "animateTo" && it.parameterCount == 2)
+                }?.forEach { stateMethod ->
+                    deoptimizeSafe(stateMethod)
+                    ModuleRuntime.hookFast("panels:cos17-footer-ls-alpha:${stateMethod.name}", stateMethod, XposedInterface.Hooker { chain ->
+                        val res = chain.proceed()
+                        (chain.args.getOrNull(0) as? View)?.let { syncFooterForLockscreenTransition(it) }
                         res
                     })
                 }
@@ -11438,6 +11577,37 @@ internal object ColorOs17NotificationFixes {
                                                 }?.invoke(c, intrH, false)
                                             }
                                         }
+                                    } else if (!isSum) {
+                                        val priv = getObjectFieldInHierarchy(c, "mPrivateLayout") as? View
+                                        if (priv != null) {
+                                            runCatching {
+                                                val animStartF = findFieldInHierarchy(priv.javaClass, "mAnimationStartVisibleType")
+                                                val transStartF = findFieldInHierarchy(priv.javaClass, "mTransformationStartVisibleType")
+                                                val animStart = animStartF?.getInt(priv) ?: -1
+                                                val transStart = transStartF?.getInt(priv) ?: -1
+                                                if (animStart != -1 || transStart != -1) {
+                                                    animStartF?.setInt(priv, -1)
+                                                    transStartF?.setInt(priv, -1)
+                                                    findFieldInHierarchy(priv.javaClass, "mForceSelectNextLayout")?.setBoolean(priv, true)
+                                                    cachedPublicMethod(priv.javaClass, "selectLayout", 2)?.invoke(priv, false, true)
+                                                }
+                                            }
+                                        }
+                                        if (instantSnap) {
+                                            val intrH = (runCatching {
+                                                cachedPublicMethod(c.javaClass, "getIntrinsicHeight", 0)?.invoke(c) as? Number
+                                            }.getOrNull())?.toInt() ?: 0
+                                            val actH = (runCatching {
+                                                cachedPublicMethod(c.javaClass, "getActualHeight", 0)?.invoke(c) as? Number
+                                            }.getOrNull())?.toInt() ?: 0
+                                            if (intrH > 0 && actH != intrH) {
+                                                runCatching {
+                                                    c.javaClass.methods.firstOrNull {
+                                                        it.name == "setActualHeight" && it.parameterCount == 2
+                                                    }?.invoke(c, intrH, false)
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -11479,6 +11649,7 @@ internal object ColorOs17NotificationFixes {
                         } finally {
                             animEnabledField?.setBoolean(nsslView, prevAnim)
                         }
+                        syncNsslFooter(nsslView)
                         nsslView.javaClass.methods.firstOrNull {
                             (it.name == "requestChildrenUpdate$1" || it.name == "requestChildrenUpdate") && it.parameterCount == 0
                         }?.invoke(nsslView)
@@ -11497,6 +11668,7 @@ internal object ColorOs17NotificationFixes {
                         latestLsCenterFraction = frac
                         val res = chain.proceed()
                         AospPanelsBridge.updateLockscreenCenterFraction(frac)
+                        syncFooterForLockscreenTransition(latestFooterViewRef?.get())
                         res
                     })
                 }
@@ -11523,6 +11695,7 @@ internal object ColorOs17NotificationFixes {
                             latestLsCenterActive = true
                             AospPanelsBridge.updateLockscreenCenterTransition(active = true, closing = false)
                             syncUdfpsForLockedShade(true)
+                            syncNsslFooter(nsslView)
                             if (nsslView != null) {
                                 runCatching {
                                     nsslView.javaClass.methods.firstOrNull {
@@ -11585,6 +11758,7 @@ internal object ColorOs17NotificationFixes {
                             latestLsAnimatingToCollapse = true
                             latestLsCenterActive = false
                             AospPanelsBridge.updateLockscreenCenterTransition(active = false, closing = true)
+                            syncNsslFooter(nsslView)
                             val sbStateNow = runCatching {
                                 val sbCtrl = if (self != null) findFieldInHierarchy(self.javaClass, "statusBarStateController")?.get(self) else null
                                 (if (sbCtrl != null) cachedPublicMethod(sbCtrl.javaClass, "getState", 0)?.invoke(sbCtrl) as? Number else null)?.toInt()
@@ -11620,6 +11794,7 @@ internal object ColorOs17NotificationFixes {
                                 AospPanelsBridge.updateLockscreenCenterFraction(1f)
                                 AospPanelsBridge.updateLockscreenCenterTransition(active = true, closing = false)
                                 syncUdfpsForLockedShade(true)
+                                syncFooterForLockscreenTransition(latestFooterViewRef?.get())
                             } else if (endVal <= 0.01f) {
                                 latestLsAnimatingToExpand = false
                                 latestLsAnimatingToCollapse = false
@@ -11663,6 +11838,7 @@ internal object ColorOs17NotificationFixes {
                                     AospPanelsBridge.updateLockscreenCenterFraction(1f)
                                     AospPanelsBridge.updateLockscreenCenterTransition(active = true, closing = false)
                                     syncUdfpsForLockedShade(true)
+                                    syncFooterForLockscreenTransition(latestFooterViewRef?.get())
                                 }
                                 1, 0 -> {
                                     latestLsAnimatingToExpand = false
@@ -11671,6 +11847,7 @@ internal object ColorOs17NotificationFixes {
                                     latestLsCenterFraction = 0f
                                     AospPanelsBridge.updateLockscreenCenterFraction(0f)
                                     AospPanelsBridge.updateLockscreenCenterTransition(active = false, closing = false)
+                                    syncFooterForLockscreenTransition(latestFooterViewRef?.get())
                                     if (newState == 1) {
                                         syncUdfpsForLockedShade(false)
                                         val ctrlObj = latestOplusLsShadeCtrlRef?.get()

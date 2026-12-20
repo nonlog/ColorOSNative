@@ -1025,7 +1025,10 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
         if (z5 && this.layout != null && !this.preview.visible() && this.frame.isAttachedToWindow()) {
             try {
                 if (!this.layout.isEditing()) {
-                    this.layout.notificationScrim.update(this.frame, this.layout.shadeExpansion, this.fraction);
+                    float openScrimExp = (z2 && AospPanelsBridge.isLockscreenCenterClosing() && this.fraction < 0.05f)
+                            ? 0.0f
+                            : this.layout.shadeExpansion;
+                    this.layout.notificationScrim.update(this.frame, openScrimExp, this.fraction);
                 }
             } catch (Exception e) {
                 this.layout.warn(e);
@@ -1333,7 +1336,8 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
             }
             this.splitChrome.showNativeHeader(this.frame, this.headerBound && z);
             this.splitChrome.syncPrivacy(this.sharedHeader.placed() && (combinedStatusIcons = this.statusIcons) != null && combinedStatusIcons.chipVisible());
-            boolean showLockedShadeScrim = this.lockedShade && !zIsEditing && !this.preview.visible() && this.layout.shadeExpansion > 0.35f && this.fraction < 0.68f;
+            boolean closingLsCenter = this.lockedShade && AospPanelsBridge.isLockscreenCenterClosing() && this.fraction < 0.05f;
+            boolean showLockedShadeScrim = this.lockedShade && !closingLsCenter && !zIsEditing && !this.preview.visible() && this.layout.shadeExpansion > 0.35f && this.fraction < 0.68f;
             if ((this.lockedShade && !showLockedShadeScrim) || zIsEditing || this.preview.visible()) {
                 this.layout.notificationScrim.hide();
             } else {
