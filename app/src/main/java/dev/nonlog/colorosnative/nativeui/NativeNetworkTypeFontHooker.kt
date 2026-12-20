@@ -434,7 +434,6 @@ internal object NativeNetworkTypeFontHooker {
             strategyKtClass.declaredClasses.forEach { inner ->
                 inner.declaredMethods.filter { it.name == "invoke" }.forEach { deoptimizeSafe(it) }
             }
-            deoptimizeSafe(targetMethod)
 
             ModuleRuntime.hookFast("5g-font:compose-network-type", targetMethod, XposedInterface.Hooker { chain ->
                 if (!isEnabled()) return@Hooker chain.proceed()
@@ -587,7 +586,6 @@ internal object NativeNetworkTypeFontHooker {
                     it.name == "access\$setMobileTypeTextTypeface" ||
                     it.name == "bindNetworkTypeText"
             }.forEach { method ->
-                deoptimizeSafe(method)
                 val isStaticAccess = Modifier.isStatic(method.modifiers)
                 val isBindText = method.name == "bindNetworkTypeText"
                 ModuleRuntime.hookFast("5g-font:os17-${method.name}:${method.parameterCount}", method, XposedInterface.Hooker { chain ->

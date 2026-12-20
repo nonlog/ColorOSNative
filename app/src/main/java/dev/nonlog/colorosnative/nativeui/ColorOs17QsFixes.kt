@@ -1500,7 +1500,6 @@ internal object ColorOs17QsFixes {
                         it.name == "collapseWithDuration" ||
                         it.name == "collapseOnMainThread"
                 }?.forEach { m ->
-                    deoptimizeSafe(m)
                     ModuleRuntime.hookFast("panels:cos17-qs-dlg-hold-shade:${clsName.substringAfterLast('.')}:${m.name}:${m.parameterCount}", m, XposedInterface.Hooker { chain ->
                         chain.thisObject?.let { self ->
                             if (self.javaClass.name.endsWith("ShadeControllerImpl")) {
@@ -1521,7 +1520,6 @@ internal object ColorOs17QsFixes {
             )?.declaredMethods?.filter {
                 it.name == "collapse" || it.name == "instantCollapse"
             }?.forEach { m ->
-                deoptimizeSafe(m)
                 ModuleRuntime.hookFast("panels:cos17-qs-dlg-hold-npvc:${m.name}:${m.parameterCount}", m, XposedInterface.Hooker { chain ->
                     if (AospPanelsBridge.isCombinedQsEnabled() && AospPanelsBridge.shouldBlockShadeCollapseFromQsDialog()) {
                         return@Hooker null
@@ -1551,7 +1549,6 @@ internal object ColorOs17QsFixes {
                 Reflect.findClassIfExists(clsName, loader)?.declaredMethods?.filter {
                     it.name == "onCloseSystemDialogs" || it.name == "collapseShadePanel"
                 }?.forEach { m ->
-                    deoptimizeSafe(m)
                     ModuleRuntime.hookFast("panels:cos17-qs-dlg-close-sys:${clsName.substringAfterLast('.')}:${m.name}:${m.parameterCount}", m, XposedInterface.Hooker { chain ->
                         if (!AospPanelsBridge.isCombinedQsEnabled()) return@Hooker chain.proceed()
                         val reason = chain.args.firstOrNull { it is String } as? String

@@ -290,7 +290,6 @@ internal object NativeStatusBarClockFontHooker {
                 "onDensityOrFontScaleChanged",
             ).forEach { mName ->
                 clockClass.declaredMethods.filter { it.name == mName }.forEach { method ->
-                    deoptimizeSafe(method)
                     ModuleRuntime.hookFast("clock-font:$mName:${method.parameterCount}", method, XposedInterface.Hooker { chain ->
                         val res = chain.proceed()
                         val tv = chain.thisObject as? TextView
@@ -305,7 +304,6 @@ internal object NativeStatusBarClockFontHooker {
             clockClass.declaredMethods.filter {
                 it.name == "setTypeface" || it.name == "setFontTypeface"
             }.forEach { method ->
-                deoptimizeSafe(method)
                 ModuleRuntime.hookFast("clock-font:guard:${method.name}:${method.parameterCount}", method, XposedInterface.Hooker { chain ->
                     if (internalApplying.get() == true) {
                         return@Hooker chain.proceed()

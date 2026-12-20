@@ -846,8 +846,6 @@ final class NotificationCards {
             });
             this.nativeSyncClip = method3;
             this.nativeClipBackground = method2;
-            deoptimizeOverlayMethod(panelRuntime, method);
-            deoptimizeOverlayMethod(panelRuntime, method3);
             deoptimizeOverlayMethod(panelRuntime, Reflect.method(clsType, "getClipPath", Boolean.TYPE));
         } catch (Exception unused) {
         }
@@ -1422,6 +1420,9 @@ final class NotificationCards {
             }
         }
         for (Card card : this.rows.values()) {
+            if (!card.measuredThisPass) {
+                continue;
+            }
             try {
                 if (((Boolean) this.groupSummary.invoke(card.row, new Object[0])).booleanValue()) {
                     AospPanelsBridge.setGroupSummaryJoinFlags(
@@ -2072,16 +2073,6 @@ final class NotificationCards {
         }
 
         void resolveCorners(long j) throws ReflectiveOperationException {
-            ((Boolean) NotificationCards.this.groupSummary.invoke(this.row, new Object[0])).booleanValue();
-            boolean z = (this.originalTop > 0.0f || this.originalBottom > 0.0f) ? true : false;
-            if (!z) {
-                ((Float) NotificationCards.this.topRadius.invoke(this.row, new Object[0])).floatValue();
-            }
-            if (z) {
-                float f = this.originalBottom;
-            } else {
-                ((Float) NotificationCards.this.bottomRadius.invoke(this.row, new Object[0])).floatValue();
-            }
             float fDp = this.outerRadius;
             this.nativeCornerTransition.target(fDp, fDp, j, ValueAnimator.areAnimatorsEnabled());
             float pVar = this.nativeCornerTransition.top(j);

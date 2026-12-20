@@ -159,7 +159,7 @@ object AospPanelsBridge {
                 trRadius = radii[2].coerceAtLeast(0f)
                 brRadius = radii[4].coerceAtLeast(0f)
                 blRadius = radii[6].coerceAtLeast(0f)
-                base.cornerRadii = radii
+                setGradientRadiiIfChanged(base, radii)
             }
             applyBaseTint()
             syncGeometry()
@@ -2826,6 +2826,22 @@ object AospPanelsBridge {
         }
     }
 
+    private val appliedGradientRadii = Collections.synchronizedMap(WeakHashMap<GradientDrawable, FloatArray>())
+
+    private fun setGradientRadiiIfChanged(gd: GradientDrawable, radii: FloatArray?) {
+        if (radii == null || radii.size < 8) return
+        val prev = appliedGradientRadii[gd]
+        if (prev != null &&
+            prev[0] == radii[0] && prev[1] == radii[1] && prev[2] == radii[2] && prev[3] == radii[3] &&
+            prev[4] == radii[4] && prev[5] == radii[5] && prev[6] == radii[6] && prev[7] == radii[7]
+        ) {
+            return
+        }
+        val copy = prev ?: FloatArray(8).also { appliedGradientRadii[gd] = it }
+        System.arraycopy(radii, 0, copy, 0, 8)
+        gd.cornerRadii = copy
+    }
+
     @JvmStatic
     fun syncCardSurfaceAndRipple(ripple: RippleDrawable?, row: View?) {
         val content = ripple?.let { if (it.numberOfLayers > 0) it.getDrawable(0) else null }
@@ -2886,11 +2902,9 @@ object AospPanelsBridge {
             shape.updatedAtMs = SystemClock.uptimeMillis()
         }
 
-        // Sync RippleDrawable rounded mask so ripple clips identically on opaque & frosted-blur cards
+        // Sync RippleDrawable rounded mask only when corner radii actually change so cached card RenderNodes stay valid
         (ripple.findDrawableByLayerId(android.R.id.mask) as? GradientDrawable)?.let { maskDrawable ->
-            if (radii != null && radii.size >= 8) {
-                maskDrawable.cornerRadii = radii
-            }
+            setGradientRadiiIfChanged(maskDrawable, radii)
         }
 
         // Per AGENTS.md §7.2: ONLY create per-card BlurDrawable on raw Lockscreen (onKeyguard == true).
@@ -2949,9 +2963,7 @@ object AospPanelsBridge {
                 }
             }
             if (baseFill != null) {
-                if (radii != null && radii.size >= 8) {
-                    baseFill.cornerRadii = radii
-                }
+                setGradientRadiiIfChanged(baseFill, radii)
                 if (baseFill.color?.defaultColor != targetFillColor) {
                     baseFill.setColor(targetFillColor)
                 }
@@ -3788,6 +3800,14 @@ object AospPanelsBridge {
         if (lpChangedField != null) {
             shadeWindowCtrlLpChangedField = lpChangedField
         }
+        if (!stateDozing && (!cachedInteractiveState || cachedDozingState)) {
+            val ctx = windowView?.context ?: hostApplicationContext()
+            val pm = ctx?.getSystemService(PowerManager::class.java)
+            if (pm?.isInteractive == true) {
+                cachedInteractiveState = true
+                cachedDozingState = false
+            }
+        }
         val want120 = !stateDozing &&
             cachedInteractiveState &&
             !cachedDozingState &&
@@ -4037,10 +4057,22 @@ object AospPanelsBridge {
                 runCatching { groupHeader.removeOnAttachStateChangeListener(old.attachListener) }
                 old.release()
             }
+            val fillColor = resolveCardColorForSurface(ctx, onKg)
+            val existingPair = activeExpandedGroupHeaders[summaryRow]
+            val existingGd = if (existingPair?.first?.get() === groupHeader) {
+                existingPair.second.get() as? GradientDrawable
+            } else null
+            if (existingGd != null && existingGd !is FrostedBlurGradientDrawable) {
+                setGradientRadiiIfChanged(existingGd, radii)
+                if (existingGd.color?.defaultColor != fillColor) {
+                    existingGd.setColor(fillColor)
+                }
+                return existingGd
+            }
             val gd = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
-                cornerRadii = radii
-                setColor(resolveCardColorForSurface(ctx, onKg))
+                setGradientRadiiIfChanged(this, radii)
+                setColor(fillColor)
             }
             activeExpandedGroupHeaders[summaryRow] = WeakReference(groupHeader) to WeakReference(gd)
             return gd
@@ -4099,19 +4131,36 @@ object AospPanelsBridge {
     }
 
     @JvmStatic
-    fun releaseExpandedGroupHeaderSurface(groupHeader: View?) {
-        if (groupHeader == null) return
+    fun hasExpandedGroupHeaderEntry(groupHeader: View?): Boolean {
+        if (groupHeader == null) return false
+        if (expandedHeaderBlurEntries.containsKey(groupHeader)) return true
+        if (activeExpandedGroupHeaders.isEmpty()) return false
         synchronized(activeExpandedGroupHeaders) {
-            val it = activeExpandedGroupHeaders.entries.iterator()
-            while (it.hasNext()) {
-                val e = it.next()
-                val h = e.value.first.get()
-                if (h == null || h === groupHeader) it.remove()
+            for (e in activeExpandedGroupHeaders.values) {
+                if (e.first.get() === groupHeader) return true
             }
         }
-        expandedHeaderBlurEntries.remove(groupHeader)?.let { old ->
-            runCatching { groupHeader.removeOnAttachStateChangeListener(old.attachListener) }
-            old.release()
+        return false
+    }
+
+    @JvmStatic
+    fun releaseExpandedGroupHeaderSurface(groupHeader: View?) {
+        if (groupHeader == null) return
+        if (activeExpandedGroupHeaders.isNotEmpty()) {
+            synchronized(activeExpandedGroupHeaders) {
+                val it = activeExpandedGroupHeaders.entries.iterator()
+                while (it.hasNext()) {
+                    val e = it.next()
+                    val h = e.value.first.get()
+                    if (h == null || h === groupHeader) it.remove()
+                }
+            }
+        }
+        if (expandedHeaderBlurEntries.isNotEmpty()) {
+            expandedHeaderBlurEntries.remove(groupHeader)?.let { old ->
+                runCatching { groupHeader.removeOnAttachStateChangeListener(old.attachListener) }
+                old.release()
+            }
         }
     }
 

@@ -90,7 +90,6 @@ internal object C16StackedSignalHooker {
             strategyKtClass.declaredMethods.filter {
                 it.name.startsWith("RoamingText-") && it.parameterCount >= 8
             }.forEach { method ->
-                deoptimizeSafe(method)
                 ModuleRuntime.hookFast("c16-signal:suppress-left-roaming-text", method, XposedInterface.Hooker { chain ->
                     if (!enabled()) return@Hooker chain.proceed()
                     // Pass roaming = false into RoamingText so its Compose restart group stays 100% balanced while emitting zero nodes!
@@ -116,7 +115,6 @@ internal object C16StackedSignalHooker {
                     vmClass.declaredMethods.firstOrNull {
                         it.name == "getActivityContainerVisible" && it.parameterCount == 0 && !Modifier.isAbstract(it.modifiers)
                     }?.let { m ->
-                        deoptimizeSafe(m)
                         ModuleRuntime.hookFast("c16-signal:no-activity-container:${vmClass.simpleName}", m, XposedInterface.Hooker { chain ->
                             if (suppressActivityArrowsEnabled()) false else chain.proceed()
                         })
@@ -124,7 +122,6 @@ internal object C16StackedSignalHooker {
                     vmClass.declaredMethods.firstOrNull {
                         it.name == "getActivityIndicatorIconResId" && it.parameterCount == 0 && !Modifier.isAbstract(it.modifiers)
                     }?.let { m ->
-                        deoptimizeSafe(m)
                         ModuleRuntime.hookFast("c16-signal:no-activity-res:${vmClass.simpleName}", m, XposedInterface.Hooker { chain ->
                             if (suppressActivityArrowsEnabled()) 0 else chain.proceed()
                         })
@@ -145,7 +142,6 @@ internal object C16StackedSignalHooker {
                         mobileVmClass.declaredMethods.firstOrNull {
                             it.name == mName && it.parameterCount == 0 && !Modifier.isAbstract(it.modifiers)
                         }?.let { m ->
-                            deoptimizeSafe(m)
                             ModuleRuntime.hookFast("c16-signal:mobile-vm-$mName", m, XposedInterface.Hooker { chain ->
                                 if (suppressActivityArrowsEnabled()) falseFlow else chain.proceed()
                             })
@@ -163,7 +159,6 @@ internal object C16StackedSignalHooker {
                             it.returnType == Boolean::class.javaPrimitiveType &&
                             !Modifier.isAbstract(it.modifiers)
                     }.forEach { m ->
-                        deoptimizeSafe(m)
                         ModuleRuntime.hookFast("c16-signal:no-conn-activity:${ccClass.simpleName}:${m.name}", m, XposedInterface.Hooker { chain ->
                             if (suppressActivityArrowsEnabled()) false else chain.proceed()
                         })
@@ -184,7 +179,6 @@ internal object C16StackedSignalHooker {
             featureOption?.declaredMethods?.filter {
                 it.name == "isSignalMobileIconDefaultParallel" && it.parameterCount == 0
             }?.forEach { method ->
-                deoptimizeSafe(method)
                 ModuleRuntime.hookFast("c16-signal:default-parallel", method, XposedInterface.Hooker { chain ->
                     if (enabled()) false else chain.proceed()
                 })
@@ -210,7 +204,6 @@ internal object C16StackedSignalHooker {
             val setValue = mutableType.getMethod("setValue", Any::class.java)
             val getValue = stateType.getMethod("getValue")
 
-            deoptimizeSafe(method)
             ModuleRuntime.hookFast("c16-signal:stackable-mode", method, XposedInterface.Hooker { chain ->
                 val original = chain.proceed()
                 val initial = if (enabled()) true else (runCatching {
@@ -266,7 +259,6 @@ internal object C16StackedSignalHooker {
                 cls.declaredMethods.filter {
                     it.name.startsWith("SignalIcon-") && it.parameterCount == 7 && !Modifier.isAbstract(it.modifiers)
                 }.forEach { method ->
-                    deoptimizeSafe(method)
                     ModuleRuntime.hookFast("c16-stacked-signal:render:$simpleName", method, XposedInterface.Hooker { chain ->
                         if (unavailable || signalRenderActive.get() == true) return@Hooker chain.proceed()
                         val renderer = adapter ?: runCatching { Adapter(loader) }.getOrElse {
@@ -371,7 +363,6 @@ internal object C16StackedSignalHooker {
                 }.also { leftHelper = it }
             }
 
-            deoptimizeSafe(getStrategyMethod)
             ModuleRuntime.hookFast("c16-signal:strategy-left-force", getStrategyMethod, XposedInterface.Hooker { chain ->
                 if (signalTypeLeftEnabled()) bigTypeInstance else chain.proceed()
             })
@@ -380,7 +371,6 @@ internal object C16StackedSignalHooker {
                 ?.filter { it.name == "OplusStackedMobileIcon" }
                 ?.forEach { deoptimizeSafe(it) }
 
-            deoptimizeSafe(stackedMobileIconMethod)
             ModuleRuntime.hookFast("c16-signal:bigtype-stacked-entry", stackedMobileIconMethod, XposedInterface.Hooker { chain ->
                 val composer = chain.args.getOrNull(6) ?: return@Hooker chain.proceed()
                 val prev = swapFrameLocal.get()
@@ -397,7 +387,6 @@ internal object C16StackedSignalHooker {
                 }
             })
 
-            deoptimizeSafe(signalDefaultMethod)
             ModuleRuntime.hookFast("c16-signal:bigtype-signal-order", signalDefaultMethod, XposedInterface.Hooker { chain ->
                 val frame = swapFrameLocal.get()
                 if (frame == null || frame.replayingSignal) {
@@ -417,7 +406,6 @@ internal object C16StackedSignalHooker {
                 }
             })
 
-            deoptimizeSafe(networkTypeTextMethod)
             ModuleRuntime.hookFast("c16-signal:bigtype-nettype-order", networkTypeTextMethod, XposedInterface.Hooker { chain ->
                 val frame = swapFrameLocal.get()
                 if (frame == null || !frame.groupOpened) {
