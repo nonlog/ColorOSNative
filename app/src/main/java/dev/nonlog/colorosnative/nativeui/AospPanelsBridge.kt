@@ -883,9 +883,21 @@ object AospPanelsBridge {
 
     @Volatile private var bridgedMediaActive: Boolean = false
     @Volatile private var lockscreenMediaRefreshCallback: (() -> Unit)? = null
+    @Volatile private var mediaBridgeStarter: Runnable? = null
 
     @JvmStatic
     fun hasActiveBridgedMedia(): Boolean = bridgedMediaActive
+
+    @JvmStatic
+    fun setMediaBridgeStarter(starter: Runnable?) {
+        mediaBridgeStarter = starter
+    }
+
+    @JvmStatic
+    fun ensureMediaBridgeStarted() {
+        val starter = mediaBridgeStarter ?: return
+        runCatching { starter.run() }
+    }
 
     internal fun setLockscreenMediaRefreshCallback(cb: (() -> Unit)?) {
         lockscreenMediaRefreshCallback = cb

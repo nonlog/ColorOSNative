@@ -24,6 +24,7 @@ final class CombinedMedia {
     private Method add;
     private Method addListener;
     private Object filter;
+    private Method getActive;
     private Method getEntries;
     private Method getId;
     private Method getState;
@@ -180,6 +181,7 @@ final class CombinedMedia {
         this.getId = clsType10.getMethod("getInstanceId", new Class[0]);
         this.getToken = clsType10.getMethod("getToken", new Class[0]);
         this.isPlaying = clsType10.getMethod("isPlaying", new Class[0]);
+        this.getActive = clsType10.getMethod("getActive", new Class[0]);
         Class<?> clsType13 = this.runtime.type("com.android.systemui.media.remedia.domain.interactor.MediaInteractor");
         this.hasActive = clsType13.getMethod("getHasActiveMedia", new Class[0]);
         this.hasAny = clsType13.getMethod("getHasAnyMedia", new Class[0]);
@@ -517,13 +519,17 @@ final class CombinedMedia {
         return Scenes.fromCards(zBooleanValue, z, z2);
     }
 
+    boolean isListening() {
+        return this.listening;
+    }
+
     void bind(Object obj) {
         if (obj == null && !AospPanelsBridge.isPanelFeatureEnabled("media")) {
             stop();
         }
         this.model = obj;
         this.rendered = false;
-        if (obj != null && !this.listening) {
+        if (!this.listening && (obj != null || AospPanelsBridge.isPanelFeatureEnabled("media"))) {
             Context ctx = AospPanelsBridge.hostApplicationContext();
             if (ctx != null) {
                 start(ctx);
@@ -532,7 +538,7 @@ final class CombinedMedia {
     }
 
     void start(Context context) {
-        if (!this.installed || this.runtime.graph == null) {
+        if (!this.installed || this.runtime.ensureGraph() == null) {
             return;
         }
         if (this.listening) {
@@ -614,7 +620,19 @@ final class CombinedMedia {
         }
         try {
             this.entries.refresh(this.store);
-            AospPanelsBridge.onBridgedMediaUpdated(this.entries.size() > 0);
+            boolean hasActiveEntry = false;
+            if (this.entries.size() > 0 && this.repository != null) {
+                Map<?, ?> liveEntries = this.store.entries();
+                if (liveEntries != null) {
+                    for (Object val : liveEntries.values()) {
+                        if (val != null && Boolean.TRUE.equals(this.getActive.invoke(val, new Object[0]))) {
+                            hasActiveEntry = true;
+                            break;
+                        }
+                    }
+                }
+            }
+            AospPanelsBridge.onBridgedMediaUpdated(hasActiveEntry);
         } catch (Exception e) {
             this.layout.warn(e);
         }

@@ -11404,6 +11404,7 @@ internal object ColorOs17NotificationFixes {
                         (it.name == "isSupportMediaSeedlingOnNotification" || it.name == "hasVisibleOplusSeedlingCard") &&
                             it.returnType == Boolean::class.javaPrimitiveType
                     }.forEach { method ->
+                        deoptimizeSafe(method)
                         ModuleRuntime.hookFast("panels:cos17-suppress-media-seedling:${method.name}", method, XposedInterface.Hooker { chain ->
                             if (AospPanelsBridge.isPanelFeatureEnabled("media")) false else chain.proceed()
                         })
@@ -11411,6 +11412,7 @@ internal object ColorOs17NotificationFixes {
                     seedlingExClass.declaredMethods.firstOrNull {
                         it.name == "setMediaSeedlingItemRowVisibility" && it.parameterCount == 1
                     }?.let { method ->
+                        deoptimizeSafe(method)
                         ModuleRuntime.hookFast("panels:cos17-suppress-media-seedling-vis", method, XposedInterface.Hooker { chain ->
                             if (AospPanelsBridge.isPanelFeatureEnabled("media")) {
                                 chain.proceed(arrayOf<Any?>(false))
@@ -11428,6 +11430,7 @@ internal object ColorOs17NotificationFixes {
             )?.declaredMethods?.firstOrNull {
                 it.name == "setMediaControllerVisibility" && it.parameterCount == 1
             }?.let { method ->
+                deoptimizeSafe(method)
                 ModuleRuntime.hookFast("panels:cos17-suppress-custom-media-row", method, XposedInterface.Hooker { chain ->
                     if (AospPanelsBridge.isPanelFeatureEnabled("media")) {
                         chain.proceed(arrayOf<Any?>(false))
@@ -11443,6 +11446,7 @@ internal object ColorOs17NotificationFixes {
             )?.declaredMethods?.firstOrNull {
                 it.name == "setUmsSeedlingShowOnLockScreen" && it.parameterCount == 1
             }?.let { method ->
+                deoptimizeSafe(method)
                 ModuleRuntime.hookFast("panels:cos17-suppress-ums-ls-media", method, XposedInterface.Hooker { chain ->
                     if (AospPanelsBridge.isPanelFeatureEnabled("media")) {
                         chain.proceed(arrayOf<Any?>(false))
@@ -11458,6 +11462,7 @@ internal object ColorOs17NotificationFixes {
                 loader
             )?.let { kgMediaClass ->
                 val trackedControllers = Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap<Any, Boolean>()))
+                val layoutWatchedComposeViews = Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap<View, Boolean>()))
                 val refreshPosMethod = kgMediaClass.declaredMethods.firstOrNull {
                     it.name == "refreshMediaPosition" && it.parameterCount == 1
                 }?.apply { isAccessible = true }
@@ -11467,6 +11472,49 @@ internal object ColorOs17NotificationFixes {
                 val setVisibility2Method = kgMediaClass.declaredMethods.firstOrNull {
                     it.name == "setVisibility" && it.parameterCount == 2
                 }?.apply { isAccessible = true }
+                val getFullShadeProgressMethod = kgMediaClass.declaredMethods.firstOrNull {
+                    it.name == "getFullShadeTransitionProgress" && it.parameterCount == 0
+                }?.apply { isAccessible = true }
+                val setFullShadeProgressMethod = kgMediaClass.declaredMethods.firstOrNull {
+                    it.name == "setFullShadeTransitionProgress" && it.parameterCount == 1
+                }?.apply { isAccessible = true }
+
+                fun notifyLockscreenNotificationListUpdated() {
+                    runCatching {
+                        val depExCls = Reflect.findClassIfExists("com.android.systemui.DependencyEx", loader)
+                        val sDep = depExCls?.getField("sDependency")?.get(null)
+                        val lsDispCls = Reflect.findClassIfExists("com.android.systemui.statusbar.LockScreenNotificationDispatcher", loader)
+                        if (sDep != null && lsDispCls != null) {
+                            val disp = cachedPublicMethod(sDep.javaClass, "getDependency", 1)?.invoke(sDep, lsDispCls)
+                            disp?.let { cachedPublicMethod(it.javaClass, "updateNotificationListOnKg", 0)?.invoke(it) }
+                        }
+                    }
+                }
+
+                fun syncMediaContainerMeasuredHeight(container: ViewGroup, targetH: Int) {
+                    if (targetH <= 0 || container.visibility != View.VISIBLE) return
+                    runCatching {
+                        val curActual = (cachedPublicMethod(container.javaClass, "getActualHeight", 0)?.invoke(container) as? Number)?.toInt() ?: -1
+                        if (curActual != targetH) {
+                            val setActual2 = cachedPublicMethod(container.javaClass, "setActualHeight", 2)
+                            if (setActual2 != null) {
+                                setActual2.invoke(container, targetH, true)
+                            } else {
+                                cachedPublicMethod(container.javaClass, "setActualHeight", 1)?.invoke(container, targetH)
+                            }
+                            cachedPublicMethod(container.javaClass, "setClipHeight", 1)?.invoke(container, targetH)
+                        }
+                        if (container.height != targetH) {
+                            container.post {
+                                if (container.visibility == View.VISIBLE && container.height != targetH) {
+                                    container.requestLayout()
+                                    (container.parent as? View)?.requestLayout()
+                                    notifyLockscreenNotificationListUpdated()
+                                }
+                            }
+                        }
+                    }
+                }
 
                 AospPanelsBridge.setLockscreenMediaRefreshCallback {
                     val snapshot = synchronized(trackedControllers) { trackedControllers.toList() }
@@ -11486,12 +11534,24 @@ internal object ColorOs17NotificationFixes {
                 }
 
                 fun ensureComposeMediaMounted(ctrl: Any) {
+                    AospPanelsBridge.ensureMediaBridgeStarted()
                     val useSplit = (findFieldInHierarchy(ctrl.javaClass, "useSplitShade")?.getBoolean(ctrl)) ?: false
                     val singlePane = getObjectFieldInHierarchy(ctrl, "singlePaneContainer") as? ViewGroup
                     val splitPane = getObjectFieldInHierarchy(ctrl, "splitShadeContainer") as? ViewGroup
                     val targetContainer = if (useSplit) splitPane else singlePane
                     val inactiveContainer = if (useSplit) singlePane else splitPane
                     val composeView = getObjectFieldInHierarchy(ctrl, "composeView") as? View ?: return
+                    if (layoutWatchedComposeViews.add(composeView)) {
+                        composeView.addOnLayoutChangeListener { v, _, top, _, bottom, _, oldTop, _, oldBottom ->
+                            val newH = bottom - top
+                            val oldH = oldBottom - oldTop
+                            if (newH > 0 && newH != oldH) {
+                                (v.parent as? ViewGroup)?.let { parentContainer ->
+                                    syncMediaContainerMeasuredHeight(parentContainer, newH)
+                                }
+                            }
+                        }
+                    }
                     if (inactiveContainer != null && inactiveContainer.childCount > 0) {
                         inactiveContainer.removeAllViews()
                     }
@@ -11515,12 +11575,17 @@ internal object ColorOs17NotificationFixes {
                         if (composeView.visibility != View.VISIBLE) {
                             composeView.visibility = View.VISIBLE
                         }
+                        val measuredComposeH = composeView.measuredHeight.coerceAtLeast(composeView.height)
+                        if (measuredComposeH > 0 && targetContainer.visibility == View.VISIBLE) {
+                            syncMediaContainerMeasuredHeight(targetContainer, measuredComposeH)
+                        }
                     }
                 }
 
                 kgMediaClass.declaredMethods.firstOrNull {
                     it.name == "reattachHostView" && it.parameterCount == 0
                 }?.let { method ->
+                    deoptimizeSafe(method)
                     ModuleRuntime.hookFast("panels:cos17-kg-media-reattach", method, XposedInterface.Hooker { chain ->
                         val ctrl = chain.thisObject ?: return@Hooker chain.proceed()
                         trackedControllers.add(ctrl)
@@ -11534,12 +11599,21 @@ internal object ColorOs17NotificationFixes {
                 }
 
                 kgMediaClass.declaredMethods.filter {
-                    it.name == "attachSinglePaneContainer" || it.name == "refreshMediaPosition"
+                    it.name == "attachSinglePaneContainer" ||
+                        it.name == "attachSplitShadeContainer" ||
+                        it.name == "setUseSplitShade" ||
+                        it.name == "refreshMediaPosition"
                 }.forEach { method ->
+                    deoptimizeSafe(method)
                     val isRefresh = method.name == "refreshMediaPosition"
                     ModuleRuntime.hookFast("panels:cos17-kg-media:${method.name}", method, XposedInterface.Hooker { chain ->
                         val ctrl = chain.thisObject
-                        if (ctrl != null) trackedControllers.add(ctrl)
+                        if (ctrl != null) {
+                            trackedControllers.add(ctrl)
+                            if (AospPanelsBridge.isPanelFeatureEnabled("media")) {
+                                AospPanelsBridge.ensureMediaBridgeStarted()
+                            }
+                        }
                         val res = chain.proceed()
                         if (ctrl != null && AospPanelsBridge.isPanelFeatureEnabled("media")) {
                             runCatching {
@@ -11554,28 +11628,25 @@ internal object ColorOs17NotificationFixes {
                                     val allowLs = (hierMgr?.let { cachedPublicMethod(it.javaClass, "getAllowMediaPlayerOnLockScreen", 0)?.invoke(it) as? Boolean }) ?: true
                                     val useSplit = (findFieldInHierarchy(ctrl.javaClass, "useSplitShade")?.getBoolean(ctrl)) ?: false
                                     val onKgState = (sbState == 1 || sbState == 2) && (!useSplit || !isDozing) && !bypass && allowLs
+                                    if (sbState == 1 && !latestLsAnimatingToExpand && !latestLsCenterActive && AospPanelsBridge.currentQsExpansionFraction() <= 0.01f) {
+                                        val staleProg = (runCatching { getFullShadeProgressMethod?.invoke(ctrl) }.getOrNull() as? Number)?.toFloat() ?: 0f
+                                        if (staleProg > 0.001f) {
+                                            runCatching { setFullShadeProgressMethod?.invoke(ctrl, 0f) }
+                                        }
+                                    }
                                     val shouldShow = onKgState && AospPanelsBridge.hasActiveBridgedMedia()
                                     val curVis = (cachedPublicMethod(ctrl.javaClass, "getVisible", 0)?.invoke(ctrl) as? Boolean) ?: false
                                     val singlePane = getObjectFieldInHierarchy(ctrl, "singlePaneContainer") as? ViewGroup
                                     val splitPane = getObjectFieldInHierarchy(ctrl, "splitShadeContainer") as? ViewGroup
-                                    if (shouldShow && !curVis) {
-                                        setVisibleMethod?.invoke(ctrl, true)
-                                        if (useSplit) {
-                                            setVisibility2Method?.invoke(ctrl, View.VISIBLE, splitPane)
-                                            setVisibility2Method?.invoke(ctrl, View.GONE, singlePane)
-                                        } else {
-                                            setVisibility2Method?.invoke(ctrl, View.VISIBLE, singlePane)
-                                            setVisibility2Method?.invoke(ctrl, View.GONE, splitPane)
+                                    val activePane = if (useSplit) splitPane else singlePane
+                                    val inactivePane = if (useSplit) singlePane else splitPane
+                                    if (shouldShow && (!curVis || activePane?.visibility != View.VISIBLE)) {
+                                        if (!curVis) {
+                                            setVisibleMethod?.invoke(ctrl, true)
                                         }
-                                        runCatching {
-                                            val depExCls = Reflect.findClassIfExists("com.android.systemui.DependencyEx", loader)
-                                            val sDep = depExCls?.getField("sDependency")?.get(null)
-                                            val lsDispCls = Reflect.findClassIfExists("com.android.systemui.statusbar.LockScreenNotificationDispatcher", loader)
-                                            if (sDep != null && lsDispCls != null) {
-                                                val disp = cachedPublicMethod(sDep.javaClass, "getDependency", 1)?.invoke(sDep, lsDispCls)
-                                                disp?.let { cachedPublicMethod(it.javaClass, "updateNotificationListOnKg", 0)?.invoke(it) }
-                                            }
-                                        }
+                                        setVisibility2Method?.invoke(ctrl, View.VISIBLE, activePane)
+                                        setVisibility2Method?.invoke(ctrl, View.GONE, inactivePane)
+                                        notifyLockscreenNotificationListUpdated()
                                     } else if (!shouldShow && curVis && !AospPanelsBridge.hasActiveBridgedMedia()) {
                                         setVisibleMethod?.invoke(ctrl, false)
                                         setVisibility2Method?.invoke(ctrl, View.GONE, splitPane)
@@ -11591,6 +11662,7 @@ internal object ColorOs17NotificationFixes {
                 kgMediaClass.declaredMethods.firstOrNull {
                     it.name == "isWithinMediaViewBounds" && it.parameterCount == 2
                 }?.let { method ->
+                    deoptimizeSafe(method)
                     ModuleRuntime.hookFast("panels:cos17-kg-media-bounds", method, XposedInterface.Hooker { chain ->
                         val ctrl = chain.thisObject ?: return@Hooker chain.proceed()
                         if (!AospPanelsBridge.isPanelFeatureEnabled("media")) return@Hooker chain.proceed()

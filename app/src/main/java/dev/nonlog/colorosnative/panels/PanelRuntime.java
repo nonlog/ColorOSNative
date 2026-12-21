@@ -89,15 +89,66 @@ final class PanelRuntime {
         this.registered = true;
         ShadeLayout shadeLayout = this.combinedQs.layout;
         AospPanelsBridge.onRuntimeAttached(this, shadeLayout, shadeLayout.cards, application);
+        AospPanelsBridge.setMediaBridgeStarter(new Runnable() {
+            @Override
+            public void run() {
+                if (!AospPanelsBridge.isPanelFeatureEnabled("media") || PanelRuntime.this.combinedQs.layout.media.isListening()) {
+                    return;
+                }
+                if (Looper.myLooper() == Looper.getMainLooper()) {
+                    PanelRuntime.this.scheduleMediaBridgeStart(application, 0);
+                } else {
+                    PanelRuntime.this.main.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            PanelRuntime.this.scheduleMediaBridgeStart(application, 0);
+                        }
+                    });
+                }
+            }
+        });
         this.main.post(new Runnable() {
             @Override
             public void run() {
                 if (AospPanelsBridge.isPanelFeatureEnabled("media")) {
-                    PanelRuntime.this.combinedQs.layout.media.start(application);
+                    PanelRuntime.this.scheduleMediaBridgeStart(application, 0);
                 }
                 PanelRuntime.this.combinedQs.editor.scheduleWarm(1800L);
             }
         });
+    }
+
+    private static final long[] MEDIA_BRIDGE_RETRY_DELAYS_MS = {0L, 250L, 800L, 2000L, 4500L, 9000L};
+
+    void scheduleMediaBridgeStart(final Application application, final int attempt) {
+        if (!AospPanelsBridge.isPanelFeatureEnabled("media") || this.combinedQs.layout.media.isListening()) {
+            return;
+        }
+        if (ensureGraph() != null) {
+            this.combinedQs.layout.media.start(application);
+            if (this.combinedQs.layout.media.isListening()) {
+                return;
+            }
+        }
+        final int nextAttempt = attempt + 1;
+        if (nextAttempt >= MEDIA_BRIDGE_RETRY_DELAYS_MS.length) {
+            return;
+        }
+        this.main.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                PanelRuntime.this.scheduleMediaBridgeStart(application, nextAttempt);
+            }
+        }, MEDIA_BRIDGE_RETRY_DELAYS_MS[nextAttempt]);
+    }
+
+    Object ensureGraph() {
+        Object obj = this.graph;
+        if (obj == null && this.app != null) {
+            obj = AospPanelsBridge.resolveSysUiGraph(this.app, this.loader);
+            this.graph = obj;
+        }
+        return obj;
     }
 
     void failure(final String str, Throwable th) {
@@ -300,39 +351,36 @@ final class PanelRuntime {
     }
 
     private boolean available(String str) {
+        Object readyGraph = ensureGraph();
         str.hashCode();
         switch (str) {
             case "notification_cards":
                 return this.combinedQs.layout.cards.isReady() && this.combinedQs.status == PanelIds.string.combined_selected;
             case "flashlight":
-                return this.graph != null && this.flashlightHook;
+                return readyGraph != null && this.flashlightHook;
             case "privacy":
-                return this.graph != null && this.privacyHook;
+                return readyGraph != null && this.privacyHook;
             case "ime":
                 return this.imeMenu != null;
             case "media":
-                return this.graph != null && this.mediaHook;
+                return readyGraph != null && this.mediaHook;
             case "modes":
-                return this.graph != null && this.modesHook;
+                return readyGraph != null && this.modesHook;
             case "users":
-                return this.graph != null && this.detailsHook && this.users.ready;
+                return readyGraph != null && this.detailsHook && this.users.ready;
             case "internet":
-                return this.graph != null && (this.wifiHook || this.detailsHook);
+                return readyGraph != null && (this.wifiHook || this.detailsHook);
             case "channels":
-                return this.graph != null && this.channelsHook;
+                return readyGraph != null && this.channelsHook;
             case "bluetooth":
-                return this.graph != null && this.detailsHook;
+                return readyGraph != null && this.detailsHook;
             default:
                 return false;
         }
     }
 
     Object provider(String str) throws ReflectiveOperationException {
-        Object obj = this.graph;
-        if (obj == null && this.app != null) {
-            obj = AospPanelsBridge.resolveSysUiGraph(this.app, this.loader);
-            this.graph = obj;
-        }
+        Object obj = ensureGraph();
         if (obj == null) {
             throw new IllegalStateException(text(PanelIds.string.graph_missing, new Object[0]));
         }
