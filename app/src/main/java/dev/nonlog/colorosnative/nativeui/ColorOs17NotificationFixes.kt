@@ -3594,7 +3594,7 @@ internal object ColorOs17NotificationFixes {
                                                 val rvs = runCatching { getViewStateMethod?.invoke(child) }.getOrNull()
                                                 if (rvs != null) {
                                                     runCatching { vsHiddenField?.setBoolean(rvs, false) }
-                                                    if (getViewStateAlpha(rvs) < restoreAlpha) setViewStateAlpha(rvs, restoreAlpha)
+                                                    if ((getViewStateAlpha(rvs) ?: 0f) < restoreAlpha) setViewStateAlpha(rvs, restoreAlpha)
                                                 }
                                             }
                                             val curClip = (runCatching { getClipBottomMethod?.invoke(child) as? Number }.getOrNull())?.toInt() ?: 0
@@ -3660,7 +3660,7 @@ internal object ColorOs17NotificationFixes {
                                                     if (row.alpha < restoreAlpha) row.alpha = restoreAlpha
                                                     if (rvs != null) {
                                                         runCatching { vsHiddenField?.setBoolean(rvs, false) }
-                                                        if (getViewStateAlpha(rvs) < restoreAlpha) setViewStateAlpha(rvs, restoreAlpha)
+                                                        if ((getViewStateAlpha(rvs) ?: 0f) < restoreAlpha) setViewStateAlpha(rvs, restoreAlpha)
                                                     }
                                                 }
                                                 if (setClipBottomMethod != null && rH > 0) {
@@ -4081,7 +4081,7 @@ internal object ColorOs17NotificationFixes {
                                                         if (rowChild.alpha < restoreAlpha) rowChild.alpha = restoreAlpha
                                                         if (rvs != null) {
                                                             runCatching { vsHiddenField?.setBoolean(rvs, false) }
-                                                            if (getViewStateAlpha(rvs) < restoreAlpha) setViewStateAlpha(rvs, restoreAlpha)
+                                                            if ((getViewStateAlpha(rvs) ?: 0f) < restoreAlpha) setViewStateAlpha(rvs, restoreAlpha)
                                                         }
                                                     }
                                                     if (rvs != null && vsClipBottomField != null && vsClipBottomField.getInt(rvs) > 0) {
@@ -4142,7 +4142,7 @@ internal object ColorOs17NotificationFixes {
                                                             if (rowChild.alpha < restoreAlpha) rowChild.alpha = restoreAlpha
                                                             if (rvs != null) {
                                                                 runCatching { vsHiddenField?.setBoolean(rvs, false) }
-                                                                if (getViewStateAlpha(rvs) < restoreAlpha) setViewStateAlpha(rvs, restoreAlpha)
+                                                                if ((getViewStateAlpha(rvs) ?: 0f) < restoreAlpha) setViewStateAlpha(rvs, restoreAlpha)
                                                             }
                                                         }
                                                         if (rH > 0) {
