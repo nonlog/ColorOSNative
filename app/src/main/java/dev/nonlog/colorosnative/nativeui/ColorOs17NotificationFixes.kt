@@ -9194,6 +9194,8 @@ internal object ColorOs17NotificationFixes {
             val rowNotifParentHitField = findFieldInHierarchy(rowClass, "mNotificationParent")
             val rowActualHeightHitMethod = cachedPublicMethod(rowClass, "getActualHeight", 0)
             val rowGetVsHitMethod = cachedPublicMethod(rowClass, "getViewState", 0)
+            val rowClipTopHitMethod = cachedPublicMethod(rowClass, "getClipTopAmount", 0)
+            val rowClipBottomHitMethod = cachedPublicMethod(rowClass, "getClipBottomAmount", 0)
             rowClass.declaredMethods.firstOrNull {
                 it.name == "getViewAtPosition" && it.parameterCount == 1 &&
                     it.parameterTypes[0] == Float::class.javaPrimitiveType
@@ -9211,22 +9213,26 @@ internal object ColorOs17NotificationFixes {
                     if (!isExpanded) {
                         return@Hooker chain.proceed()
                     }
-                    val y = (chain.args.getOrNull(0) as? Number)?.toFloat() ?: return@Hooker chain.proceed()
+                    // Let stock ExpandableNotificationRow / NotificationChildrenContainer resolve direct child hits first!
+                    val stockHit = chain.proceed() as? View
+                    if (stockHit != null && stockHit !== row && rowClass.isInstance(stockHit) &&
+                        !isGroupChildRemovedOrDismissedFlag(stockHit)
+                    ) {
+                        return@Hooker stockHit
+                    }
+                    val y = (chain.args.getOrNull(0) as? Number)?.toFloat() ?: return@Hooker (stockHit ?: row)
                     val container = runCatching { rowChildrenContainerHitField?.get(row) as? ViewGroup }.getOrNull()
-                        ?: return@Hooker chain.proceed()
+                        ?: return@Hooker (stockHit ?: row)
                     if (container.visibility != View.VISIBLE) {
-                        return@Hooker chain.proceed()
+                        return@Hooker (stockHit ?: row)
                     }
                     val attachedField = cachedNccAttachedField
                         ?: findFieldInHierarchy(container.javaClass, "mAttachedChildren")?.also { cachedNccAttachedField = it }
                     val attached = runCatching { attachedField?.get(container) as? List<*> }.getOrNull()
-                        ?: return@Hooker chain.proceed()
+                        ?: return@Hooker (stockHit ?: row)
                     val localY = y - (container.top + container.translationY)
-                    // Top 0..40dp is the group header bar & collapse chevron; everything >= 40dp is the child card body.
-                    if (localY < dp(container, 40f).toFloat()) {
-                        return@Hooker row
-                    }
                     val colW = (container.width.takeIf { it > 0 } ?: row.width.takeIf { it > 0 } ?: dp(container, 328f)).toFloat()
+                    var minChildTop = Float.MAX_VALUE
                     var directHit: View? = null
                     var targetSlotHit: View? = null
                     var nearestChild: View? = null
@@ -9236,11 +9242,26 @@ internal object ColorOs17NotificationFixes {
                         if (!rowClass.isInstance(ch) || ch.visibility != View.VISIBLE) continue
                         if (isGroupChildRemovedOrDismissedFlag(ch)) continue
                         if (kotlin.math.abs(ch.translationX) >= colW * 0.85f) continue
-                        val actualH = ((runCatching { rowActualHeightHitMethod?.invoke(ch) as? Number }.getOrNull())?.toInt() ?: ch.height)
-                            .coerceAtLeast(ch.height)
+                        // CRITICAL: Use getActualHeight() (contracted 84dp card height), NEVER .coerceAtLeast(ch.height)
+                        // because ch.height on ExpandableNotificationRow is maxContentHeight (~220dp BigText), which
+                        // made Child #1's hitbox swallow Child #2 below it!
+                        val rawActualH = (runCatching { rowActualHeightHitMethod?.invoke(ch) as? Number }.getOrNull())?.toInt() ?: 0
+                        val vs = runCatching { rowGetVsHitMethod?.invoke(ch) }.getOrNull()
+                        val vsH = if (vs != null) {
+                            (cachedVsHHitField ?: findFieldInHierarchy(vs.javaClass, "height")?.also { cachedVsHHitField = it })
+                                ?.let { runCatching { it.getInt(vs) }.getOrNull() } ?: 0
+                        } else 0
+                        val actualH = when {
+                            rawActualH > 0 -> rawActualH
+                            vsH > 0 -> vsH
+                            else -> ch.height
+                        }
                         if (actualH <= 0) continue
-                        val liveTop = ch.top + ch.translationY
-                        val liveBottom = liveTop + actualH
+                        val clipTop = ((runCatching { rowClipTopHitMethod?.invoke(ch) as? Number }.getOrNull())?.toInt() ?: 0).coerceAtLeast(0)
+                        val clipBottom = ((runCatching { rowClipBottomHitMethod?.invoke(ch) as? Number }.getOrNull())?.toInt() ?: 0).coerceAtLeast(0)
+                        val liveTop = ch.top + ch.translationY + clipTop
+                        val liveBottom = (ch.top + ch.translationY + actualH - clipBottom).coerceAtLeast(liveTop + 1f)
+                        if (liveTop < minChildTop) minChildTop = liveTop
                         if (localY in liveTop..liveBottom) {
                             directHit = ch
                             break
@@ -9254,21 +9275,25 @@ internal object ColorOs17NotificationFixes {
                             nearestDist = dist
                             nearestChild = ch
                         }
-                        if (targetSlotHit == null) {
-                            val vs = runCatching { rowGetVsHitMethod?.invoke(ch) }.getOrNull()
-                            if (vs != null) {
-                                val vsY = (cachedVsYHitField ?: findFieldInHierarchy(vs.javaClass, "mYTranslation")?.also { cachedVsYHitField = it })
-                                    ?.let { runCatching { it.getFloat(vs) }.getOrNull() }
-                                val vsH = (cachedVsHHitField ?: findFieldInHierarchy(vs.javaClass, "height")?.also { cachedVsHHitField = it })
-                                    ?.let { runCatching { it.getInt(vs) }.getOrNull() } ?: 0
-                                val slotH = maxOf(vsH, actualH)
-                                if (vsY != null && slotH > 0 && localY in vsY..(vsY + slotH)) {
-                                    targetSlotHit = ch
-                                }
+                        if (targetSlotHit == null && vs != null) {
+                            val vsY = (cachedVsYHitField ?: findFieldInHierarchy(vs.javaClass, "mYTranslation")?.also { cachedVsYHitField = it })
+                                ?.let { runCatching { it.getFloat(vs) }.getOrNull() }
+                            val slotH = if (vsH > 0) vsH else actualH
+                            if (vsY != null && slotH > 0 && localY in vsY..(vsY + slotH)) {
+                                targetSlotHit = ch
                             }
                         }
                     }
-                    directHit ?: targetSlotHit ?: nearestChild ?: chain.proceed()
+                    // Preserve the entire group summary header bar (above first child's top - 4dp) for summary taps & collapse chevron.
+                    val headerCutoff = if (minChildTop < Float.MAX_VALUE * 0.5f) {
+                        (minChildTop - dp(container, 4f)).coerceAtLeast(dp(container, 44f).toFloat())
+                    } else {
+                        dp(container, 56f).toFloat()
+                    }
+                    if (localY < headerCutoff) {
+                        return@Hooker (stockHit ?: row)
+                    }
+                    directHit ?: targetSlotHit ?: nearestChild ?: stockHit ?: row
                 })
             }
 
