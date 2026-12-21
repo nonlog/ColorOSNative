@@ -727,6 +727,8 @@ object AospPanelsBridge {
     private val expandedHeaderBlurEntries = Collections.synchronizedMap(WeakHashMap<View, FrostedBlurGradientDrawable>())
     private val hunBlurEntries = Collections.synchronizedMap(WeakHashMap<View, FrostedBlurGradientDrawable>())
     private val backdropBlurEntries = Collections.synchronizedMap(WeakHashMap<View, ShadeBackdropBlurEntry>())
+    @Volatile private var hunBgCornerRadiiField: Field? = null
+    @Volatile private var hunBgBottomRoundedField: Field? = null
     private val shadeWindow120State = Collections.synchronizedMap(WeakHashMap<View, Boolean>())
     private val shadeWindowLpModified = Collections.synchronizedMap(WeakHashMap<View, Boolean>())
     private val activeShadeWindows = Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap<View, Boolean>()))
@@ -2766,11 +2768,26 @@ object AospPanelsBridge {
         val w = (if (bgView.width > 0) bgView.width else row.width).coerceAtLeast(2)
         val h = (if (bgView.height > 0) bgView.height else row.height).coerceAtLeast(2)
 
+        val targetRadii = floatArrayOf(radiusPx, radiusPx, radiusPx, radiusPx, radiusPx, radiusPx, radiusPx, radiusPx)
+        runCatching {
+            val bgCls = bgView.javaClass
+            val radiiField = hunBgCornerRadiiField
+                ?: bgCls.getDeclaredField("mCornerRadii").apply { isAccessible = true }.also { hunBgCornerRadiiField = it }
+            val curRadii = radiiField.get(bgView) as? FloatArray
+            if (curRadii != null && curRadii.size == 8) {
+                for (idx in 0 until 8) curRadii[idx] = radiusPx
+            } else {
+                radiiField.set(bgView, targetRadii.clone())
+            }
+            val bottomRoundedF = hunBgBottomRoundedField
+                ?: bgCls.getDeclaredField("mBottomIsRounded").apply { isAccessible = true }.also { hunBgBottomRoundedField = it }
+            bottomRoundedF.setBoolean(bgView, true)
+        }
+
         fun applyOpaqueFallback() {
             baseGrad.clearColorFilter()
             baseGrad.setTintList(null)
-            baseGrad.cornerRadii = null
-            baseGrad.cornerRadius = radiusPx
+            baseGrad.cornerRadii = targetRadii
             baseGrad.setStroke(borderWidthPx, borderColor)
             baseGrad.setColor(palette.hunOpaqueSurface)
             installGradientLayerZero(bgView, customBgField, rawDrawable, baseGrad, w, h)

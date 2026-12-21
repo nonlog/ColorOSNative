@@ -28,8 +28,8 @@ android {
         applicationId = "dev.nonlog.colorosnative"
         minSdk = 31
         targetSdk = 36
-        versionCode = 296
-        versionName = "2.5.57"
+        versionCode = 297
+        versionName = "2.5.58"
 
         if (hasNdkAndCmake) {
             externalNativeBuild {
@@ -101,7 +101,7 @@ dependencies {
     implementation(composeBom)
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.6")
-    implementation("androidx.activity:activity-compose:1.9.3")
+    implementation("androidx.activity:activity-compose:1.12.2")
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.ui:ui")
     implementation("top.yukonga.miuix.kmp:miuix-ui:0.9.3")

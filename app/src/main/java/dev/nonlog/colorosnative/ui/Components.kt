@@ -145,8 +145,8 @@ internal fun RuntimeStatusHeroCard(
         cornerRadius = UiTokens.HeroCardRadius,
         insideMargin = PaddingValues(16.dp),
         colors = CardDefaults.defaultColors(
-            color = MiuixTheme.colorScheme.tertiaryContainer,
-            contentColor = MiuixTheme.colorScheme.onTertiaryContainer,
+            color = MiuixTheme.colorScheme.secondaryContainer,
+            contentColor = MiuixTheme.colorScheme.onSecondaryContainer,
         ),
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -176,7 +176,7 @@ internal fun RuntimeStatusHeroCard(
                         text = stringResource(R.string.status_active_title),
                         style = MiuixTheme.textStyles.title4,
                         fontWeight = FontWeight.Bold,
-                        color = MiuixTheme.colorScheme.onSurface,
+                        color = MiuixTheme.colorScheme.onSecondaryContainer,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -184,7 +184,7 @@ internal fun RuntimeStatusHeroCard(
                     Text(
                         text = stringResource(R.string.status_active_subtitle, enabledCount, totalCount),
                         style = MiuixTheme.textStyles.body2.copy(fontFeatureSettings = "tnum"),
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        color = MiuixTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.78f),
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -345,9 +345,9 @@ private fun LeadingIconBadge(
 ) {
     val badgeBg by animateColorAsState(
         targetValue = if (active) {
-            MiuixTheme.colorScheme.tertiaryContainer
-        } else {
             MiuixTheme.colorScheme.secondaryContainer
+        } else {
+            MiuixTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f)
         },
         animationSpec = tween(180),
         label = "miuixIconBg",
@@ -514,7 +514,7 @@ internal fun SheetHeaderBlock(
             modifier = Modifier
                 .size(40.dp)
                 .squircleSurface(
-                    color = MiuixTheme.colorScheme.tertiaryContainer,
+                    color = MiuixTheme.colorScheme.secondaryContainer,
                     cornerRadius = 13.dp,
                 ),
             contentAlignment = Alignment.Center,
@@ -594,9 +594,9 @@ internal fun FontSlotTile(
     modifier: Modifier = Modifier,
 ) {
     val badgeBg = if (isCustom) {
-        MiuixTheme.colorScheme.tertiaryContainer
-    } else {
         MiuixTheme.colorScheme.secondaryContainer
+    } else {
+        MiuixTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f)
     }
     val glyphColor = if (isCustom) {
         MiuixTheme.colorScheme.primary
@@ -641,7 +641,7 @@ internal fun FontSlotTile(
                     Box(
                         modifier = Modifier
                             .squircleSurface(
-                                color = MiuixTheme.colorScheme.tertiaryContainer,
+                                color = MiuixTheme.colorScheme.secondaryContainer,
                                 cornerRadius = 8.dp,
                             )
                             .padding(horizontal = 8.dp, vertical = 3.dp),

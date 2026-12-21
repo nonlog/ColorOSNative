@@ -834,7 +834,7 @@ internal fun NativeUiScreen(
                                 Box(
                                     modifier = Modifier
                                         .squircleSurface(
-                                            color = MiuixTheme.colorScheme.tertiaryContainer,
+                                            color = MiuixTheme.colorScheme.secondaryContainer,
                                             cornerRadius = 9.dp,
                                         )
                                         .padding(horizontal = 10.dp, vertical = 3.dp),

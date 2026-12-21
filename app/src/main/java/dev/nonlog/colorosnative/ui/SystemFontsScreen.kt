@@ -276,7 +276,7 @@ internal fun SystemFontsScreen(
                     Box(
                         modifier = Modifier
                             .squircleSurface(
-                                color = MiuixTheme.colorScheme.tertiaryContainer,
+                                color = MiuixTheme.colorScheme.secondaryContainer,
                                 cornerRadius = 9.dp,
                             )
                             .padding(horizontal = 10.dp, vertical = 3.dp),
@@ -395,8 +395,8 @@ internal fun SystemFontsScreen(
                     cornerRadius = UiTokens.HeroCardRadius,
                     insideMargin = PaddingValues(16.dp),
                     colors = CardDefaults.defaultColors(
-                        color = MiuixTheme.colorScheme.tertiaryContainer,
-                        contentColor = MiuixTheme.colorScheme.onTertiaryContainer,
+                        color = MiuixTheme.colorScheme.secondaryContainer,
+                        contentColor = MiuixTheme.colorScheme.onSecondaryContainer,
                     ),
                 ) {
                     Column {
@@ -423,13 +423,13 @@ internal fun SystemFontsScreen(
                                     text = stringResource(R.string.unified_font_title),
                                     style = MiuixTheme.textStyles.headline1,
                                     fontWeight = FontWeight.Bold,
-                                    color = MiuixTheme.colorScheme.onSurface,
+                                    color = MiuixTheme.colorScheme.onSecondaryContainer,
                                 )
                                 Spacer(Modifier.height(2.dp))
                                 Text(
                                     text = stringResource(R.string.unified_font_summary),
                                     style = MiuixTheme.textStyles.body2,
-                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                    color = MiuixTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.78f),
                                 )
                             }
                         }
@@ -615,9 +615,9 @@ internal fun SystemFontsScreen(
             options.forEach { (id, label) ->
                 val selected = current == id
                 val rowBg = if (selected) {
-                    MiuixTheme.colorScheme.tertiaryContainer
+                    MiuixTheme.colorScheme.secondaryContainer
                 } else {
-                    MiuixTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
+                    MiuixTheme.colorScheme.secondaryContainer.copy(alpha = 0.42f)
                 }
                 val rowFg = if (selected) {
                     MiuixTheme.colorScheme.primary

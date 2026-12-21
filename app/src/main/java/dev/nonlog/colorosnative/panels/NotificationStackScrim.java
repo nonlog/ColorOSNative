@@ -488,7 +488,7 @@ final class NotificationStackScrim {
                 return;
             }
             this.rawTop = iRound;
-            if (this.stack instanceof ViewGroup && (f >= 0.96f || stackScrollY > 0)) {
+            if (this.stack instanceof ViewGroup && f >= 0.96f && stackScrollY <= 0) {
                 int clampedStackTop = resolveFirstStackItemScrimTop((ViewGroup) this.stack, iRound, stackScrollY);
                 if (clampedStackTop > iRound) {
                     iRound = clampedStackTop;
@@ -684,6 +684,7 @@ final class NotificationStackScrim {
         this.visible = false;
         this.paintedTop = 0;
         this.rawTop = 0;
+        this.lastStackScrollY = 0;
         this.shape.rewind();
         this.bounds.setEmpty();
         if (wasActive) {

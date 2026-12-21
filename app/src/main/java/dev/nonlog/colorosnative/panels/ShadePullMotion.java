@@ -20,6 +20,18 @@ final class ShadePullMotion {
     private Field listController;
     private Field listExtension;
     private Method listView;
+    private Method ownScrollY;
+    private Method setOwnScrollYMethod;
+    private Field ownScrollYField;
+    private Field scrollerField;
+    private Method scrollerAbort;
+    private Field onScrollToTopField;
+    private Field finishScrollingCallbackField;
+    private Field ambientStateField;
+    private Method ambientSetScrollY;
+    private Method extCancelScrollAnimator;
+    private Method extSetFlingState;
+    private Method resetScrollMethod;
     private int openingScrollAfter;
     private Field panel;
     private Field panelQs;
@@ -73,6 +85,20 @@ final class ShadePullMotion {
         this.pinned = Reflect.field(clsType, "mInHeadsUpPinnedMode");
         this.headsUpAway = Reflect.field(clsType, "mHeadsUpAnimatingAway");
         this.headsUp = clsType.getDeclaredMethod("isHeadsUpTransition", new Class[0]);
+        this.ownScrollY = Reflect.optionalMethod(clsType, "getOwnScrollY");
+        this.setOwnScrollYMethod = Reflect.optionalMethod(clsType, "setOwnScrollY", Integer.TYPE);
+        this.resetScrollMethod = Reflect.optionalMethod(clsType, "resetScrollPosition");
+        this.ownScrollYField = Reflect.optionalField(clsType, "mOwnScrollY");
+        this.scrollerField = Reflect.optionalField(clsType, "mScroller");
+        if (this.scrollerField != null) {
+            this.scrollerAbort = Reflect.optionalMethod(this.scrollerField.getType(), "abortAnimation");
+        }
+        this.onScrollToTopField = Reflect.optionalField(clsType, "mOnScrollToTop");
+        this.finishScrollingCallbackField = Reflect.optionalField(clsType, "mFinishScrollingCallback");
+        this.ambientStateField = Reflect.optionalField(clsType, "mAmbientState");
+        if (this.ambientStateField != null) {
+            this.ambientSetScrollY = Reflect.optionalMethod(this.ambientStateField.getType(), "setScrollY", Integer.TYPE);
+        }
         Method declaredMethod = cls.getDeclaredMethod("getHeaderTranslation", new Class[0]);
         Method declaredMethod2 = cls.getDeclaredMethod("getEdgePosition", new Class[0]);
         final Field field2 = Reflect.field(cls, "mShadeExpandedFraction");
@@ -99,11 +125,96 @@ final class ShadePullMotion {
         installRows(clsType);
     }
 
+    private int currentStackScrollY(Object qsController) {
+        try {
+            Object stackCtrl = this.listController == null ? null : this.listController.get(qsController);
+            Object viewObj = stackCtrl == null ? null : this.listView.invoke(stackCtrl, new Object[0]);
+            if (viewObj instanceof View) {
+                if (this.ownScrollY != null) {
+                    Object val = this.ownScrollY.invoke(viewObj, new Object[0]);
+                    if (val instanceof Number) {
+                        return Math.max(0, ((Number) val).intValue());
+                    }
+                }
+                if (this.ownScrollYField != null) {
+                    return Math.max(0, this.ownScrollYField.getInt(viewObj));
+                }
+                return Math.max(0, ((View) viewObj).getScrollY());
+            }
+        } catch (Throwable ignored) {
+        }
+        return 0;
+    }
+
+    private void resetStackScrollImmediate(View nsslView) {
+        try {
+            if (this.scrollerField != null && this.scrollerAbort != null) {
+                Object scroller = this.scrollerField.get(nsslView);
+                if (scroller != null) {
+                    this.scrollerAbort.invoke(scroller, new Object[0]);
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            if (this.listExtension != null) {
+                Object ext = this.listExtension.get(nsslView);
+                if (ext != null) {
+                    if (this.extCancelScrollAnimator == null) {
+                        this.extCancelScrollAnimator = Reflect.optionalMethod(ext.getClass(), "cancelScrollAnimator");
+                    }
+                    if (this.extSetFlingState == null) {
+                        this.extSetFlingState = Reflect.optionalMethod(ext.getClass(), "setFlingState", Boolean.TYPE);
+                    }
+                    if (this.extCancelScrollAnimator != null) {
+                        this.extCancelScrollAnimator.invoke(ext, new Object[0]);
+                    }
+                    if (this.extSetFlingState != null) {
+                        this.extSetFlingState.invoke(ext, Boolean.FALSE);
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            if (this.onScrollToTopField != null) {
+                this.onScrollToTopField.setBoolean(nsslView, false);
+            }
+            if (this.finishScrollingCallbackField != null) {
+                this.finishScrollingCallbackField.set(nsslView, null);
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            if (this.resetScrollMethod != null) {
+                this.resetScrollMethod.invoke(nsslView, new Object[0]);
+            }
+            int remaining = this.ownScrollY != null ? ((Integer) this.ownScrollY.invoke(nsslView, new Object[0])).intValue() : nsslView.getScrollY();
+            if (remaining != 0) {
+                if (this.setOwnScrollYMethod != null) {
+                    this.setOwnScrollYMethod.invoke(nsslView, 0);
+                } else if (this.ownScrollYField != null) {
+                    this.ownScrollYField.setInt(nsslView, 0);
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            if (this.ambientStateField != null && this.ambientSetScrollY != null) {
+                Object amb = this.ambientStateField.get(nsslView);
+                if (amb != null) {
+                    this.ambientSetScrollY.invoke(amb, 0);
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
     public /* synthetic */ Object lambda$install$0(Field field, XposedInterface.Chain chain) throws Throwable {
         float fFloatValue = ((Float) chain.proceed()).floatValue();
         if (fFloatValue < 0.0f && field.getFloat(chain.getThisObject()) > 0.0f) {
             Pane pane = pane(chain.getThisObject());
-            if (pane == Pane.SPLIT) {
+            if (pane == Pane.SPLIT || (pane == Pane.PORTRAIT && currentStackScrollY(chain.getThisObject()) > 0)) {
                 fFloatValue = 0.0f;
             }
         }
@@ -160,16 +271,32 @@ final class ShadePullMotion {
 
     public /* synthetic */ Object lambda$openingScrollHook$2(Field field, Field field2, Field field3, Field field4, Field field5, Method method, Method method2, Method method3, XposedInterface.Chain chain) throws Throwable {
         View view = (View) chain.getThisObject();
-        boolean z = ((Boolean) chain.getArg(0)).booleanValue() && !field.getBoolean(view);
+        boolean expanding = ((Boolean) chain.getArg(0)).booleanValue();
+        boolean wasExpanded = field.getBoolean(view);
+        boolean z = expanding && !wasExpanded;
+        boolean closing = !expanding && wasExpanded;
         Object objProceed = chain.proceed();
-        if (z && field.getBoolean(view) && view.getResources().getConfiguration().orientation == 1 && !field2.getBoolean(view) && !field3.getBoolean(view) && field4.get(view) == null) {
+        if (closing && !field.getBoolean(view)) {
+            Object obj = this.panel.get(view);
+            Object qsCtrl = obj == null ? null : this.panelQs.get(obj);
+            if (qsCtrl != null && this.bar.getInt(qsCtrl) == 0) {
+                int beforeClose = ((Integer) method.invoke(view, new Object[0])).intValue();
+                Object scroller = field5.get(view);
+                if (beforeClose > 0 || (scroller != null && !((Boolean) method2.invoke(scroller, new Object[0])).booleanValue())) {
+                    resetStackScrollImmediate(view);
+                }
+            }
+            return objProceed;
+        }
+        if (z && field.getBoolean(view) && !field3.getBoolean(view) && field4.get(view) == null) {
             Object obj = this.panel.get(view);
             Object obj2 = field5.get(view);
-            if (obj != null && obj2 != null && pane(this.panelQs.get(obj), view) == Pane.PORTRAIT) {
+            Object qsCtrl = obj == null ? null : this.panelQs.get(obj);
+            if (qsCtrl != null && obj2 != null && this.bar.getInt(qsCtrl) == 0 && !this.dozing.getBoolean(qsCtrl)) {
                 int iIntValue = ((Integer) method.invoke(view, new Object[0])).intValue();
                 this.openingScrollBefore = iIntValue;
                 if (iIntValue > 0 || !((Boolean) method2.invoke(obj2, new Object[0])).booleanValue()) {
-                    method3.invoke(view, new Object[0]);
+                    resetStackScrollImmediate(view);
                 }
                 this.openingScrollAfter = ((Integer) method.invoke(view, new Object[0])).intValue();
             }

@@ -4802,15 +4802,37 @@ internal object ColorOs17NotificationFixes {
                     return false
                 }
                 val ctx = row.context
-                // Aligned with marble Android 17: 24dp HUN banner corners (not half-circle pill)
+                // Aligned with marble Android 17 & Shade cards: symmetric 24dp HUN banner corners.
+                // Also disable clipToOutline on enclosing HeadsUpLayout (ColorOS applies a ~30dp top-only
+                // smooth-corner outline on HeadsUpLayout that shaves top corners asymmetrically vs bottom).
                 val radiusPx = dp(row, 24f).toFloat()
+                var hunAncestor = row.parent
+                while (hunAncestor is View) {
+                    val ancName = hunAncestor.javaClass.name
+                    if (headsUpLayoutClass?.isInstance(hunAncestor) == true || ancName.endsWith("HeadsUpLayout")) {
+                        if (hunAncestor.clipToOutline) {
+                            hunAncestor.clipToOutline = false
+                            hunAncestor.invalidateOutline()
+                        }
+                        break
+                    }
+                    hunAncestor = hunAncestor.parent
+                }
                 val targetBg = bgView ?: (getObjectFieldInHierarchy(row, "mBackgroundNormal") as? View)
                 if (targetBg != null) {
                     extractDealiasedGradient(targetBg)
                     AospPanelsBridge.syncHunSurface(row, targetBg, customBgField, tintColorField, radiusPx)
+                    if (targetBg.clipToOutline) {
+                        targetBg.clipToOutline = false
+                        targetBg.invalidateOutline()
+                    }
                 }
 
-                // Apply crisp 28dp outline clipping, clean HUN elevation (no lingering bottom grey fake-shadow), and M3 ripple
+                // Apply crisp symmetric 24dp outline clipping, clean HUN elevation (no lingering bottom grey fake-shadow), and M3 ripple
+                // NOTE: Do NOT call row.clipToOutline = true when HUN bgView already draws exact 24dp RoundedRect!
+                // On ColorOS 17, GradientDrawable.draw inside NotificationBackgroundView uses Oplus SmoothCorner (~1.25x
+                // optical radius expansion: 24dp -> ~30dp), so we draw an explicit standard Canvas roundRect in onDraw
+                // for HUN and keep outline crisp without double-clipping.
                 (getObjectFieldInHierarchy(row, "mFakeShadow") as? View)?.let { fakeShadow ->
                     if (fakeShadow.visibility != View.GONE) fakeShadow.visibility = View.GONE
                 }
@@ -4831,14 +4853,16 @@ internal object ColorOs17NotificationFixes {
                                 }
                                 return
                             }
+                            val bgNow = getObjectFieldInHierarchy(view, "mBackgroundNormal") as? View
                             val rawActualH = (runCatching {
                                 (cachedPublicMethod(view.javaClass, "getActualHeight", 0)?.invoke(view) as? Number)?.toInt()
-                            }.getOrNull() ?: targetBg?.height?.takeIf { it > 0 } ?: view.height).coerceAtLeast(1)
+                            }.getOrNull() ?: bgNow?.height?.takeIf { it > 0 } ?: view.height).coerceAtLeast(1)
                             val clipBot = (runCatching {
                                 (cachedPublicMethod(view.javaClass, "getClipBottomAmount", 0)?.invoke(view) as? Number)?.toInt()
                             }.getOrNull() ?: 0).coerceAtLeast(0)
                             val bottom = (rawActualH - clipBot).coerceIn(1, view.height.coerceAtLeast(1))
-                            outline.setRoundRect(0, 0, view.width.coerceAtLeast(1), bottom, radiusPx)
+                            val effectiveR = radiusPx.coerceAtMost(bottom / 2f)
+                            outline.setRoundRect(0, 0, view.width.coerceAtLeast(1), bottom, effectiveR)
                         }
                     }
                     row.clipToOutline = true
@@ -6049,6 +6073,34 @@ internal object ColorOs17NotificationFixes {
                         val bgView = chain.thisObject as? View ?: return@Hooker chain.proceed()
                         val owner = findOwningRow(bgView)
                         val isHun = owner != null && styleHunRowAndBackground(owner, bgView)
+                        if (isHun && owner != null) {
+                            val canvas = chain.args.getOrNull(0) as? Canvas
+                            if (canvas != null) {
+                                val actualW = (runCatching {
+                                    (cachedPublicMethod(bgView.javaClass, "getActualWidth", 0)?.invoke(bgView) as? Number)?.toInt()
+                                }.getOrNull() ?: bgView.width).coerceAtLeast(0).let { if (it > 0) it else bgView.width }
+                                val actualH = (runCatching {
+                                    (cachedPublicMethod(owner.javaClass, "getActualHeight", 0)?.invoke(owner) as? Number)?.toInt()
+                                }.getOrNull() ?: bgView.height).coerceAtLeast(0).let { if (it > 0) it else bgView.height }
+                                val clipTop = (runCatching {
+                                    (cachedPublicMethod(owner.javaClass, "getClipTopAmount", 0)?.invoke(owner) as? Number)?.toInt()
+                                }.getOrNull() ?: 0).coerceAtLeast(0)
+                                val clipBot = (runCatching {
+                                    (cachedPublicMethod(owner.javaClass, "getClipBottomAmount", 0)?.invoke(owner) as? Number)?.toInt()
+                                }.getOrNull() ?: 0).coerceAtLeast(0)
+                                val topF = clipTop.toFloat()
+                                val botF = (actualH - clipBot).coerceAtLeast(clipTop).toFloat()
+                                if (actualW > 0 && botF > topF + 1f) {
+                                    val r = dp(owner, 24f).toFloat().coerceAtMost((botF - topF) / 2f)
+                                    val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                                        style = Paint.Style.FILL
+                                        color = AospPanelsBridge.resolveHunFallbackSurfaceColor(owner.context)
+                                    }
+                                    canvas.drawRoundRect(0f, topF, actualW.toFloat(), botF, r, r, fillPaint)
+                                    return@Hooker null
+                                }
+                            }
+                        }
                         if (!isHun && owner != null && AospPanelsBridge.isNotificationCardsEnabled()) {
                             val isChild = runCatching {
                                 (cachedPublicMethod(owner.javaClass, "isChildInGroup", 0)?.invoke(owner) as? Boolean) == true
@@ -6090,6 +6142,29 @@ internal object ColorOs17NotificationFixes {
                             if (prev == null) drawingHunBg.remove() else drawingHunBg.set(prev)
                         }
                     })
+                }
+
+                bgViewClass.declaredMethods.filter {
+                    it.name == "setRadius" && it.parameterCount >= 2 &&
+                        it.parameterTypes[0] == Float::class.javaPrimitiveType &&
+                        it.parameterTypes[1] == Float::class.javaPrimitiveType
+                }.forEach { method ->
+                    ModuleRuntime.hookFast(
+                        "panels:cos17-hun-bg-set-radius:${method.parameterCount}",
+                        method,
+                        XposedInterface.Hooker { chain ->
+                            val bgView = chain.thisObject as? View
+                            val owner = findOwningRow(bgView)
+                            if (owner != null && bgView != null && AospPanelsBridge.isNotificationCardsEnabled() && isHeadsUpRow(owner)) {
+                                val hunR = dp(owner, 24f).toFloat()
+                                val modified = chain.args.toTypedArray()
+                                modified[0] = hunR
+                                modified[1] = hunR
+                                return@Hooker chain.proceed(modified)
+                            }
+                            chain.proceed()
+                        },
+                    )
                 }
 
                 bgViewClass.declaredMethods.filter {
@@ -9655,7 +9730,14 @@ internal object ColorOs17NotificationFixes {
                 ModuleRuntime.hookFast("panels:cos17-owned-outline-radii", method, XposedInterface.Hooker { chain ->
                     if (!AospPanelsBridge.isNotificationCardsEnabled()) return@Hooker chain.proceed()
                     val view = chain.thisObject as? View
-                    if (view != null && hunStyledRows[view] != true) {
+                    if (view != null) {
+                        if (hunStyledRows[view] == true) {
+                            val hunR = dp(view, 24f).toFloat()
+                            val modified = chain.args.toTypedArray()
+                            modified[4] = hunR
+                            modified[5] = hunR
+                            return@Hooker chain.proceed(modified)
+                        }
                         val owned = AospPanelsBridge.getOwnedCardRadii(view)
                         if (owned != null) {
                             val modified = chain.args.toTypedArray()

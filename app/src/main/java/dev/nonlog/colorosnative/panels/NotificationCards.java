@@ -809,6 +809,15 @@ final class NotificationCards {
         }
         if (!zCanTintBackground) {
             cardCardForBackground.releaseCorners();
+            if (this.enabled && AospPanelsBridge.isNotificationCardsEnabled()) {
+                try {
+                    if (((Boolean) this.headsUp.invoke(cardCardForBackground.row, new Object[0])).booleanValue()) {
+                        float hunR = cardCardForBackground.outerRadius;
+                        return chain.proceed(new Object[]{Float.valueOf(hunR), Float.valueOf(hunR), chain.getArg(JOIN_BOTTOM)});
+                    }
+                } catch (Exception ignoredHun) {
+                }
+            }
             return chain.proceed();
         }
         cardCardForBackground.nativeCornersOwned = true;
@@ -864,6 +873,18 @@ final class NotificationCards {
         if (cardCardForBackground == null || cardCardForBackground.applyingNativeCorners || !cardCardForBackground.nativeCornersOwned || !this.enabled || this.shadeRoot == null || cardCardForBackground.row.getRootView() != this.shadeRoot || !canTintBackground(cardCardForBackground.row)) {
             if (cardCardForBackground != null && !cardCardForBackground.applyingNativeCorners) {
                 cardCardForBackground.clearNativeClipOwnership();
+                if (this.enabled && AospPanelsBridge.isNotificationCardsEnabled()) {
+                    try {
+                        if (((Boolean) this.headsUp.invoke(cardCardForBackground.row, new Object[0])).booleanValue()) {
+                            float hunR = cardCardForBackground.outerRadius;
+                            Object[] hunArgs = chain.getArgs().toArray();
+                            hunArgs[0] = Float.valueOf(hunR);
+                            hunArgs[3] = Float.valueOf(hunR);
+                            return chain.proceed(hunArgs);
+                        }
+                    } catch (Exception ignoredHun) {
+                    }
+                }
             }
             return chain.proceed();
         }
