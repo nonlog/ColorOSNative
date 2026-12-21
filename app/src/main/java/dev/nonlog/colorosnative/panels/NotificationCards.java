@@ -2079,8 +2079,8 @@ final class NotificationCards {
             float pVar2 = pVar + ((this.innerRadius - pVar) * this.cornerTransition.top(j));
             float fBottom2 = fBottom + ((this.innerRadius - fBottom) * this.cornerTransition.bottom(j));
             int iShelfClipBottom = ((Integer) NotificationCards.this.clipBottom.invoke(this.row, new Object[0])).intValue();
-            if (iShelfClipBottom > 0 && (this.joined & NotificationCards.JOIN_BOTTOM) == 0) {
-                float fShelfRound = Math.min(1.0f, iShelfClipBottom / (float) Math.max(1, this.outerRadius));
+            if (iShelfClipBottom > 0) {
+                float fShelfRound = Math.min(1.0f, iShelfClipBottom / (float) Math.max(1, this.innerRadius));
                 fBottom2 += (fBottom - fBottom2) * fShelfRound;
             }
             boolean z2 = !this.shapePrepared;
