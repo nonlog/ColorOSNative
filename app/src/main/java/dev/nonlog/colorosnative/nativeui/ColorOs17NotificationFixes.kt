@@ -11685,6 +11685,27 @@ internal object ColorOs17NotificationFixes {
                 "com.android.systemui.media.controls.ui.controller.KeyguardMediaController",
                 loader
             )?.let { kgMediaClass ->
+                val lastZeroHeightDiagAt = Collections.synchronizedMap(WeakHashMap<Any, Long>())
+                val mediaRepoCls = Reflect.findClassIfExists(
+                    "com.android.systemui.media.remedia.data.repository.MediaRepositoryImpl",
+                    loader
+                )
+                mediaRepoCls?.declaredMethods?.firstOrNull {
+                    it.name == "getAllowMediaOnLockscreen" && it.parameterCount == 0
+                }?.let { allowLsMethod ->
+                    ModuleRuntime.hookFast("panels:cos17-media-repo-allow-ls", allowLsMethod, XposedInterface.Hooker { chain ->
+                        if (!AospPanelsBridge.isPanelFeatureEnabled("media")) return@Hooker chain.proceed()
+                        val res = chain.proceed()
+                        if (res == false) {
+                            val ctx = AospPanelsBridge.hostApplicationContext()
+                            val explicitOff = ctx != null && runCatching {
+                                android.provider.Settings.Secure.getInt(ctx.contentResolver, "media_controls_lock_screen", 1) == 0
+                            }.getOrDefault(false)
+                            if (!explicitOff) return@Hooker true
+                        }
+                        res
+                    })
+                }
                 val trackedControllers = Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap<Any, Boolean>()))
                 val layoutWatchedComposeViews = Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap<View, Boolean>()))
                 val lastRecomposeRecoveryAt = Collections.synchronizedMap(WeakHashMap<View, Long>())
@@ -11923,6 +11944,35 @@ internal object ColorOs17NotificationFixes {
                                         if (!isDozing && activePane.alpha < 1f) activePane.alpha = 1f
                                         val cv = getObjectFieldInHierarchy(ctrl, "composeView") as? View
                                         if (cv != null && !isDozing && cv.alpha < 1f) cv.alpha = 1f
+                                        if (activePane.height <= 0 || (cv != null && cv.height <= 0)) {
+                                            val nowDiag = android.os.SystemClock.uptimeMillis()
+                                            val prevDiag = lastZeroHeightDiagAt[ctrl] ?: 0L
+                                            if (nowDiag - prevDiag >= 2000L) {
+                                                lastZeroHeightDiagAt[ctrl] = nowDiag
+                                                val cvGroup = cv as? ViewGroup
+                                                val cvChild0 = cvGroup?.getChildAt(0)
+                                                val repoObj = runCatching {
+                                                    val factory = getObjectFieldInHierarchy(ctrl, "mediaViewModelFactory")
+                                                    factory?.javaClass?.declaredFields?.firstOrNull { f ->
+                                                        f.type.name.contains("MediaRepository") || f.type.name.contains("MediaInteractor")
+                                                    }?.apply { isAccessible = true }?.get(factory)
+                                                }.getOrNull()
+                                                val curMediaSize = runCatching {
+                                                    val m = repoObj?.javaClass?.methods?.firstOrNull {
+                                                        (it.name == "getCurrentMedia" || it.name == "getSessions") && it.parameterCount == 0
+                                                    }
+                                                    (m?.invoke(repoObj) as? Collection<*>)?.size ?: -1
+                                                }.getOrDefault(-1)
+                                                HookLog.i(
+                                                    TAG,
+                                                    "KgMedia 0px diag: paneH=${activePane.height} paneMeasH=${activePane.measuredHeight} paneKids=${activePane.childCount} " +
+                                                        "cvAttached=${cv?.isAttachedToWindow} cvVis=${cv?.visibility} cvH=${cv?.height} cvMeasH=${cv?.measuredHeight} " +
+                                                        "cvKids=${cvGroup?.childCount} kid0=${cvChild0?.javaClass?.simpleName}:${cvChild0?.height}/${cvChild0?.measuredHeight} " +
+                                                        "hasSetContent=${setComposeContentMethod != null} repo=${repoObj?.javaClass?.simpleName} mediaSize=$curMediaSize " +
+                                                        "bridged=${AospPanelsBridge.hasActiveBridgedMedia()} hostVis=$hostVis"
+                                                )
+                                            }
+                                        }
                                         if (cv != null && cv.isAttachedToWindow && cv.height <= 0 && cv.measuredHeight <= 0) {
                                             val now = android.os.SystemClock.uptimeMillis()
                                             val prevAt = lastRecomposeRecoveryAt[cv] ?: 0L
