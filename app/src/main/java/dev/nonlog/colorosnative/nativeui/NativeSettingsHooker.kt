@@ -58,9 +58,14 @@ internal object NativeSettingsHooker {
     )
 
     private val NONE_SPEC = ColorSpec(true, 0, 0)
-    private val colorIdCache = ConcurrentHashMap<Int, ColorSpec>()
-    private val boolIdCache = ConcurrentHashMap<Int, Int>() // 0 = ignore, 1 = force true
-    private val dimenIdCache = ConcurrentHashMap<Int, Float>() // -1f = ignore, >0 = dp
+    private val colorIdCache = ConcurrentHashMap<Long, ColorSpec>()
+    private val boolIdCache = ConcurrentHashMap<Long, Int>() // 0 = ignore, 1 = force true
+    private val dimenIdCache = ConcurrentHashMap<Long, Float>() // -1f = ignore, >0 = dp
+
+    private fun resCacheKey(
+        res: Resources,
+        resId: Int,
+    ): Long = (System.identityHashCode(res).toLong() shl 32) or (resId.toLong() and 0xFFFFFFFFL)
 
     private fun sysSpec(
         lightSysRes: Int,
@@ -380,11 +385,8 @@ internal object NativeSettingsHooker {
             "ic_chip_close" to NativeIconSpec.MonochromeIcon("ic_aosp_settings_close", TINT_ON_SURFACE_VARIANT),
             "ic_edit_text_delete_search_view" to NativeIconSpec.MonochromeIcon("ic_aosp_settings_close", TINT_ON_SURFACE_VARIANT),
             "ai_search_recommend_delete_icon" to NativeIconSpec.MonochromeIcon("ic_aosp_settings_close", TINT_ON_SURFACE_VARIANT),
-            "coui_menu_ic_checkbox_selected" to NativeIconSpec.MonochromeIcon("ic_aosp_settings_check", TINT_PRIMARY),
-            "coui_btn_radio_on" to NativeIconSpec.MonochromeIcon("ic_aosp_settings_radio_on", TINT_PRIMARY),
-            "coui_btn_radio_on_disabled" to NativeIconSpec.MonochromeIcon("ic_aosp_settings_radio_on", TINT_DISABLED),
-            "coui_btn_radio_off" to NativeIconSpec.MonochromeIcon("ic_aosp_settings_radio_off", TINT_ON_SURFACE_VARIANT),
-            "coui_btn_radio_off_disabled" to NativeIconSpec.MonochromeIcon("ic_aosp_settings_radio_off", TINT_DISABLED),
+            // Note: never override coui_btn_radio_* or coui_menu_ic_checkbox_selected with static vectors;
+            // ColorOS AnimatedStateListDrawable wraps them in AnimatedVectorDrawable targeting "dot_group".
             "ic_settings_app_info_open" to NativeIconSpec.MonochromeIcon("ic_aosp_settings_open", TINT_PRIMARY),
             "ic_settings_app_info_stop" to NativeIconSpec.MonochromeIcon("ic_aosp_settings_force_stop", TINT_PRIMARY),
             "ic_settings_app_info_stop_disable" to NativeIconSpec.MonochromeIcon("ic_aosp_settings_force_stop", TINT_DISABLED),
@@ -398,7 +400,7 @@ internal object NativeSettingsHooker {
 
     @Volatile private var moduleResources: Resources? = null
     private val moduleDrawableIdCache = ConcurrentHashMap<String, Int>()
-    private val hostDrawableSpecCache = ConcurrentHashMap<Int, NativeIconSpec>()
+    private val hostDrawableSpecCache = ConcurrentHashMap<Long, NativeIconSpec>()
 
     private val overlayServedStates = Collections.synchronizedMap(WeakHashMap<Drawable.ConstantState, Boolean>())
     private val overlayServedDrawables = Collections.synchronizedMap(WeakHashMap<Drawable, Boolean>())
@@ -478,7 +480,7 @@ internal object NativeSettingsHooker {
     ): Drawable? {
         if ((resId ushr 24) == 0x01 || resId == 0) return null
         val spec =
-            hostDrawableSpecCache.getOrPut(resId) {
+            hostDrawableSpecCache.getOrPut(resCacheKey(hostRes, resId)) {
                 val type = runCatching { hostRes.getResourceTypeName(resId) }.getOrNull()
                 if (type != "drawable") {
                     NONE_ICON_SPEC
@@ -982,7 +984,7 @@ internal object NativeSettingsHooker {
         // Framework 0x01xxxxxx resources are never overridden
         if ((id ushr 24) == 0x01 || id == 0) return null
         val spec =
-            colorIdCache.getOrPut(id) {
+            colorIdCache.getOrPut(resCacheKey(res, id)) {
                 val type = runCatching { res.getResourceTypeName(id) }.getOrNull()
                 if (type != "color") {
                     NONE_SPEC
@@ -1114,7 +1116,7 @@ internal object NativeSettingsHooker {
                             val resId = (chain.args.getOrNull(0) as? Int) ?: return@Hooker chain.proceed()
                             if ((resId ushr 24) == 0x01 || resId == 0) return@Hooker chain.proceed()
                             val flag =
-                                boolIdCache.getOrPut(resId) {
+                                boolIdCache.getOrPut(resCacheKey(res, resId)) {
                                     val name = runCatching { res.getResourceEntryName(resId) }.getOrNull()
                                     if (name == "coui_switch_theme_enable") 1 else 0
                                 }
@@ -1138,7 +1140,7 @@ internal object NativeSettingsHooker {
                             val resId = (chain.args.getOrNull(0) as? Int) ?: return@Hooker chain.proceed()
                             if ((resId ushr 24) == 0x01 || resId == 0) return@Hooker chain.proceed()
                             val dpVal =
-                                dimenIdCache.getOrPut(resId) {
+                                dimenIdCache.getOrPut(resCacheKey(res, resId)) {
                                     val name = runCatching { res.getResourceEntryName(resId) }.getOrNull()
                                     if (name == "coui_round_corner_m") 20f else -1f
                                 }
@@ -1327,6 +1329,19 @@ internal object NativeSettingsHooker {
                 if (!isThemeEnabled()) return
                 val pkg = activity.packageName
                 if (!SETTINGS_TARGET_PACKAGES.contains(pkg)) return
+                val isTranslucentOrFloating =
+                    runCatching {
+                        val ta =
+                            activity.obtainStyledAttributes(
+                                intArrayOf(android.R.attr.windowIsTranslucent, android.R.attr.windowIsFloating),
+                            )
+                        try {
+                            ta.getBoolean(0, false) || ta.getBoolean(1, false)
+                        } finally {
+                            ta.recycle()
+                        }
+                    }.getOrDefault(false)
+                if (isTranslucentOrFloating) return
                 val pageBg = resolvePageBackgroundColor(activity)
                 val searchBg = resolveSearchPillColor(activity)
                 runCatching {
