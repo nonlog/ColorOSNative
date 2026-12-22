@@ -488,7 +488,7 @@ final class NotificationStackScrim {
                 return;
             }
             this.rawTop = iRound;
-            if (this.stack instanceof ViewGroup && f >= 0.96f && stackScrollY <= 0) {
+            if (this.stack instanceof ViewGroup && f >= 0.96f) {
                 int clampedStackTop = resolveFirstStackItemScrimTop((ViewGroup) this.stack, iRound, stackScrollY);
                 if (clampedStackTop > iRound) {
                     iRound = clampedStackTop;
@@ -631,15 +631,17 @@ final class NotificationStackScrim {
             if (minVisTop != Integer.MAX_VALUE) {
                 int symmetricTop = minVisTop - trayInsetPx;
                 if (stackScrollY > 0) {
-                    int scrolledTrayTop = Math.max(baseTrayTop, symmetricTop);
-                    if (scrolledTrayTop > currentTop) {
-                        return scrolledTrayTop;
+                    // Keep scrim top glued 1:1 to 16dp above the first visible card when returning from
+                    // scrolled notification shade to QQS so it never jumps higher then drops back down.
+                    if (symmetricTop > currentTop) {
+                        return symmetricTop;
                     }
+                    return currentTop;
                 } else if (symmetricTop > baseTrayTop) {
                     return symmetricTop;
                 }
             }
-            if (baseTrayTop > currentTop) {
+            if (stackScrollY <= 0 && baseTrayTop > currentTop) {
                 return baseTrayTop;
             }
         } catch (Throwable ignored) {

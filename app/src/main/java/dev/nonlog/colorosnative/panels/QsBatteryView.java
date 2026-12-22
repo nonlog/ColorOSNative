@@ -112,10 +112,12 @@ final class QsBatteryView extends FrameLayout {
         int measuredWidth = this.artwork.getMeasuredWidth();
         int measuredHeight = this.artwork.getMeasuredHeight();
         float f = measuredHeight;
-        float fFitScale = BatteryFrameSize.fitScale(this.frame.normalWidth(measuredHeight), f, this.slotWidth, this.slotHeight);
-        if (fFitScale <= 0.0f) {
-            fFitScale = 1.0f;
-        }
+        // Match HomeStatusBattery's 12.8dp target height (AospPanelsBridge.positionStatusBatteryArtwork)
+        // instead of shrinking by 0.8x against ColorOS's smaller header slot.
+        float density = getResources().getDisplayMetrics().density;
+        float fFitScale = (measuredHeight > 0)
+                ? Math.max(0.5f, Math.min(2.0f, (12.8f * density) / f))
+                : 1.0f;
         if (measuredWidth > 0 && View.MeasureSpec.getMode(i) != 0) {
             fFitScale = Math.min(fFitScale, View.MeasureSpec.getSize(i) / measuredWidth);
         }

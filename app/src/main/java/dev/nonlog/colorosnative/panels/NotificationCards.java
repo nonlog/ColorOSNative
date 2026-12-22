@@ -115,6 +115,8 @@ final class NotificationCards {
     private int otherStyles;
     private int outerMargin;
     private Method overlayDefaultDrawable;
+    private Method overScrollAmountMethod;
+    private boolean overScrollAmountResolved;
     private int overlayDraws;
     private int overlayFlushes;
     private Card paintedRow;
@@ -1404,6 +1406,7 @@ final class NotificationCards {
                 groupContainers.add(viewGroup);
                 continue;
             }
+            boolean nsslOverscrolling = isStackOverscrolling(viewGroup);
             List<View> listSortedVisibleStackChildren = AospPanelsBridge.sortedVisibleStackChildren(viewGroup);
             Card card2 = null;
             for (int i3 = 0; i3 < listSortedVisibleStackChildren.size(); i3++) {
@@ -1416,7 +1419,14 @@ final class NotificationCards {
                         card2 = null;
                     } else {
                         card3.measuredThisPass = true;
-                        int effGap = card3.joinGap;
+                        boolean wasJoinedPair = card2 != null
+                                && (card2.joined & JOIN_BOTTOM) != 0
+                                && (card3.joined & JOIN_TOP) != 0;
+                        // Preserve joined 4dp inner corners during ColorOS rubber-band overscroll bounce
+                        // when inter-card spacing stretches temporarily beyond 6dp (matching marble AOSP).
+                        int effGap = (nsslOverscrolling && wasJoinedPair && !AospPanelsBridge.isRowOnKeyguard(view))
+                                ? card3.dp(48)
+                                : card3.joinGap;
                         int effTol = card3.alignmentTolerance;
                         int clipLimit = card3.joinGap;
                         float card3VisH = (card3.stackBottom - card3.stackTop) - Math.max(0, card3.topClip) - Math.max(0, card3.bottomClip);
@@ -1516,6 +1526,33 @@ final class NotificationCards {
             this.shadeRoot.postInvalidateOnAnimation();
             AospPanelsBridge.requestImmediateCardsFrame(this.shadeRoot);
         }
+    }
+
+    private boolean isStackOverscrolling(ViewGroup vg) {
+        if (vg == null) {
+            return false;
+        }
+        try {
+            if (!this.overScrollAmountResolved) {
+                this.overScrollAmountResolved = true;
+                try {
+                    this.overScrollAmountMethod = vg.getClass().getMethod("getCurrentOverScrollAmount", Boolean.TYPE);
+                } catch (NoSuchMethodException ignored) {
+                    this.overScrollAmountMethod = null;
+                }
+            }
+            if (this.overScrollAmountMethod != null && this.overScrollAmountMethod.getDeclaringClass().isInstance(vg)) {
+                Object topObj = this.overScrollAmountMethod.invoke(vg, Boolean.TRUE);
+                Object botObj = this.overScrollAmountMethod.invoke(vg, Boolean.FALSE);
+                float top = topObj instanceof Number ? Math.abs(((Number) topObj).floatValue()) : 0f;
+                float bot = botObj instanceof Number ? Math.abs(((Number) botObj).floatValue()) : 0f;
+                if (top > 0.5f || bot > 0.5f) {
+                    return true;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
     }
 
     private int joinGroupCorners(ViewGroup viewGroup) {
