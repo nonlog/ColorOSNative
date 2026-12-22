@@ -1608,6 +1608,10 @@ object AospPanelsBridge {
         resolvePalette(context).opaqueSurface
 
     @JvmStatic
+    fun resolveHunOpaqueSurfaceColor(context: Context): Int =
+        resolvePalette(context).hunOpaqueSurface
+
+    @JvmStatic
     fun resolveHunFallbackSurfaceColor(context: Context): Int {
         val p = resolvePalette(context)
         return if (isShadeCardTransparencyEnabled() && isCrossWindowBlurActive(context)) {
