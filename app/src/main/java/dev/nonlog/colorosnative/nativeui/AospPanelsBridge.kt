@@ -2688,7 +2688,10 @@ object AospPanelsBridge {
                 entry = null
             }
             if (entry == null && vri != null) {
-                val created = createManagedBlurDrawable(shelf, vri, preferAospBlur = true)
+                // Use canvas-clipped com.oplus.posteffect.BlurDrawable (matching lockscreen cards & HUNs)
+                // instead of async SurfaceFlinger BackgroundBlurDrawable so compact shelf wake/resize never
+                // leaks a wider blur halo beyond capsulePath.
+                val created = createManagedBlurDrawable(bgNormal, vri, preferAospBlur = false)
                 if (created != null) {
                     val l = object : View.OnAttachStateChangeListener {
                         override fun onViewAttachedToWindow(v: View) {}
