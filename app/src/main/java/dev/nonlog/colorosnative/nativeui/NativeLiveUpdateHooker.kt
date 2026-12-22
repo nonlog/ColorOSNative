@@ -15,6 +15,7 @@ import dev.nonlog.colorosnative.xposed.MethodHook
 import dev.nonlog.colorosnative.xposed.ModuleRuntime
 import dev.nonlog.colorosnative.xposed.PrefKeys
 import dev.nonlog.colorosnative.xposed.Reflect
+import io.github.libxposed.api.XposedInterface
 import java.lang.ref.WeakReference
 import java.util.WeakHashMap
 
@@ -681,10 +682,15 @@ internal object NativeLiveUpdateHooker {
                     it.name == "createSbIconView" && it.parameterCount == 2
                 }?.apply { isAccessible = true }
 
+                var cachedGetIconsMethod: java.lang.reflect.Method? = null
+                var cachedGetAreIconsAvailMethod: java.lang.reflect.Method? = null
+
                 fun buildChipIconView(mgr: Any, entry: Any): View? = runCatching {
                     if (!isGenuineNativeChipEntry(entry)) return@runCatching null
-                    val icons = entry.javaClass.getMethod("getIcons").invoke(entry) ?: return@runCatching null
-                    val avail = (icons.javaClass.getMethod("getAreIconsAvailable").invoke(icons) as? Boolean) ?: false
+                    val getIconsM = cachedGetIconsMethod ?: entry.javaClass.getMethod("getIcons").also { cachedGetIconsMethod = it }
+                    val icons = getIconsM.invoke(entry) ?: return@runCatching null
+                    val getAvailM = cachedGetAreIconsAvailMethod ?: icons.javaClass.getMethod("getAreIconsAvailable").also { cachedGetAreIconsAvailMethod = it }
+                    val avail = (getAvailM.invoke(icons) as? Boolean) ?: false
                     if (!avail) return@runCatching null
                     restoredChipIcons[icons]?.let { return@runCatching it }
                     val builder = iconBuilderField?.get(mgr)
@@ -711,33 +717,35 @@ internal object NativeLiveUpdateHooker {
                 iconPackClass.declaredMethods.firstOrNull {
                     it.name == "getStatusBarChipIcon" && it.parameterCount == 0
                 }?.let { getChipMethod ->
-                    ModuleRuntime.hookMethod(getChipMethod, object : MethodHook() {
-                        override fun after(param: Param) {
-                            if (param.result != null) return
-                            val pack = param.thisObject ?: return
-                            restoredChipIcons[pack]?.let { param.result = it }
-                        }
+                    ModuleRuntime.hookFast("liveupdate:iconpack-get-chip", getChipMethod, XposedInterface.Hooker { chain ->
+                        val res = chain.proceed()
+                        if (res != null) return@Hooker res
+                        val pack = chain.thisObject ?: return@Hooker null
+                        restoredChipIcons[pack]
                     })
                 }
 
                 iconMgrClass.declaredMethods.filter {
                     (it.name == "createIcons" || it.name == "updateIcons") && it.parameterCount >= 1
                 }.forEach { m ->
-                    ModuleRuntime.hookMethod(m, object : MethodHook() {
-                        override fun after(param: Param) {
-                            if (param.throwable != null) return
-                            val mgr = param.thisObject ?: return
-                            latestNotifIconMgrRef = WeakReference(mgr)
-                            val entry = param.args.getOrNull(0) ?: return
-                            if (m.name == "createIcons") {
+                    val isCreate = m.name == "createIcons"
+                    ModuleRuntime.hookFast("liveupdate:iconmgr-${m.name}:${m.parameterCount}", m, XposedInterface.Hooker { chain ->
+                        val res = chain.proceed()
+                        val mgr = chain.thisObject ?: return@Hooker res
+                        latestNotifIconMgrRef = WeakReference(mgr)
+                        val entry = chain.args.getOrNull(0) ?: return@Hooker res
+                        if (isCreate) {
+                            buildChipIconView(mgr, entry)
+                        } else if (isGenuineNativeChipEntry(entry)) {
+                            val icons = runCatching {
+                                val getIconsM = cachedGetIconsMethod ?: entry.javaClass.getMethod("getIcons").also { cachedGetIconsMethod = it }
+                                getIconsM.invoke(entry)
+                            }.getOrNull()
+                            if (icons != null && restoredChipIcons[icons] == null) {
                                 buildChipIconView(mgr, entry)
-                            } else {
-                                val icons = runCatching { entry.javaClass.getMethod("getIcons").invoke(entry) }.getOrNull()
-                                if (icons != null && restoredChipIcons[icons] == null) {
-                                    buildChipIconView(mgr, entry)
-                                }
                             }
                         }
+                        res
                     })
                 }
 

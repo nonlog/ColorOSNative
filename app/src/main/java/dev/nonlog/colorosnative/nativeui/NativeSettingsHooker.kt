@@ -22,6 +22,7 @@ import android.graphics.drawable.LayerDrawable
 import android.graphics.drawable.RippleDrawable
 import android.os.Bundle
 import android.text.TextUtils
+import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.animation.PathInterpolator
@@ -34,13 +35,11 @@ import dev.nonlog.colorosnative.xposed.ModuleRuntime
 import dev.nonlog.colorosnative.xposed.PrefKeys
 import dev.nonlog.colorosnative.xposed.Reflect
 import io.github.libxposed.api.XposedInterface
-import java.io.File
 import java.lang.reflect.Field
 import java.lang.reflect.Method
 import java.util.Collections
 import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
-import java.util.zip.ZipFile
 import kotlin.math.roundToInt
 
 internal object NativeSettingsHooker {
@@ -238,49 +237,114 @@ internal object NativeSettingsHooker {
     private val resolvingColor = ThreadLocal<Boolean>()
     private val resolvingDrawable = ThreadLocal<Boolean>()
 
-    private val SETTINGS_OVERLAY_SPECS: Map<String, Pair<String, String>> = mapOf(
-        "com.android.settings" to ("Setting.apk" to "com.android.settings.overlay"),
-        "com.oplus.wirelesssettings" to ("Wirelesssetting.apk" to "com.oplus.wirelesssettings.overlay"),
-        "com.oplus.notificationmanager" to ("Notificationmanager.apk" to "com.oplus.notificationmanager.overlay"),
-        "com.oplus.securitypermission" to ("Permission.apk" to "com.oplus.securitypermission.overlay"),
-        "com.oplus.battery" to ("Battery.apk" to "com.oplus.battery.overlay"),
-        "com.oplus.eyeprotect" to ("EyeProtect.apk" to "com.oplus.eyeprotect.overlay"),
-        "com.oplus.linker" to ("Linker.apk" to "com.oplus.linker.overlay"),
-        "com.coloros.phonemanager" to ("PhoneManager.apk" to "com.coloros.phonemanager.overlay"),
-        "com.oplus.phonemanager" to ("PhoneManager.apk" to "com.coloros.phonemanager.overlay"),
-        "com.oplus.pscanvas" to ("Pscanvas.apk" to "com.oplus.pscanvas.overlay"),
-        "com.android.phone" to ("Phone.apk" to "com.android.phone.overlay"),
+    private val SETTINGS_TARGET_PACKAGES: Set<String> = setOf(
+        "com.android.settings",
+        "com.oplus.wirelesssettings",
+        "com.oplus.notificationmanager",
+        "com.oplus.securitypermission",
+        "com.oplus.battery",
+        "com.oplus.eyeprotect",
+        "com.oplus.linker",
+        "com.coloros.phonemanager",
+        "com.oplus.phonemanager",
+        "com.oplus.pscanvas",
+        "com.android.phone",
     )
 
-    private class LoadedOverlay(
-        val overlayPkg: String,
-        val res: Resources,
-    ) {
-        val drawableIdMap = ConcurrentHashMap<Int, Int>() // 0 = miss, -1 = broken, >0 = ovId
-        val colorIdMap = ConcurrentHashMap<Int, Int>()
-        @Volatile var lastUiMode: Int = -1
-        @Volatile var lastDensityDpi: Int = -1
+    // Android 17 M3 Expressive homepage category palette (light=90, dark=80, fg=30)
+    private data class BadgePalette(val lightBg: Int, val darkBg: Int, val fg: Int)
 
-        @Suppress("DEPRECATION")
-        fun syncConfig(hostRes: Resources) {
-            val cfg = hostRes.configuration
-            val dm = hostRes.displayMetrics
-            if (lastUiMode != cfg.uiMode || lastDensityDpi != dm.densityDpi) {
-                synchronized(this) {
-                    if (lastUiMode != cfg.uiMode || lastDensityDpi != dm.densityDpi) {
-                        runCatching { res.updateConfiguration(cfg, dm) }
-                        lastUiMode = cfg.uiMode
-                        lastDensityDpi = dm.densityDpi
-                    }
-                }
-            }
-        }
+    private val PAL_BLUE_VAR = BadgePalette(0xFFBDE9FF.toInt(), 0xFF67D4FF.toInt(), 0xFF004D68.toInt())
+    private val PAL_BLUE = BadgePalette(0xFFD0E4FF.toInt(), 0xFFA1C9FF.toInt(), 0xFF04409F.toInt())
+    private val PAL_CYAN = BadgePalette(0xFFACEDFF.toInt(), 0xFF60D5F3.toInt(), 0xFF004E5D.toInt())
+    private val PAL_GREEN = BadgePalette(0xFFBEEFBB.toInt(), 0xFF80DA88.toInt(), 0xFF00522C.toInt())
+    private val PAL_ORANGE = BadgePalette(0xFFFFDCC3.toInt(), 0xFFFFB683.toInt(), 0xFF753403.toInt())
+    private val PAL_PINK = BadgePalette(0xFFFFD8EF.toInt(), 0xFFFFAEE4.toInt(), 0xFF8D0053.toInt())
+    private val PAL_PURPLE = BadgePalette(0xFFEEDCFE.toInt(), 0xFFD9BAFD.toInt(), 0xFF5629A4.toInt())
+    private val PAL_RED = BadgePalette(0xFFFFDADC.toInt(), 0xFFFFB3AE.toInt(), 0xFF8A1A16.toInt())
+    private val PAL_YELLOW = BadgePalette(0xFFFFE07C.toInt(), 0xFFFCBD00.toInt(), 0xFF6D3A01.toInt())
+    private val PAL_GREY = BadgePalette(0xFFE3E3E3.toInt(), 0xFFC7C7C7.toInt(), 0xFF474747.toInt())
+
+    private sealed class NativeIconSpec {
+        class CategoryBadge(val drawableName: String, val palette: BadgePalette) : NativeIconSpec()
+        class MonochromeIcon(val drawableName: String, val tintMode: Int) : NativeIconSpec()
     }
 
+    private const val TINT_ON_SURFACE = 0
+    private const val TINT_ON_SURFACE_VARIANT = 1
+    private const val TINT_DISABLED = 2
+    private const val TINT_PRIMARY = 3
+
+    private val NONE_ICON_SPEC = NativeIconSpec.MonochromeIcon("", -1)
+
+    private val NATIVE_SETTINGS_ICON_MAP: Map<String, NativeIconSpec> = mapOf(
+        // Homepage category icons -> Android 17 M3 Expressive pastel circular badges + filled AOSP vectors
+        "settings_wifi_ic" to NativeIconSpec.CategoryBadge("ic_aosp_cat_wifi", PAL_BLUE_VAR),
+        "settings_mobile_network_ic" to NativeIconSpec.CategoryBadge("ic_aosp_cat_cellular", PAL_BLUE_VAR),
+        "settings_bluetooh_ic" to NativeIconSpec.CategoryBadge("ic_aosp_cat_bluetooth", PAL_BLUE),
+        "settings_airplane_mode_ic" to NativeIconSpec.CategoryBadge("ic_aosp_cat_airplane", PAL_BLUE_VAR),
+        "settings_more_settings_ic" to NativeIconSpec.CategoryBadge("ic_aosp_cat_connected", PAL_BLUE_VAR),
+        "settings_satellite_network_ic_bd" to NativeIconSpec.CategoryBadge("ic_aosp_cat_satellite", PAL_BLUE_VAR),
+        "settings_personalise_ic" to NativeIconSpec.CategoryBadge("ic_aosp_cat_wallpaper", PAL_ORANGE),
+        "settings_lock_ic" to NativeIconSpec.CategoryBadge("ic_aosp_cat_lock", PAL_ORANGE),
+        "settings_brightness_ic" to NativeIconSpec.CategoryBadge("ic_aosp_cat_display", PAL_ORANGE),
+        "settings_sound_settings_ic" to NativeIconSpec.CategoryBadge("ic_aosp_cat_sound", PAL_PINK),
+        "settings_notify_center_ic" to NativeIconSpec.CategoryBadge("ic_aosp_cat_notification", PAL_PINK),
+        "settings_application_manage_ic" to NativeIconSpec.CategoryBadge("ic_aosp_cat_apps", PAL_BLUE),
+        "settings_power_manage_ic" to NativeIconSpec.CategoryBadge("ic_aosp_cat_battery", PAL_GREEN),
+        "settings_special_function_ic" to NativeIconSpec.CategoryBadge("ic_aosp_cat_special", PAL_PURPLE),
+        "settings_screen_lock_password_ic" to NativeIconSpec.CategoryBadge("ic_aosp_cat_security", PAL_CYAN),
+        "settings_privacy_exp_ic" to NativeIconSpec.CategoryBadge("ic_aosp_cat_privacy", PAL_CYAN),
+        "settings_privacy_password_ic" to NativeIconSpec.CategoryBadge("ic_aosp_cat_passwords", PAL_CYAN),
+        "settings_fingerprint_password_ic" to NativeIconSpec.CategoryBadge("ic_aosp_cat_fingerprint", PAL_CYAN),
+        "settings_face_password_ic" to NativeIconSpec.CategoryBadge("ic_aosp_cat_security", PAL_CYAN),
+        "settings_position_exp_ic" to NativeIconSpec.CategoryBadge("ic_aosp_cat_location", PAL_CYAN),
+        "settings_sos_ic" to NativeIconSpec.CategoryBadge("ic_aosp_cat_emergency", PAL_RED),
+        "settings_digital_health_and_family_defend_ic" to NativeIconSpec.CategoryBadge("ic_aosp_cat_safety", PAL_GREEN),
+        "settings_accounts_sync_ic" to NativeIconSpec.CategoryBadge("ic_aosp_cat_accounts", PAL_CYAN),
+        "settings_cloud_service_ic" to NativeIconSpec.CategoryBadge("ic_aosp_cat_accounts", PAL_BLUE),
+        "settings_google_settings_exp_ic" to NativeIconSpec.CategoryBadge("ic_aosp_cat_accounts", PAL_BLUE),
+        "settings_general_system_ic" to NativeIconSpec.CategoryBadge("ic_aosp_cat_system", PAL_GREY),
+        "settings_about_device_ic" to NativeIconSpec.CategoryBadge("ic_aosp_cat_about", PAL_GREY),
+        "settings_use_tips_ic" to NativeIconSpec.CategoryBadge("ic_aosp_cat_help", PAL_PURPLE),
+        "settings_home_game_ic" to NativeIconSpec.CategoryBadge("ic_aosp_cat_games", PAL_PURPLE),
+        "settings_laboratory_ic" to NativeIconSpec.CategoryBadge("ic_aosp_cat_special", PAL_YELLOW),
+        "settings_large_screen_ic" to NativeIconSpec.CategoryBadge("ic_aosp_cat_display", PAL_ORANGE),
+        "settings_wallet_payment_ic" to NativeIconSpec.CategoryBadge("ic_aosp_cat_accounts", PAL_GREEN),
+        "settings_accessibility_ic" to NativeIconSpec.CategoryBadge("ic_aosp_cat_accessibility", PAL_PURPLE),
+        "settings_storage_ic" to NativeIconSpec.CategoryBadge("ic_aosp_cat_storage", PAL_YELLOW),
+        // Standard navigation / toolbar / list chrome icons
+        "coui_back_arrow_normal" to NativeIconSpec.MonochromeIcon("ic_aosp_settings_back", TINT_ON_SURFACE),
+        "coui_back_arrow_pressed" to NativeIconSpec.MonochromeIcon("ic_aosp_settings_back", TINT_ON_SURFACE),
+        "coui_back_arrow_disabled" to NativeIconSpec.MonochromeIcon("ic_aosp_settings_back", TINT_DISABLED),
+        "coui_btn_next_normal" to NativeIconSpec.MonochromeIcon("ic_aosp_settings_chevron", TINT_ON_SURFACE_VARIANT),
+        "coui_btn_next_pressed" to NativeIconSpec.MonochromeIcon("ic_aosp_settings_chevron", TINT_ON_SURFACE_VARIANT),
+        "coui_btn_next_disabled" to NativeIconSpec.MonochromeIcon("ic_aosp_settings_chevron", TINT_DISABLED),
+        "coui_search_view_icon" to NativeIconSpec.MonochromeIcon("ic_aosp_settings_search", TINT_ON_SURFACE_VARIANT),
+        "coui_search_view_voice_icon" to NativeIconSpec.MonochromeIcon("ic_aosp_settings_mic", TINT_ON_SURFACE_VARIANT),
+        "coui_toolbar_menu_icon_more_normal" to NativeIconSpec.MonochromeIcon("ic_aosp_settings_more", TINT_ON_SURFACE),
+        "coui_toolbar_menu_icon_more_pressed" to NativeIconSpec.MonochromeIcon("ic_aosp_settings_more", TINT_ON_SURFACE),
+        "coui_toolbar_menu_icon_more_disabled" to NativeIconSpec.MonochromeIcon("ic_aosp_settings_more", TINT_DISABLED),
+        "ic_chip_close" to NativeIconSpec.MonochromeIcon("ic_aosp_settings_close", TINT_ON_SURFACE_VARIANT),
+        "ic_edit_text_delete_search_view" to NativeIconSpec.MonochromeIcon("ic_aosp_settings_close", TINT_ON_SURFACE_VARIANT),
+        "ai_search_recommend_delete_icon" to NativeIconSpec.MonochromeIcon("ic_aosp_settings_close", TINT_ON_SURFACE_VARIANT),
+        "coui_menu_ic_checkbox_selected" to NativeIconSpec.MonochromeIcon("ic_aosp_settings_check", TINT_PRIMARY),
+        "coui_btn_radio_on" to NativeIconSpec.MonochromeIcon("ic_aosp_settings_radio_on", TINT_PRIMARY),
+        "coui_btn_radio_on_disabled" to NativeIconSpec.MonochromeIcon("ic_aosp_settings_radio_on", TINT_DISABLED),
+        "coui_btn_radio_off" to NativeIconSpec.MonochromeIcon("ic_aosp_settings_radio_off", TINT_ON_SURFACE_VARIANT),
+        "coui_btn_radio_off_disabled" to NativeIconSpec.MonochromeIcon("ic_aosp_settings_radio_off", TINT_DISABLED),
+        "ic_settings_app_info_open" to NativeIconSpec.MonochromeIcon("ic_aosp_settings_open", TINT_PRIMARY),
+        "ic_settings_app_info_stop" to NativeIconSpec.MonochromeIcon("ic_aosp_settings_force_stop", TINT_PRIMARY),
+        "ic_settings_app_info_stop_disable" to NativeIconSpec.MonochromeIcon("ic_aosp_settings_force_stop", TINT_DISABLED),
+        "ic_settings_app_info_uninstall" to NativeIconSpec.MonochromeIcon("ic_aosp_settings_delete", TINT_PRIMARY),
+        "ic_settings_app_info_mba_disable" to NativeIconSpec.MonochromeIcon("ic_aosp_settings_disable", TINT_PRIMARY),
+    )
+
     @Volatile private var currentHostPackage: String = ""
-    @Volatile private var overlayInitAttempted = false
-    @Volatile private var primaryOverlay: LoadedOverlay? = null
-    @Volatile private var oplusSharedOverlay: LoadedOverlay? = null
+    @Volatile private var moduleResInitAttempted = false
+    @Volatile private var moduleResources: Resources? = null
+    private val moduleDrawableIdCache = ConcurrentHashMap<String, Int>()
+    private val hostDrawableSpecCache = ConcurrentHashMap<Int, NativeIconSpec>()
 
     private val overlayServedStates = Collections.synchronizedMap(WeakHashMap<Drawable.ConstantState, Boolean>())
     private val overlayServedDrawables = Collections.synchronizedMap(WeakHashMap<Drawable, Boolean>())
@@ -292,134 +356,118 @@ internal object NativeSettingsHooker {
         return cs != null && overlayServedStates[cs] == true
     }
 
-    private fun resolveWritableCacheDir(pkg: String): File? {
-        runCatching {
-            val app = Class.forName("android.app.ActivityThread")
-                .getMethod("currentApplication")
-                .invoke(null) as? Context
-            app?.codeCacheDir?.let { if (it.exists() || it.mkdirs()) return it }
-            app?.cacheDir?.let { if (it.exists() || it.mkdirs()) return it }
-        }
-        for (path in arrayOf("/data/user_de/0/$pkg/code_cache", "/data/data/$pkg/code_cache", "/data/data/$pkg/cache")) {
-            val dir = File(path)
-            if ((dir.exists() || runCatching { dir.mkdirs() }.getOrDefault(false)) && dir.canWrite()) {
-                return dir
-            }
-        }
-        return null
-    }
-
     @Suppress("DEPRECATION")
-    private fun extractAndLoadOverlayApk(cacheDir: File, assetFileName: String, overlayPkg: String, hostRes: Resources): LoadedOverlay? =
-        runCatching {
-            val srcApk = ModuleRuntime.moduleSourceDir()
-            val outFile = File(cacheDir, "myfc_258_$assetFileName")
-            ZipFile(srcApk).use { zip ->
-                val entry = zip.getEntry("assets/myfc/$assetFileName") ?: return@runCatching null
-                val expectedSize = entry.size
-                if (!outFile.isFile || (expectedSize > 0 && outFile.length() != expectedSize)) {
-                    if (outFile.exists()) {
-                        outFile.setWritable(true, true)
-                        outFile.delete()
-                    }
-                    val tmpFile = File(cacheDir, "myfc_258_${assetFileName}.tmp")
-                    zip.getInputStream(entry).use { input ->
-                        tmpFile.outputStream().use { output -> input.copyTo(output) }
-                    }
-                    tmpFile.setReadOnly()
-                    if (!tmpFile.renameTo(outFile)) {
-                        tmpFile.copyTo(outFile, overwrite = true)
-                        tmpFile.delete()
-                    }
-                }
-                outFile.setReadOnly()
-            }
-            val assetMgr = AssetManager::class.java.getDeclaredConstructor().apply { isAccessible = true }.newInstance()
-            val addPath = AssetManager::class.java.getDeclaredMethod("addAssetPath", String::class.java).apply { isAccessible = true }
-            val cookie = (addPath.invoke(assetMgr, outFile.absolutePath) as? Int) ?: 0
-            if (cookie == 0) return@runCatching null
-            val ovRes = Resources(assetMgr, hostRes.displayMetrics, Configuration(hostRes.configuration))
-            LoadedOverlay(overlayPkg, ovRes).also { it.syncConfig(hostRes) }
-        }.onFailure {
-            HookLog.w(TAG, "Failed to load MYFC overlay $assetFileName for $currentHostPackage", it)
-        }.getOrNull()
-
-    private fun ensureOverlaysLoaded(hostRes: Resources) {
-        if (overlayInitAttempted) return
-        val pkg = currentHostPackage
-        if (pkg.isEmpty() || !SETTINGS_OVERLAY_SPECS.containsKey(pkg)) {
-            overlayInitAttempted = true
-            return
-        }
-        val cacheDir = resolveWritableCacheDir(pkg) ?: return
+    private fun ensureModuleResources(hostRes: Resources): Resources? {
+        moduleResources?.let { return it }
+        if (moduleResInitAttempted) return null
         synchronized(this) {
-            if (overlayInitAttempted) return
-            val spec = SETTINGS_OVERLAY_SPECS[pkg]
-            if (spec != null) {
-                primaryOverlay = extractAndLoadOverlayApk(cacheDir, spec.first, spec.second, hostRes)
-            }
-            oplusSharedOverlay = extractAndLoadOverlayApk(cacheDir, "Oplus.apk", "oplus.overlay", hostRes)
-            overlayInitAttempted = true
-            HookLog.i(TAG, "Loaded MYFC overlays for $pkg (primary=${primaryOverlay != null}, oplus=${oplusSharedOverlay != null})")
+            moduleResources?.let { return it }
+            if (moduleResInitAttempted) return null
+            moduleResInitAttempted = true
+            moduleResources = runCatching {
+                val srcApk = ModuleRuntime.moduleSourceDir()
+                val assetMgr = AssetManager::class.java.getDeclaredConstructor().apply { isAccessible = true }.newInstance()
+                val addPath = AssetManager::class.java.getDeclaredMethod("addAssetPath", String::class.java).apply { isAccessible = true }
+                val cookie = (addPath.invoke(assetMgr, srcApk) as? Int) ?: 0
+                if (cookie == 0) null
+                else Resources(assetMgr, hostRes.displayMetrics, Configuration(hostRes.configuration))
+            }.onFailure {
+                HookLog.w(TAG, "Failed to load module AOSP Settings vector resources for $currentHostPackage", it)
+            }.getOrNull()
         }
+        return moduleResources
     }
 
-    private fun selectOverlayForResource(hostRes: Resources, resId: Int): LoadedOverlay? {
+    private fun resolveModuleVector(hostRes: Resources, drawableName: String): Drawable? {
+        val modRes = ensureModuleResources(hostRes) ?: return null
+        val modId = moduleDrawableIdCache.getOrPut(drawableName) {
+            modRes.getIdentifier(drawableName, "drawable", "dev.nonlog.colorosnative")
+        }
+        if (modId == 0) return null
+        return runCatching { modRes.getDrawable(modId, null)?.mutate() }.getOrNull()
+    }
+
+    private fun resolveSysColor(hostRes: Resources, lightRes: Int, darkRes: Int, fallbackLight: Int, fallbackDark: Int): Int {
+        val night = isNight(hostRes)
+        val sysId = if (night) darkRes else lightRes
+        return runCatching { Resources.getSystem().getColor(sysId, null) }.getOrNull()
+            ?: runCatching { hostRes.getColor(sysId, null) }.getOrNull()
+            ?: if (night) fallbackDark else fallbackLight
+    }
+
+    private fun resolveNativeSettingsDrawable(hostRes: Resources, resId: Int): Drawable? {
         if ((resId ushr 24) == 0x01 || resId == 0) return null
-        ensureOverlaysLoaded(hostRes)
-        if ((resId ushr 24) == 0x7f) return primaryOverlay
-        val resPkg = runCatching { hostRes.getResourcePackageName(resId) }.getOrNull() ?: return null
-        return when {
-            resPkg == currentHostPackage -> primaryOverlay
-            resPkg == "oplus" -> oplusSharedOverlay
-            else -> null
-        }
-    }
-
-    private fun resolveMyfcOverlayDrawable(hostRes: Resources, resId: Int, density: Int): Drawable? {
-        val ov = selectOverlayForResource(hostRes, resId) ?: return null
-        val ovId = ov.drawableIdMap.getOrPut(resId) {
+        val spec = hostDrawableSpecCache.getOrPut(resId) {
             val type = runCatching { hostRes.getResourceTypeName(resId) }.getOrNull()
             if (type != "drawable") {
-                0
+                NONE_ICON_SPEC
             } else {
                 val entry = runCatching { hostRes.getResourceEntryName(resId) }.getOrNull().orEmpty()
-                if (entry.isEmpty() || entry.startsWith("update_find_btn_") || entry == "device_ota_card_bg_16") {
-                    -1
-                } else {
-                    ov.res.getIdentifier(entry, "drawable", ov.overlayPkg)
+                NATIVE_SETTINGS_ICON_MAP[entry] ?: NONE_ICON_SPEC
+            }
+        }
+        if (spec === NONE_ICON_SPEC) return null
+        val density = hostRes.displayMetrics.density
+        val built: Drawable = when (spec) {
+            is NativeIconSpec.CategoryBadge -> {
+                val glyph = resolveModuleVector(hostRes, spec.drawableName) ?: return null
+                glyph.setTint(spec.palette.fg)
+                val bgColor = if (isNight(hostRes)) spec.palette.darkBg else spec.palette.lightBg
+                val sizePx = (36f * density).roundToInt()
+                val insetPx = (8f * density).roundToInt()
+                val circle = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(bgColor)
+                    setSize(sizePx, sizePx)
+                }
+                LayerDrawable(arrayOf(circle, glyph)).apply {
+                    setLayerSize(0, sizePx, sizePx)
+                    setLayerInset(1, insetPx, insetPx, insetPx, insetPx)
+                    setLayerGravity(1, Gravity.CENTER)
                 }
             }
-        }
-        if (ovId <= 0) return null
-        ov.syncConfig(hostRes)
-        val loaded = runCatching {
-            if (density > 0) ov.res.getDrawableForDensity(ovId, density, null)
-            else ov.res.getDrawable(ovId, null)
-        }.getOrNull()
-        if (loaded == null) {
-            ov.drawableIdMap[resId] = -1
-            return null
-        }
-        val d = loaded.mutate()
-        overlayServedDrawables[d] = true
-        d.constantState?.let { overlayServedStates[it] = true }
-        return d
-    }
-
-    private fun resolveMyfcOverlayColor(hostRes: Resources, resId: Int): Int? {
-        val ov = selectOverlayForResource(hostRes, resId) ?: return null
-        val ovId = ov.colorIdMap.getOrPut(resId) {
-            val type = runCatching { hostRes.getResourceTypeName(resId) }.getOrNull()
-            if (type != "color") 0
-            else {
-                val entry = runCatching { hostRes.getResourceEntryName(resId) }.getOrNull().orEmpty()
-                if (entry.isEmpty()) 0 else ov.res.getIdentifier(entry, "color", ov.overlayPkg)
+            is NativeIconSpec.MonochromeIcon -> {
+                val glyph = resolveModuleVector(hostRes, spec.drawableName) ?: return null
+                val tint = when (spec.tintMode) {
+                    TINT_ON_SURFACE -> resolveSysColor(
+                        hostRes,
+                        android.R.color.system_on_surface_light,
+                        android.R.color.system_on_surface_dark,
+                        0xFF191C1C.toInt(),
+                        0xFFE1E3E3.toInt(),
+                    )
+                    TINT_ON_SURFACE_VARIANT -> resolveSysColor(
+                        hostRes,
+                        android.R.color.system_on_surface_variant_light,
+                        android.R.color.system_on_surface_variant_dark,
+                        0xFF40484B.toInt(),
+                        0xFFC0C8CC.toInt(),
+                    )
+                    TINT_PRIMARY -> resolveSysColor(
+                        hostRes,
+                        android.R.color.system_primary_light,
+                        android.R.color.system_primary_dark,
+                        0xFF006780.toInt(),
+                        0xFF66D3FF.toInt(),
+                    )
+                    else -> {
+                        val base = resolveSysColor(
+                            hostRes,
+                            android.R.color.system_on_surface_light,
+                            android.R.color.system_on_surface_dark,
+                            0xFF191C1C.toInt(),
+                            0xFFE1E3E3.toInt(),
+                        )
+                        (base and 0x00FFFFFF) or 0x61000000
+                    }
+                }
+                glyph.setTint(tint)
+                glyph
             }
         }
-        if (ovId <= 0) return null
-        ov.syncConfig(hostRes)
-        return runCatching { ov.res.getColor(ovId, null) }.getOrNull()
+        overlayServedDrawables[built] = true
+        built.constantState?.let { overlayServedStates[it] = true }
+        return built
     }
 
     fun hook(packageName: String, loader: ClassLoader) {
@@ -427,16 +475,16 @@ internal object NativeSettingsHooker {
         if (packageName == "com.android.settings") {
             hookNotificationBubbleRedirect(loader)
         }
-        if (SETTINGS_OVERLAY_SPECS.containsKey(packageName)) {
+        if (SETTINGS_TARGET_PACKAGES.contains(packageName)) {
             hookRejectCouiTheme(loader)
             hookDynamicMonetResources(loader)
-            hookMyfcOverlayDrawables()
+            hookNativeSettingsDrawables()
             hookActivitySurfacesAndSearchBar(loader)
             hookSegmentedExpressiveCards(loader)
             hookPreferenceListAndCategoryTitles(loader)
             hookExpressiveCouiSwitch(loader)
         }
-        if (SETTINGS_OVERLAY_SPECS.containsKey(packageName) ||
+        if (SETTINGS_TARGET_PACKAGES.contains(packageName) ||
             packageName == "com.google.android.permissioncontroller" ||
             packageName == "com.android.launcher"
         ) {
@@ -710,7 +758,7 @@ internal object NativeSettingsHooker {
                 if (entry != null) COLOR_NAME_SPECS[entry] ?: NONE_SPEC else NONE_SPEC
             }
         }
-        if (spec === NONE_SPEC) return resolveMyfcOverlayColor(res, id)
+        if (spec === NONE_SPEC) return null
         val night = isNight(res)
         return if (spec.isLiteral) {
             if (night) spec.darkVal else spec.lightVal
@@ -721,7 +769,7 @@ internal object NativeSettingsHooker {
         }
     }
 
-    private fun hookMyfcOverlayDrawables() {
+    private fun hookNativeSettingsDrawables() {
         runCatching {
             Resources::class.java.declaredMethods.filter {
                 (it.name == "getDrawable" && (it.parameterCount == 1 || it.parameterCount == 2) &&
@@ -730,22 +778,20 @@ internal object NativeSettingsHooker {
                         it.parameterTypes[0] == Int::class.javaPrimitiveType &&
                         it.parameterTypes[1] == Int::class.javaPrimitiveType)
             }.forEach { method ->
-                val hasDensity = method.name == "getDrawableForDensity"
                 ModuleRuntime.hookFast(
-                    "settings:myfc-res-${method.name}:${method.parameterCount}",
+                    "settings:aosp-res-${method.name}:${method.parameterCount}",
                     method,
                     XposedInterface.Hooker { chain ->
                         if (!isThemeEnabled() || resolvingDrawable.get() == true) return@Hooker chain.proceed()
                         val res = chain.thisObject as? Resources ?: return@Hooker chain.proceed()
                         val resId = (chain.args.getOrNull(0) as? Int) ?: return@Hooker chain.proceed()
-                        val density = if (hasDensity) ((chain.args.getOrNull(1) as? Int) ?: 0) else 0
                         resolvingDrawable.set(true)
-                        val ovDrawable = try {
-                            resolveMyfcOverlayDrawable(res, resId, density)
+                        val nativeDrawable = try {
+                            resolveNativeSettingsDrawable(res, resId)
                         } finally {
                             resolvingDrawable.remove()
                         }
-                        ovDrawable ?: chain.proceed()
+                        nativeDrawable ?: chain.proceed()
                     }
                 )
             }
@@ -756,9 +802,8 @@ internal object NativeSettingsHooker {
                         it.parameterTypes[0] == Int::class.javaPrimitiveType &&
                         it.parameterTypes[1] == Int::class.javaPrimitiveType)
             }.forEach { method ->
-                val hasDensity = method.name == "getDrawableForDensity"
                 ModuleRuntime.hookFast(
-                    "settings:myfc-ta-${method.name}:${method.parameterCount}",
+                    "settings:aosp-ta-${method.name}:${method.parameterCount}",
                     method,
                     XposedInterface.Hooker { chain ->
                         if (!isThemeEnabled() || resolvingDrawable.get() == true) return@Hooker chain.proceed()
@@ -766,20 +811,19 @@ internal object NativeSettingsHooker {
                         val idx = (chain.args.getOrNull(0) as? Int) ?: return@Hooker chain.proceed()
                         val resId = runCatching { ta.getResourceId(idx, 0) }.getOrDefault(0)
                         if (resId == 0 || (resId ushr 24) == 0x01) return@Hooker chain.proceed()
-                        val density = if (hasDensity) ((chain.args.getOrNull(1) as? Int) ?: 0) else 0
                         resolvingDrawable.set(true)
-                        val ovDrawable = try {
-                            resolveMyfcOverlayDrawable(ta.resources, resId, density)
+                        val nativeDrawable = try {
+                            resolveNativeSettingsDrawable(ta.resources, resId)
                         } finally {
                             resolvingDrawable.remove()
                         }
-                        ovDrawable ?: chain.proceed()
+                        nativeDrawable ?: chain.proceed()
                     }
                 )
             }
-            HookLog.i(TAG, "Installed MYFC Material-You-for-ColorOS v1.1.6 runtime drawable bridge")
+            HookLog.i(TAG, "Installed native Android 17 M3 Settings vector drawable bridge")
         }.onFailure {
-            HookLog.w(TAG, "MYFC drawable bridge hook failed", it)
+            HookLog.w(TAG, "Native Settings drawable bridge hook failed", it)
         }
     }
 
@@ -990,7 +1034,7 @@ internal object NativeSettingsHooker {
             fun applyActivitySurface(activity: Activity) {
                 if (!isThemeEnabled()) return
                 val pkg = activity.packageName
-                if (!SETTINGS_OVERLAY_SPECS.containsKey(pkg)) return
+                if (!SETTINGS_TARGET_PACKAGES.contains(pkg)) return
                 val pageBg = resolvePageBackgroundColor(activity)
                 val searchBg = resolveSearchPillColor(activity)
                 runCatching {
@@ -1138,9 +1182,8 @@ internal object NativeSettingsHooker {
                         val cardColor = resolveCardSurfaceColor(ctx)
                         cardBgColorField?.setInt(view, cardColor)
 
-                        // Expressive circular category icon badges: preserve authentic MYFC multi-path pastel circular
-                        // VectorDrawables untouched (zero PorterDuff clobber!), and synthesize pastel badges only for
-                        // external injected homepage tiles whose icons are not in Setting.apk.
+                        // Expressive circular category icon badges: preserve native AOSP M3 pastel circular
+                        // badges untouched, and synthesize pastel badges for injected third-party homepage tiles.
                         if (isHomepage) {
                             val iconIv = view.findViewById<View>(android.R.id.icon) as? ImageView
                             if (isHomepageAccountCard) {

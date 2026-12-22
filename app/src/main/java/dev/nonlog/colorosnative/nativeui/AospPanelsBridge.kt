@@ -1724,7 +1724,6 @@ object AospPanelsBridge {
 
     @JvmStatic
     fun isRowOnKeyguard(row: View): Boolean {
-        ensureRowHandles(row)
         var p = row.parent
         while (p is View) {
             if (p.javaClass.name.endsWith("NotificationStackScrollLayout")) {
@@ -1773,7 +1772,12 @@ object AospPanelsBridge {
             }
             return false
         }
-        return runCatching { onKeyguardField?.getBoolean(row) == true }.getOrDefault(false)
+        ensureRowHandles(row)
+        return if (rowClassCache?.isInstance(row) == true) {
+            runCatching { onKeyguardField?.getBoolean(row) == true }.getOrDefault(false)
+        } else {
+            false
+        }
     }
 
     @JvmStatic
@@ -3350,14 +3354,14 @@ object AospPanelsBridge {
     }
 
     private fun ensureRowHandles(row: View) {
-        if (rowHandlesResolved && rowClassCache?.isInstance(row) == true) return
+        if (rowHandlesResolved) return
         synchronized(this) {
-            if (rowHandlesResolved && rowClassCache?.isInstance(row) == true) return
+            if (rowHandlesResolved) return
             val loader = row.javaClass.classLoader ?: return
             val rowCls = Reflect.findClassIfExists(
                 "com.android.systemui.statusbar.notification.row.ExpandableNotificationRow",
                 loader
-            ) ?: row.javaClass
+            ) ?: return
             rowClassCache = rowCls
             getShowingLayoutMethod = runCatching {
                 rowCls.getMethod("getShowingLayout").apply { isAccessible = true }
@@ -4530,7 +4534,11 @@ internal object AospPanelsHooker {
                 })
             }
 
+            // Never walk up to android.view.View (hooking View.onAttachedToWindow / onWindowVisibilityChanged / setVisibility
+            // would intercept every single View across all of SystemUI!). Only hook when NotificationShadeWindowView
+            // itself (or a SystemUI subclass) overrides the method; dispatchDraw already guarantees registration.
             generateSequence<Class<*>>(cls) { it.superclass }
+                .takeWhile { !it.name.startsWith("android.view.") && !it.name.startsWith("android.widget.") }
                 .mapNotNull { c -> runCatching { c.getDeclaredMethod("onAttachedToWindow") }.getOrNull() }
                 .firstOrNull()?.let { attachMethod ->
                     ModuleRuntime.hookFast("panels:notif-window-attach:${cls.simpleName}", attachMethod, XposedInterface.Hooker { chain ->
@@ -4544,6 +4552,7 @@ internal object AospPanelsHooker {
                 }
 
             generateSequence<Class<*>>(cls) { it.superclass }
+                .takeWhile { !it.name.startsWith("android.view.") && !it.name.startsWith("android.widget.") }
                 .mapNotNull { c ->
                     runCatching { c.getDeclaredMethod("onWindowVisibilityChanged", Int::class.javaPrimitiveType) }.getOrNull()
                 }
@@ -4559,6 +4568,7 @@ internal object AospPanelsHooker {
                 }
 
             generateSequence<Class<*>>(cls) { it.superclass }
+                .takeWhile { !it.name.startsWith("android.view.") && !it.name.startsWith("android.widget.") }
                 .mapNotNull { c ->
                     runCatching { c.getDeclaredMethod("setVisibility", Int::class.javaPrimitiveType) }.getOrNull()
                 }

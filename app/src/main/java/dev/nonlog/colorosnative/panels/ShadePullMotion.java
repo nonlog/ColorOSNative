@@ -403,7 +403,6 @@ final class ShadePullMotion {
                 return lambda$installRows$4(field2, field, method, method2, method3, chain);
             }
         });
-        this.runtime.module.deoptimize(declaredMethod2);
         this.runtime.module.hook(declaredMethod4).setId("native-panels:classic-row-positions").intercept(new XposedInterface.Hooker() {
             public final Object intercept(XposedInterface.Chain chain) throws Throwable {
                 return lambda$installRows$5(chain);

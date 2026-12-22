@@ -861,20 +861,22 @@ internal object ColorOs17QsFixes {
                     }
                     return cachedNotifScrimId != 0 && view.id == cachedNotifScrimId
                 }
+                // ONLY hook draw/onDraw/dispatchDraw declared on ScrimView (never walk up to android.view.View,
+                // which would intercept View.draw/dispatchDraw for every single View across all of SystemUI!).
                 listOf("draw", "onDraw", "dispatchDraw").forEach { mName ->
-                    generateSequence<Class<*>>(scrimViewClass) { it.superclass }
-                        .mapNotNull { cls -> cls.declaredMethods.firstOrNull { it.name == mName && it.parameterCount == 1 } }
-                        .firstOrNull()?.let { method ->
-                            ModuleRuntime.hookFast("panels:cos17-suppress-oplus-notif-scrim:$mName", method, XposedInterface.Hooker { chain ->
-                                if (!AospPanelsBridge.isCombinedQsEnabled()) return@Hooker chain.proceed()
-                                val view = chain.thisObject as? View ?: return@Hooker chain.proceed()
-                                if (scrimViewClass.isInstance(view) && isNotifScrimView(view)) {
-                                    if (view.background != null) view.background = null
-                                    return@Hooker null
-                                }
-                                chain.proceed()
-                            })
-                        }
+                    scrimViewClass.declaredMethods.firstOrNull {
+                        it.name == mName && it.parameterCount == 1 && it.parameterTypes[0] == android.graphics.Canvas::class.java
+                    }?.let { method ->
+                        ModuleRuntime.hookFast("panels:cos17-suppress-oplus-notif-scrim:$mName", method, XposedInterface.Hooker { chain ->
+                            if (!AospPanelsBridge.isCombinedQsEnabled()) return@Hooker chain.proceed()
+                            val view = chain.thisObject as? View ?: return@Hooker chain.proceed()
+                            if (isNotifScrimView(view)) {
+                                if (view.background != null) view.background = null
+                                return@Hooker null
+                            }
+                            chain.proceed()
+                        })
+                    }
                 }
             }
             HookLog.i(TAG, "Installed ColorOS NotificationBarDrawable & duplicate scrim_notifications suppression")
