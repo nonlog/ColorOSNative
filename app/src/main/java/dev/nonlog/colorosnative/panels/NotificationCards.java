@@ -115,6 +115,7 @@ final class NotificationCards {
     private int otherStyles;
     private int outerMargin;
     private Method overlayDefaultDrawable;
+    private Method entryBucket;
     private Method overScrollAmountMethod;
     private boolean overScrollAmountResolved;
     private int overlayDraws;
@@ -250,6 +251,7 @@ final class NotificationCards {
         this.entry = methodOptional2;
         if (methodOptional2 != null) {
             this.sbn = optional(methodOptional2.getReturnType(), "getSbn");
+            this.entryBucket = optional(methodOptional2.getReturnType(), "getBucket");
         }
         if (this.adapterSbn == null && this.sbn == null) {
             throw new NoSuchMethodException("notification entry getSbn");
@@ -1419,13 +1421,16 @@ final class NotificationCards {
                         card2 = null;
                     } else {
                         card3.measuredThisPass = true;
+                        boolean unlockedShade = !AospPanelsBridge.isRowOnKeyguard(view);
+                        boolean sameSectionPair = card2 != null && unlockedShade && sameNotificationBucket(card2.row, view);
                         boolean wasJoinedPair = card2 != null
                                 && (card2.joined & JOIN_BOTTOM) != 0
                                 && (card3.joined & JOIN_TOP) != 0;
-                        // Preserve joined 4dp inner corners during ColorOS rubber-band overscroll bounce
-                        // when inter-card spacing stretches temporarily beyond 6dp (matching marble AOSP).
-                        int effGap = (nsslOverscrolling && wasJoinedPair && !AospPanelsBridge.isRowOnKeyguard(view))
-                                ? card3.dp(48)
+                        // ColorOS custom spring overscroll stretches inter-card spacing without setting AOSP
+                        // getCurrentOverScrollAmount(); consecutive rows in the same section bucket (with no
+                        // intervening SectionHeaderView/MediaContainerView) must keep 4dp inner corners joined.
+                        int effGap = (unlockedShade && (sameSectionPair || (nsslOverscrolling && wasJoinedPair)))
+                                ? card3.dp(120)
                                 : card3.joinGap;
                         int effTol = card3.alignmentTolerance;
                         int clipLimit = card3.joinGap;
@@ -1526,6 +1531,28 @@ final class NotificationCards {
             this.shadeRoot.postInvalidateOnAnimation();
             AospPanelsBridge.requestImmediateCardsFrame(this.shadeRoot);
         }
+    }
+
+    private int rowBucket(View row) {
+        if (row == null || this.entry == null || this.entryBucket == null) {
+            return -1;
+        }
+        try {
+            Object ent = this.entry.invoke(row, new Object[0]);
+            if (ent == null) {
+                return -1;
+            }
+            Object b = this.entryBucket.invoke(ent, new Object[0]);
+            return b instanceof Number ? ((Number) b).intValue() : -1;
+        } catch (Throwable ignored) {
+            return -1;
+        }
+    }
+
+    private boolean sameNotificationBucket(View rowA, View rowB) {
+        int bA = rowBucket(rowA);
+        int bB = rowBucket(rowB);
+        return bA >= 0 && bA == bB;
     }
 
     private boolean isStackOverscrolling(ViewGroup vg) {

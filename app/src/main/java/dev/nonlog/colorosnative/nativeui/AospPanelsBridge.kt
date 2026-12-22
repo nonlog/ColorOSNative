@@ -2375,6 +2375,14 @@ object AospPanelsBridge {
 
     @JvmStatic
     fun pruneHiddenSurfaceBlurs() {
+        if (blurCardEntries.isNotEmpty()) {
+            val cards = synchronized(blurCardEntries) { blurCardEntries.keys.toList() }
+            for (row in cards) {
+                if (!row.isAttachedToWindow || !row.isShown || row.visibility != View.VISIBLE || !isRowOnKeyguard(row) || effectiveWindowAlpha(row) <= 0.01f) {
+                    releaseBlurCardEntry(row)
+                }
+            }
+        }
         if (shelfBlurEntries.isNotEmpty()) {
             val shelves = synchronized(shelfBlurEntries) { shelfBlurEntries.keys.toList() }
             for (shelf in shelves) {
@@ -3565,6 +3573,9 @@ object AospPanelsBridge {
         val wasOpen = shadeDecorCurrentlyOpen
         shadeDecorCurrentlyOpen = open
         shadeFullQsOrEditing = open && fullQsOrEditing
+        if (open && !wasOpen) {
+            pruneHiddenSurfaceBlurs()
+        }
         if (!open) {
             shadeSplitLayoutActive = false
             currentQsExpansion = 0f
@@ -3727,6 +3738,7 @@ object AospPanelsBridge {
         lastShadeDecorDriveUptimeMs = now
         lastStandaloneDriveUptimeMs = now
         if (!wasOpen) {
+            pruneHiddenSurfaceBlurs()
             ColorOs17QsFixes.onShadeDecorOpenChanged(true)
         }
     }
