@@ -370,28 +370,6 @@ internal object NativeSettingsHooker {
             "settings_wallet_payment_ic" to NativeIconSpec.CategoryBadge("ic_aosp_cat_accounts", PAL_GREEN),
             "settings_accessibility_ic" to NativeIconSpec.CategoryBadge("ic_aosp_cat_accessibility", PAL_PURPLE),
             "settings_storage_ic" to NativeIconSpec.CategoryBadge("ic_aosp_cat_storage", PAL_YELLOW),
-            // Standard navigation / toolbar / list chrome icons
-            "coui_back_arrow_normal" to NativeIconSpec.MonochromeIcon("ic_aosp_settings_back", TINT_ON_SURFACE),
-            "coui_back_arrow_pressed" to NativeIconSpec.MonochromeIcon("ic_aosp_settings_back", TINT_ON_SURFACE),
-            "coui_back_arrow_disabled" to NativeIconSpec.MonochromeIcon("ic_aosp_settings_back", TINT_DISABLED),
-            "coui_btn_next_normal" to NativeIconSpec.MonochromeIcon("ic_aosp_settings_chevron", TINT_ON_SURFACE_VARIANT),
-            "coui_btn_next_pressed" to NativeIconSpec.MonochromeIcon("ic_aosp_settings_chevron", TINT_ON_SURFACE_VARIANT),
-            "coui_btn_next_disabled" to NativeIconSpec.MonochromeIcon("ic_aosp_settings_chevron", TINT_DISABLED),
-            "coui_search_view_icon" to NativeIconSpec.MonochromeIcon("ic_aosp_settings_search", TINT_ON_SURFACE_VARIANT),
-            "coui_search_view_voice_icon" to NativeIconSpec.MonochromeIcon("ic_aosp_settings_mic", TINT_ON_SURFACE_VARIANT),
-            "coui_toolbar_menu_icon_more_normal" to NativeIconSpec.MonochromeIcon("ic_aosp_settings_more", TINT_ON_SURFACE),
-            "coui_toolbar_menu_icon_more_pressed" to NativeIconSpec.MonochromeIcon("ic_aosp_settings_more", TINT_ON_SURFACE),
-            "coui_toolbar_menu_icon_more_disabled" to NativeIconSpec.MonochromeIcon("ic_aosp_settings_more", TINT_DISABLED),
-            "ic_chip_close" to NativeIconSpec.MonochromeIcon("ic_aosp_settings_close", TINT_ON_SURFACE_VARIANT),
-            "ic_edit_text_delete_search_view" to NativeIconSpec.MonochromeIcon("ic_aosp_settings_close", TINT_ON_SURFACE_VARIANT),
-            "ai_search_recommend_delete_icon" to NativeIconSpec.MonochromeIcon("ic_aosp_settings_close", TINT_ON_SURFACE_VARIANT),
-            // Note: never override coui_btn_radio_* or coui_menu_ic_checkbox_selected with static vectors;
-            // ColorOS AnimatedStateListDrawable wraps them in AnimatedVectorDrawable targeting "dot_group".
-            "ic_settings_app_info_open" to NativeIconSpec.MonochromeIcon("ic_aosp_settings_open", TINT_PRIMARY),
-            "ic_settings_app_info_stop" to NativeIconSpec.MonochromeIcon("ic_aosp_settings_force_stop", TINT_PRIMARY),
-            "ic_settings_app_info_stop_disable" to NativeIconSpec.MonochromeIcon("ic_aosp_settings_force_stop", TINT_DISABLED),
-            "ic_settings_app_info_uninstall" to NativeIconSpec.MonochromeIcon("ic_aosp_settings_delete", TINT_PRIMARY),
-            "ic_settings_app_info_mba_disable" to NativeIconSpec.MonochromeIcon("ic_aosp_settings_disable", TINT_PRIMARY),
         )
 
     @Volatile private var currentHostPackage: String = ""
@@ -671,8 +649,10 @@ internal object NativeSettingsHooker {
         if (SETTINGS_TARGET_PACKAGES.contains(packageName)) {
             hookRejectCouiTheme(loader)
             hookDynamicMonetResources(loader)
-            hookNativeSettingsDrawables()
-            hookActivitySurfacesAndSearchBar(loader)
+            if (packageName == "com.android.settings") {
+                hookNativeSettingsDrawables()
+                hookActivitySurfacesAndSearchBar(loader)
+            }
             hookSegmentedExpressiveCards(loader)
             hookPreferenceListAndCategoryTitles(loader)
             hookExpressiveCouiSwitch(loader)
@@ -1074,12 +1054,11 @@ internal object NativeSettingsHooker {
 
     private fun hookDynamicMonetResources(loader: ClassLoader) {
         runCatching {
+            // Only hook Resources.getColor (never getColorStateList, which flattens disabled/pressed states)
             Resources::class.java.declaredMethods
                 .filter {
-                    (it.name == "getColor" && (it.parameterCount == 1 || it.parameterCount == 2)) ||
-                        (it.name == "getColorStateList" && (it.parameterCount == 1 || it.parameterCount == 2))
+                    it.name == "getColor" && (it.parameterCount == 1 || it.parameterCount == 2)
                 }.forEach { method ->
-                    val isCsl = method.name == "getColorStateList"
                     ModuleRuntime.hookFast(
                         "settings:res-${method.name}:${method.parameterCount}",
                         method,
@@ -1094,11 +1073,7 @@ internal object NativeSettingsHooker {
                                 } finally {
                                     resolvingColor.remove()
                                 }
-                            if (mapped != null) {
-                                if (isCsl) ColorStateList.valueOf(mapped) else mapped
-                            } else {
-                                chain.proceed()
-                            }
+                            mapped ?: chain.proceed()
                         },
                     )
                 }
@@ -1249,40 +1224,6 @@ internal object NativeSettingsHooker {
         }
     }
 
-    private fun styleDecorHierarchy(
-        root: View,
-        pageBg: Int,
-        searchPillBg: Int,
-    ) {
-        val queue = ArrayDeque<View>()
-        queue.add(root)
-        var visited = 0
-        while (queue.isNotEmpty() && visited < 400) {
-            val v = queue.removeFirst()
-            visited++
-            val clsName = v.javaClass.name
-            when {
-                clsName.contains("CoordinatorLayout") ||
-                    clsName.contains("AppBarLayout") ||
-                    clsName.contains("CollapsingToolbarLayout") ||
-                    clsName.contains("COUIToolbar") -> {
-                    if (v.background is ColorDrawable) {
-                        v.setBackgroundColor(pageBg)
-                    }
-                }
-
-                clsName.contains("SearchViewAnimate") || clsName.contains("COUISearchBar") -> {
-                    styleSearchViewPill(v, searchPillBg)
-                }
-            }
-            if (v is ViewGroup) {
-                for (i in 0 until v.childCount) {
-                    v.getChildAt(i)?.let { queue.add(it) }
-                }
-            }
-        }
-    }
-
     private fun hookActivitySurfacesAndSearchBar(loader: ClassLoader) {
         runCatching {
             fun redirectStubBluetoothDetailIfNeeded(activity: Activity): Boolean {
@@ -1325,41 +1266,6 @@ internal object NativeSettingsHooker {
                 }.getOrDefault(false)
             }
 
-            fun applyActivitySurface(activity: Activity) {
-                if (!isThemeEnabled()) return
-                val pkg = activity.packageName
-                if (!SETTINGS_TARGET_PACKAGES.contains(pkg)) return
-                val isTranslucentOrFloating =
-                    runCatching {
-                        val ta =
-                            activity.obtainStyledAttributes(
-                                intArrayOf(android.R.attr.windowIsTranslucent, android.R.attr.windowIsFloating),
-                            )
-                        try {
-                            ta.getBoolean(0, false) || ta.getBoolean(1, false)
-                        } finally {
-                            ta.recycle()
-                        }
-                    }.getOrDefault(false)
-                if (isTranslucentOrFloating) return
-                val pageBg = resolvePageBackgroundColor(activity)
-                val searchBg = resolveSearchPillColor(activity)
-                runCatching {
-                    activity.window?.let { win ->
-                        win.setBackgroundDrawable(ColorDrawable(pageBg))
-                        win.statusBarColor = Color.TRANSPARENT
-                        win.navigationBarColor = Color.TRANSPARENT
-                        val decor = win.decorView
-                        decor.findViewById<View>(android.R.id.content)?.setBackgroundColor(pageBg)
-                        decor.post {
-                            if (!activity.isDestroyed) {
-                                styleDecorHierarchy(decor, pageBg, searchBg)
-                            }
-                        }
-                    }
-                }
-            }
-
             Activity::class.java.declaredMethods
                 .firstOrNull {
                     it.name == "onCreate" && it.parameterCount == 1 && it.parameterTypes[0] == Bundle::class.java
@@ -1371,26 +1277,8 @@ internal object NativeSettingsHooker {
                             val act = chain.thisObject as? Activity
                             val res = chain.proceed()
                             if (act != null) {
-                                if (redirectStubBluetoothDetailIfNeeded(act)) {
-                                    return@Hooker res
-                                }
-                                applyActivitySurface(act)
+                                redirectStubBluetoothDetailIfNeeded(act)
                             }
-                            res
-                        },
-                    )
-                }
-
-            Activity::class.java.declaredMethods
-                .firstOrNull {
-                    it.name == "onResume" && it.parameterCount == 0
-                }?.let { m ->
-                    ModuleRuntime.hookFast(
-                        "settings:activity-onResume",
-                        m,
-                        XposedInterface.Hooker { chain ->
-                            val res = chain.proceed()
-                            (chain.thisObject as? Activity)?.let { applyActivitySurface(it) }
                             res
                         },
                     )
@@ -1438,8 +1326,6 @@ internal object NativeSettingsHooker {
             ) ?: return
         runCatching {
             val cardPositions = Collections.synchronizedMap(WeakHashMap<View, Int>())
-            val cardMasks = Collections.synchronizedMap(WeakHashMap<View, GradientDrawable>())
-            val cardBasePad = Collections.synchronizedMap(WeakHashMap<View, IntArray>())
 
             val cardBgColorField = findFieldInHierarchy(cardCls, "mCardBackgroundColor")
             val topRoundedField = findFieldInHierarchy(cardCls, "mTopRounded")
@@ -1490,7 +1376,6 @@ internal object NativeSettingsHooker {
                 rectF.set(horiz, 0f, (w - horiz).coerceAtLeast(horiz), h.toFloat())
                 path.reset()
                 path.addRoundRect(rectF, radii, Path.Direction.CCW)
-                cardMasks[view]?.cornerRadii = radii.clone()
             }
 
             cardCls.declaredMethods
@@ -1659,19 +1544,9 @@ internal object NativeSettingsHooker {
                                     }
                                 }
 
-                                // Apply 2dp vertical gap between joined items (TOP / MIDDLE) and extra M3 breathing height
+                                // Apply 2dp vertical gap between joined items (TOP / MIDDLE) without distorting custom card heights/paddings
                                 val txtContentId = ctx.resources.getIdentifier("txt_content", "id", ctx.packageName)
                                 val isTextBlock = txtContentId != 0 && view.findViewById<View>(txtContentId) != null
-                                if (!isTextBlock) {
-                                    view.minimumHeight = dp(ctx, 62f)
-                                    val base =
-                                        cardBasePad.getOrPut(view) {
-                                            intArrayOf(view.paddingLeft, view.paddingTop, view.paddingRight, view.paddingBottom)
-                                        }
-                                    val extraV = dp(ctx, 3f)
-                                    val extraH = if (isHomepageAccountCard) dp(ctx, 4f) else 0
-                                    view.setPadding(base[0] + extraH, base[1] + extraV, base[2] + extraH, base[3] + extraV)
-                                }
                                 val lp = view.layoutParams
                                 if (lp is ViewGroup.MarginLayoutParams) {
                                     val gapPx =
@@ -1684,34 +1559,6 @@ internal object NativeSettingsHooker {
                                         lp.bottomMargin = gapPx
                                         view.layoutParams = lp
                                     }
-                                }
-
-                                // Wrap COUIStateEffectDrawable in a bounded M3 RippleDrawable matching the card shape
-                                val bg = view.background
-                                if (bg is LayerDrawable && bg.javaClass.name.contains("COUIStateEffectDrawable") && bg.numberOfLayers > 0) {
-                                    val d0 = bg.getDrawable(0)
-                                    if (d0 !is RippleDrawable) {
-                                        val mask =
-                                            GradientDrawable().apply {
-                                                shape = GradientDrawable.RECTANGLE
-                                                setColor(Color.WHITE)
-                                            }
-                                        val horiz = runCatching { horizMarginField?.getInt(view) }.getOrNull() ?: 0
-                                        val insetMask = InsetDrawable(mask, horiz, 0, horiz, 0)
-                                        val rippleColor =
-                                            ColorStateList.valueOf(
-                                                if (isNight(ctx.resources)) 0x33FFFFFF else 0x22000000,
-                                            )
-                                        findMethodInHierarchy(bg.javaClass, "setViewBackground", 1)
-                                            ?.invoke(bg, RippleDrawable(rippleColor, d0, insetMask))
-                                        for (layerIdx in 1 until bg.numberOfLayers) {
-                                            bg.setDrawable(layerIdx, ColorDrawable(Color.TRANSPARENT))
-                                        }
-                                        cardMasks[view] = mask
-                                    }
-                                }
-                                if (view.foreground != null) {
-                                    view.foreground = null
                                 }
                                 updatePathMethod?.invoke(view)
                                 rebuildSegmentedPath(view)
@@ -1749,8 +1596,6 @@ internal object NativeSettingsHooker {
                 loader,
             ) ?: return
         runCatching {
-            var cachedAssignId = -1
-            var cachedMsgLayoutId = -1
             prefLayoutCls.declaredMethods
                 .firstOrNull {
                     it.name == "onMeasure" && it.parameterCount == 2
@@ -1764,10 +1609,6 @@ internal object NativeSettingsHooker {
                                 if (vg != null) {
                                     runCatching {
                                         val ctx = vg.context
-                                        if (cachedAssignId == -1) {
-                                            cachedAssignId = ctx.resources.getIdentifier("assignment", "id", ctx.packageName)
-                                            cachedMsgLayoutId = ctx.resources.getIdentifier("messageLayout", "id", ctx.packageName)
-                                        }
                                         var inCard = false
                                         var p = vg.parent
                                         while (p != null) {
@@ -1780,23 +1621,6 @@ internal object NativeSettingsHooker {
                                         val titleTv = vg.findViewById<View>(android.R.id.title) as? TextView
                                         if (!inCard && titleTv != null) {
                                             titleTv.setTextColor(resolvePrimaryColor(ctx))
-                                        }
-                                        val actName = findActivity(ctx)?.javaClass?.name ?: ""
-                                        if (!actName.contains("StorageDashboardActivity") && cachedAssignId > 0) {
-                                            val assignTv = vg.findViewById<View>(cachedAssignId) as? TextView
-                                            val summaryTv = vg.findViewById<View>(android.R.id.summary) as? TextView
-                                            if (assignTv != null && summaryTv != null &&
-                                                assignTv.visibility == View.VISIBLE && !TextUtils.isEmpty(assignTv.text) &&
-                                                (summaryTv.visibility != View.VISIBLE || TextUtils.isEmpty(summaryTv.text))
-                                            ) {
-                                                summaryTv.text = assignTv.text
-                                                summaryTv.visibility = View.VISIBLE
-                                                if (cachedMsgLayoutId > 0) {
-                                                    vg.findViewById<View>(cachedMsgLayoutId)?.visibility = View.VISIBLE
-                                                }
-                                                assignTv.text = ""
-                                                assignTv.visibility = View.GONE
-                                            }
                                         }
                                     }
                                 }
@@ -1894,6 +1718,9 @@ internal object NativeSettingsHooker {
                     )
                 }
 
+            val isLoadingMethod = findMethodInHierarchy(switchCls, "isLoading", 0)
+            val isLoadingField = findFieldInHierarchy(switchCls, "mIsLoading")
+
             switchCls.declaredMethods
                 .firstOrNull {
                     it.name == "onDraw" && it.parameterCount == 1 && it.parameterTypes[0] == Canvas::class.java
@@ -1904,6 +1731,13 @@ internal object NativeSettingsHooker {
                         XposedInterface.Hooker { chain ->
                             if (!isThemeEnabled()) return@Hooker chain.proceed()
                             val v = chain.thisObject as? CompoundButton ?: return@Hooker chain.proceed()
+                            val loading =
+                                runCatching {
+                                    (isLoadingMethod?.invoke(v) as? Boolean)
+                                        ?: isLoadingField?.getBoolean(v)
+                                        ?: false
+                                }.getOrDefault(false)
+                            if (loading) return@Hooker chain.proceed()
                             val canvas = chain.args.getOrNull(0) as? Canvas ?: return@Hooker chain.proceed()
                             runCatching {
                                 if (v.buttonDrawable != null) v.buttonDrawable = null
