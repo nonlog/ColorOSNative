@@ -7,6 +7,8 @@ import dev.nonlog.colorosnative.xposed.ModuleRuntime
 
 import io.github.libxposed.api.XposedInterface
 import android.os.Handler
+import android.util.SparseArray
+import java.lang.reflect.Field
 import java.lang.reflect.Method
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -14,6 +16,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 internal object AospVolumeCallbackBridge {
     @Volatile private var installed = false
     private const val PRODUCER = "com.android.systemui.volume.dialog.domain.interactor.VolumeDialogCallbacksInteractor\$VolumeDialogEventModelProducer"
+    private const val FALLBACK_STREAM_NAME_RES_ID = android.R.string.unknownName
 
     fun registerHotReload(loader: ClassLoader, producerName: String = PRODUCER) {
         HotReloadLifecycle.registerReplay("aosp-volume:callback-bridge@${System.identityHashCode(loader)}",
@@ -33,8 +36,25 @@ internal object AospVolumeCallbackBridge {
         if (installed) return
         val callbacks = HostClassLookup.load("com.android.systemui.plugins.VolumeDialogController\$Callbacks", false, loader)
         val state = HostClassLookup.load("com.android.systemui.plugins.VolumeDialogController\$State", false, loader)
+        val streamState = runCatching { HostClassLookup.load("com.android.systemui.plugins.VolumeDialogController\$StreamState", false, loader) }.getOrNull()
         val producer = HostClassLookup.load(producerName, false, loader)
         val update = producer.getMethod("onStateChanged", state).apply { isAccessible = true }
+        val statesField = runCatching { state.getDeclaredField("states").apply { isAccessible = true } }.getOrNull()
+        val nameField = runCatching { streamState?.getDeclaredField("name")?.apply { isAccessible = true } }.getOrNull()
+        val remoteLabelField = runCatching { streamState?.getDeclaredField("remoteLabel")?.apply { isAccessible = true } }.getOrNull()
+        val sanitizedLogged = AtomicBoolean()
+        fun sanitize(stateObj: Any?) {
+            if (statesField == null || nameField == null || remoteLabelField == null) return
+            val count = sanitizeState(stateObj, statesField, nameField, remoteLabelField)
+            if (count > 0 && sanitizedLogged.compareAndSet(false, true)) {
+                HookLog.i("ColorOSNative-AospVolume", "Sanitized $count volume stream(s) with invalid name resId")
+            }
+        }
+        // Guard both initial 1-arg delivery and bridged live delivery against OEM streams with name <= 0 (e.g. -1 / 0xffffffff).
+        ModuleRuntime.hookFast("aosp-volume:producer:state", update, XposedInterface.Hooker { chain ->
+            runCatching { sanitize(chain.getArg(0)) }
+            chain.proceed()
+        })
         // Do not intercept inherited interface defaults: ART can dispatch to a copied
         // default implementation instead. Hook the concrete OEM dispatcher instead.
         val dispatcher = HostClassLookup.load("com.android.systemui.volume.VolumeDialogControllerImpl\$C", false, loader)
@@ -63,6 +83,7 @@ internal object AospVolumeCallbackBridge {
                         val targets = listeners.entries.filter { shouldForward(producer.isInstance(it.key), source != null) }
                         if (targets.isNotEmpty()) {
                             val snapshot = copy.invoke(source)
+                            sanitize(snapshot)
                             targets.forEach { entry ->
                                 val target = entry.key
                                 val handler = entry.value as Handler
@@ -88,6 +109,23 @@ internal object AospVolumeCallbackBridge {
         installed = true
         // Initial-state delivery already invokes the one-argument callback on this ROM.
         HookLog.i("ColorOSNative-AospVolume", "Native volume dispatcher bridge ready: ${methods.map { it.parameterCount }} arguments")
+    }
+
+    internal fun sanitizeState(stateObj: Any?, statesField: Field, nameField: Field, remoteLabelField: Field): Int {
+        if (stateObj == null) return 0
+        val sparse = statesField.get(stateObj) as? SparseArray<*> ?: return 0
+        var sanitized = 0
+        for (index in 0 until sparse.size()) {
+            val item = sparse.valueAt(index) ?: continue
+            if (nameField.getInt(item) <= 0) {
+                nameField.setInt(item, FALLBACK_STREAM_NAME_RES_ID)
+                if (remoteLabelField.get(item) == null) {
+                    remoteLabelField.set(item, "")
+                }
+                sanitized++
+            }
+        }
+        return sanitized
     }
 
     internal fun shouldForward(nativeProducer: Boolean, hasState: Boolean) = nativeProducer && hasState
