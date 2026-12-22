@@ -1,6 +1,6 @@
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import java.io.File
 import java.util.Properties
-import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
     id("com.android.application")
@@ -8,16 +8,21 @@ plugins {
 }
 
 // Detect if NDK & CMake are installed in Android SDK so native font bridge builds automatically when available
-val sdkDirPath: String? = run {
-    val lp = rootProject.file("local.properties")
-    val fromProps = if (lp.isFile) {
-        Properties().apply { lp.inputStream().use { load(it) } }.getProperty("sdk.dir")
-    } else null
-    fromProps ?: System.getenv("ANDROID_HOME") ?: System.getenv("ANDROID_SDK_ROOT")
-}
-val hasNdkAndCmake = sdkDirPath != null &&
-    File(sdkDirPath, "ndk").let { it.isDirectory && (it.listFiles()?.isNotEmpty() == true) } &&
-    File(sdkDirPath, "cmake").let { it.isDirectory && (it.listFiles()?.isNotEmpty() == true) }
+val sdkDirPath: String? =
+    run {
+        val lp = rootProject.file("local.properties")
+        val fromProps =
+            if (lp.isFile) {
+                Properties().apply { lp.inputStream().use { load(it) } }.getProperty("sdk.dir")
+            } else {
+                null
+            }
+        fromProps ?: System.getenv("ANDROID_HOME") ?: System.getenv("ANDROID_SDK_ROOT")
+    }
+val hasNdkAndCmake =
+    sdkDirPath != null &&
+        File(sdkDirPath, "ndk").let { it.isDirectory && (it.listFiles()?.isNotEmpty() == true) } &&
+        File(sdkDirPath, "cmake").let { it.isDirectory && (it.listFiles()?.isNotEmpty() == true) }
 
 android {
     namespace = "dev.nonlog.colorosnative"
@@ -28,8 +33,8 @@ android {
         applicationId = "dev.nonlog.colorosnative"
         minSdk = 31
         targetSdk = 36
-        versionCode = 299
-        versionName = "2.5.60"
+        versionCode = 300
+        versionName = "2.5.61"
 
         if (hasNdkAndCmake) {
             externalNativeBuild {
@@ -60,7 +65,7 @@ android {
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
-                "proguard-rules.pro"
+                "proguard-rules.pro",
             )
         }
     }

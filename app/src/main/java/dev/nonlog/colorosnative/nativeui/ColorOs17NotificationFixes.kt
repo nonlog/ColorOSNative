@@ -11308,7 +11308,12 @@ internal object ColorOs17NotificationFixes {
                         val ctx = ctxField?.get(self) as? Context
                         val isPortrait = ctx?.resources?.configuration?.orientation != Configuration.ORIENTATION_LANDSCAPE
                         val scaleDisallowed = runCatching { scaleDisallowedField?.getBoolean(self) == true }.getOrDefault(false)
-                        val shouldScale = validRects.isNotEmpty() && isPortrait && !scaleDisallowed
+                        val density = ctx?.resources?.displayMetrics?.density ?: 4f
+                        val maxCapsuleWidthPx = validRects.maxOfOrNull { it.width() } ?: 0
+                        // Compact/shrunk circular Fluid Cloud (~40-52dp) leaves ample space on both sides;
+                        // only scale status bar icons when Fluid Cloud expands beyond 68dp.
+                        val compactThresholdPx = (density * 68f).roundToInt()
+                        val shouldScale = maxCapsuleWidthPx > compactThresholdPx && isPortrait && !scaleDisallowed
 
                         @Suppress("UNCHECKED_CAST")
                         (shouldScaleMapField.get(self) as? MutableMap<Any, Any>)?.put(location, shouldScale)
@@ -11665,6 +11670,7 @@ internal object ColorOs17NotificationFixes {
             )?.let { kgMediaClass ->
                 val trackedControllers = Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap<Any, Boolean>()))
                 val layoutWatchedComposeViews = Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap<View, Boolean>()))
+                val lastRecomposeRecoveryAt = Collections.synchronizedMap(WeakHashMap<View, Long>())
                 val refreshPosMethod = kgMediaClass.declaredMethods.firstOrNull {
                     it.name == "refreshMediaPosition" && it.parameterCount == 1
                 }?.apply { isAccessible = true }
@@ -11680,6 +11686,21 @@ internal object ColorOs17NotificationFixes {
                 val setFullShadeProgressMethod = kgMediaClass.declaredMethods.firstOrNull {
                     it.name == "setFullShadeTransitionProgress" && it.parameterCount == 1
                 }?.apply { isAccessible = true }
+                val setComposeContentMethod = kgMediaClass.declaredMethods.firstOrNull {
+                    it.name == "setComposeContent" && it.parameterCount == 1
+                }?.apply { isAccessible = true }
+                val setCompositionStrategyMethod = Reflect.findClassIfExists(
+                    "androidx.compose.ui.platform.AbstractComposeView",
+                    loader
+                )?.declaredMethods?.firstOrNull {
+                    it.name == "setViewCompositionStrategy" && it.parameterCount == 1
+                }?.apply { isAccessible = true }
+                val disposeOnTreeDestroyedInstance = runCatching {
+                    Reflect.findClassIfExists(
+                        "androidx.compose.ui.platform.ViewCompositionStrategy\$DisposeOnViewTreeLifecycleDestroyed",
+                        loader
+                    )?.getField("INSTANCE")?.get(null)
+                }.getOrNull()
 
                 fun notifyLockscreenNotificationListUpdated() {
                     runCatching {
@@ -11744,6 +11765,9 @@ internal object ColorOs17NotificationFixes {
                     val inactiveContainer = if (useSplit) singlePane else splitPane
                     val composeView = getObjectFieldInHierarchy(ctrl, "composeView") as? View ?: return
                     if (layoutWatchedComposeViews.add(composeView)) {
+                        if (disposeOnTreeDestroyedInstance != null) {
+                            runCatching { setCompositionStrategyMethod?.invoke(composeView, disposeOnTreeDestroyedInstance) }
+                        }
                         composeView.addOnLayoutChangeListener { v, _, top, _, bottom, _, oldTop, _, oldBottom ->
                             val newH = bottom - top
                             val oldH = oldBottom - oldTop
@@ -11758,8 +11782,10 @@ internal object ColorOs17NotificationFixes {
                         inactiveContainer.removeAllViews()
                     }
                     if (targetContainer != null) {
+                        val prevParent = composeView.parent as? ViewGroup
+                        val reparentedFromOldContainer = prevParent != null && prevParent !== targetContainer
                         if (composeView.parent !== targetContainer || targetContainer.childCount != 1) {
-                            (composeView.parent as? ViewGroup)?.removeView(composeView)
+                            prevParent?.removeView(composeView)
                             targetContainer.removeAllViews()
                             targetContainer.addView(
                                 composeView,
@@ -11768,6 +11794,18 @@ internal object ColorOs17NotificationFixes {
                                     ViewGroup.LayoutParams.WRAP_CONTENT,
                                 ),
                             )
+                            if (reparentedFromOldContainer) {
+                                // Re-bind Compose content after MediaContainerView replacement so transient detach
+                                // never leaves AndroidComposeView stuck at 0px height.
+                                composeView.post {
+                                    runCatching {
+                                        setComposeContentMethod?.invoke(ctrl, composeView)
+                                        composeView.requestLayout()
+                                        targetContainer.requestLayout()
+                                        notifyLockscreenNotificationListUpdated()
+                                    }
+                                }
+                            }
                         }
                         applyRounded28(composeView)
                         cachedPublicMethod(targetContainer.javaClass, "setCornerRadius", 1)?.invoke(
@@ -11853,6 +11891,24 @@ internal object ColorOs17NotificationFixes {
                                         setVisibleMethod?.invoke(ctrl, false)
                                         setVisibility2Method?.invoke(ctrl, View.GONE, splitPane)
                                         setVisibility2Method?.invoke(ctrl, View.GONE, singlePane)
+                                    }
+                                    if (shouldShow && activePane != null && activePane.visibility == View.VISIBLE) {
+                                        val cv = getObjectFieldInHierarchy(ctrl, "composeView") as? View
+                                        if (cv != null && cv.isAttachedToWindow && cv.height <= 0 && cv.measuredHeight <= 0) {
+                                            val now = android.os.SystemClock.uptimeMillis()
+                                            val prevAt = lastRecomposeRecoveryAt[cv] ?: 0L
+                                            if (now - prevAt >= 1500L) {
+                                                lastRecomposeRecoveryAt[cv] = now
+                                                cv.post {
+                                                    runCatching {
+                                                        setComposeContentMethod?.invoke(ctrl, cv)
+                                                        cv.requestLayout()
+                                                        activePane.requestLayout()
+                                                        notifyLockscreenNotificationListUpdated()
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
