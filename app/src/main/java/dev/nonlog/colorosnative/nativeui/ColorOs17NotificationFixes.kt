@@ -11706,6 +11706,35 @@ internal object ColorOs17NotificationFixes {
                         res
                     })
                 }
+                Reflect.findClassIfExists(
+                    "com.android.systemui.media.remedia.ui.viewmodel.MediaViewModel",
+                    loader
+                )?.let { mediaVmCls ->
+                    val interactorField = findFieldInHierarchy(mediaVmCls, "interactor")
+                    mediaVmCls.declaredMethods.firstOrNull {
+                        it.name == "isCarouselVisible" && it.parameterCount == 0
+                    }?.let { isVisMethod ->
+                        ModuleRuntime.hookFast("panels:cos17-media-vm-carousel-vis", isVisMethod, XposedInterface.Hooker { chain ->
+                            if (!AospPanelsBridge.isPanelFeatureEnabled("media")) return@Hooker chain.proceed()
+                            val res = chain.proceed()
+                            if (res == false) {
+                                val vm = chain.thisObject
+                                val interactor = runCatching { if (vm != null) interactorField?.get(vm) else null }.getOrNull()
+                                val hasAny = runCatching {
+                                    interactor?.let { cachedPublicMethod(it.javaClass, "getHasAnyMedia", 0)?.invoke(it) as? Boolean }
+                                }.getOrNull() ?: false
+                                if (hasAny && AospPanelsBridge.hasActiveBridgedMedia()) {
+                                    val ctx = AospPanelsBridge.hostApplicationContext()
+                                    val explicitOff = ctx != null && runCatching {
+                                        android.provider.Settings.Secure.getInt(ctx.contentResolver, "media_controls_lock_screen", 1) == 0
+                                    }.getOrDefault(false)
+                                    if (!explicitOff) return@Hooker true
+                                }
+                            }
+                            res
+                        })
+                    }
+                }
                 val trackedControllers = Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap<Any, Boolean>()))
                 val layoutWatchedComposeViews = Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap<View, Boolean>()))
                 val lastRecomposeRecoveryAt = Collections.synchronizedMap(WeakHashMap<View, Long>())
