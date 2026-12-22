@@ -583,7 +583,8 @@ final class NotificationStackScrim {
                 boolean isHeader = simple.contains("SectionHeader");
                 boolean isRow = simple.endsWith("ExpandableNotificationRow");
                 boolean isCustomRow = simple.endsWith("OplusCustomRow") || simple.contains("CustomRow");
-                if (!isHeader && !isRow && !isCustomRow) {
+                boolean isMedia = simple.endsWith("MediaContainerView");
+                if (!isHeader && !isRow && !isCustomRow && !isMedia) {
                     continue;
                 }
                 int clipTop = 0;

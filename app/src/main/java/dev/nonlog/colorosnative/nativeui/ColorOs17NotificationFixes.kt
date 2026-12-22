@@ -11876,6 +11876,26 @@ internal object ColorOs17NotificationFixes {
                     })
                 }
 
+                setFullShadeProgressMethod?.let { method ->
+                    deoptimizeSafe(method)
+                    ModuleRuntime.hookFast("panels:cos17-kg-media-fullshade-prog", method, XposedInterface.Hooker { chain ->
+                        if (AospPanelsBridge.isPanelFeatureEnabled("media")) {
+                            val ctrl = chain.thisObject
+                            val reqProg = (chain.args.getOrNull(0) as? Number)?.toFloat() ?: 0f
+                            if (ctrl != null && reqProg > 0.001f && AospPanelsBridge.currentQsExpansionFraction() <= 0.01f) {
+                                val sbCtrl = getObjectFieldInHierarchy(ctrl, "statusBarStateController")
+                                val sbState = (sbCtrl?.let { cachedPublicMethod(it.javaClass, "getState", 0)?.invoke(it) as? Number })?.toInt() ?: 0
+                                if (sbState == 2 || (sbState == 1 && !latestLsAnimatingToExpand && !latestLsCenterActive)) {
+                                    val args = chain.args.toTypedArray()
+                                    args[0] = 0f
+                                    return@Hooker chain.proceed(args)
+                                }
+                            }
+                        }
+                        chain.proceed()
+                    })
+                }
+
                 kgMediaClass.declaredMethods.filter {
                     it.name == "attachSinglePaneContainer" ||
                         it.name == "attachSplitShadeContainer" ||
@@ -11906,7 +11926,8 @@ internal object ColorOs17NotificationFixes {
                                     val allowLs = (hierMgr?.let { cachedPublicMethod(it.javaClass, "getAllowMediaPlayerOnLockScreen", 0)?.invoke(it) as? Boolean }) ?: true
                                     val useSplit = (findFieldInHierarchy(ctrl.javaClass, "useSplitShade")?.getBoolean(ctrl)) ?: false
                                     val onKgState = (sbState == 1 || sbState == 2) && (!useSplit || !isDozing) && !bypass && allowLs
-                                    if (sbState == 1 && !latestLsAnimatingToExpand && !latestLsCenterActive && AospPanelsBridge.currentQsExpansionFraction() <= 0.01f) {
+                                    val qsCollapsed = AospPanelsBridge.currentQsExpansionFraction() <= 0.01f
+                                    if (qsCollapsed && (sbState == 2 || (sbState == 1 && !latestLsAnimatingToExpand && !latestLsCenterActive))) {
                                         val staleProg = (runCatching { getFullShadeProgressMethod?.invoke(ctrl) }.getOrNull() as? Number)?.toFloat() ?: 0f
                                         if (staleProg > 0.001f) {
                                             runCatching { setFullShadeProgressMethod?.invoke(ctrl, 0f) }
