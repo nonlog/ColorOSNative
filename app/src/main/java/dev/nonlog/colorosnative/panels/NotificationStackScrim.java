@@ -158,7 +158,7 @@ final class NotificationStackScrim {
             if (AospPanelsBridge.shouldSuppressNotificationStackDraw()) {
                 return null;
             }
-            if (!AospPanelsBridge.isLockscreenCenterClosing() && (this.shadeFraction >= 0.96f || this.lastStackScrollY > 0) && this.panel != null && view.getRootView() == this.panel.getRootView() && this.visible && !this.shape.isEmpty()) {
+            if (!AospPanelsBridge.isLockscreenCenterClosing() && (this.shadeFraction > 0.0f || this.lastStackScrollY > 0) && this.panel != null && view.getRootView() == this.panel.getRootView() && this.visible && !this.shape.isEmpty()) {
                 Canvas canvas2 = (Canvas) chain.getArg(0);
                 view.getLocationInWindow(this.nsslPos);
                 int iSave2 = canvas2.save();
@@ -488,7 +488,7 @@ final class NotificationStackScrim {
                 return;
             }
             this.rawTop = iRound;
-            if (this.stack instanceof ViewGroup && f >= 0.96f) {
+            if (this.stack instanceof ViewGroup && f > 0.0f) {
                 int clampedStackTop = resolveFirstStackItemScrimTop((ViewGroup) this.stack, iRound, stackScrollY);
                 if (clampedStackTop > iRound) {
                     iRound = clampedStackTop;
@@ -576,7 +576,7 @@ final class NotificationStackScrim {
             int sCount = stackGroup.getChildCount();
             for (int idx = 0; idx < sCount; idx++) {
                 View child = stackGroup.getChildAt(idx);
-                if (child == null || child.getVisibility() != View.VISIBLE || child.getAlpha() <= 0.05f || child.getHeight() <= 0) {
+                if (child == null || child.getVisibility() != View.VISIBLE || child.getAlpha() <= 0.01f || child.getHeight() <= 0) {
                     continue;
                 }
                 String simple = child.getClass().getSimpleName();

@@ -4291,12 +4291,29 @@ internal object ColorOs17NotificationFixes {
                                                             setViewStateAlpha(rvs, 0f)
                                                         }
                                                     } else {
-                                                        if (shelfFadedSliverRows.remove(rowChild) == true) {
+                                                        val dismissed = runCatching {
+                                                            findFieldInHierarchy(rowChild.javaClass, "mDismissed")?.getBoolean(rowChild) == true
+                                                        }.getOrDefault(false)
+                                                        val removed = runCatching {
+                                                            findFieldInHierarchy(rowChild.javaClass, "mRemoved")?.getBoolean(rowChild) == true
+                                                        }.getOrDefault(false)
+                                                        val wasFadedByUs = shelfFadedSliverRows.remove(rowChild) == true
+                                                        if (!dismissed && !removed) {
                                                             val restoreAlpha = if (shadeExp >= 0.98f) 1f else shelfFade.coerceAtLeast(0.01f)
-                                                            if (rowChild.alpha < restoreAlpha) rowChild.alpha = restoreAlpha
-                                                            if (rvs != null) {
-                                                                runCatching { vsHiddenField?.setBoolean(rvs, false) }
-                                                                if ((getViewStateAlpha(rvs) ?: 0f) < restoreAlpha) setViewStateAlpha(rvs, restoreAlpha)
+                                                            val rvsHidden = rvs?.let { runCatching { vsHiddenField?.getBoolean(it) == true }.getOrDefault(false) } ?: false
+                                                            val rvsInShelf = rvs?.let { runCatching { vsInShelfField?.getBoolean(it) == true }.getOrDefault(false) } ?: false
+                                                            val rowInShelf = runCatching { rowInShelfField?.getBoolean(rowChild) == true }.getOrDefault(false)
+                                                            if (wasFadedByUs || rvsHidden || rvsInShelf || rowInShelf || (shelfFade > 0.01f && rowChild.alpha < restoreAlpha - 0.02f)) {
+                                                                if (shelfFade > 0.01f && rowChild.visibility == View.INVISIBLE) {
+                                                                    rowChild.visibility = View.VISIBLE
+                                                                }
+                                                                if (rowChild.alpha < restoreAlpha) rowChild.alpha = restoreAlpha
+                                                                if (rowInShelf) runCatching { rowInShelfField?.setBoolean(rowChild, false) }
+                                                                if (rvs != null) {
+                                                                    runCatching { vsHiddenField?.setBoolean(rvs, false) }
+                                                                    runCatching { vsInShelfField?.setBoolean(rvs, false) }
+                                                                    if ((getViewStateAlpha(rvs) ?: 0f) < restoreAlpha) setViewStateAlpha(rvs, restoreAlpha)
+                                                                }
                                                             }
                                                         }
                                                         if (rH > 0) {
@@ -11874,7 +11891,11 @@ internal object ColorOs17NotificationFixes {
                                             runCatching { setFullShadeProgressMethod?.invoke(ctrl, 0f) }
                                         }
                                     }
-                                    val shouldShow = onKgState && AospPanelsBridge.hasActiveBridgedMedia()
+                                    val hostVis = (getObjectFieldInHierarchy(ctrl, "mediaHost")?.let {
+                                        cachedPublicMethod(it.javaClass, "getVisible", 0)?.invoke(it) as? Boolean
+                                    }) ?: false
+                                    val hasMedia = AospPanelsBridge.hasActiveBridgedMedia() || hostVis
+                                    val shouldShow = onKgState && hasMedia
                                     val curVis = (cachedPublicMethod(ctrl.javaClass, "getVisible", 0)?.invoke(ctrl) as? Boolean) ?: false
                                     val singlePane = getObjectFieldInHierarchy(ctrl, "singlePaneContainer") as? ViewGroup
                                     val splitPane = getObjectFieldInHierarchy(ctrl, "splitShadeContainer") as? ViewGroup
@@ -11885,15 +11906,23 @@ internal object ColorOs17NotificationFixes {
                                             setVisibleMethod?.invoke(ctrl, true)
                                         }
                                         setVisibility2Method?.invoke(ctrl, View.VISIBLE, activePane)
+                                        if (activePane != null && activePane.visibility != View.VISIBLE) {
+                                            activePane.visibility = View.VISIBLE
+                                        }
+                                        if (activePane != null && activePane.alpha < 1f && !isDozing) {
+                                            activePane.alpha = 1f
+                                        }
                                         setVisibility2Method?.invoke(ctrl, View.GONE, inactivePane)
                                         notifyLockscreenNotificationListUpdated()
-                                    } else if (!shouldShow && curVis && !AospPanelsBridge.hasActiveBridgedMedia()) {
+                                    } else if (!shouldShow && curVis && !hasMedia) {
                                         setVisibleMethod?.invoke(ctrl, false)
                                         setVisibility2Method?.invoke(ctrl, View.GONE, splitPane)
                                         setVisibility2Method?.invoke(ctrl, View.GONE, singlePane)
                                     }
                                     if (shouldShow && activePane != null && activePane.visibility == View.VISIBLE) {
+                                        if (!isDozing && activePane.alpha < 1f) activePane.alpha = 1f
                                         val cv = getObjectFieldInHierarchy(ctrl, "composeView") as? View
+                                        if (cv != null && !isDozing && cv.alpha < 1f) cv.alpha = 1f
                                         if (cv != null && cv.isAttachedToWindow && cv.height <= 0 && cv.measuredHeight <= 0) {
                                             val now = android.os.SystemClock.uptimeMillis()
                                             val prevAt = lastRecomposeRecoveryAt[cv] ?: 0L

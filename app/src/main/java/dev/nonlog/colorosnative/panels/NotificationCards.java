@@ -1435,7 +1435,7 @@ final class NotificationCards {
                         int effTol = card3.alignmentTolerance;
                         int clipLimit = card3.joinGap;
                         float card3VisH = (card3.stackBottom - card3.stackTop) - Math.max(0, card3.topClip) - Math.max(0, card3.bottomClip);
-                        int minJoinVisH = AospPanelsBridge.isRowOnKeyguard(view) ? card3.dp(20) : card3.dp(6);
+                        int minJoinVisH = AospPanelsBridge.isRowOnKeyguard(view) ? card3.dp(20) : card3.dp(1);
                         if (card2 != null
                                 && card3VisH >= minJoinVisH
                                 && sameSeam(card2.stackBottom, card3.stackTop, card2.stackX, card3.stackX, card2.row.getWidth(), view.getWidth(), effGap, effTol)
@@ -1500,6 +1500,11 @@ final class NotificationCards {
                     }
                 }
             } catch (Exception ignored) {}
+            if (!card4.measuredThisPass) {
+                card4.joinSeeded = false;
+            } else if (!skipJoinAnim && card4.nextJoined != 0 && AospPanelsBridge.isShadePullingDown() && !AospPanelsBridge.isRowOnKeyguard(card4.row)) {
+                skipJoinAnim = true;
+            }
             boolean animateJoin = zAreAnimatorsEnabled && card4.joinSeeded && !skipJoinAnim;
             if (card4.measuredThisPass) {
                 card4.joinSeeded = true;
