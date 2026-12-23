@@ -720,6 +720,12 @@ internal object ColorOs17NotificationFixes {
         return found
     }
 
+    private fun invokeRequestChildrenUpdate(nssl: View) {
+        val m = cachedPublicMethod(nssl.javaClass, "requestChildrenUpdate\$1", 0)
+            ?: cachedPublicMethod(nssl.javaClass, "requestChildrenUpdate", 0)
+        m?.invoke(nssl)
+    }
+
     private fun setNumericFieldInHierarchy(target: Any, fieldName: String, value: Int) {
         val f = findFieldInHierarchy(target.javaClass, fieldName) ?: return
         runCatching {
@@ -2632,9 +2638,9 @@ internal object ColorOs17NotificationFixes {
                     if (mgr != null && entry != null && iconsObj != null) {
                         val built = runCatching {
                             val builder = latestIconBuilderField?.get(mgr) ?: return@runCatching null
-                            val createView = builder.javaClass.methods.firstOrNull {
-                                it.name == "createIconView" && it.parameterCount == 1 && it.parameterTypes[0].isInstance(entry)
-                            } ?: return@runCatching null
+                            val createView = cachedPublicMethod(builder.javaClass, "createIconView", 1)
+                                ?.takeIf { it.parameterTypes[0].isInstance(entry) }
+                                ?: return@runCatching null
                             val v = createView.invoke(builder, entry) as? ImageView ?: return@runCatching null
                             v.scaleType = ImageView.ScaleType.CENTER_INSIDE
                             v.visibility = View.VISIBLE
@@ -2683,16 +2689,15 @@ internal object ColorOs17NotificationFixes {
                         val curSbIcon = sbIconView?.let { cachedPublicMethod(it.javaClass, "getStatusBarIcon", 0)?.invoke(it) }
                         if (curSbIcon != null && !isGeminiNotifDirect(sbn)) {
                             val clonedSbIcon = cachedPublicMethod(curSbIcon.javaClass, "clone", 0)?.invoke(curSbIcon) ?: curSbIcon
-                            val setSbMethod = created.javaClass.methods.firstOrNull {
-                                it.name == "set" && it.parameterCount == 1 && it.parameterTypes[0].isInstance(clonedSbIcon)
-                            }
+                            val setSbMethod = cachedPublicMethod(created.javaClass, "set", 1)
+                                ?.takeIf { it.parameterTypes[0].isInstance(clonedSbIcon) }
                             setSbMethod?.invoke(created, clonedSbIcon)
                         }
                         if (created.drawable == null) {
                             val smallIc = if (isGeminiNotifDirect(sbn)) getOrCreateGeminiSparkleMonoIcon() else sbn?.notification?.smallIcon
                             if (smallIc != null) {
                                 val loaded = runCatching {
-                                    val loadUserM = smallIc.javaClass.methods.firstOrNull { it.name == "loadDrawableAsUser" && it.parameterCount == 2 }
+                                    val loadUserM = cachedPublicMethod(smallIc.javaClass, "loadDrawableAsUser", 2)
                                     if (loadUserM != null && sbn != null) {
                                         loadUserM.invoke(smallIc, row.context, sbn.user.hashCode()) as? Drawable
                                     } else {
@@ -2724,7 +2729,7 @@ internal object ColorOs17NotificationFixes {
                         val smallIc = (if (isGeminiNotifDirect(sbn)) getOrCreateGeminiSparkleMonoIcon() else sbn.notification?.smallIcon)
                             ?: return@runCatching null
                         val d = runCatching {
-                            val loadUserM = smallIc.javaClass.methods.firstOrNull { it.name == "loadDrawableAsUser" && it.parameterCount == 2 }
+                            val loadUserM = cachedPublicMethod(smallIc.javaClass, "loadDrawableAsUser", 2)
                             if (loadUserM != null) loadUserM.invoke(smallIc, row.context, sbn.user.hashCode()) as? Drawable else smallIc.loadDrawable(row.context)
                         }.getOrNull() ?: smallIc.loadDrawable(row.context) ?: return@runCatching null
                         ImageView(row.context).apply {
@@ -2741,7 +2746,7 @@ internal object ColorOs17NotificationFixes {
                     val smallIc = (if (isGem) getOrCreateGeminiSparkleMonoIcon() else sbn?.notification?.smallIcon)
                     if (smallIc != null) {
                         val loaded = runCatching {
-                            val loadUserM = smallIc.javaClass.methods.firstOrNull { it.name == "loadDrawableAsUser" && it.parameterCount == 2 }
+                            val loadUserM = cachedPublicMethod(smallIc.javaClass, "loadDrawableAsUser", 2)
                             if (loadUserM != null && sbn != null) {
                                 loadUserM.invoke(smallIc, hostContext, sbn.user.hashCode()) as? Drawable
                             } else {
@@ -7660,11 +7665,7 @@ internal object ColorOs17NotificationFixes {
                         if (summaryRow != null) {
                             summaryRow.requestLayout()
                             (summaryRow.parent as? View)?.let { parentNssl ->
-                                runCatching {
-                                    parentNssl.javaClass.methods.firstOrNull {
-                                        (it.name == "requestChildrenUpdate$1" || it.name == "requestChildrenUpdate") && it.parameterCount == 0
-                                    }?.invoke(parentNssl)
-                                }
+                                runCatching { invokeRequestChildrenUpdate(parentNssl) }
                             }
                             AospPanelsBridge.driveCardsImmediateNow(summaryRow)
                             summaryRow.invalidate()
@@ -7865,9 +7866,7 @@ internal object ColorOs17NotificationFixes {
                                                 cachedPublicMethod(summaryRowForCheck.javaClass, "notifyHeightChanged", 1)?.invoke(summaryRowForCheck, true)
                                                 (summaryRowForCheck.parent as? View)?.let { nssl ->
                                                     findFieldInHierarchy(nssl.javaClass, "mNeedsAnimation")?.setBoolean(nssl, true)
-                                                    nssl.javaClass.methods.firstOrNull {
-                                                        (it.name == "requestChildrenUpdate\$1" || it.name == "requestChildrenUpdate") && it.parameterCount == 0
-                                                    }?.invoke(nssl)
+                                                    invokeRequestChildrenUpdate(nssl)
                                                 }
                                                 AospPanelsBridge.driveCardsImmediateNow(summaryRowForCheck)
                                             }
@@ -8152,9 +8151,7 @@ internal object ColorOs17NotificationFixes {
                                     cachedPublicMethod(parentRow.javaClass, "notifyHeightChanged", 1)?.invoke(parentRow, true)
                                     (parentRow.parent as? View)?.let { nssl ->
                                         findFieldInHierarchy(nssl.javaClass, "mNeedsAnimation")?.setBoolean(nssl, true)
-                                        nssl.javaClass.methods.firstOrNull {
-                                            (it.name == "requestChildrenUpdate\$1" || it.name == "requestChildrenUpdate") && it.parameterCount == 0
-                                        }?.invoke(nssl)
+                                        invokeRequestChildrenUpdate(nssl)
                                     }
                                 }
                             }
@@ -8690,9 +8687,7 @@ internal object ColorOs17NotificationFixes {
                             }
                             if (stack != null) {
                                 findFieldInHierarchy(stack.javaClass, "mNeedsAnimation")?.setBoolean(stack, true)
-                                stack.javaClass.methods.firstOrNull {
-                                    (it.name == "requestChildrenUpdate\$1" || it.name == "requestChildrenUpdate") && it.parameterCount == 0
-                                }?.invoke(stack)
+                                invokeRequestChildrenUpdate(stack)
                             }
                             if (sumRow != null) {
                                 AospPanelsBridge.driveCardsImmediateNow(sumRow)
@@ -13121,15 +13116,11 @@ internal object ColorOs17NotificationFixes {
                         }
                         findFieldInHierarchy(nsslView.javaClass, "mOnScrollToTop")?.setBoolean(nsslView, false)
                         findFieldInHierarchy(nsslView.javaClass, "mFinishScrollingCallback")?.set(nsslView, null)
-                        val resetScroll = nsslView.javaClass.methods.firstOrNull {
-                            it.name == "resetScrollPosition" && it.parameterCount == 0
-                        }
+                        val resetScroll = cachedPublicMethod(nsslView.javaClass, "resetScrollPosition", 0)
                         if (resetScroll != null) {
                             resetScroll.invoke(nsslView)
                         } else {
-                            val setOwnScroll = nsslView.javaClass.methods.firstOrNull {
-                                it.name == "setOwnScrollY" && it.parameterCount == 1
-                            }
+                            val setOwnScroll = cachedPublicMethod(nsslView.javaClass, "setOwnScrollY", 1)
                             if (setOwnScroll != null) setOwnScroll.invoke(nsslView, 0) else ownScrollField?.setInt(nsslView, 0)
                         }
                         val amb = findFieldInHierarchy(nsslView.javaClass, "mAmbientState")?.get(nsslView)
@@ -13204,9 +13195,7 @@ internal object ColorOs17NotificationFixes {
                                         }.getOrNull())?.toInt() ?: 0
                                         if (intrH > 0 && actH != intrH) {
                                             runCatching {
-                                                c.javaClass.methods.firstOrNull {
-                                                    it.name == "setActualHeight" && it.parameterCount == 2
-                                                }?.invoke(c, intrH, false)
+                                                cachedPublicMethod(c.javaClass, "setActualHeight", 2)?.invoke(c, intrH, false)
                                             }
                                         }
                                     } else if (!isSum) {
@@ -13234,9 +13223,7 @@ internal object ColorOs17NotificationFixes {
                                             }.getOrNull())?.toInt() ?: 0
                                             if (intrH > 0 && actH != intrH) {
                                                 runCatching {
-                                                    c.javaClass.methods.firstOrNull {
-                                                        it.name == "setActualHeight" && it.parameterCount == 2
-                                                    }?.invoke(c, intrH, false)
+                                                    cachedPublicMethod(c.javaClass, "setActualHeight", 2)?.invoke(c, intrH, false)
                                                 }
                                             }
                                         }
@@ -13244,14 +13231,10 @@ internal object ColorOs17NotificationFixes {
                                 }
                             }
                             runCatching {
-                                nsslView.javaClass.methods.firstOrNull {
-                                    it.name == "setMaxDisplayedNotifications" && it.parameterCount == 1
-                                }?.invoke(nsslView, -1)
+                                cachedPublicMethod(nsslView.javaClass, "setMaxDisplayedNotifications", 1)?.invoke(nsslView, -1)
                             }
                             val kgTopPad = (if (ctrl != null) getKgTopPadMethod?.invoke(ctrl) as? Number else null)?.toInt() ?: 0
-                            val updTopPad = nsslView.javaClass.methods.firstOrNull {
-                                it.name == "updateTopPadding" && it.parameterCount == 2
-                            }
+                            val updTopPad = cachedPublicMethod(nsslView.javaClass, "updateTopPadding", 2)
                             val updateChildrenNow = nsslView.javaClass.declaredMethods.firstOrNull {
                                 it.name.startsWith("updateChildren") && it.parameterCount == 0
                             }?.apply { isAccessible = true }
@@ -13282,9 +13265,7 @@ internal object ColorOs17NotificationFixes {
                             animEnabledField?.setBoolean(nsslView, prevAnim)
                         }
                         syncNsslFooter(nsslView)
-                        nsslView.javaClass.methods.firstOrNull {
-                            (it.name == "requestChildrenUpdate$1" || it.name == "requestChildrenUpdate") && it.parameterCount == 0
-                        }?.invoke(nsslView)
+                        invokeRequestChildrenUpdate(nsslView)
                         AospPanelsBridge.driveCardsImmediateNow(nsslView)
                     }
                 }
@@ -13325,12 +13306,8 @@ internal object ColorOs17NotificationFixes {
                             syncNsslFooter(nsslView)
                             if (nsslView != null) {
                                 runCatching {
-                                    nsslView.javaClass.methods.firstOrNull {
-                                        it.name == "setMaxDisplayedNotifications" && it.parameterCount == 1
-                                    }?.invoke(nsslView, -1)
-                                    nsslView.javaClass.methods.firstOrNull {
-                                        it.name == "updateStackEndHeightAndStackHeight" && it.parameterCount == 1
-                                    }?.invoke(nsslView, 1.0f)
+                                    cachedPublicMethod(nsslView.javaClass, "setMaxDisplayedNotifications", 1)?.invoke(nsslView, -1)
+                                    cachedPublicMethod(nsslView.javaClass, "updateStackEndHeightAndStackHeight", 1)?.invoke(nsslView, 1.0f)
                                     // Bypass mKeyguardBypassEnabled == true skipping generateTopPaddingEvent()!
                                     findFieldInHierarchy(nsslView.javaClass, "mAnimateNextTopPaddingChange")?.setBoolean(nsslView, true)
                                 }
