@@ -810,6 +810,32 @@ final class ShadeLayout {
     private Method cachedScrollGetValue;
     private Method cachedScrollDispatchDelta;
 
+    int currentScrollValue() {
+        Fragment fragment = this.selected.get();
+        if (fragment == null) {
+            return 0;
+        }
+        try {
+            Field ssf = this.cachedScrollStateField;
+            if (ssf == null) {
+                ssf = Reflect.field(fragment.getClass(), "scrollState");
+                this.cachedScrollStateField = ssf;
+            }
+            Object obj = ssf.get(fragment);
+            if (obj == null) {
+                return 0;
+            }
+            Method sgv = this.cachedScrollGetValue;
+            if (sgv == null) {
+                sgv = Reflect.method(obj.getClass(), "getValue", Reflect.EMPTY_TYPES);
+                this.cachedScrollGetValue = sgv;
+            }
+            return Math.max(0, ((Integer) sgv.invoke(obj, EMPTY_ARGS)).intValue());
+        } catch (Throwable unused) {
+            return 0;
+        }
+    }
+
     float contentTranslation() throws ReflectiveOperationException {
         Method method;
         Object obj = this.model.get();

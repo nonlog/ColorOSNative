@@ -584,8 +584,11 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
         }
         // Match AOSP Android 17 (marble) QQS <-> QS header cross-fade: snap header row cleanly between
         // QQS (Y=0) and Full QS (Y=iExpandedHeight) while date + right-side status/battery icons are
-        // faded out in the mid-band (0.16..0.78) so the Brightness Slider never overlaps them mid-drag.
-        float hdrShiftY = f3 < 0.55f ? 0.0f : iExpandedHeight;
+        // faded out in the mid-band (0.16..0.90) so the Brightness Slider never overlaps them mid-drag.
+        // Also fade & translate the expanded header out when Full QS scrolls vertically (e.g. with Media Card).
+        int qsScrollY = (!splitLayout() && f3 >= 0.90f && this.layout != null) ? this.layout.currentScrollValue() : 0;
+        float scrollFade = qsScrollY <= 0 ? 1.0f : Math.max(0.0f, 1.0f - (qsScrollY / (float) dp(28.0f)));
+        float hdrShiftY = (f3 < 0.55f ? 0.0f : iExpandedHeight) - Math.min(qsScrollY, headerHeight());
         this.header.setTranslationY(hdrShiftY + (zIsFinite ? LockscreenQsMotion.offset(f, dp(72.0f), f2) : 0.0f));
         float smallClockAlpha = Math.max(0.0f, 1.0f - (f3 / 0.18f));
         this.clock.setAlpha(smallClockAlpha);
@@ -594,7 +597,7 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
         this.clock.setTranslationY(-hdrShiftY);
         int clockA11y = f3 < 0.20f ? 1 : 2;
         if (this.clock.getImportantForAccessibility() != clockA11y) this.clock.setImportantForAccessibility(clockA11y);
-        float dateAlpha = f3 < 0.16f ? (1.0f - (f3 / 0.16f)) : Math.max(0.0f, (f3 - 0.90f) / 0.10f);
+        float dateAlpha = (f3 < 0.16f ? (1.0f - (f3 / 0.16f)) : Math.max(0.0f, (f3 - 0.90f) / 0.10f)) * scrollFade;
         this.date.setAlpha(dateAlpha);
         int dateVis = dateAlpha <= 0.005f ? 4 : 0;
         if (this.date.getVisibility() != dateVis) this.date.setVisibility(dateVis);
