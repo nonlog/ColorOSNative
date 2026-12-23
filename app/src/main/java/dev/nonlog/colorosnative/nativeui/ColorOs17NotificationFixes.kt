@@ -395,6 +395,22 @@ internal object ColorOs17NotificationFixes {
     @Volatile private var latestLsCenterActive: Boolean = false
     @Volatile private var latestLsAnimatingToExpand: Boolean = false
     @Volatile private var latestLsAnimatingToCollapse: Boolean = false
+
+    private fun setLockscreenCenterState(
+        active: Boolean,
+        expanding: Boolean,
+        collapsing: Boolean,
+        fraction: Float? = null,
+    ) {
+        latestLsAnimatingToExpand = expanding
+        latestLsAnimatingToCollapse = collapsing
+        latestLsCenterActive = active
+        if (fraction != null) {
+            latestLsCenterFraction = fraction
+            AospPanelsBridge.updateLockscreenCenterFraction(fraction)
+        }
+        AospPanelsBridge.updateLockscreenCenterTransition(active = active, closing = collapsing)
+    }
     @Volatile private var latestOplusLsShadeCtrlRef: WeakReference<Any>? = null
     @Volatile private var latestFpUnlockHelperRef: WeakReference<Any>? = null
     @Volatile private var latestUdfpsIconViewRef: WeakReference<View>? = null
@@ -13257,10 +13273,7 @@ internal object ColorOs17NotificationFixes {
                         }.getOrNull()
 
                         if (expand) {
-                            latestLsAnimatingToExpand = true
-                            latestLsAnimatingToCollapse = false
-                            latestLsCenterActive = true
-                            AospPanelsBridge.updateLockscreenCenterTransition(active = true, closing = false)
+                            setLockscreenCenterState(active = true, expanding = true, collapsing = false)
                             syncUdfpsForLockedShade(true)
                             syncNsslFooter(nsslView)
                             if (nsslView != null) {
@@ -13321,10 +13334,7 @@ internal object ColorOs17NotificationFixes {
                                 preservingExpandOnLsEnter.set(false)
                             }
                         } else {
-                            latestLsAnimatingToExpand = false
-                            latestLsAnimatingToCollapse = true
-                            latestLsCenterActive = false
-                            AospPanelsBridge.updateLockscreenCenterTransition(active = false, closing = true)
+                            setLockscreenCenterState(active = false, expanding = false, collapsing = true)
                             syncNsslFooter(nsslView)
                             val sbStateNow = runCatching {
                                 val sbCtrl = if (self != null) findFieldInHierarchy(self.javaClass, "statusBarStateController")?.get(self) else null
@@ -13353,21 +13363,11 @@ internal object ColorOs17NotificationFixes {
                         val res = chain.proceed()
                         if (endVal != null) {
                             if (endVal >= 0.99f) {
-                                latestLsAnimatingToExpand = false
-                                latestLsAnimatingToCollapse = false
-                                latestLsCenterActive = true
-                                latestLsCenterFraction = 1f
-                                AospPanelsBridge.updateLockscreenCenterFraction(1f)
-                                AospPanelsBridge.updateLockscreenCenterTransition(active = true, closing = false)
+                                setLockscreenCenterState(active = true, expanding = false, collapsing = false, fraction = 1f)
                                 syncUdfpsForLockedShade(true)
                                 syncFooterForLockscreenTransition(latestFooterViewRef?.get())
                             } else if (endVal <= 0.01f) {
-                                latestLsAnimatingToExpand = false
-                                latestLsAnimatingToCollapse = false
-                                latestLsCenterActive = false
-                                latestLsCenterFraction = 0f
-                                AospPanelsBridge.updateLockscreenCenterFraction(0f)
-                                AospPanelsBridge.updateLockscreenCenterTransition(active = false, closing = false)
+                                setLockscreenCenterState(active = false, expanding = false, collapsing = false, fraction = 0f)
                                 syncUdfpsForLockedShade(false)
                                 val ctrlObj = latestOplusLsShadeCtrlRef?.get()
                                 val nsslV = runCatching {
@@ -13396,22 +13396,12 @@ internal object ColorOs17NotificationFixes {
                             val res = chain.proceed()
                             when (newState) {
                                 2 -> {
-                                    latestLsAnimatingToExpand = false
-                                    latestLsAnimatingToCollapse = false
-                                    latestLsCenterActive = true
-                                    latestLsCenterFraction = 1f
-                                    AospPanelsBridge.updateLockscreenCenterFraction(1f)
-                                    AospPanelsBridge.updateLockscreenCenterTransition(active = true, closing = false)
+                                    setLockscreenCenterState(active = true, expanding = false, collapsing = false, fraction = 1f)
                                     syncUdfpsForLockedShade(true)
                                     syncFooterForLockscreenTransition(latestFooterViewRef?.get())
                                 }
                                 1, 0 -> {
-                                    latestLsAnimatingToExpand = false
-                                    latestLsAnimatingToCollapse = false
-                                    latestLsCenterActive = false
-                                    latestLsCenterFraction = 0f
-                                    AospPanelsBridge.updateLockscreenCenterFraction(0f)
-                                    AospPanelsBridge.updateLockscreenCenterTransition(active = false, closing = false)
+                                    setLockscreenCenterState(active = false, expanding = false, collapsing = false, fraction = 0f)
                                     syncFooterForLockscreenTransition(latestFooterViewRef?.get())
                                     if (newState == 1) {
                                         syncUdfpsForLockedShade(false)

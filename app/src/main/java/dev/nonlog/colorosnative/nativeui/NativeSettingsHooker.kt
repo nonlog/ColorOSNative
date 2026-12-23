@@ -314,62 +314,50 @@ internal object NativeSettingsHooker {
     private val PAL_YELLOW = BadgePalette(0xFFFFE07C.toInt(), 0xFFFCBD00.toInt(), 0xFF6D3A01.toInt())
     private val PAL_GREY = BadgePalette(0xFFE3E3E3.toInt(), 0xFFC7C7C7.toInt(), 0xFF474747.toInt())
 
-    private sealed class NativeIconSpec {
-        class CategoryBadge(
-            val drawableName: String,
-            val palette: BadgePalette,
-        ) : NativeIconSpec()
+    private class CategoryBadgeSpec(
+        val drawableName: String,
+        val palette: BadgePalette,
+    )
 
-        class MonochromeIcon(
-            val drawableName: String,
-            val tintMode: Int,
-        ) : NativeIconSpec()
-    }
+    private val NONE_ICON_SPEC = CategoryBadgeSpec("", PAL_GREY)
 
-    private const val TINT_ON_SURFACE = 0
-    private const val TINT_ON_SURFACE_VARIANT = 1
-    private const val TINT_DISABLED = 2
-    private const val TINT_PRIMARY = 3
-
-    private val NONE_ICON_SPEC = NativeIconSpec.MonochromeIcon("", -1)
-
-    private val NATIVE_SETTINGS_ICON_MAP: Map<String, NativeIconSpec> =
+    private val NATIVE_SETTINGS_ICON_MAP: Map<String, CategoryBadgeSpec> =
         mapOf(
             // Homepage category icons -> Android 17 M3 Expressive pastel circular badges + filled AOSP vectors
-            "settings_wifi_ic" to NativeIconSpec.CategoryBadge("ic_aosp_cat_wifi", PAL_BLUE_VAR),
-            "settings_mobile_network_ic" to NativeIconSpec.CategoryBadge("ic_aosp_cat_cellular", PAL_BLUE_VAR),
-            "settings_bluetooh_ic" to NativeIconSpec.CategoryBadge("ic_aosp_cat_bluetooth", PAL_BLUE),
-            "settings_airplane_mode_ic" to NativeIconSpec.CategoryBadge("ic_aosp_cat_airplane", PAL_BLUE_VAR),
-            "settings_more_settings_ic" to NativeIconSpec.CategoryBadge("ic_aosp_cat_connected", PAL_BLUE_VAR),
-            "settings_satellite_network_ic_bd" to NativeIconSpec.CategoryBadge("ic_aosp_cat_satellite", PAL_BLUE_VAR),
-            "settings_personalise_ic" to NativeIconSpec.CategoryBadge("ic_aosp_cat_wallpaper", PAL_ORANGE),
-            "settings_lock_ic" to NativeIconSpec.CategoryBadge("ic_aosp_cat_lock", PAL_ORANGE),
-            "settings_brightness_ic" to NativeIconSpec.CategoryBadge("ic_aosp_cat_display", PAL_ORANGE),
-            "settings_sound_settings_ic" to NativeIconSpec.CategoryBadge("ic_aosp_cat_sound", PAL_PINK),
-            "settings_notify_center_ic" to NativeIconSpec.CategoryBadge("ic_aosp_cat_notification", PAL_PINK),
-            "settings_application_manage_ic" to NativeIconSpec.CategoryBadge("ic_aosp_cat_apps", PAL_BLUE),
-            "settings_power_manage_ic" to NativeIconSpec.CategoryBadge("ic_aosp_cat_battery", PAL_GREEN),
-            "settings_special_function_ic" to NativeIconSpec.CategoryBadge("ic_aosp_cat_accessibility", PAL_PURPLE),
-            "settings_screen_lock_password_ic" to NativeIconSpec.CategoryBadge("ic_aosp_cat_security", PAL_CYAN),
-            "settings_privacy_exp_ic" to NativeIconSpec.CategoryBadge("ic_aosp_cat_privacy", PAL_CYAN),
-            "settings_privacy_password_ic" to NativeIconSpec.CategoryBadge("ic_aosp_cat_passwords", PAL_CYAN),
-            "settings_fingerprint_password_ic" to NativeIconSpec.CategoryBadge("ic_aosp_cat_fingerprint", PAL_CYAN),
-            "settings_face_password_ic" to NativeIconSpec.CategoryBadge("ic_aosp_cat_security", PAL_CYAN),
-            "settings_position_exp_ic" to NativeIconSpec.CategoryBadge("ic_aosp_cat_location", PAL_CYAN),
-            "settings_sos_ic" to NativeIconSpec.CategoryBadge("ic_aosp_cat_emergency", PAL_RED),
-            "settings_digital_health_and_family_defend_ic" to NativeIconSpec.CategoryBadge("ic_aosp_cat_wellbeing", PAL_GREEN),
-            "settings_accounts_sync_ic" to NativeIconSpec.CategoryBadge("ic_aosp_cat_accounts", PAL_CYAN),
-            "settings_cloud_service_ic" to NativeIconSpec.CategoryBadge("ic_aosp_cat_accounts", PAL_BLUE),
-            "settings_google_settings_exp_ic" to NativeIconSpec.CategoryBadge("ic_aosp_cat_google", PAL_BLUE),
-            "settings_general_system_ic" to NativeIconSpec.CategoryBadge("ic_aosp_cat_system", PAL_GREY),
-            "settings_about_device_ic" to NativeIconSpec.CategoryBadge("ic_aosp_cat_about", PAL_GREY),
-            "settings_use_tips_ic" to NativeIconSpec.CategoryBadge("ic_aosp_cat_help", PAL_PURPLE),
-            "settings_home_game_ic" to NativeIconSpec.CategoryBadge("ic_aosp_cat_games", PAL_PURPLE),
-            "settings_laboratory_ic" to NativeIconSpec.CategoryBadge("ic_aosp_cat_special", PAL_YELLOW),
-            "settings_large_screen_ic" to NativeIconSpec.CategoryBadge("ic_aosp_cat_display", PAL_ORANGE),
-            "settings_wallet_payment_ic" to NativeIconSpec.CategoryBadge("ic_aosp_cat_accounts", PAL_GREEN),
-            "settings_accessibility_ic" to NativeIconSpec.CategoryBadge("ic_aosp_cat_accessibility", PAL_PURPLE),
-            "settings_storage_ic" to NativeIconSpec.CategoryBadge("ic_aosp_cat_storage", PAL_YELLOW),
+            "settings_wifi_ic" to CategoryBadgeSpec("ic_aosp_cat_wifi", PAL_BLUE_VAR),
+            "settings_mobile_network_ic" to CategoryBadgeSpec("ic_aosp_cat_cellular", PAL_BLUE_VAR),
+            "settings_bluetooh_ic" to CategoryBadgeSpec("ic_aosp_cat_bluetooth", PAL_BLUE),
+            "settings_airplane_mode_ic" to CategoryBadgeSpec("ic_aosp_cat_airplane", PAL_BLUE_VAR),
+            "settings_more_settings_ic" to CategoryBadgeSpec("ic_aosp_cat_connected", PAL_BLUE_VAR),
+            "settings_satellite_network_ic_bd" to CategoryBadgeSpec("ic_aosp_cat_satellite", PAL_BLUE_VAR),
+            "settings_personalise_ic" to CategoryBadgeSpec("ic_aosp_cat_wallpaper", PAL_ORANGE),
+            "settings_lock_ic" to CategoryBadgeSpec("ic_aosp_cat_lock", PAL_ORANGE),
+            "settings_brightness_ic" to CategoryBadgeSpec("ic_aosp_cat_display", PAL_ORANGE),
+            "settings_sound_settings_ic" to CategoryBadgeSpec("ic_aosp_cat_sound", PAL_PINK),
+            "settings_notify_center_ic" to CategoryBadgeSpec("ic_aosp_cat_notification", PAL_PINK),
+            "settings_application_manage_ic" to CategoryBadgeSpec("ic_aosp_cat_apps", PAL_BLUE),
+            "settings_power_manage_ic" to CategoryBadgeSpec("ic_aosp_cat_battery", PAL_GREEN),
+            "settings_special_function_ic" to CategoryBadgeSpec("ic_aosp_cat_accessibility", PAL_PURPLE),
+            "settings_screen_lock_password_ic" to CategoryBadgeSpec("ic_aosp_cat_security", PAL_CYAN),
+            "settings_privacy_exp_ic" to CategoryBadgeSpec("ic_aosp_cat_privacy", PAL_CYAN),
+            "settings_privacy_password_ic" to CategoryBadgeSpec("ic_aosp_cat_passwords", PAL_CYAN),
+            "settings_fingerprint_password_ic" to CategoryBadgeSpec("ic_aosp_cat_fingerprint", PAL_CYAN),
+            "settings_face_password_ic" to CategoryBadgeSpec("ic_aosp_cat_security", PAL_CYAN),
+            "settings_position_exp_ic" to CategoryBadgeSpec("ic_aosp_cat_location", PAL_CYAN),
+            "settings_sos_ic" to CategoryBadgeSpec("ic_aosp_cat_emergency", PAL_RED),
+            "settings_digital_health_and_family_defend_ic" to CategoryBadgeSpec("ic_aosp_cat_wellbeing", PAL_GREEN),
+            "settings_accounts_sync_ic" to CategoryBadgeSpec("ic_aosp_cat_accounts", PAL_CYAN),
+            "settings_cloud_service_ic" to CategoryBadgeSpec("ic_aosp_cat_accounts", PAL_BLUE),
+            "settings_google_settings_exp_ic" to CategoryBadgeSpec("ic_aosp_cat_google", PAL_BLUE),
+            "settings_general_system_ic" to CategoryBadgeSpec("ic_aosp_cat_system", PAL_GREY),
+            "settings_about_device_ic" to CategoryBadgeSpec("ic_aosp_cat_about", PAL_GREY),
+            "settings_use_tips_ic" to CategoryBadgeSpec("ic_aosp_cat_help", PAL_PURPLE),
+            "settings_home_game_ic" to CategoryBadgeSpec("ic_aosp_cat_games", PAL_PURPLE),
+            "settings_laboratory_ic" to CategoryBadgeSpec("ic_aosp_cat_special", PAL_YELLOW),
+            "settings_large_screen_ic" to CategoryBadgeSpec("ic_aosp_cat_display", PAL_ORANGE),
+            "settings_wallet_payment_ic" to CategoryBadgeSpec("ic_aosp_cat_accounts", PAL_GREEN),
+            "settings_accessibility_ic" to CategoryBadgeSpec("ic_aosp_cat_accessibility", PAL_PURPLE),
+            "settings_storage_ic" to CategoryBadgeSpec("ic_aosp_cat_storage", PAL_YELLOW),
         )
 
     @Volatile private var currentHostPackage: String = ""
@@ -378,7 +366,7 @@ internal object NativeSettingsHooker {
 
     @Volatile private var moduleResources: Resources? = null
     private val moduleDrawableIdCache = ConcurrentHashMap<String, Int>()
-    private val hostDrawableSpecCache = ConcurrentHashMap<Long, NativeIconSpec>()
+    private val hostDrawableSpecCache = ConcurrentHashMap<Long, CategoryBadgeSpec>()
 
     private val overlayServedStates = Collections.synchronizedMap(WeakHashMap<Drawable.ConstantState, Boolean>())
     private val overlayServedDrawables = Collections.synchronizedMap(WeakHashMap<Drawable, Boolean>())
@@ -468,63 +456,7 @@ internal object NativeSettingsHooker {
                 }
             }
         if (spec === NONE_ICON_SPEC) return null
-        val density = hostRes.displayMetrics.density
-        val built: Drawable =
-            when (spec) {
-                is NativeIconSpec.CategoryBadge -> {
-                    buildCategoryBadgeDrawable(hostRes, spec.drawableName, spec.palette, density) ?: return null
-                }
-
-                is NativeIconSpec.MonochromeIcon -> {
-                    val glyph = resolveModuleVector(hostRes, spec.drawableName) ?: return null
-                    val tint =
-                        when (spec.tintMode) {
-                            TINT_ON_SURFACE -> {
-                                resolveSysColor(
-                                    hostRes,
-                                    android.R.color.system_on_surface_light,
-                                    android.R.color.system_on_surface_dark,
-                                    0xFF191C1C.toInt(),
-                                    0xFFE1E3E3.toInt(),
-                                )
-                            }
-
-                            TINT_ON_SURFACE_VARIANT -> {
-                                resolveSysColor(
-                                    hostRes,
-                                    android.R.color.system_on_surface_variant_light,
-                                    android.R.color.system_on_surface_variant_dark,
-                                    0xFF40484B.toInt(),
-                                    0xFFC0C8CC.toInt(),
-                                )
-                            }
-
-                            TINT_PRIMARY -> {
-                                resolveSysColor(
-                                    hostRes,
-                                    android.R.color.system_primary_light,
-                                    android.R.color.system_primary_dark,
-                                    0xFF006780.toInt(),
-                                    0xFF66D3FF.toInt(),
-                                )
-                            }
-
-                            else -> {
-                                val base =
-                                    resolveSysColor(
-                                        hostRes,
-                                        android.R.color.system_on_surface_light,
-                                        android.R.color.system_on_surface_dark,
-                                        0xFF191C1C.toInt(),
-                                        0xFFE1E3E3.toInt(),
-                                    )
-                                (base and 0x00FFFFFF) or 0x61000000
-                            }
-                        }
-                    glyph.setTint(tint)
-                    glyph
-                }
-            }
+        val built: Drawable = buildCategoryBadgeDrawable(hostRes, spec.drawableName, spec.palette, hostRes.displayMetrics.density) ?: return null
         overlayServedDrawables[built] = true
         built.constantState?.let { overlayServedStates[it] = true }
         return built
@@ -624,13 +556,13 @@ internal object NativeSettingsHooker {
         val low = titleKey.lowercase()
         val spec = when {
             low.contains("digital wellbeing") || low.contains("wellbeing") || low.contains("数字健康") || low.contains("健康使用") ->
-                NativeIconSpec.CategoryBadge("ic_aosp_cat_wellbeing", PAL_GREEN)
+                CategoryBadgeSpec("ic_aosp_cat_wellbeing", PAL_GREEN)
             low.contains("oneplus ai") || low.contains("oplus ai") || low.contains("小布") || low == "ai" ->
-                NativeIconSpec.CategoryBadge("ic_aosp_cat_ai", PAL_PURPLE)
+                CategoryBadgeSpec("ic_aosp_cat_ai", PAL_PURPLE)
             low.contains("help") || low.contains("feedback") || low.contains("帮助") || low.contains("反馈") || low.contains("玩机技巧") ->
-                NativeIconSpec.CategoryBadge("ic_aosp_cat_help", PAL_PURPLE)
+                CategoryBadgeSpec("ic_aosp_cat_help", PAL_PURPLE)
             low.contains("google") ->
-                NativeIconSpec.CategoryBadge("ic_aosp_cat_google", PAL_BLUE)
+                CategoryBadgeSpec("ic_aosp_cat_google", PAL_BLUE)
             else -> null
         } ?: return null
         val badge = buildCategoryBadgeDrawable(hostRes, spec.drawableName, spec.palette, hostRes.displayMetrics.density) ?: return null
