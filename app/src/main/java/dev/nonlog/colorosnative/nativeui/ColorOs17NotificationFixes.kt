@@ -11739,7 +11739,7 @@ internal object ColorOs17NotificationFixes {
                                 val hasAny = runCatching {
                                     interactor?.let { cachedPublicMethod(it.javaClass, "getHasAnyMedia", 0)?.invoke(it) as? Boolean }
                                 }.getOrNull() ?: false
-                                if (hasAny && AospPanelsBridge.hasActiveBridgedMedia()) {
+                                if (hasAny) {
                                     val ctx = AospPanelsBridge.hostApplicationContext()
                                     val explicitOff = ctx != null && runCatching {
                                         android.provider.Settings.Secure.getInt(ctx.contentResolver, "media_controls_lock_screen", 1) == 0
