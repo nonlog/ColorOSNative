@@ -582,7 +582,10 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
         if (!this.sharedHeader.placed()) {
             this.header.setAlpha(fChromeAlpha);
         }
-        float hdrShiftY = iExpandedHeight * f3;
+        // Match AOSP Android 17 (marble) QQS <-> QS header cross-fade: snap header row cleanly between
+        // QQS (Y=0) and Full QS (Y=iExpandedHeight) while date + right-side status/battery icons are
+        // faded out in the mid-band (0.16..0.78) so the Brightness Slider never overlaps them mid-drag.
+        float hdrShiftY = f3 < 0.55f ? 0.0f : iExpandedHeight;
         this.header.setTranslationY(hdrShiftY + (zIsFinite ? LockscreenQsMotion.offset(f, dp(72.0f), f2) : 0.0f));
         float smallClockAlpha = Math.max(0.0f, 1.0f - (f3 / 0.18f));
         this.clock.setAlpha(smallClockAlpha);
@@ -591,10 +594,16 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
         this.clock.setTranslationY(-hdrShiftY);
         int clockA11y = f3 < 0.20f ? 1 : 2;
         if (this.clock.getImportantForAccessibility() != clockA11y) this.clock.setImportantForAccessibility(clockA11y);
-        float dateAlpha = f3 < 0.16f ? (1.0f - (f3 / 0.16f)) : Math.max(0.0f, (f3 - 0.68f) / 0.32f);
+        float dateAlpha = f3 < 0.16f ? (1.0f - (f3 / 0.16f)) : Math.max(0.0f, (f3 - 0.78f) / 0.22f);
         this.date.setAlpha(dateAlpha);
         int dateVis = dateAlpha <= 0.005f ? 4 : 0;
         if (this.date.getVisibility() != dateVis) this.date.setVisibility(dateVis);
+        for (int ci = 0; ci < this.header.getChildCount(); ci++) {
+            View hdrChild = this.header.getChildAt(ci);
+            if (hdrChild != this.clock && hdrChild != this.date && hdrChild.getAlpha() != dateAlpha) {
+                hdrChild.setAlpha(dateAlpha);
+            }
+        }
         clockTarget(this.date, z && dateAlpha > 0.20f);
         int dateA11y = dateAlpha > 0.20f ? 1 : 2;
         if (this.date.getImportantForAccessibility() != dateA11y) this.date.setImportantForAccessibility(dateA11y);
