@@ -612,10 +612,10 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
         if (this.date.getImportantForAccessibility() != dateA11y) this.date.setImportantForAccessibility(dateA11y);
         float dateSlideT = f3 < 0.55f ? 0.0f : 1.0f;
         this.date.setTranslationX((this.header.getLayoutDirection() == 1 ? 1 : -1) * (this.clock.getWidth() + dp(10.0f)) * dateSlideT);
-        float bigClockProgress = Math.min(1.0f, Math.max(0.0f, (f3 - 0.14f) / 0.66f));
+        float bigClockProgress = Math.min(1.0f, Math.max(0.0f, (f3 - 0.78f) / 0.22f)) * scrollFade;
         int bigClockVis = bigClockProgress <= 0.005f ? 4 : 0;
         if (this.expandedClock.getVisibility() != bigClockVis) this.expandedClock.setVisibility(bigClockVis);
-        int bigClockA11y = f3 >= 0.20f ? 1 : 2;
+        int bigClockA11y = bigClockProgress > 0.20f ? 1 : 2;
         if (this.expandedClock.getImportantForAccessibility() != bigClockA11y) this.expandedClock.setImportantForAccessibility(bigClockA11y);
         this.expandedClock.setAlpha(fChromeAlpha * bigClockProgress);
         float f4 = this.clockScale;
@@ -625,7 +625,7 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
         textClock.setPivotY(textClock.getHeight() / 2.0f);
         this.expandedClock.setScaleX(f5);
         this.expandedClock.setScaleY(f5);
-        this.expandedClock.setTranslationY(this.top + (zIsFinite ? LockscreenQsMotion.offset(f, dp(48.0f), f2) : 0.0f));
+        this.expandedClock.setTranslationY(this.top - Math.min(qsScrollY, headerHeight()) + (zIsFinite ? LockscreenQsMotion.offset(f, dp(48.0f), f2) : 0.0f));
     }
 
     void install() {
