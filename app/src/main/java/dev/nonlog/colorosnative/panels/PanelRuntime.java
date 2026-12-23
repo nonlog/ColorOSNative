@@ -59,7 +59,7 @@ final class PanelRuntime {
     final HomeBatteryHook homeBattery = new HomeBatteryHook(this);
     final CombinedSettingsLaunch settingsLaunch = new CombinedSettingsLaunch(this);
     final DiagnosticSnapshot snapshots = new DiagnosticSnapshot(this);
-    private Event last = new Event(PanelIds.string.not_tested, new Object[0]);
+    private Event last = new Event(PanelIds.string.not_tested, Reflect.EMPTY_ARGS);
     private final ArrayDeque<Event> history = new ArrayDeque<>();
     private final Set<String> failedInGrid = ConcurrentHashMap.newKeySet();
     final CombinedQs combinedQs = new CombinedQs(this);
@@ -237,17 +237,17 @@ final class PanelRuntime {
             try {
                 if ("set".equals(stringExtra)) {
                     if (!Protocol.isFeature(stringExtra2)) {
-                        throw new IllegalArgumentException(text(PanelIds.string.unknown_panel, new Object[0]));
+                        throw new IllegalArgumentException(text(PanelIds.string.unknown_panel, Reflect.EMPTY_ARGS));
                     }
                     boolean booleanExtra = intent.getBooleanExtra("enabled", false);
                     if (booleanExtra && !available(stringExtra2)) {
                         i = -2;
                     } else if ("ime".equals(stringExtra2)) {
                         if (locked()) {
-                            throw new IllegalStateException(text(PanelIds.string.unlock, new Object[0]));
+                            throw new IllegalStateException(text(PanelIds.string.unlock, Reflect.EMPTY_ARGS));
                         }
                         this.imeMenu.setEnabled(booleanExtra);
-                        note(booleanExtra ? PanelIds.string.ime_on : PanelIds.string.ime_off, new Object[0]);
+                        note(booleanExtra ? PanelIds.string.ime_on : PanelIds.string.ime_off, Reflect.EMPTY_ARGS);
                     } else {
                         this.prefs.edit().putBoolean(stringExtra2, booleanExtra).apply();
                         note(PanelIds.string.hook_state, featureName(stringExtra2), Boolean.valueOf(booleanExtra));
@@ -279,7 +279,7 @@ final class PanelRuntime {
                 }
                 if ("test".equals(stringExtra)) {
                     if (locked()) {
-                        throw new IllegalStateException(text(PanelIds.string.unlock, new Object[0]));
+                        throw new IllegalStateException(text(PanelIds.string.unlock, Reflect.EMPTY_ARGS));
                     }
                     if ("internet".equals(stringExtra2)) {
                         showInternet(null);
@@ -295,12 +295,12 @@ final class PanelRuntime {
                         this.users.preview();
                     } else {
                         if (!"privacy".equals(stringExtra2)) {
-                            throw new IllegalArgumentException(text(PanelIds.string.unknown_panel, new Object[0]));
+                            throw new IllegalArgumentException(text(PanelIds.string.unknown_panel, Reflect.EMPTY_ARGS));
                         }
                         this.privacy.show(null, true);
                     }
                 } else if (!"status".equals(stringExtra)) {
-                    throw new IllegalArgumentException(text(PanelIds.string.unknown_command, new Object[0]));
+                    throw new IllegalArgumentException(text(PanelIds.string.unknown_command, Reflect.EMPTY_ARGS));
                 }
                 str = this.imeMenu.read();
                 z = true;
@@ -336,7 +336,7 @@ final class PanelRuntime {
     }
 
     public /* synthetic */ String formatCommandStatus(boolean z, String str) {
-        return status() + "\n" + text(PanelIds.string.ime_status, z ? String.valueOf(str) : text(PanelIds.string.unreadable, new Object[0]));
+        return status() + "\n" + text(PanelIds.string.ime_status, z ? String.valueOf(str) : text(PanelIds.string.unreadable, Reflect.EMPTY_ARGS));
     }
 
     private void refreshCommandResources(Application application, String str) {
@@ -382,7 +382,7 @@ final class PanelRuntime {
     Object provider(String str) throws ReflectiveOperationException {
         Object obj = ensureGraph();
         if (obj == null) {
-            throw new IllegalStateException(text(PanelIds.string.graph_missing, new Object[0]));
+            throw new IllegalStateException(text(PanelIds.string.graph_missing, Reflect.EMPTY_ARGS));
         }
         return Reflect.call(Reflect.get(obj, str), "get");
     }
@@ -394,18 +394,18 @@ final class PanelRuntime {
         Object objProvider2 = provider("internetDialogManagerProvider");
         this.internetManager = objProvider2;
         Reflect.invoke(Reflect.method(objProvider2.getClass(), "create", Boolean.TYPE, Boolean.TYPE, Boolean.TYPE, type("com.android.systemui.animation.Expandable")), objProvider2, Boolean.valueOf(zBooleanValue), Boolean.valueOf(zBooleanValue2), true, obj);
-        note(PanelIds.string.internet_open, new Object[0]);
+        note(PanelIds.string.internet_open, Reflect.EMPTY_ARGS);
     }
 
     void showBluetooth(Object obj) throws Throwable {
         if (!((Boolean) Reflect.call(provider("bluetoothControllerImplProvider"), "canConfigBluetooth")).booleanValue()) {
-            throw new IllegalStateException(text(PanelIds.string.bt_denied, new Object[0]));
+            throw new IllegalStateException(text(PanelIds.string.bt_denied, Reflect.EMPTY_ARGS));
         }
         if (this.bluetoothModel == null) {
             this.bluetoothModel = SafeScope.copyBluetoothModel(this, provider("bluetoothDetailsContentViewModelProvider"));
         }
         Reflect.invoke(Reflect.method(this.bluetoothModel.getClass(), "showDialog", type("com.android.systemui.animation.Expandable")), this.bluetoothModel, obj);
-        note(PanelIds.string.bt_open, new Object[0]);
+        note(PanelIds.string.bt_open, Reflect.EMPTY_ARGS);
     }
 
     UserHandle currentUser() throws Throwable {
@@ -431,7 +431,7 @@ final class PanelRuntime {
         this.mediaManager = obj;
         Class<?> clsType = type("com.android.systemui.media.dialog.MediaSwitchingType");
         Reflect.invoke(Reflect.method(obj.getClass(), "createAndShow", UserHandle.class, String.class, Boolean.TYPE, type("com.android.systemui.animation.DialogTransitionAnimator$Controller"), Boolean.TYPE, MediaSession.Token.class, clsType, Boolean.TYPE), obj, currentUser(), str, Boolean.valueOf(z), this.motion.mediaController(view), false, token, clsType.getField("OUTPUT").get(null), false);
-        note(PanelIds.string.media_open, new Object[0]);
+        note(PanelIds.string.media_open, Reflect.EMPTY_ARGS);
     }
 
     Object redirect(XposedInterface.Chain chain, final String str, Object obj, final Work work) throws Throwable {
@@ -541,11 +541,11 @@ final class PanelRuntime {
                 i = PanelIds.string.unknown_panel;
                 break;
         }
-        return new Event(i, new Object[0]);
+        return new Event(i, Reflect.EMPTY_ARGS);
     }
 
     public /* synthetic */ void lambda$message$4(int i) throws Throwable {
-        Toast.makeText(this.app, text(i, new Object[0]), 0).show();
+        Toast.makeText(this.app, text(i, Reflect.EMPTY_ARGS), 0).show();
     }
 
     private synchronized void record(Event event) {
@@ -561,7 +561,7 @@ final class PanelRuntime {
     }
 
     public /* synthetic */ void lambda$failure$6() throws Throwable {
-        Toast.makeText(this.app, text(PanelIds.string.auto_disabled, new Object[0]), 1).show();
+        Toast.makeText(this.app, text(PanelIds.string.auto_disabled, Reflect.EMPTY_ARGS), 1).show();
     }
 
     private void recordFailure(String str, Throwable th) {
@@ -606,7 +606,7 @@ final class PanelRuntime {
                 this.modes.dismiss();
             }
         } catch (Throwable th) {
-            this.module.log(5, "ColorOSNative-Panels", text(PanelIds.string.cleanup_error, new Object[0]), th);
+            this.module.log(5, "ColorOSNative-Panels", text(PanelIds.string.cleanup_error, Reflect.EMPTY_ARGS), th);
         }
     }
 

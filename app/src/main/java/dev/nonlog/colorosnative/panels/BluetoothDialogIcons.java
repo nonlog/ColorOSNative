@@ -74,7 +74,7 @@ final class BluetoothDialogIcons {
         if (threadLocal.get() == Boolean.TRUE && (objProceed instanceof Pair)) {
             Pair pair = (Pair) objProceed;
             try {
-                return icon((Context) chain.getArg(0), (BluetoothDevice) method.invoke(chain.getArg(1), new Object[0]), pair, method2);
+                return icon((Context) chain.getArg(0), (BluetoothDevice) method.invoke(chain.getArg(1), Reflect.EMPTY_ARGS), pair, method2);
             } catch (Resources.NotFoundException | ReflectiveOperationException | SecurityException unused) {
             }
         }

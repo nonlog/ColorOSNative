@@ -132,7 +132,7 @@ final class CombinedSettingsLaunch {
             return;
         }
         try {
-            this.updateExpansion.invoke(obj, new Object[0]);
+            this.updateExpansion.invoke(obj, Reflect.EMPTY_ARGS);
         } catch (Exception e) {
             this.r.combinedQs.layout.warn(e);
         }
@@ -190,7 +190,7 @@ final class CombinedSettingsLaunch {
     }
 
     private boolean watch(ShadeDecor shadeDecor, Object obj) throws ReflectiveOperationException {
-        float fFloatValue = ((Float) this.height.invoke(obj, new Object[0])).floatValue();
+        float fFloatValue = ((Float) this.height.invoke(obj, Reflect.EMPTY_ARGS)).floatValue();
         if (!Float.isFinite(fFloatValue) || fFloatValue <= 0.0f) {
             return false;
         }
@@ -388,7 +388,7 @@ final class CombinedSettingsLaunch {
         }
         ShadeDecor shadeDecor = shadeLayout.touchOwner();
         Object obj = field.get(thisObject);
-        if (shadeDecor == null || obj == null || !shadeLayout.isSelected(field2.get(obj)) || this.r.locked() || !((Boolean) method.invoke(thisObject, new Object[0])).booleanValue()) {
+        if (shadeDecor == null || obj == null || !shadeLayout.isSelected(field2.get(obj)) || this.r.locked() || !((Boolean) method.invoke(thisObject, Reflect.EMPTY_ARGS)).booleanValue()) {
             return chain.proceed();
         }
         if (!watch(shadeDecor, thisObject)) {
@@ -404,12 +404,12 @@ final class CombinedSettingsLaunch {
             Object objProceed = chain.proceed();
             this.enteringCollapse = false;
             if (this.panel == thisObject) {
-                Object objInvoke = method2.invoke(thisObject, new Object[0]);
+                Object objInvoke = method2.invoke(thisObject, Reflect.EMPTY_ARGS);
             }
             return objProceed;
         } finally {
             this.enteringCollapse = false;
-            if (this.panel == thisObject && !((Boolean) method2.invoke(thisObject, new Object[0])).booleanValue()) {
+            if (this.panel == thisObject && !((Boolean) method2.invoke(thisObject, Reflect.EMPTY_ARGS)).booleanValue()) {
                 finishOrCancel(thisObject);
             }
         }
@@ -424,7 +424,7 @@ final class CombinedSettingsLaunch {
     }
 
     private void finishOrCancel(Object obj) throws ReflectiveOperationException {
-        boolean z = ((Float) this.height.invoke(obj, new Object[0])).floatValue() <= 0.0f;
+        boolean z = ((Float) this.height.invoke(obj, Reflect.EMPTY_ARGS)).floatValue() <= 0.0f;
         Object obj2 = this.exitController;
         if (z) {
             this.hidden = new WeakReference<>(this.frame.get());
@@ -517,7 +517,7 @@ final class CombinedSettingsLaunch {
         if (this.panel == null || view != chain.getThisObject()) {
             return chain.proceed();
         }
-        float fFloatValue = ((Float) this.height.invoke(this.panel, new Object[0])).floatValue();
+        float fFloatValue = ((Float) this.height.invoke(this.panel, Reflect.EMPTY_ARGS)).floatValue();
         if (!Float.isNaN(this.exitScene) && fFloatValue > this.lastHeight + 1.0f) {
             final Object obj = this.exitController;
             stopWatching();

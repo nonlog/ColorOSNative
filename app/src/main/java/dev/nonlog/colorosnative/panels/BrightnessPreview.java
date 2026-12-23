@@ -47,7 +47,7 @@ final class BrightnessPreview {
     }
 
     boolean requested() throws ReflectiveOperationException {
-        return this.mirrorState != null && Boolean.TRUE.equals(this.readState.invoke(this.mirrorState, new Object[0]));
+        return this.mirrorState != null && Boolean.TRUE.equals(this.readState.invoke(this.mirrorState, Reflect.EMPTY_ARGS));
     }
 
     void start() {

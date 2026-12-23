@@ -216,7 +216,7 @@ final class NotificationOverlayRegistry {
             Drawable drawable2 = this.drawable.get();
             if (drawable != null && drawable2 != null) {
                 try {
-                    if (this.getter.invoke(drawable, new Object[0]) == drawable2) {
+                    if (this.getter.invoke(drawable, Reflect.EMPTY_ARGS) == drawable2) {
                         return true;
                     }
                 } catch (Exception unused) {

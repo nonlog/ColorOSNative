@@ -86,7 +86,7 @@ final class UserSwitcherPanel {
     }
 
     void preview() throws Exception {
-        if (!((Boolean) this.enabled.invoke(this.r.provider("userSwitcherInteractorProvider"), new Object[0])).booleanValue()) {
+        if (!((Boolean) this.enabled.invoke(this.r.provider("userSwitcherInteractorProvider"), Reflect.EMPTY_ARGS)).booleanValue()) {
             this.r.message(PanelIds.string.users_disabled);
         } else {
             show(null);
@@ -99,11 +99,11 @@ final class UserSwitcherPanel {
         }
         Dialog dialog = this.showing.get();
         if (dialog == null || !dialog.isShowing()) {
-            Context context = (Context) this.shadeContext.invoke(this.r.provider("provideShadeDialogContextInteractorProvider"), new Object[0]);
+            Context context = (Context) this.shadeContext.invoke(this.r.provider("provideShadeDialogContextInteractorProvider"), Reflect.EMPTY_ARGS);
             Object objProvider = this.r.provider("qsEventLoggerImplProvider");
             Object objProvider2 = this.r.provider("falsingManagerProxyProvider");
             Object objNewInstance = this.delegateConstructor.newInstance(this.adapterConstructor.newInstance(context, this.r.provider("userSwitcherControllerProvider"), objProvider, objProvider2), objProvider, objProvider2, this.r.provider("activityStarterImplProvider"), this.r.provider("provideDialogTransitionAnimatorProvider"), Reflect.get(this.r.provider("internetDialogManagerProvider"), "systemUIDialogFactory"), context);
-            Dialog dialog2 = (Dialog) this.create.invoke(objNewInstance, new Object[0]);
+            Dialog dialog2 = (Dialog) this.create.invoke(objNewInstance, Reflect.EMPTY_ARGS);
             try {
                 this.r.motion.showFromTile(dialog2, obj, objNewInstance, "user_switcher");
             } catch (Throwable th) {
@@ -112,7 +112,7 @@ final class UserSwitcherPanel {
                 }
             }
             this.showing = new WeakReference<>(dialog2);
-            this.r.note(PanelIds.string.users_opened, new Object[0]);
+            this.r.note(PanelIds.string.users_opened, Reflect.EMPTY_ARGS);
         }
     }
 }

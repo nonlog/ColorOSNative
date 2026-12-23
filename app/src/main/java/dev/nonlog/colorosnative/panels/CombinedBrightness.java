@@ -115,7 +115,7 @@ final class CombinedBrightness {
         return new Allocator() {
             @Override // dev.nonlog.colorosnative.panels.CombinedBrightness.Allocator
             public final Object create(Class cls) {
-                try { return type.newInstanceSpecial(cls, new Object[0]); } catch (Throwable _t) { throw Reflect.sneaky(_t); }
+                try { return type.newInstanceSpecial(cls, Reflect.EMPTY_ARGS); } catch (Throwable _t) { throw Reflect.sneaky(_t); }
             }
         };
     }
@@ -132,7 +132,7 @@ final class CombinedBrightness {
 
     void install(PanelRuntime panelRuntime) throws ReflectiveOperationException {
         Class<?> clsType = panelRuntime.type("com.oplus.content.OplusFeatureConfigManager");
-        boolean zEquals = Boolean.TRUE.equals(clsType.getMethod("hasFeature", String.class).invoke(clsType.getMethod("getInstance", new Class[0]).invoke(null, new Object[0]), "oplus.software.display.multibits_dimming_support"));
+        boolean zEquals = Boolean.TRUE.equals(clsType.getMethod("hasFeature", String.class).invoke(clsType.getMethod("getInstance", new Class[0]).invoke(null, Reflect.EMPTY_ARGS), "oplus.software.display.multibits_dimming_support"));
         this.feature = Boolean.toString(zEquals);
         if (!zEquals) {
             this.installation = "feature disabled";

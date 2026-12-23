@@ -349,7 +349,7 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
         });
         this.buttons.put(imageButton, null);
         try {
-            imageButton.setContentDescription(this.runtime.text(PanelIds.string.automatic_brightness, new Object[0]));
+            imageButton.setContentDescription(this.runtime.text(PanelIds.string.automatic_brightness, Reflect.EMPTY_ARGS));
         } catch (RuntimeException unused) {
             int iId3 = id("state_button_brightness", "string");
             imageButton.setContentDescription(iId3 == 0 ? "Automatic brightness" : this.context.getText(iId3));
@@ -872,7 +872,7 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
             Object sbm = this.context.getSystemService("statusbar");
             if (sbm != null) {
                 Method m = Reflect.method(sbm.getClass(), "collapsePanels", new Class[0]);
-                Reflect.invoke(m, sbm, new Object[0]);
+                Reflect.invoke(m, sbm, Reflect.EMPTY_ARGS);
             }
         } catch (Throwable unused) {
         }
@@ -907,7 +907,7 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
     public /* synthetic */ void lambda$bindClockAction$0(Method method, Object obj, View view) throws Throwable {
         if (this.open && !this.disposed && view.isShown() && view.isClickable() && !this.preview.visible()) {
             try {
-                Reflect.invoke(method, obj, new Object[0]);
+                Reflect.invoke(method, obj, Reflect.EMPTY_ARGS);
             } catch (Throwable th) {
                 this.layout.warn(th);
             }
@@ -1207,7 +1207,7 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
             try {
                 context = (Context) Reflect.call(this.runtime.provider("provideUserTrackerProvider"), "getUserContext");
             } catch (IllegalStateException | ReflectiveOperationException unused) {
-                context = (Context) Reflect.method(Context.class, "createContextAsUser", UserHandle.class, Integer.TYPE).invoke(this.context, (UserHandle) Reflect.method(UserHandle.class, "of", Integer.TYPE).invoke(null, Integer.valueOf(((Integer) Reflect.method(ActivityManager.class, "getCurrentUser", new Class[0]).invoke(null, new Object[0])).intValue())), 0);
+                context = (Context) Reflect.method(Context.class, "createContextAsUser", UserHandle.class, Integer.TYPE).invoke(this.context, (UserHandle) Reflect.method(UserHandle.class, "of", Integer.TYPE).invoke(null, Integer.valueOf(((Integer) Reflect.method(ActivityManager.class, "getCurrentUser", new Class[0]).invoke(null, Reflect.EMPTY_ARGS)).intValue())), 0);
             }
             UserManager userManager = (UserManager) context.getSystemService(UserManager.class);
             if (userManager == null || !userManager.hasUserRestriction("no_config_brightness")) {

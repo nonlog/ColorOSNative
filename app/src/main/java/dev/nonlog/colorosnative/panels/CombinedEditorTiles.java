@@ -120,7 +120,7 @@ final class CombinedEditorTiles {
             Class<?> flowCls = this.runtime.type("kotlinx.coroutines.flow.Flow");
             this.flowTransformLatest = this.runtime.type("kotlinx.coroutines.flow.FlowKt").getMethod("transformLatest", flowCls, this.runtime.type("kotlin.jvm.functions.Function3"));
             Object sharingComp = this.runtime.type("kotlinx.coroutines.flow.SharingStarted").getField("Companion").get(null);
-            this.sharingEagerly = sharingComp.getClass().getMethod("getEagerly", new Class[0]).invoke(sharingComp, new Object[0]);
+            this.sharingEagerly = sharingComp.getClass().getMethod("getEagerly", new Class[0]).invoke(sharingComp, Reflect.EMPTY_ARGS);
             this.flowStateIn = this.runtime.type("kotlinx.coroutines.flow.FlowKt").getMethod("stateIn", flowCls, this.runtime.type("kotlinx.coroutines.CoroutineScope"), this.runtime.type("kotlinx.coroutines.flow.SharingStarted"), Object.class);
         } catch (Throwable ignored) {
         }
@@ -238,20 +238,20 @@ final class CombinedEditorTiles {
         Object thisObject = chain.getThisObject();
         this.lastEditVmRef = new WeakReference<>(thisObject);
         try {
-            if (!Boolean.TRUE.equals(this.flowValue.invoke(this.editingState.invoke(thisObject, new Object[0]), new Object[0]))) {
+            if (!Boolean.TRUE.equals(this.flowValue.invoke(this.editingState.invoke(thisObject, Reflect.EMPTY_ARGS), Reflect.EMPTY_ARGS))) {
                 if (this.session != null && this.session.owner.get() == thisObject && this.session.gate.pending() && this.session.current()) {
                     return null;
                 }
                 cancel();
                 Object source = this.currentTiles.get(thisObject);
-                int userId = ((Integer) this.flowValue.invoke(this.currentUser.invoke(source, new Object[0]), new Object[0])).intValue();
-                Context ctx = (Context) this.flowValue.invoke(this.userContext.invoke(source, new Object[0]), new Object[0]);
+                int userId = ((Integer) this.flowValue.invoke(this.currentUser.invoke(source, Reflect.EMPTY_ARGS), Reflect.EMPTY_ARGS)).intValue();
+                Context ctx = (Context) this.flowValue.invoke(this.userContext.invoke(source, Reflect.EMPTY_ARGS), Reflect.EMPTY_ARGS);
                 Configuration curCfg = ctx.getResources().getConfiguration();
                 Catalog cached = this.warmCatalog;
                 if (cached != null && this.warmUser == userId && this.warmConfig != null && this.warmConfig.equals(curCfg)) {
                     LinkedHashSet<String> freshSelected = new LinkedHashSet<>();
-                    for (Object specObj : (List<?>) this.currentSpecs.invoke(source, new Object[0])) {
-                        freshSelected.add((String) this.specName.invoke(specObj, new Object[0]));
+                    for (Object specObj : (List<?>) this.currentSpecs.invoke(source, Reflect.EMPTY_ARGS)) {
+                        freshSelected.add((String) this.specName.invoke(specObj, Reflect.EMPTY_ARGS));
                     }
                     Catalog instantCatalog = new Catalog(cached.available(), Collections.unmodifiableSet(freshSelected), cached.presentation(), cached.aliases());
                     Session instantSession = new Session(thisObject, source, ctx, userId, null);
@@ -261,7 +261,7 @@ final class CombinedEditorTiles {
                     this.completed++;
                     this.status = "ready";
                     try {
-                        this.startOriginal.invoke(thisObject, new Object[0]);
+                        this.startOriginal.invoke(thisObject, Reflect.EMPTY_ARGS);
                     } catch (Throwable th) {
                         this.status = "could not open warm editor: " + th;
                     }
@@ -328,12 +328,12 @@ final class CombinedEditorTiles {
         if (session == null || !((Boolean) chain.getArg(6)).booleanValue() || ((Boolean) chain.getArg(7)).booleanValue()) {
             return chain.proceed();
         }
-        String str = (String) this.specName.invoke(chain.getArg(0), new Object[0]);
+        String str = (String) this.specName.invoke(chain.getArg(0), Reflect.EMPTY_ARGS);
         if (!CombinedTileClicks.recorderSpec(str) || !session.current()) {
             return chain.proceed();
         }
-        for (Object obj : (List) method.invoke(session.source, new Object[0])) {
-            if (CombinedTileClicks.recorderBackend(str, obj.getClass().getName()) && str.equals(method2.invoke(obj, new Object[0])) && field.getBoolean(method3.invoke(obj, new Object[0]))) {
+        for (Object obj : (List) method.invoke(session.source, Reflect.EMPTY_ARGS)) {
+            if (CombinedTileClicks.recorderBackend(str, obj.getClass().getName()) && str.equals(method2.invoke(obj, Reflect.EMPTY_ARGS)) && field.getBoolean(method3.invoke(obj, Reflect.EMPTY_ARGS))) {
                 Object[] array = chain.getArgs().toArray();
                 array[7] = true;
                 return chain.proceed(array);
@@ -344,14 +344,14 @@ final class CombinedEditorTiles {
 
     private void begin(Object obj) throws ReflectiveOperationException {
         Object obj2 = this.currentTiles.get(obj);
-        int iIntValue = ((Integer) this.flowValue.invoke(this.currentUser.invoke(obj2, new Object[0]), new Object[0])).intValue();
-        Context context = (Context) this.flowValue.invoke(this.userContext.invoke(obj2, new Object[0]), new Object[0]);
+        int iIntValue = ((Integer) this.flowValue.invoke(this.currentUser.invoke(obj2, Reflect.EMPTY_ARGS), Reflect.EMPTY_ARGS)).intValue();
+        Context context = (Context) this.flowValue.invoke(this.userContext.invoke(obj2, Reflect.EMPTY_ARGS), Reflect.EMPTY_ARGS);
         Object obj3 = this.runtime.graph;
         if (obj3 == null) {
             throw new IllegalStateException("SystemUI graph is not ready");
         }
-        Object objInvoke = Reflect.method(obj3.getClass(), "oplusTileQueryHelperFactory", new Class[0]).invoke(obj3, new Object[0]);
-        Object objInvoke2 = objInvoke.getClass().getMethod("create", new Class[0]).invoke(objInvoke, new Object[0]);
+        Object objInvoke = Reflect.method(obj3.getClass(), "oplusTileQueryHelperFactory", new Class[0]).invoke(obj3, Reflect.EMPTY_ARGS);
+        Object objInvoke2 = objInvoke.getClass().getMethod("create", new Class[0]).invoke(objInvoke, Reflect.EMPTY_ARGS);
         final Handler handler = (Handler) this.queryHandler.get(objInvoke2);
         final Session session = new Session(obj, obj2, context, iIntValue, objInvoke2);
         this.session = session;
@@ -365,7 +365,7 @@ final class CombinedEditorTiles {
             this.queries++;
             this.status = "querying";
             this.runtime.main.postDelayed(session.timeout, QUERY_TIMEOUT_MS);
-            this.query.invoke(objInvoke2, new Object[0]);
+            this.query.invoke(objInvoke2, Reflect.EMPTY_ARGS);
         } finally {
             handler.post(new Runnable() {
                 @Override // java.lang.Runnable
@@ -424,18 +424,18 @@ final class CombinedEditorTiles {
         LinkedHashMap linkedHashMap = new LinkedHashMap();
         LinkedHashSet linkedHashSet = new LinkedHashSet();
         LinkedHashSet linkedHashSet2 = new LinkedHashSet();
-        Iterator it = ((List) this.currentSpecs.invoke(session.source, new Object[0])).iterator();
+        Iterator it = ((List) this.currentSpecs.invoke(session.source, Reflect.EMPTY_ARGS)).iterator();
         while (it.hasNext()) {
-            linkedHashSet2.add((String) this.specName.invoke(it.next(), new Object[0]));
+            linkedHashSet2.add((String) this.specName.invoke(it.next(), Reflect.EMPTY_ARGS));
         }
-        for (Object obj : (List) this.allTiles.invoke(session.helper, new Object[0])) {
-            String str = (String) this.infoSpec.invoke(obj, new Object[0]);
+        for (Object obj : (List) this.allTiles.invoke(session.helper, Reflect.EMPTY_ARGS)) {
+            String str = (String) this.infoSpec.invoke(obj, Reflect.EMPTY_ARGS);
             if (str != null && !str.isEmpty()) {
-                if (((Boolean) this.infoVisible.invoke(obj, new Object[0])).booleanValue()) {
+                if (((Boolean) this.infoVisible.invoke(obj, Reflect.EMPTY_ARGS)).booleanValue()) {
                     linkedHashSet.add(str);
                 }
                 if (!str.startsWith("custom(")) {
-                    Object objInvoke = this.infoState.invoke(obj, new Object[0]);
+                    Object objInvoke = this.infoState.invoke(obj, Reflect.EMPTY_ARGS);
                     Object objNewInstance = null;
                     CharSequence charSequence = objInvoke == null ? null : (CharSequence) this.stateLabel.get(objInvoke);
                     if (charSequence != null && charSequence.length() != 0) {
@@ -443,7 +443,7 @@ final class CombinedEditorTiles {
                         try {
                             Object stateForIcon = objInvoke;
                             if (objInvoke != null && this.stateCopy != null) {
-                                Object copiedState = this.stateCopy.invoke(objInvoke, new Object[0]);
+                                Object copiedState = this.stateCopy.invoke(objInvoke, Reflect.EMPTY_ARGS);
                                 if (copiedState != null) {
                                     if (this.stateSpec != null) {
                                         this.stateSpec.set(copiedState, str);
@@ -454,7 +454,7 @@ final class CombinedEditorTiles {
                                     stateForIcon = copiedState;
                                 }
                             }
-                            Object objInvoke2 = this.providerIcon.invoke(this.iconProvider.invoke(null, stateForIcon), new Object[0]);
+                            Object objInvoke2 = this.providerIcon.invoke(this.iconProvider.invoke(null, stateForIcon), Reflect.EMPTY_ARGS);
                             Drawable drawableIndependentIcon = independentIcon(objInvoke2 == null ? null : (Drawable) this.iconDrawable.invoke(objInvoke2, session.context), session.context.getResources());
                             if (drawableIndependentIcon != null) {
                                 objNewInstance = this.loadedIcon.newInstance(drawableIndependentIcon, this.loadedDescription.newInstance(string));
@@ -470,12 +470,12 @@ final class CombinedEditorTiles {
         }
         LinkedHashMap linkedHashMap2 = new LinkedHashMap();
         try {
-            for (Map.Entry<?, ?> entry : ((Map<?, ?>) this.tileMappers.invoke(this.mapperConstructor.newInstance(session.context.getResources()), new Object[0])).entrySet()) {
+            for (Map.Entry<?, ?> entry : ((Map<?, ?>) this.tileMappers.invoke(this.mapperConstructor.newInstance(session.context.getResources()), Reflect.EMPTY_ARGS)).entrySet()) {
                 Object key = entry.getKey();
                 if (key instanceof String) {
                     String str2 = (String) key;
                     if (str2.startsWith("custom(")) {
-                        Object objInvoke3 = this.mappedSpecs.invoke(entry.getValue(), new Object[0]);
+                        Object objInvoke3 = this.mappedSpecs.invoke(entry.getValue(), Reflect.EMPTY_ARGS);
                         if (objInvoke3 instanceof List) {
                             ArrayList arrayList = new ArrayList();
                             Iterator it2 = ((List) objInvoke3).iterator();
@@ -509,8 +509,8 @@ final class CombinedEditorTiles {
         if (cached != null) {
             return cached;
         }
-        Object specObj = this.dataSpec.invoke(obj, new Object[0]);
-        String str = specObj == null ? null : (String) this.specName.invoke(specObj, new Object[0]);
+        Object specObj = this.dataSpec.invoke(obj, Reflect.EMPTY_ARGS);
+        String str = specObj == null ? null : (String) this.specName.invoke(specObj, Reflect.EMPTY_ARGS);
         if (str != null) {
             this.dataSpecCache.put(obj, str);
         }
@@ -535,9 +535,9 @@ final class CombinedEditorTiles {
                         outObj = obj;
                     } else {
                         Resources res = session.context.getResources();
-                        Object rawIcon = presentation.icon != null ? presentation.icon : this.dataIcon.invoke(obj, new Object[0]);
-                        Object rawAppIcon = this.dataAppIcon.invoke(obj, new Object[0]);
-                        outObj = this.dataConstructor.newInstance(this.dataSpec.invoke(obj, new Object[0]), flattenAdaptiveIcon(rawIcon, res), presentation.label != null ? presentation.label : this.dataLabel.invoke(obj, new Object[0]), this.dataAppName.invoke(obj, new Object[0]), flattenAdaptiveIcon(rawAppIcon, res), this.dataCategory.invoke(obj, new Object[0]));
+                        Object rawIcon = presentation.icon != null ? presentation.icon : this.dataIcon.invoke(obj, Reflect.EMPTY_ARGS);
+                        Object rawAppIcon = this.dataAppIcon.invoke(obj, Reflect.EMPTY_ARGS);
+                        outObj = this.dataConstructor.newInstance(this.dataSpec.invoke(obj, Reflect.EMPTY_ARGS), flattenAdaptiveIcon(rawIcon, res), presentation.label != null ? presentation.label : this.dataLabel.invoke(obj, Reflect.EMPTY_ARGS), this.dataAppName.invoke(obj, Reflect.EMPTY_ARGS), flattenAdaptiveIcon(rawAppIcon, res), this.dataCategory.invoke(obj, Reflect.EMPTY_ARGS));
                         this.dataSpecCache.put(outObj, str);
                     }
                     session.presentedPlatformCache.put(obj, outObj);
@@ -557,7 +557,7 @@ final class CombinedEditorTiles {
             return cached;
         }
         try {
-            Drawable d = (Drawable) this.loadedIconGetDrawable.invoke(iconObj, new Object[0]);
+            Drawable d = (Drawable) this.loadedIconGetDrawable.invoke(iconObj, Reflect.EMPTY_ARGS);
             if (!(d instanceof AdaptiveIconDrawable)) {
                 this.flattenedIconCache.put(iconObj, iconObj);
                 return iconObj;
@@ -570,7 +570,7 @@ final class CombinedEditorTiles {
             Drawable copy = d.getConstantState() != null ? d.getConstantState().newDrawable(res).mutate() : d;
             copy.setBounds(0, 0, sz, sz);
             copy.draw(canvas);
-            Object desc = this.loadedIconGetDesc != null ? this.loadedIconGetDesc.invoke(iconObj, new Object[0]) : null;
+            Object desc = this.loadedIconGetDesc != null ? this.loadedIconGetDesc.invoke(iconObj, Reflect.EMPTY_ARGS) : null;
             Object flat = this.loadedIcon.newInstance(new BitmapDrawable(res, bmp), desc);
             this.flattenedIconCache.put(iconObj, flat);
             return flat;
@@ -609,18 +609,18 @@ final class CombinedEditorTiles {
             if (z) {
                 Object outObj = obj;
                 try {
-                    Object origIcon = this.dataIcon.invoke(obj, new Object[0]);
-                    Object origAppIcon = this.dataAppIcon.invoke(obj, new Object[0]);
+                    Object origIcon = this.dataIcon.invoke(obj, Reflect.EMPTY_ARGS);
+                    Object origAppIcon = this.dataAppIcon.invoke(obj, Reflect.EMPTY_ARGS);
                     Object flatIcon = flattenAdaptiveIcon(origIcon, res);
                     Object flatAppIcon = flattenAdaptiveIcon(origAppIcon, res);
                     if (flatIcon != origIcon || flatAppIcon != origAppIcon) {
                         outObj = this.dataConstructor.newInstance(
-                            this.dataSpec.invoke(obj, new Object[0]),
+                            this.dataSpec.invoke(obj, Reflect.EMPTY_ARGS),
                             flatIcon,
-                            this.dataLabel.invoke(obj, new Object[0]),
-                            this.dataAppName.invoke(obj, new Object[0]),
+                            this.dataLabel.invoke(obj, Reflect.EMPTY_ARGS),
+                            this.dataAppName.invoke(obj, Reflect.EMPTY_ARGS),
                             flatAppIcon,
-                            this.dataCategory.invoke(obj, new Object[0])
+                            this.dataCategory.invoke(obj, Reflect.EMPTY_ARGS)
                         );
                         this.dataSpecCache.put(outObj, str);
                     }
@@ -644,8 +644,8 @@ final class CombinedEditorTiles {
         Object obj2 = null;
         for (Object obj3 : new ArrayList(((Map) this.queryCache.get(obj)).values())) {
             try {
-                if (!this.customTile.isInstance(obj3) && !Boolean.TRUE.equals(this.tileDestroyed.invoke(obj3, new Object[0]))) {
-                    this.destroyTile.invoke(obj3, new Object[0]);
+                if (!this.customTile.isInstance(obj3) && !Boolean.TRUE.equals(this.tileDestroyed.invoke(obj3, Reflect.EMPTY_ARGS))) {
+                    this.destroyTile.invoke(obj3, Reflect.EMPTY_ARGS);
                 }
             } catch (Exception e) {
                 if (obj2 == null) {
@@ -725,10 +725,10 @@ final class CombinedEditorTiles {
         final Object targetVm = vm;
         try {
             final Object source = this.currentTiles.get(targetVm);
-            final int userId = ((Integer) this.flowValue.invoke(this.currentUser.invoke(source, new Object[0]), new Object[0])).intValue();
-            final Context context = (Context) this.flowValue.invoke(this.userContext.invoke(source, new Object[0]), new Object[0]);
-            Object factory = Reflect.method(this.runtime.graph.getClass(), "oplusTileQueryHelperFactory", new Class[0]).invoke(this.runtime.graph, new Object[0]);
-            final Object helper = factory.getClass().getMethod("create", new Class[0]).invoke(factory, new Object[0]);
+            final int userId = ((Integer) this.flowValue.invoke(this.currentUser.invoke(source, Reflect.EMPTY_ARGS), Reflect.EMPTY_ARGS)).intValue();
+            final Context context = (Context) this.flowValue.invoke(this.userContext.invoke(source, Reflect.EMPTY_ARGS), Reflect.EMPTY_ARGS);
+            Object factory = Reflect.method(this.runtime.graph.getClass(), "oplusTileQueryHelperFactory", new Class[0]).invoke(this.runtime.graph, Reflect.EMPTY_ARGS);
+            final Object helper = factory.getClass().getMethod("create", new Class[0]).invoke(factory, Reflect.EMPTY_ARGS);
             final Handler bgHandler = (Handler) this.queryHandler.get(helper);
             final Session warmSession = new Session(targetVm, source, context, userId, helper);
             this.warming = true;
@@ -770,7 +770,7 @@ final class CombinedEditorTiles {
                 }
             }));
             this.runtime.main.postDelayed(finishWarm, QUERY_TIMEOUT_MS);
-            this.query.invoke(helper, new Object[0]);
+            this.query.invoke(helper, Reflect.EMPTY_ARGS);
             if (bgHandler != null) {
                 bgHandler.postDelayed(new Runnable() {
                     @Override
@@ -982,7 +982,7 @@ final class CombinedEditorTiles {
         boolean current() {
             if (CombinedEditorTiles.this.session == this && this.owner.get() != null && CombinedEditorTiles.this.runtime.combinedQs.layout.hasCombinedGrid() && ((this.opened || CombinedEditorTiles.this.runtime.combinedQs.layout.gridVisible()) && !CombinedEditorTiles.this.runtime.locked() && this.configuration.equals(this.context.getResources().getConfiguration()))) {
                 try {
-                    if (this.user == ((Integer) CombinedEditorTiles.this.flowValue.invoke(CombinedEditorTiles.this.currentUser.invoke(this.source, new Object[0]), new Object[0])).intValue()) {
+                    if (this.user == ((Integer) CombinedEditorTiles.this.flowValue.invoke(CombinedEditorTiles.this.currentUser.invoke(this.source, Reflect.EMPTY_ARGS), Reflect.EMPTY_ARGS)).intValue()) {
                         return true;
                     }
                 } catch (Exception unused) {
@@ -999,7 +999,7 @@ final class CombinedEditorTiles {
             }
             this.opened = true;
             try {
-                CombinedEditorTiles.this.startOriginal.invoke(obj, new Object[0]);
+                CombinedEditorTiles.this.startOriginal.invoke(obj, Reflect.EMPTY_ARGS);
             } catch (Throwable th) {
                 CombinedEditorTiles.this.status = "could not open editor: " + th;
                 CombinedEditorTiles.this.runtime.module.log(5, "ColorOSNative-Panels", "Native tile editor", th);
@@ -1037,7 +1037,7 @@ final class CombinedEditorTiles {
                     CombinedEditorTiles.this.runtime.module.log(5, "ColorOSNative-Panels", "Destroy unfinished editor query tiles", e8);
                 } finally {
                     try {
-                        CombinedEditorTiles.this.clearQuery.invoke(obj, new Object[0]);
+                        CombinedEditorTiles.this.clearQuery.invoke(obj, Reflect.EMPTY_ARGS);
                     } catch (Exception e9) {
                         CombinedEditorTiles.this.runtime.module.log(5, "ColorOSNative-Panels", "Clear editor query cache", e9);
                     }

@@ -77,7 +77,7 @@ final class WifiBridge {
     public /* synthetic */ Object lambda$installCarrierRouting$2(XposedInterface.Chain chain) throws Throwable {
         Object objProceed = chain.proceed();
         if (this.carrierLookup.get() != null) {
-            this.r.note(PanelIds.string.wifi_pause, new Object[0]);
+            this.r.note(PanelIds.string.wifi_pause, Reflect.EMPTY_ARGS);
         }
         return objProceed;
     }
@@ -232,12 +232,12 @@ final class WifiBridge {
             Object objInvoke = Reflect.invoke(Reflect.method(obj2.getClass(), "create", Context.class, WifiBridge.this.r.type("androidx.lifecycle.Lifecycle"), clsType2, String.class), obj2, (Context) Reflect.get(this.controller, "mContext"), this.lifecycle, objNewProxyInstance, "ColorOSNative-Panels");
             this.tracker = objInvoke;
             if (objInvoke == null) {
-                throw new IllegalStateException(WifiBridge.this.r.text(PanelIds.string.wifi_create_error, new Object[0]));
+                throw new IllegalStateException(WifiBridge.this.r.text(PanelIds.string.wifi_create_error, Reflect.EMPTY_ARGS));
             }
             this.worker = (Handler) Reflect.get(objInvoke, "mWorkerHandler");
             try { state("RESUMED"); } catch (Throwable _t) { throw Reflect.sneaky(_t); }
             schedulePublish();
-            WifiBridge.this.r.note(PanelIds.string.wifi_start, new Object[0]);
+            WifiBridge.this.r.note(PanelIds.string.wifi_start, Reflect.EMPTY_ARGS);
         }
 
         public /* synthetic */ Object lambda$start$1(Object obj, Method method, Object[] objArr) throws Throwable {
@@ -323,7 +323,7 @@ final class WifiBridge {
             if (handler != null && handler.getLooper() != Looper.getMainLooper()) {
                 this.worker.getLooper().quitSafely();
             }
-            WifiBridge.this.r.note(PanelIds.string.wifi_stop, new Object[0]);
+            WifiBridge.this.r.note(PanelIds.string.wifi_stop, Reflect.EMPTY_ARGS);
         }
     }
 }

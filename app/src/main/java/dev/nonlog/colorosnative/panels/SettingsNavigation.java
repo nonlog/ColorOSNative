@@ -35,7 +35,7 @@ final class SettingsNavigation {
         if (intentRedirect == intent) {
             return chain.proceed();
         }
-        this.r.note(intentRedirect.getComponent() == null ? PanelIds.string.wifi_settings : PanelIds.string.network_settings, new Object[0]);
+        this.r.note(intentRedirect.getComponent() == null ? PanelIds.string.wifi_settings : PanelIds.string.network_settings, Reflect.EMPTY_ARGS);
         return chain.proceed(new Object[]{intentRedirect, chain.getArg(1)});
     }
 }

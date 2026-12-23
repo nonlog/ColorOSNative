@@ -384,14 +384,14 @@ final class HomeStatusBattery extends FrameLayout implements ViewTreeObserver.On
         if (!this.failed && this.original.getVisibility() != 8) {
             View view = this.icon.getVisibility() == 0 ? this.icon : this.oldStyle;
             try {
-                Object objInvoke = this.currentIcon.invoke(this.original, new Object[0]);
+                Object objInvoke = this.currentIcon.invoke(this.original, Reflect.EMPTY_ARGS);
                 if (objInvoke == null) {
                     iIntValue = this.lastForeground;
                     if (iIntValue == 0) {
                         iIntValue = -1;
                     }
                 } else {
-                    iIntValue = ((Integer) this.tintColor.invoke(objInvoke, new Object[0])).intValue();
+                    iIntValue = ((Integer) this.tintColor.invoke(objInvoke, Reflect.EMPTY_ARGS)).intValue();
                 }
                 StatusBarBatteryTint statusBarBatteryTint = this.statusTint;
                 if (statusBarBatteryTint != null) {

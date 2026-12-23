@@ -97,11 +97,11 @@ final class MediaCarouselCorners {
         final Method method = clsType.getMethod("getCards", new Class[0]);
         final Field field3 = Reflect.field(clsType3, "isCarouselScrollingEnabled");
         final Method method2 = panelRuntime.type("androidx.compose.ui.graphics.GraphicsLayerScope").getMethod("setShape", panelRuntime.type("androidx.compose.ui.graphics.Shape"));
-        final Object objInvoke = panelRuntime.type("androidx.compose.ui.graphics.RectangleShapeKt").getMethod("getRectangleShape", new Class[0]).invoke(null, new Object[0]);
+        final Object objInvoke = panelRuntime.type("androidx.compose.ui.graphics.RectangleShapeKt").getMethod("getRectangleShape", new Class[0]).invoke(null, Reflect.EMPTY_ARGS);
         final CardCount cardCount = new CardCount() {
             @Override // dev.nonlog.colorosnative.panels.MediaCarouselCorners.CardCount
             public final int get(Object obj) {
-                try { return ((List) method.invoke(obj, new Object[0])).size(); } catch (Throwable _t) { throw Reflect.sneaky(_t); }
+                try { return ((List) method.invoke(obj, Reflect.EMPTY_ARGS)).size(); } catch (Throwable _t) { throw Reflect.sneaky(_t); }
             }
         };
         Objects.requireNonNull(field3);

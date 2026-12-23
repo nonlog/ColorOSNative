@@ -39,7 +39,7 @@ final class SafeScope {
                 }
             }
         }
-        throw new NoSuchMethodException(panelRuntime.text(PanelIds.string.bt_model_error, new Object[0]));
+        throw new NoSuchMethodException(panelRuntime.text(PanelIds.string.bt_model_error, Reflect.EMPTY_ARGS));
     }
 
     private static Object isolated(final PanelRuntime panelRuntime, Object obj) throws Throwable {

@@ -113,7 +113,7 @@ final class PrivacyPanel {
             if (dialog == null || !dialog.isShowing()) {
                 this.r.message(PanelIds.string.privacy_empty);
             } else {
-                this.r.note(PanelIds.string.privacy_opened, new Object[0]);
+                this.r.note(PanelIds.string.privacy_opened, Reflect.EMPTY_ARGS);
             }
             this.pending = null;
         }

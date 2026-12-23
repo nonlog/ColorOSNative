@@ -157,9 +157,9 @@ final class HomeBatteryHook {
                     if (childAt.getVisibility() == 0 && childAt.getWidth() > 0 && this.getSlot.getDeclaringClass().isInstance(childAt)) {
                         int i = this.stateTag;
                         Object tag = i == 0 ? null : childAt.getTag(i);
-                        int i2 = this.visibleState.getDeclaringClass().isInstance(tag) ? this.visibleState.getInt(tag) : ((Integer) this.displayedState.invoke(childAt, new Object[0])).intValue();
+                        int i2 = this.visibleState.getDeclaringClass().isInstance(tag) ? this.visibleState.getInt(tag) : ((Integer) this.displayedState.invoke(childAt, Reflect.EMPTY_ARGS)).intValue();
                         if (i2 != 2) {
-                            str = i2 == 0 ? (String) this.getSlot.invoke(childAt, new Object[0]) : "dot";
+                            str = i2 == 0 ? (String) this.getSlot.invoke(childAt, Reflect.EMPTY_ARGS) : "dot";
                             if (i2 != 0 || (!mobileSlot(str) && !this.mobileType.isInstance(childAt))) {
                                 break;
                                 

@@ -309,7 +309,7 @@ final class CombinedStatusIcons implements View.OnAttachStateChangeListener {
         for (int i = 0; i < this.icons.getChildCount(); i++) {
             View childAt = this.icons.getChildAt(i);
             try {
-                String str = (String) this.getSlot.invoke(childAt, new Object[0]);
+                String str = (String) this.getSlot.invoke(childAt, Reflect.EMPTY_ARGS);
                 if (HomeBatteryHook.mobileSlot(str)) {
                     if (sb.length() > 0) {
                         sb.append(',');

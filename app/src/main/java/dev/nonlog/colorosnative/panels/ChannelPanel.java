@@ -85,7 +85,7 @@ final class ChannelPanel {
             }
             Object objProvider = this.r.provider("channelEditorDialogControllerProvider");
             Class<?> clsType = this.r.type("com.android.systemui.statusbar.notification.row.ChannelEditorDialog$Builder");
-            Object objNewInstance = objProvider.getClass().getConstructor(this.r.type("com.android.systemui.shade.domain.interactor.ShadeDialogContextInteractor"), this.r.type("android.app.INotificationManager"), clsType).newInstance(Reflect.get(objProvider, "shadeDialogContextInteractor"), Reflect.get(objProvider, "noMan"), clsType.getConstructor(new Class[0]).newInstance(new Object[0]));
+            Object objNewInstance = objProvider.getClass().getConstructor(this.r.type("com.android.systemui.shade.domain.interactor.ShadeDialogContextInteractor"), this.r.type("android.app.INotificationManager"), clsType).newInstance(Reflect.get(objProvider, "shadeDialogContextInteractor"), Reflect.get(objProvider, "noMan"), clsType.getConstructor(new Class[0]).newInstance(Reflect.EMPTY_ARGS));
             Class<?> clsType2 = this.r.type("com.android.systemui.statusbar.notification.row.NotificationInfo$OnSettingsClickListener");
             final Object objProvider2 = this.r.provider("notificationGutsManagerProvider");
             final Method method = Reflect.method(objProvider2.getClass(), "startAppNotificationSettingsActivity", String.class, Integer.TYPE, NotificationChannel.class, this.r.type("com.android.systemui.statusbar.notification.row.ExpandableNotificationRow"));
@@ -103,7 +103,7 @@ final class ChannelPanel {
             } catch (RuntimeException e) {
                 this.r.note(PanelIds.string.haptic_error, e.getClass().getSimpleName());
             }
-            this.r.note(PanelIds.string.channels_open, new Object[0]);
+            this.r.note(PanelIds.string.channels_open, Reflect.EMPTY_ARGS);
             return true;
         } catch (PackageManager.NameNotFoundException unused) {
             return false;

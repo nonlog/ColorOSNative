@@ -57,7 +57,7 @@ final class RecorderPanelMotion {
         PanelRuntime.Work work = new PanelRuntime.Work() {
             @Override // dev.nonlog.colorosnative.panels.PanelRuntime.Work
             public final Object run() throws Throwable {
-                return method.invoke(field2.get(thisObject), new Object[0]);
+                return method.invoke(field2.get(thisObject), Reflect.EMPTY_ARGS);
             }
         };
         Objects.requireNonNull(chain);

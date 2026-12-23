@@ -18,7 +18,7 @@ final class StatusBarBatteryTint {
 
     StatusBarBatteryTint(PanelRuntime panelRuntime, View view) throws Throwable {
         this.host = view;
-        this.dispatcher = panelRuntime.type("com.android.systemui.display.dagger.SystemUIDisplaySubcomponent").getMethod("getDarkIconDispatcher", new Class[0]).invoke(panelRuntime.type("com.android.app.displaylib.PerDisplayRepository").getMethod("get", Integer.TYPE).invoke(panelRuntime.provider("provideDisplayComponentRepositoryProvider"), Integer.valueOf(view.getDisplay().getDisplayId())), new Object[0]);
+        this.dispatcher = panelRuntime.type("com.android.systemui.display.dagger.SystemUIDisplaySubcomponent").getMethod("getDarkIconDispatcher", new Class[0]).invoke(panelRuntime.type("com.android.app.displaylib.PerDisplayRepository").getMethod("get", Integer.TYPE).invoke(panelRuntime.provider("provideDisplayComponentRepositoryProvider"), Integer.valueOf(view.getDisplay().getDisplayId())), Reflect.EMPTY_ARGS);
         Class<?> clsType = panelRuntime.type("com.android.systemui.plugins.DarkIconDispatcher");
         Class<?> clsType2 = panelRuntime.type(clsType.getName() + "$DarkReceiver");
         this.getTint = clsType.getMethod("getTint", Collection.class, View.class, Integer.TYPE);

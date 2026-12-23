@@ -67,7 +67,7 @@ final class CalculatorLaunch {
             return true;
         }
         try {
-            Context context = (Context) method.invoke(field.get(chain.getThisObject()), new Object[0]);
+            Context context = (Context) method.invoke(field.get(chain.getThisObject()), Reflect.EMPTY_ARGS);
             if (context == null || context.getPackageManager().getLaunchIntentForPackage(GOOGLE) == null) {
                 z = false;
             }
@@ -90,7 +90,7 @@ final class CalculatorLaunch {
                 return chain.proceed();
             }
         }
-        Object objInvoke = method.invoke(thisObject, new Object[0]);
+        Object objInvoke = method.invoke(thisObject, Reflect.EMPTY_ARGS);
         if (field4.getBoolean(objInvoke) || field5.getInt(objInvoke) == 0) {
             return chain.proceed();
         }
@@ -103,10 +103,10 @@ final class CalculatorLaunch {
         } else {
             obj = thisObject;
         }
-        Context context = (Context) method2.invoke(obj, new Object[0]);
+        Context context = (Context) method2.invoke(obj, Reflect.EMPTY_ARGS);
         Intent intentLauncher = launcher(context.getPackageManager(), z);
         if (intentLauncher != null) {
-            method3.invoke(field7.get(thisObject), intentLauncher, 0, null, null, (UserHandle) method4.invoke(context, new Object[0]));
+            method3.invoke(field7.get(thisObject), intentLauncher, 0, null, null, (UserHandle) method4.invoke(context, Reflect.EMPTY_ARGS));
             return null;
         }
         return chain.proceed();

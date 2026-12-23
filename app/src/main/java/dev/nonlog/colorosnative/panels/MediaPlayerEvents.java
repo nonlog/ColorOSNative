@@ -61,7 +61,7 @@ final class MediaPlayerEvents {
             }, new Notification() {
                 @Override // dev.nonlog.colorosnative.panels.MediaPlayerEvents.Notification
                 public final void send() throws IllegalAccessException, InvocationTargetException {
-                    method2.invoke(obj, method3.invoke(null, new Object[0]), List.of());
+                    method2.invoke(obj, method3.invoke(null, Reflect.EMPTY_ARGS), List.of());
                 }
             });
         }
@@ -69,7 +69,7 @@ final class MediaPlayerEvents {
     }
 
     static /* synthetic */ List lambda$install$0(Method method, Object obj) throws Throwable {
-        return (List) method.invoke(obj, new Object[0]);
+        return (List) method.invoke(obj, Reflect.EMPTY_ARGS);
     }
 
     Object playerManager(Object obj) throws IllegalAccessException {

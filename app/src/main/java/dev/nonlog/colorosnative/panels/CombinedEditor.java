@@ -51,7 +51,7 @@ final class CombinedEditor {
         if (cached != null) {
             return cached;
         }
-        Object tileVm = method.invoke(cell, new Object[0]);
+        Object tileVm = method.invoke(cell, Reflect.EMPTY_ARGS);
         if (tileVm == null) {
             return chain.proceed();
         }
@@ -60,8 +60,8 @@ final class CombinedEditor {
             CELL_KEY_CACHE.put(cell, cachedVm);
             return cachedVm;
         }
-        Object tileSpec = method3.invoke(tileVm, new Object[0]);
-        String strItemKey = tileSpec == null ? null : itemKey((String) method2.invoke(tileSpec, new Object[0]));
+        Object tileSpec = method3.invoke(tileVm, Reflect.EMPTY_ARGS);
+        String strItemKey = tileSpec == null ? null : itemKey((String) method2.invoke(tileSpec, Reflect.EMPTY_ARGS));
         if (strItemKey == null) {
             return chain.proceed();
         }

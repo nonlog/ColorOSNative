@@ -50,8 +50,8 @@ final class BatteryFrameSize {
 
     static BatteryFrameSize read(PanelRuntime panelRuntime) throws ReflectiveOperationException {
         Object obj = panelRuntime.type("com.android.systemui.statusbar.pipeline.battery.shared.ui.BatteryFrame").getField("INSTANCE").get(null);
-        Object objInvoke = Reflect.method(obj.getClass(), "getBodyPathSpec", new Class[0]).invoke(obj, new Object[0]);
-        Object objInvoke2 = Reflect.method(obj.getClass(), "getCapPathSpec", new Class[0]).invoke(obj, new Object[0]);
+        Object objInvoke = Reflect.method(obj.getClass(), "getBodyPathSpec", new Class[0]).invoke(obj, Reflect.EMPTY_ARGS);
+        Object objInvoke2 = Reflect.method(obj.getClass(), "getCapPathSpec", new Class[0]).invoke(obj, Reflect.EMPTY_ARGS);
         return new BatteryFrameSize(objInvoke.getClass().getField("viewportWidth").getFloat(objInvoke), objInvoke.getClass().getField("viewportHeight").getFloat(objInvoke), objInvoke2.getClass().getField("viewportWidth").getFloat(objInvoke2));
     }
 

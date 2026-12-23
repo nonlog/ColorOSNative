@@ -107,7 +107,7 @@ final class ModesPanel {
         Method method = Reflect.method(objProvider.getClass(), "getCurrentTileModel", clsType);
         final Method method2 = Reflect.method(objProvider2.getClass(), "handleToggleClick", clsType2, clsType);
         Object obj = this.r.type("kotlin.coroutines.intrinsics.CoroutineSingletons").getField("COROUTINE_SUSPENDED").get(null);
-        final Object objInvoke = Reflect.invoke(Reflect.method(this.r.type("kotlinx.coroutines.Dispatchers"), "getMain", new Class[0]), null, new Object[0]);
+        final Object objInvoke = Reflect.invoke(Reflect.method(this.r.type("kotlinx.coroutines.Dispatchers"), "getMain", new Class[0]), null, Reflect.EMPTY_ARGS);
         Result result = new Result() {
             @Override // dev.nonlog.colorosnative.panels.ModesPanel.Result
             public final void accept(Object obj2) throws Throwable {
@@ -183,7 +183,7 @@ final class ModesPanel {
 
     void show(Object obj) throws Throwable {
         if (Looper.myLooper() != Looper.getMainLooper()) {
-            throw new IllegalStateException(this.r.text(PanelIds.string.modes_thread, new Object[0]));
+            throw new IllegalStateException(this.r.text(PanelIds.string.modes_thread, Reflect.EMPTY_ARGS));
         }
         if (this.delegate == null) {
             this.delegate = this.r.provider("modesDialogDelegateProvider");
@@ -195,7 +195,7 @@ final class ModesPanel {
             }
             this.ownedDialog = dialog;
             this.r.motion.showFromTile(dialog, obj, this.delegate, "configure_priority_modes");
-            this.r.note(PanelIds.string.modes_open, new Object[0]);
+            this.r.note(PanelIds.string.modes_open, Reflect.EMPTY_ARGS);
         }
     }
 
@@ -209,11 +209,11 @@ final class ModesPanel {
         if (packageManager.resolveActivity(intentMain, 65536) == null) {
             intentMain = OosModesSettings.explicitMain();
             if (packageManager.resolveActivity(intentMain, 0) == null) {
-                throw new IllegalStateException(this.r.text(PanelIds.string.modes_error, new Object[0]));
+                throw new IllegalStateException(this.r.text(PanelIds.string.modes_error, Reflect.EMPTY_ARGS));
             }
         }
         Reflect.invoke(Reflect.method(this.r.type(DELEGATE), "access$actualLaunchFromDialog", this.r.type(DELEGATE), Intent.class), null, this.delegate, intentMain);
-        this.r.note(PanelIds.string.modes_settings, new Object[0]);
+        this.r.note(PanelIds.string.modes_settings, Reflect.EMPTY_ARGS);
     }
 
     void dismiss() {

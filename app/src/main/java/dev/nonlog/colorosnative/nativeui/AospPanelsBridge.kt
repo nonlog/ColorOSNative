@@ -2695,6 +2695,7 @@ object AospPanelsBridge {
         val targetSurface = resolveCardColorForSurface(ctx, onKg)
 
         val wantKgBlur = onKg &&
+            !cachedDozingState &&
             shelf.visibility == View.VISIBLE &&
             shelf.isShown &&
             isLockscreenCardTransparencyEnabled() &&
@@ -2754,20 +2755,21 @@ object AospPanelsBridge {
             cap
         }
 
-        baseGrad.cornerRadii = targetRadii
-        baseGrad.setColor(targetSurface)
+        setGradientRadiiIfChanged(baseGrad, targetRadii)
+        if (baseGrad.color?.defaultColor != targetSurface) {
+            baseGrad.setColor(targetSurface)
+        }
+        val hCache = shelfBgHandles ?: resolveShelfBgHandles(bgNormal.javaClass).also { shelfBgHandles = it }
         runCatching {
-            val bgCls = bgNormal.javaClass
-            runCatching { bgCls.getMethod("setActualWidth", Int::class.javaPrimitiveType).invoke(bgNormal, w) }
-            runCatching { bgCls.getMethod("setActualHeight", Int::class.javaPrimitiveType).invoke(bgNormal, h) }
-            runCatching { bgCls.getMethod("setClipTopAmount", Int::class.javaPrimitiveType).invoke(bgNormal, 0) }
-            runCatching { bgCls.getMethod("setClipBottomAmount", Int::class.javaPrimitiveType).invoke(bgNormal, 0) }
-            runCatching { bgCls.getDeclaredField("mTopOverlap").apply { isAccessible = true }.setInt(bgNormal, 0) }
-            runCatching { bgCls.getDeclaredField("mBottomOverlap").apply { isAccessible = true }.setInt(bgNormal, 0) }
-            runCatching { bgCls.getDeclaredField("mBottomIsRounded").apply { isAccessible = true }.setBoolean(bgNormal, true) }
-            runCatching { bgCls.getDeclaredField("mTintColor").apply { isAccessible = true }.setInt(bgNormal, targetSurface) }
-            runCatching {
-                val radiiField = bgCls.getDeclaredField("mCornerRadii").apply { isAccessible = true }
+            hCache.setActualWidth?.invoke(bgNormal, w)
+            hCache.setActualHeight?.invoke(bgNormal, h)
+            hCache.setClipTopAmount?.invoke(bgNormal, 0)
+            hCache.setClipBottomAmount?.invoke(bgNormal, 0)
+            hCache.topOverlapField?.setInt(bgNormal, 0)
+            hCache.bottomOverlapField?.setInt(bgNormal, 0)
+            hCache.bottomIsRoundedField?.setBoolean(bgNormal, true)
+            hCache.tintColorField?.setInt(bgNormal, targetSurface)
+            hCache.cornerRadiiField?.let { radiiField ->
                 val curRadii = radiiField.get(bgNormal) as? FloatArray
                 if (curRadii != null && curRadii.size == 8) {
                     for (idx in 0 until 8) curRadii[idx] = pillR
@@ -2775,15 +2777,54 @@ object AospPanelsBridge {
                     radiiField.set(bgNormal, targetRadii)
                 }
             }
-            runCatching {
-                val ext = bgCls.getDeclaredField("mExt").apply { isAccessible = true }.get(bgNormal)
-                val proxy = ext?.javaClass?.methods?.firstOrNull { it.name == "getViewBlurProxy" && it.parameterCount == 0 }?.invoke(ext)
-                proxy?.javaClass?.methods?.firstOrNull { it.name == "setBlurEnabled" && it.parameterCount == 1 }?.invoke(proxy, false)
+            hCache.extField?.get(bgNormal)?.let { ext ->
+                val getProxy = hCache.getViewBlurProxy ?: ext.javaClass.methods.firstOrNull {
+                    it.name == "getViewBlurProxy" && it.parameterCount == 0
+                }?.apply { isAccessible = true }.also { hCache.getViewBlurProxy = it }
+                val proxy = getProxy?.invoke(ext)
+                if (proxy != null) {
+                    val setEnabled = hCache.setBlurEnabled ?: proxy.javaClass.methods.firstOrNull {
+                        it.name == "setBlurEnabled" && it.parameterCount == 1
+                    }?.apply { isAccessible = true }.also { hCache.setBlurEnabled = it }
+                    setEnabled?.invoke(proxy, false)
+                }
             }
         }
         installGradientLayerZero(bgNormal, customBgField, rawDrawable, activeLayerZero, w, h)
         bgNormal.invalidate()
     }
+
+    private class ShelfBgHandles(
+        val setActualWidth: Method?,
+        val setActualHeight: Method?,
+        val setClipTopAmount: Method?,
+        val setClipBottomAmount: Method?,
+        val topOverlapField: Field?,
+        val bottomOverlapField: Field?,
+        val bottomIsRoundedField: Field?,
+        val tintColorField: Field?,
+        val cornerRadiiField: Field?,
+        val extField: Field?,
+    ) {
+        @Volatile var getViewBlurProxy: Method? = null
+        @Volatile var setBlurEnabled: Method? = null
+    }
+
+    @Volatile
+    private var shelfBgHandles: ShelfBgHandles? = null
+
+    private fun resolveShelfBgHandles(bgCls: Class<*>): ShelfBgHandles = ShelfBgHandles(
+        setActualWidth = runCatching { bgCls.getMethod("setActualWidth", Int::class.javaPrimitiveType).apply { isAccessible = true } }.getOrNull(),
+        setActualHeight = runCatching { bgCls.getMethod("setActualHeight", Int::class.javaPrimitiveType).apply { isAccessible = true } }.getOrNull(),
+        setClipTopAmount = runCatching { bgCls.getMethod("setClipTopAmount", Int::class.javaPrimitiveType).apply { isAccessible = true } }.getOrNull(),
+        setClipBottomAmount = runCatching { bgCls.getMethod("setClipBottomAmount", Int::class.javaPrimitiveType).apply { isAccessible = true } }.getOrNull(),
+        topOverlapField = runCatching { bgCls.getDeclaredField("mTopOverlap").apply { isAccessible = true } }.getOrNull(),
+        bottomOverlapField = runCatching { bgCls.getDeclaredField("mBottomOverlap").apply { isAccessible = true } }.getOrNull(),
+        bottomIsRoundedField = runCatching { bgCls.getDeclaredField("mBottomIsRounded").apply { isAccessible = true } }.getOrNull(),
+        tintColorField = runCatching { bgCls.getDeclaredField("mTintColor").apply { isAccessible = true } }.getOrNull(),
+        cornerRadiiField = runCatching { bgCls.getDeclaredField("mCornerRadii").apply { isAccessible = true } }.getOrNull(),
+        extField = runCatching { bgCls.getDeclaredField("mExt").apply { isAccessible = true } }.getOrNull(),
+    )
 
     /**
      * Styles Heads-Up Notification Banners (`NotificationBackgroundView`) with real `28dp`

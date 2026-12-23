@@ -45,7 +45,7 @@ final class LockscreenQsRelease {
         this.target = clsType7.getMethod("getTargetValue", new Class[0]);
         Class<?> clsType8 = panelRuntime.type("kotlin.jvm.internal.FloatCompanionObject");
         this.converter = Reflect.method(panelRuntime.type("androidx.compose.animation.core.VectorConvertersKt"), "getVectorConverter", clsType8).invoke(null, clsType8.getField("INSTANCE").get(null));
-        this.springSpec = panelRuntime.type("androidx.compose.material3.MotionScheme").getMethod("defaultSpatialSpec", new Class[0]).invoke(Reflect.field(panelRuntime.type("com.android.compose.theme.PlatformThemeKt"), "ExpressiveMotionScheme").get(null), new Object[0]);
+        this.springSpec = panelRuntime.type("androidx.compose.material3.MotionScheme").getMethod("defaultSpatialSpec", new Class[0]).invoke(Reflect.field(panelRuntime.type("com.android.compose.theme.PlatformThemeKt"), "ExpressiveMotionScheme").get(null), Reflect.EMPTY_ARGS);
     }
 
     Curve closing(float f, float f2, float f3, float f4) throws ReflectiveOperationException {
@@ -59,11 +59,11 @@ final class LockscreenQsRelease {
             this.displayDensity = f4;
         }
         Object candidateAnim = this.makeDecay.invoke(null, this.floatDecay, Float.valueOf(f), Float.valueOf(f3));
-        if (((Float) this.target.invoke(candidateAnim, new Object[0])).floatValue() > f2 || !((Boolean) this.preferDecay.invoke(null, this.springSpec, this.decaySpec, Float.valueOf(f), Float.valueOf(f2), Float.valueOf(f3))).booleanValue()) {
+        if (((Float) this.target.invoke(candidateAnim, Reflect.EMPTY_ARGS)).floatValue() > f2 || !((Boolean) this.preferDecay.invoke(null, this.springSpec, this.decaySpec, Float.valueOf(f), Float.valueOf(f2), Float.valueOf(f3))).booleanValue()) {
             candidateAnim = this.makeSpring.invoke(null, this.springSpec, this.converter, Float.valueOf(f), Float.valueOf(f2), Float.valueOf(f3));
         }
         final Object objInvoke = candidateAnim;
-        return Curve.sample(f, f2, ((Long) this.duration.invoke(objInvoke, new Object[0])).longValue(), new Position() {
+        return Curve.sample(f, f2, ((Long) this.duration.invoke(objInvoke, Reflect.EMPTY_ARGS)).longValue(), new Position() {
             @Override // dev.nonlog.colorosnative.panels.LockscreenQsRelease.Position
             public final float at(long j) {
                 try { return lambda$closing$0(objInvoke, j); } catch (Throwable _t) { throw Reflect.sneaky(_t); }

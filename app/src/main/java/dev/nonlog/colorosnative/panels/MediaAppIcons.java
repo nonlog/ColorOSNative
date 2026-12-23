@@ -28,7 +28,7 @@ final class MediaAppIcons {
         final Class<?> clsType3 = panelRuntime.type(clsType2.getName() + "$Loaded");
         Method declaredMethod2 = panelRuntime.type("com.android.systemui.common.ui.compose.IconKt").getDeclaredMethod("Icon-FNF3uiM", clsType2, panelRuntime.type("androidx.compose.ui.Modifier"), Long.TYPE, cls, Integer.TYPE, Integer.TYPE);
         Object obj = panelRuntime.type("androidx.compose.ui.graphics.Color").getField("Companion").get(null);
-        final long jLongValue = ((Long) obj.getClass().getMethod("getUnspecified-0d7_KjU", new Class[0]).invoke(obj, new Object[0])).longValue();
+        final long jLongValue = ((Long) obj.getClass().getMethod("getUnspecified-0d7_KjU", new Class[0]).invoke(obj, Reflect.EMPTY_ARGS)).longValue();
         Method declaredMethod3 = panelRuntime.type("com.android.systemui.media.remedia.ui.compose.MediaKt$$ExternalSyntheticLambda5").getDeclaredMethod("invoke", Object.class, Object.class, Object.class);
         panelRuntime.module.hook(declaredMethod).setId("native-panels:media-app-icon-source").setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(new XposedInterface.Hooker() {
             public final Object intercept(XposedInterface.Chain chain) throws Throwable {

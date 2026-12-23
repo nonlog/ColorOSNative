@@ -136,7 +136,7 @@ final class CombinedHaptics {
         if (!zEquals && !"CLICKED".equals(strName)) {
             return chain.proceed();
         }
-        Object objInvoke = method.invoke(field.get(thisObject), new Object[0]);
+        Object objInvoke = method.invoke(field.get(thisObject), Reflect.EMPTY_ARGS);
         if (field2.getInt(objInvoke) == 0 || field3.getBoolean(objInvoke)) {
             return null;
         }

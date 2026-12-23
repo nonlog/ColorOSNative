@@ -153,7 +153,7 @@ final class NotificationOverlayCorners {
         if (obj == null) {
             throw new IllegalStateException("missing " + str);
         }
-        return method(obj, str, false).invoke(obj, new Object[0]);
+        return method(obj, str, false).invoke(obj, Reflect.EMPTY_ARGS);
     }
 
     static /* synthetic */ Map lambda$method$0(Class cls) throws Throwable {
@@ -354,7 +354,7 @@ final class NotificationOverlayCorners {
             if (obj == null) {
                 return false;
             }
-            float fFloatValue = ((Number) this.getter.invoke(obj, new Object[0])).floatValue();
+            float fFloatValue = ((Number) this.getter.invoke(obj, Reflect.EMPTY_ARGS)).floatValue();
             if (!this.owned || !NotificationOverlayCorners.same(fFloatValue, this.written)) {
                 this.original = fFloatValue;
             }
@@ -376,7 +376,7 @@ final class NotificationOverlayCorners {
                 return false;
             }
             try {
-                float fFloatValue = ((Number) this.getter.invoke(obj, new Object[0])).floatValue();
+                float fFloatValue = ((Number) this.getter.invoke(obj, Reflect.EMPTY_ARGS)).floatValue();
                 if (NotificationOverlayCorners.same(fFloatValue, this.written) && !NotificationOverlayCorners.same(fFloatValue, this.original)) {
                     this.setter.invoke(obj, Float.valueOf(this.original));
                     return true;

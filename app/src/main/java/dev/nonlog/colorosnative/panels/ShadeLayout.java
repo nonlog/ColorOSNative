@@ -173,7 +173,7 @@ final class ShadeLayout {
         try {
             Class<?> clsType2 = this.runtime.type("androidx.compose.runtime.Composer");
             this.consume = clsType2.getMethod("consume", this.runtime.type("androidx.compose.runtime.CompositionLocal"));
-            this.localView = this.runtime.type("androidx.compose.ui.platform.AndroidCompositionLocals_androidKt").getMethod("getLocalView", new Class[0]).invoke(null, new Object[0]);
+            this.localView = this.runtime.type("androidx.compose.ui.platform.AndroidCompositionLocals_androidKt").getMethod("getLocalView", new Class[0]).invoke(null, Reflect.EMPTY_ARGS);
             this.runtime.module.hook(this.runtime.type("androidx.compose.ui.res.PrimitiveResources_androidKt").getMethod("dimensionResource", Integer.TYPE, clsType2, Integer.TYPE)).setId("native-panels:shade-tile-dimensions").intercept(new XposedInterface.Hooker() {
                 public final Object intercept(XposedInterface.Chain chain) throws Throwable {
                     return lambda$install$6(chain);
@@ -256,7 +256,7 @@ final class ShadeLayout {
         if (thisObject != this.model.get()) {
             return Float.valueOf(fFloatValue);
         }
-        float fFloatValue2 = ((Float) method.invoke(thisObject, new Object[0])).floatValue();
+        float fFloatValue2 = ((Float) method.invoke(thisObject, Reflect.EMPTY_ARGS)).floatValue();
         if (this.lockedShade) {
             return Float.valueOf(CombinedQsExpansion.lockedProgress(fFloatValue, fFloatValue2));
         }
@@ -297,7 +297,7 @@ final class ShadeLayout {
         if (shadeDecor != null && chain.getThisObject() == this.model.get()) {
             Object obj = this.headerSize;
             if (obj != null && (method = this.readHeaderSize) != null) {
-                method.invoke(obj, new Object[0]);
+                method.invoke(obj, Reflect.EMPTY_ARGS);
             }
             boolean zSplitLayout = shadeDecor.splitLayout();
             if (this.measuringExpanded) {
@@ -384,7 +384,7 @@ final class ShadeLayout {
         this.measuringStackedGrid = false;
         ShadeDecor shadeDecorCompositionOwner = compositionOwner(chain.getArg(0));
         Object obj = this.model.get();
-        if (shadeDecorCompositionOwner != null && !shadeDecorCompositionOwner.splitLayout() && obj != null && ((Boolean) method.invoke(obj, new Object[0])).booleanValue()) {
+        if (shadeDecorCompositionOwner != null && !shadeDecorCompositionOwner.splitLayout() && obj != null && ((Boolean) method.invoke(obj, Reflect.EMPTY_ARGS)).booleanValue()) {
             fFloatValue = Math.min(fFloatValue, 8.0f);
         }
         return Float.valueOf(fFloatValue);
@@ -631,7 +631,7 @@ final class ShadeLayout {
     static /* synthetic */ ShadeDecor.ButtonColors lambda$tileColorReader$15(Method method, Object obj, Method method2, Method method3, Method method4, Method method5, Object obj2) throws Throwable {
         Object objInvoke = method.invoke(obj, obj2, 0);
         Object objInvoke2 = method2.invoke(obj, obj2, 0);
-        return new ShadeDecor.ButtonColors(((Integer) method3.invoke(null, method4.invoke(objInvoke, new Object[0]))).intValue(), ((Integer) method3.invoke(null, method5.invoke(objInvoke, new Object[0]))).intValue(), ((Integer) method3.invoke(null, method4.invoke(objInvoke2, new Object[0]))).intValue(), ((Integer) method3.invoke(null, method5.invoke(objInvoke2, new Object[0]))).intValue());
+        return new ShadeDecor.ButtonColors(((Integer) method3.invoke(null, method4.invoke(objInvoke, Reflect.EMPTY_ARGS))).intValue(), ((Integer) method3.invoke(null, method5.invoke(objInvoke, Reflect.EMPTY_ARGS))).intValue(), ((Integer) method3.invoke(null, method4.invoke(objInvoke2, Reflect.EMPTY_ARGS))).intValue(), ((Integer) method3.invoke(null, method5.invoke(objInvoke2, Reflect.EMPTY_ARGS))).intValue());
     }
 
     private void installInlineButton(Class<?> cls, Class<?> cls2, Class<?> cls3) throws ReflectiveOperationException {
@@ -639,7 +639,7 @@ final class ShadeLayout {
         Class<?> clsType2 = this.runtime.type("androidx.compose.ui.Alignment");
         Object obj = cls2.getField("Companion").get(null);
         Object obj2 = clsType2.getField("Companion").get(null);
-        Object objInvoke = obj2.getClass().getMethod("getCenterEnd", new Class[0]).invoke(obj2, new Object[0]);
+        Object objInvoke = obj2.getClass().getMethod("getCenterEnd", new Class[0]).invoke(obj2, Reflect.EMPTY_ARGS);
         Class<?> clsType3 = this.runtime.type("androidx.compose.foundation.layout.BoxScopeInstance");
         final Object objInvoke2 = this.runtime.type("androidx.compose.foundation.layout.SizeKt").getMethod("size-3ABfNKs", cls2, Float.TYPE).invoke(null, clsType3.getMethod("align", cls2, clsType2).invoke(clsType3.getField("INSTANCE").get(null), obj, objInvoke), Float.valueOf(48.0f));
         Method method = this.runtime.type("androidx.compose.foundation.layout.PaddingKt").getMethod("padding-qDBjuR0", cls2, Float.TYPE, Float.TYPE, Float.TYPE, Float.TYPE);
@@ -805,7 +805,7 @@ final class ShadeLayout {
         }
     }
 
-    private static final Object[] EMPTY_ARGS = new Object[0];
+    private static final Object[] EMPTY_ARGS = Reflect.EMPTY_ARGS;
     private Field cachedScrollStateField;
     private Method cachedScrollGetValue;
     private Method cachedScrollDispatchDelta;

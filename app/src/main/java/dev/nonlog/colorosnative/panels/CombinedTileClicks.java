@@ -156,7 +156,7 @@ final class CombinedTileClicks {
         if (objInvoke == null) {
             return chain.proceed();
         }
-        Object objInvoke2 = method2.invoke(arg, new Object[0]);
+        Object objInvoke2 = method2.invoke(arg, Reflect.EMPTY_ARGS);
         field3.set(objInvoke2, objInvoke);
         return chain.proceed(new Object[]{objInvoke2});
     }
@@ -231,7 +231,7 @@ final class CombinedTileClicks {
         if (!zRecorderBackend && !available(panelRuntime, strPanelFor)) {
             return chain.proceed();
         }
-        Object objInvoke = method.invoke(thisObject, new Object[0]);
+        Object objInvoke = method.invoke(thisObject, Reflect.EMPTY_ARGS);
         boolean z2 = !shadeLayout.active() || panelRuntime.locked();
         int i = field.getInt(objInvoke);
         boolean z3 = field2.getBoolean(objInvoke);
@@ -289,7 +289,7 @@ final class CombinedTileClicks {
         } else if (!available(panelRuntime, panelFor(str, ""))) {
             return chain.proceed();
         }
-        Object objInvoke = method.invoke(arg, new Object[0]);
+        Object objInvoke = method.invoke(arg, Reflect.EMPTY_ARGS);
         field.setBoolean(objInvoke, true);
         return chain.proceed(new Object[]{objInvoke, chain.getArg(1)});
     }

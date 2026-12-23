@@ -458,7 +458,7 @@ final class SplitShadeChrome {
             if (this.updatePadding == null || i == this.targetPadding) {
                 return;
             }
-            int iIntValue = ((Integer) this.readPadding.invoke(this.list, new Object[0])).intValue();
+            int iIntValue = ((Integer) this.readPadding.invoke(this.list, Reflect.EMPTY_ARGS)).intValue();
             if (this.targetPadding < 0) {
                 this.systemPadding = iIntValue;
             }
@@ -473,7 +473,7 @@ final class SplitShadeChrome {
             if (i >= 0) {
                 this.targetPadding = -1;
                 try {
-                    if (((Integer) this.readPadding.invoke(this.list, new Object[0])).intValue() == i) {
+                    if (((Integer) this.readPadding.invoke(this.list, Reflect.EMPTY_ARGS)).intValue() == i) {
                         float f = this.systemPadding;
                         if (((int) f) != i) {
                             writePadding(f);
