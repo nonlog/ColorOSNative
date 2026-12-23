@@ -11702,6 +11702,7 @@ internal object ColorOs17NotificationFixes {
                 loader
             )?.let { kgMediaClass ->
                 val lastZeroHeightDiagAt = Collections.synchronizedMap(WeakHashMap<Any, Long>())
+                val lastMediaVmRef = java.util.concurrent.atomic.AtomicReference<java.lang.ref.WeakReference<Any>?>(null)
                 val mediaRepoCls = Reflect.findClassIfExists(
                     "com.android.systemui.media.remedia.data.repository.MediaRepositoryImpl",
                     loader
@@ -11709,6 +11710,7 @@ internal object ColorOs17NotificationFixes {
                 mediaRepoCls?.declaredMethods?.firstOrNull {
                     it.name == "getAllowMediaOnLockscreen" && it.parameterCount == 0
                 }?.let { allowLsMethod ->
+                    deoptimizeSafe(allowLsMethod)
                     ModuleRuntime.hookFast("panels:cos17-media-repo-allow-ls", allowLsMethod, XposedInterface.Hooker { chain ->
                         if (!AospPanelsBridge.isPanelFeatureEnabled("media")) return@Hooker chain.proceed()
                         val res = chain.proceed()
@@ -11723,6 +11725,12 @@ internal object ColorOs17NotificationFixes {
                     })
                 }
                 Reflect.findClassIfExists(
+                    "com.android.systemui.media.remedia.ui.compose.MediaKt",
+                    loader
+                )?.declaredMethods?.filter { it.name == "CardCarousel" || it.name == "Media" }?.forEach { m ->
+                    deoptimizeSafe(m)
+                }
+                Reflect.findClassIfExists(
                     "com.android.systemui.media.remedia.ui.viewmodel.MediaViewModel",
                     loader
                 )?.let { mediaVmCls ->
@@ -11730,11 +11738,15 @@ internal object ColorOs17NotificationFixes {
                     mediaVmCls.declaredMethods.firstOrNull {
                         it.name == "isCarouselVisible" && it.parameterCount == 0
                     }?.let { isVisMethod ->
+                        deoptimizeSafe(isVisMethod)
                         ModuleRuntime.hookFast("panels:cos17-media-vm-carousel-vis", isVisMethod, XposedInterface.Hooker { chain ->
+                            val vm = chain.thisObject
+                            if (vm != null) {
+                                lastMediaVmRef.set(java.lang.ref.WeakReference(vm))
+                            }
                             if (!AospPanelsBridge.isPanelFeatureEnabled("media")) return@Hooker chain.proceed()
                             val res = chain.proceed()
                             if (res == false) {
-                                val vm = chain.thisObject
                                 val interactor = runCatching { if (vm != null) interactorField?.get(vm) else null }.getOrNull()
                                 val hasAny = runCatching {
                                     interactor?.let { cachedPublicMethod(it.javaClass, "getHasAnyMedia", 0)?.invoke(it) as? Boolean }
@@ -11957,96 +11969,107 @@ internal object ColorOs17NotificationFixes {
                                 AospPanelsBridge.ensureMediaBridgeStarted()
                             }
                         }
-                        val res = chain.proceed()
-                        if (ctrl != null && AospPanelsBridge.isPanelFeatureEnabled("media")) {
+                        if (isRefresh && ctrl != null && AospPanelsBridge.isPanelFeatureEnabled("media")) {
                             runCatching {
                                 ensureComposeMediaMounted(ctrl)
-                                if (isRefresh) {
-                                    val sbCtrl = getObjectFieldInHierarchy(ctrl, "statusBarStateController")
-                                    val sbState = (sbCtrl?.let { cachedPublicMethod(it.javaClass, "getState", 0)?.invoke(it) as? Number })?.toInt() ?: 0
-                                    val isDozing = (sbCtrl?.let { cachedPublicMethod(it.javaClass, "isDozing", 0)?.invoke(it) as? Boolean }) ?: false
-                                    val bypassCtrl = getObjectFieldInHierarchy(ctrl, "bypassController")
-                                    val bypass = (bypassCtrl?.let { cachedPublicMethod(it.javaClass, "getBypassEnabled", 0)?.invoke(it) as? Boolean }) ?: false
-                                    val hierMgr = getObjectFieldInHierarchy(ctrl, "mediaHierarchyManager")
-                                    val allowLs = (hierMgr?.let { cachedPublicMethod(it.javaClass, "getAllowMediaPlayerOnLockScreen", 0)?.invoke(it) as? Boolean }) ?: true
-                                    val useSplit = (findFieldInHierarchy(ctrl.javaClass, "useSplitShade")?.getBoolean(ctrl)) ?: false
-                                    val onKgState = (sbState == 1 || sbState == 2) && (!useSplit || !isDozing) && !bypass && allowLs
-                                    val qsCollapsed = AospPanelsBridge.currentQsExpansionFraction() <= 0.01f
-                                    if (qsCollapsed && (sbState == 2 || (sbState == 1 && !latestLsAnimatingToExpand && !latestLsCenterActive))) {
-                                        val staleProg = (runCatching { getFullShadeProgressMethod?.invoke(ctrl) }.getOrNull() as? Number)?.toFloat() ?: 0f
-                                        if (staleProg > 0.001f) {
-                                            runCatching { setFullShadeProgressMethod?.invoke(ctrl, 0f) }
-                                        }
+                                val sbCtrl = getObjectFieldInHierarchy(ctrl, "statusBarStateController")
+                                val sbState = (sbCtrl?.let { cachedPublicMethod(it.javaClass, "getState", 0)?.invoke(it) as? Number })?.toInt() ?: 0
+                                val isDozing = (sbCtrl?.let { cachedPublicMethod(it.javaClass, "isDozing", 0)?.invoke(it) as? Boolean }) ?: false
+                                val bypassCtrl = getObjectFieldInHierarchy(ctrl, "bypassController")
+                                val bypass = (bypassCtrl?.let { cachedPublicMethod(it.javaClass, "getBypassEnabled", 0)?.invoke(it) as? Boolean }) ?: false
+                                val ctx = AospPanelsBridge.hostApplicationContext()
+                                val explicitOff = ctx != null && runCatching {
+                                    android.provider.Settings.Secure.getInt(ctx.contentResolver, "media_controls_lock_screen", 1) == 0
+                                }.getOrDefault(false)
+                                val allowLs = !explicitOff
+                                val useSplit = (findFieldInHierarchy(ctrl.javaClass, "useSplitShade")?.getBoolean(ctrl)) ?: false
+                                val onKgState = (sbState == 1 || sbState == 2) && (!useSplit || !isDozing) && !bypass && allowLs
+                                val qsCollapsed = AospPanelsBridge.currentQsExpansionFraction() <= 0.01f
+                                if (qsCollapsed && (sbState == 2 || (sbState == 1 && !latestLsAnimatingToExpand && !latestLsCenterActive))) {
+                                    val staleProg = (runCatching { getFullShadeProgressMethod?.invoke(ctrl) }.getOrNull() as? Number)?.toFloat() ?: 0f
+                                    if (staleProg > 0.001f) {
+                                        runCatching { setFullShadeProgressMethod?.invoke(ctrl, 0f) }
                                     }
-                                    val hostVis = (getObjectFieldInHierarchy(ctrl, "mediaHost")?.let {
-                                        cachedPublicMethod(it.javaClass, "getVisible", 0)?.invoke(it) as? Boolean
-                                    }) ?: false
-                                    val hasMedia = AospPanelsBridge.hasActiveBridgedMedia() || hostVis
-                                    val shouldShow = onKgState && hasMedia
-                                    val curVis = (cachedPublicMethod(ctrl.javaClass, "getVisible", 0)?.invoke(ctrl) as? Boolean) ?: false
-                                    val singlePane = getObjectFieldInHierarchy(ctrl, "singlePaneContainer") as? ViewGroup
-                                    val splitPane = getObjectFieldInHierarchy(ctrl, "splitShadeContainer") as? ViewGroup
-                                    val activePane = if (useSplit) splitPane else singlePane
-                                    val inactivePane = if (useSplit) singlePane else splitPane
-                                    if (shouldShow && (!curVis || activePane?.visibility != View.VISIBLE)) {
-                                        if (!curVis) {
-                                            setVisibleMethod?.invoke(ctrl, true)
-                                        }
+                                }
+                                val hostVis = (getObjectFieldInHierarchy(ctrl, "mediaHost")?.let {
+                                    cachedPublicMethod(it.javaClass, "getVisible", 0)?.invoke(it) as? Boolean
+                                }) ?: false
+                                val hasMedia = AospPanelsBridge.hasActiveBridgedMedia() || hostVis
+                                val shouldShow = onKgState && hasMedia
+                                val curVis = (cachedPublicMethod(ctrl.javaClass, "getVisible", 0)?.invoke(ctrl) as? Boolean) ?: false
+                                val singlePane = getObjectFieldInHierarchy(ctrl, "singlePaneContainer") as? ViewGroup
+                                val splitPane = getObjectFieldInHierarchy(ctrl, "splitShadeContainer") as? ViewGroup
+                                val activePane = if (useSplit) splitPane else singlePane
+                                val inactivePane = if (useSplit) singlePane else splitPane
+                                // Hide OPlus seedling row so it never competes with AOSP Compose media card
+                                runCatching {
+                                    val seedling = getObjectFieldInHierarchy(ctrl, "mediaSeedlingControlEx")
+                                    if (seedling != null) {
+                                        cachedPublicMethod(seedling.javaClass, "setMediaSeedlingItemRowVisibility", 1)?.invoke(seedling, false)
+                                    }
+                                }
+                                var visChanged = false
+                                if (curVis != shouldShow) {
+                                    setVisibleMethod?.invoke(ctrl, shouldShow)
+                                    visChanged = true
+                                }
+                                if (shouldShow) {
+                                    if (activePane?.visibility != View.VISIBLE) {
                                         setVisibility2Method?.invoke(ctrl, View.VISIBLE, activePane)
                                         if (activePane != null && activePane.visibility != View.VISIBLE) {
                                             activePane.visibility = View.VISIBLE
                                         }
-                                        if (activePane != null && activePane.alpha < 1f && !isDozing) {
-                                            activePane.alpha = 1f
-                                        }
-                                        setVisibility2Method?.invoke(ctrl, View.GONE, inactivePane)
-                                        notifyLockscreenNotificationListUpdated()
-                                    } else if (!shouldShow && curVis && !hasMedia) {
-                                        setVisibleMethod?.invoke(ctrl, false)
-                                        setVisibility2Method?.invoke(ctrl, View.GONE, splitPane)
-                                        setVisibility2Method?.invoke(ctrl, View.GONE, singlePane)
+                                        visChanged = true
                                     }
-                                    if (shouldShow && activePane != null && activePane.visibility == View.VISIBLE) {
-                                        if (!isDozing && activePane.alpha < 1f) activePane.alpha = 1f
-                                        val cv = getObjectFieldInHierarchy(ctrl, "composeView") as? View
-                                        if (cv != null && !isDozing && cv.alpha < 1f) cv.alpha = 1f
-                                        if (activePane.height <= 0 || (cv != null && cv.height <= 0)) {
-                                            val nowDiag = android.os.SystemClock.uptimeMillis()
-                                            val prevDiag = lastZeroHeightDiagAt[ctrl] ?: 0L
-                                            if (nowDiag - prevDiag >= 2000L) {
-                                                lastZeroHeightDiagAt[ctrl] = nowDiag
-                                                val cvGroup = cv as? ViewGroup
-                                                val cvChild0 = cvGroup?.getChildAt(0)
-                                                val repoObj = runCatching {
-                                                    val factory = getObjectFieldInHierarchy(ctrl, "mediaViewModelFactory")
-                                                    factory?.javaClass?.declaredFields?.firstOrNull { f ->
-                                                        f.type.name.contains("MediaRepository") || f.type.name.contains("MediaInteractor")
-                                                    }?.apply { isAccessible = true }?.get(factory)
-                                                }.getOrNull()
-                                                val curMediaSize = runCatching {
-                                                    val m = repoObj?.javaClass?.methods?.firstOrNull {
-                                                        (it.name == "getCurrentMedia" || it.name == "getSessions") && it.parameterCount == 0
-                                                    }
-                                                    (m?.invoke(repoObj) as? Collection<*>)?.size ?: -1
-                                                }.getOrDefault(-1)
-                                                HookLog.i(
-                                                    TAG,
-                                                    "KgMedia 0px diag: paneH=${activePane.height} paneMeasH=${activePane.measuredHeight} paneKids=${activePane.childCount} " +
-                                                        "cvAttached=${cv?.isAttachedToWindow} cvVis=${cv?.visibility} cvH=${cv?.height} cvMeasH=${cv?.measuredHeight} " +
-                                                        "cvKids=${cvGroup?.childCount} kid0=${cvChild0?.javaClass?.simpleName}:${cvChild0?.height}/${cvChild0?.measuredHeight} " +
-                                                        "hasSetContent=${setComposeContentMethod != null} repo=${repoObj?.javaClass?.simpleName} mediaSize=$curMediaSize " +
-                                                        "bridged=${AospPanelsBridge.hasActiveBridgedMedia()} hostVis=$hostVis"
-                                                )
-                                            }
+                                    if (inactivePane != null && inactivePane.visibility != View.GONE) {
+                                        setVisibility2Method?.invoke(ctrl, View.GONE, inactivePane)
+                                        visChanged = true
+                                    }
+                                    if (activePane != null && activePane.alpha < 1f && !isDozing) {
+                                        activePane.alpha = 1f
+                                    }
+                                    val cv = getObjectFieldInHierarchy(ctrl, "composeView") as? View
+                                    if (cv != null && !isDozing && cv.alpha < 1f) cv.alpha = 1f
+                                    if (activePane != null && (activePane.height <= 0 || (cv != null && cv.height <= 0))) {
+                                        val cvGroup = cv as? ViewGroup
+                                        val cvKids = cvGroup?.childCount ?: 0
+                                        val nowDiag = android.os.SystemClock.uptimeMillis()
+                                        val prevDiag = lastZeroHeightDiagAt[ctrl] ?: 0L
+                                        if (nowDiag - prevDiag >= 2000L) {
+                                            lastZeroHeightDiagAt[ctrl] = nowDiag
+                                            val cvChild0 = cvGroup?.getChildAt(0)
+                                            val vm = lastMediaVmRef.get()?.get()
+                                            val vmVis = runCatching { vm?.let { cachedPublicMethod(it.javaClass, "isCarouselVisible", 0)?.invoke(it) } }.getOrNull()
+                                            val vmCards = runCatching { (vm?.let { cachedPublicMethod(it.javaClass, "getCards", 0)?.invoke(it) } as? Collection<*>)?.size ?: -1 }.getOrDefault(-1)
+                                            val interactor = runCatching { vm?.let { getObjectFieldInHierarchy(it, "interactor") } }.getOrNull()
+                                            val hasAny = runCatching { interactor?.let { cachedPublicMethod(it.javaClass, "getHasAnyMedia", 0)?.invoke(it) } }.getOrNull()
+                                            val hasAct = runCatching { interactor?.let { cachedPublicMethod(it.javaClass, "getHasActiveMedia", 0)?.invoke(it) } }.getOrNull()
+                                            HookLog.i(
+                                                TAG,
+                                                "KgMedia 0px diag: paneH=${activePane.height} paneMeasH=${activePane.measuredHeight} paneW=${activePane.width} " +
+                                                    "cvAttached=${cv?.isAttachedToWindow} cvH=${cv?.height}/${cv?.measuredHeight} cvKids=$cvKids " +
+                                                    "kid0=${cvChild0?.javaClass?.simpleName}:${cvChild0?.height}/${cvChild0?.measuredHeight} " +
+                                                    "vmVis=$vmVis vmCards=$vmCards hasAny=$hasAny hasAct=$hasAct bridged=${AospPanelsBridge.hasActiveBridgedMedia()} hostVis=$hostVis"
+                                            )
                                         }
-                                        if (cv != null && cv.isAttachedToWindow && cv.height <= 0 && cv.measuredHeight <= 0) {
+                                        if (cv != null && cv.isAttachedToWindow) {
                                             val now = android.os.SystemClock.uptimeMillis()
                                             val prevAt = lastRecomposeRecoveryAt[cv] ?: 0L
                                             if (now - prevAt >= 1500L) {
                                                 lastRecomposeRecoveryAt[cv] = now
                                                 cv.post {
                                                     runCatching {
-                                                        setComposeContentMethod?.invoke(ctrl, cv)
+                                                        if (cvKids == 0) {
+                                                            setComposeContentMethod?.invoke(ctrl, cv)
+                                                        } else if (activePane.width > 0) {
+                                                            cv.measure(
+                                                                View.MeasureSpec.makeMeasureSpec(activePane.width, View.MeasureSpec.EXACTLY),
+                                                                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+                                                            )
+                                                            if (cv.measuredHeight > 0) {
+                                                                syncMediaContainerMeasuredHeight(activePane, cv.measuredHeight)
+                                                            }
+                                                        }
                                                         cv.requestLayout()
                                                         activePane.requestLayout()
                                                         notifyLockscreenNotificationListUpdated()
@@ -12055,8 +12078,28 @@ internal object ColorOs17NotificationFixes {
                                             }
                                         }
                                     }
+                                } else {
+                                    if (splitPane != null && splitPane.visibility != View.GONE) {
+                                        setVisibility2Method?.invoke(ctrl, View.GONE, splitPane)
+                                        visChanged = true
+                                    }
+                                    if (singlePane != null && singlePane.visibility != View.GONE) {
+                                        setVisibility2Method?.invoke(ctrl, View.GONE, singlePane)
+                                        visChanged = true
+                                    }
+                                }
+                                runCatching {
+                                    findFieldInHierarchy(ctrl.javaClass, "lastUsedStatusBarState")?.setInt(ctrl, sbState)
+                                }
+                                if (visChanged) {
+                                    notifyLockscreenNotificationListUpdated()
                                 }
                             }
+                            return@Hooker null
+                        }
+                        val res = chain.proceed()
+                        if (ctrl != null && AospPanelsBridge.isPanelFeatureEnabled("media")) {
+                            runCatching { ensureComposeMediaMounted(ctrl) }
                         }
                         res
                     })
