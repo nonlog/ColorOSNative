@@ -18,6 +18,8 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 
 final class NotificationStackScrim {
+    private static final Object[] EMPTY_ARGS = new Object[0];
+    private final java.util.concurrent.ConcurrentHashMap<Class<?>, Integer> stackChildKindCache = new java.util.concurrent.ConcurrentHashMap<>();
     private Object controller;
     private View drawHost;
     private int draws;
@@ -461,7 +463,7 @@ final class NotificationStackScrim {
                             this.ownScrollYMethod = null;
                         }
                     }
-                    Object scVal = this.ownScrollYMethod != null ? this.ownScrollYMethod.invoke(this.stack, new Object[0]) : Integer.valueOf(this.stack.getScrollY());
+                    Object scVal = this.ownScrollYMethod != null ? this.ownScrollYMethod.invoke(this.stack, EMPTY_ARGS) : Integer.valueOf(this.stack.getScrollY());
                     if (scVal instanceof Number) {
                         stackScrollY = Math.max(0, ((Number) scVal).intValue());
                     }
@@ -579,14 +581,29 @@ final class NotificationStackScrim {
                 if (child == null || child.getVisibility() != View.VISIBLE || child.getAlpha() <= 0.01f || child.getHeight() <= 0) {
                     continue;
                 }
-                String simple = child.getClass().getSimpleName();
-                boolean isHeader = simple.contains("SectionHeader");
-                boolean isRow = simple.endsWith("ExpandableNotificationRow");
-                boolean isCustomRow = simple.endsWith("OplusCustomRow") || simple.contains("CustomRow");
-                boolean isMedia = simple.endsWith("MediaContainerView");
-                if (!isHeader && !isRow && !isCustomRow && !isMedia) {
+                Class<?> childCls = child.getClass();
+                Integer cachedKind = this.stackChildKindCache.get(childCls);
+                int kind;
+                if (cachedKind != null) {
+                    kind = cachedKind.intValue();
+                } else {
+                    String simple = childCls.getSimpleName();
+                    if (simple.contains("SectionHeader")) {
+                        kind = 2;
+                    } else if (simple.endsWith("ExpandableNotificationRow")
+                            || simple.endsWith("OplusCustomRow")
+                            || simple.contains("CustomRow")
+                            || simple.endsWith("MediaContainerView")) {
+                        kind = 1;
+                    } else {
+                        kind = 0;
+                    }
+                    this.stackChildKindCache.put(childCls, Integer.valueOf(kind));
+                }
+                if (kind == 0) {
                     continue;
                 }
+                boolean isHeader = (kind == 2);
                 int clipTop = 0;
                 try {
                     if (!this.clipTopAmountResolved) {

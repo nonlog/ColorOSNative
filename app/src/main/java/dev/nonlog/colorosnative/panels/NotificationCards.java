@@ -365,8 +365,8 @@ final class NotificationCards {
                         Objects.requireNonNull(chain);
                         return withBackgroundClip(card2, chain::proceed);
                     }
-                    int w = ((Integer) this.bgWidth.invoke(card2.bg, new Object[0])).intValue();
-                    int h = ((Integer) this.bgHeight.invoke(card2.bg, new Object[0])).intValue();
+                    int w = ((Integer) this.bgWidth.invoke(card2.bg, EMPTY_ARGS)).intValue();
+                    int h = ((Integer) this.bgHeight.invoke(card2.bg, EMPTY_ARGS)).intValue();
                     this.tintedThisPull += 1;
                     this.lastPaint = "native background tinted";
                     return withBackgroundClip(card2, () -> NotificationCards.lambda$install$0(card2, chain, w, h));
@@ -479,7 +479,7 @@ final class NotificationCards {
                 return true;
             }
             if (activeCount == 1 && singleActive != null) {
-                View summaryRow = this.notificationParent == null ? null : (View) this.notificationParent.invoke(singleActive, new Object[0]);
+                View summaryRow = this.notificationParent == null ? null : (View) this.notificationParent.invoke(singleActive, EMPTY_ARGS);
                 boolean parentExpanded = isSummaryShowingExpandedCards(summaryRow);
                 if (parentExpanded) {
                     float minHeaderClearancePx = Math.round(36f * singleActive.getResources().getDisplayMetrics().density);
@@ -498,7 +498,7 @@ final class NotificationCards {
         if (summaryRow == null) {
             return false;
         }
-        return ((Boolean) this.childrenExpanded.invoke(summaryRow, new Object[0])).booleanValue()
+        return ((Boolean) this.childrenExpanded.invoke(summaryRow, EMPTY_ARGS)).booleanValue()
                 || AospPanelsBridge.isGroupCollapsingWithCards(summaryRow);
     }
 
@@ -507,11 +507,11 @@ final class NotificationCards {
             if (!this.enabled || child == null || child.getVisibility() != View.VISIBLE || child.getAlpha() <= 0.01f) {
                 return 0f;
             }
-            if (!((Boolean) this.groupChild.invoke(child, new Object[0])).booleanValue()) {
+            if (!((Boolean) this.groupChild.invoke(child, EMPTY_ARGS)).booleanValue()) {
                 return 0f;
             }
             View parentContainer = (child.getParent() instanceof View) ? (View) child.getParent() : null;
-            View summaryRow = this.notificationParent == null ? null : (View) this.notificationParent.invoke(child, new Object[0]);
+            View summaryRow = this.notificationParent == null ? null : (View) this.notificationParent.invoke(child, EMPTY_ARGS);
             if (parentContainer == null || summaryRow == null) {
                 return 0f;
             }
@@ -523,7 +523,7 @@ final class NotificationCards {
             if (Math.abs(child.getTranslationX()) > maxSwipe || AospPanelsBridge.shouldForceSwipedOuterCorners(child)) {
                 return 0f;
             }
-            List<?> attached = this.attachedGroupChildren == null ? null : (List<?>) this.attachedGroupChildren.invoke(parentContainer, new Object[0]);
+            List<?> attached = this.attachedGroupChildren == null ? null : (List<?>) this.attachedGroupChildren.invoke(parentContainer, EMPTY_ARGS);
             boolean headerActive = isGroupHeaderActiveForExpandedGroup(parentContainer, attached);
             float gapPx = Math.round(2f * density);
             float minAllowedTop = headerActive ? (Math.round(48f * density) + gapPx) : Float.NEGATIVE_INFINITY;
@@ -534,7 +534,7 @@ final class NotificationCards {
                     if (sib == child) break;
                     if (!isChildRowActiveInGroup(sib) || sib.getAlpha() < 0.75f) continue;
                     if (Math.abs(sib.getTranslationX()) > maxSwipe || AospPanelsBridge.shouldForceSwipedOuterCorners(sib)) continue;
-                    int sibAh = ((Number) this.actualHeight.invoke(sib, new Object[0])).intValue();
+                    int sibAh = ((Number) this.actualHeight.invoke(sib, EMPTY_ARGS)).intValue();
                     int sibH = sibAh > 0 ? sibAh : sib.getHeight();
                     if (sibH <= 0) continue;
                     float sibBottom = sib.getTop() + sib.getTranslationY() + sibH;
@@ -551,9 +551,9 @@ final class NotificationCards {
             if (localClipTop <= 0.5f) {
                 return 0f;
             }
-            int curAh = ((Number) this.actualHeight.invoke(child, new Object[0])).intValue();
+            int curAh = ((Number) this.actualHeight.invoke(child, EMPTY_ARGS)).intValue();
             int curH = curAh > 0 ? curAh : child.getHeight();
-            int curCb = ((Number) this.clipBottom.invoke(child, new Object[0])).intValue();
+            int curCb = ((Number) this.clipBottom.invoke(child, EMPTY_ARGS)).intValue();
             float visBottom = curH - Math.max(0, curCb);
             if (localClipTop >= visBottom - Math.round(8f * density)) {
                 return Float.POSITIVE_INFINITY;
@@ -572,15 +572,15 @@ final class NotificationCards {
             if (AospPanelsBridge.isRowOnKeyguard(row)) {
                 return false;
             }
-            int cb = ((Integer) this.clipBottom.invoke(row, new Object[0])).intValue();
+            int cb = ((Integer) this.clipBottom.invoke(row, EMPTY_ARGS)).intValue();
             if (cb <= 0) {
                 return false;
             }
-            int ah = ((Integer) this.actualHeight.invoke(row, new Object[0])).intValue();
+            int ah = ((Integer) this.actualHeight.invoke(row, EMPTY_ARGS)).intValue();
             if (ah <= 0) {
                 return false;
             }
-            int ct = ((Integer) this.clipTop.invoke(row, new Object[0])).intValue();
+            int ct = ((Integer) this.clipTop.invoke(row, EMPTY_ARGS)).intValue();
             int minVisPx = Math.round(6f * row.getResources().getDisplayMetrics().density);
             return (ah - Math.max(0, ct) - cb) < minVisPx;
         } catch (Throwable ignored) {
@@ -616,7 +616,7 @@ final class NotificationCards {
                     this.boundPasses += JOIN_TOP;
                     this.lastPaint = "transition or restricted";
                     try {
-                        if (!restricted(view) && !((Boolean) this.gutsExposed.invoke(view, new Object[0])).booleanValue() && !((Boolean) this.launchRunning.invoke(view, new Object[0])).booleanValue() && card2.drawInRow(canvas, localClipTop)) {
+                        if (!restricted(view) && !((Boolean) this.gutsExposed.invoke(view, EMPTY_ARGS)).booleanValue() && !((Boolean) this.launchRunning.invoke(view, EMPTY_ARGS)).booleanValue() && card2.drawInRow(canvas, localClipTop)) {
                             this.lastPaint = "painted";
                             this.paintedRow = card2;
                             this.drawCount += JOIN_TOP;
@@ -629,8 +629,8 @@ final class NotificationCards {
             }
             if (localClipTop > 0f && canvas != null && this.paintedRow != null) {
                 float density = view.getResources().getDisplayMetrics().density;
-                int curAh = ((Number) this.actualHeight.invoke(view, new Object[0])).intValue();
-                int curCb = ((Number) this.clipBottom.invoke(view, new Object[0])).intValue();
+                int curAh = ((Number) this.actualHeight.invoke(view, EMPTY_ARGS)).intValue();
+                int curCb = ((Number) this.clipBottom.invoke(view, EMPTY_ARGS)).intValue();
                 float visH = (curAh > 0 ? curAh : view.getHeight()) - Math.max(0, curCb) - localClipTop;
                 float minContentVisH = Math.round(18f * density);
                 if (visH <= minContentVisH) {
@@ -709,7 +709,7 @@ final class NotificationCards {
                         this.overlayFlushes += JOIN_TOP;
                         Method method = this.overlayDefaultDrawable;
                         if (method != null && method.getDeclaringClass().isInstance(background)) {
-                            Object objInvoke = this.overlayDefaultDrawable.invoke(background, new Object[0]);
+                            Object objInvoke = this.overlayDefaultDrawable.invoke(background, EMPTY_ARGS);
                             if ((objInvoke instanceof Drawable) && (drawable = (Drawable) objInvoke) != background) {
                                 hookOverlayDrawable(panelRuntime, drawable);
                                 this.overlayBackgrounds.registerDefault(drawable, background, view, view2, this.overlayDefaultDrawable);
@@ -817,7 +817,7 @@ final class NotificationCards {
             cardCardForBackground.releaseCorners();
             if (this.enabled && AospPanelsBridge.isNotificationCardsEnabled()) {
                 try {
-                    if (((Boolean) this.headsUp.invoke(cardCardForBackground.row, new Object[0])).booleanValue()) {
+                    if (((Boolean) this.headsUp.invoke(cardCardForBackground.row, EMPTY_ARGS)).booleanValue()) {
                         float hunR = cardCardForBackground.outerRadius;
                         return chain.proceed(new Object[]{Float.valueOf(hunR), Float.valueOf(hunR), chain.getArg(JOIN_BOTTOM)});
                     }
@@ -875,13 +875,13 @@ final class NotificationCards {
     }
 
     public /* synthetic */ Object lambda$installNativeClip$10(Method method, XposedInterface.Chain chain) throws Throwable {
-        Card cardCardForBackground = cardForBackground((View) method.invoke(chain.getThisObject(), new Object[0]));
+        Card cardCardForBackground = cardForBackground((View) method.invoke(chain.getThisObject(), EMPTY_ARGS));
         if (cardCardForBackground == null || cardCardForBackground.applyingNativeCorners || !cardCardForBackground.nativeCornersOwned || !this.enabled || this.shadeRoot == null || cardCardForBackground.row.getRootView() != this.shadeRoot || !canTintBackground(cardCardForBackground.row)) {
             if (cardCardForBackground != null && !cardCardForBackground.applyingNativeCorners) {
                 cardCardForBackground.clearNativeClipOwnership();
                 if (this.enabled && AospPanelsBridge.isNotificationCardsEnabled()) {
                     try {
-                        if (((Boolean) this.headsUp.invoke(cardCardForBackground.row, new Object[0])).booleanValue()) {
+                        if (((Boolean) this.headsUp.invoke(cardCardForBackground.row, EMPTY_ARGS)).booleanValue()) {
                             float hunR = cardCardForBackground.outerRadius;
                             Object[] hunArgs = chain.getArgs().toArray();
                             hunArgs[0] = Float.valueOf(hunR);
@@ -980,10 +980,10 @@ final class NotificationCards {
         if (restrictedSurface(view)) {
             return true;
         }
-        if (((Boolean) this.groupChild.invoke(view, new Object[0])).booleanValue()) {
+        if (((Boolean) this.groupChild.invoke(view, EMPTY_ARGS)).booleanValue()) {
             Method method = this.notificationParent;
-            View view2 = method == null ? null : (View) method.invoke(view, new Object[0]);
-            if (view2 == null || restrictedSurface(view2) || ((Boolean) this.gutsExposed.invoke(view2, new Object[0])).booleanValue() || ((Boolean) this.launchRunning.invoke(view2, new Object[0])).booleanValue()) {
+            View view2 = method == null ? null : (View) method.invoke(view, EMPTY_ARGS);
+            if (view2 == null || restrictedSurface(view2) || ((Boolean) this.gutsExposed.invoke(view2, EMPTY_ARGS)).booleanValue() || ((Boolean) this.launchRunning.invoke(view2, EMPTY_ARGS)).booleanValue()) {
                 return true;
             }
             if (isDismissingGroupChild(view) && this.rows.containsKey(view)) {
@@ -997,27 +997,27 @@ final class NotificationCards {
             }
             return false;
         }
-        if (((Boolean) this.groupSummary.invoke(view, new Object[0])).booleanValue()) {
+        if (((Boolean) this.groupSummary.invoke(view, EMPTY_ARGS)).booleanValue()) {
             if (AospPanelsBridge.isGroupCollapsingWithCards(view)) {
                 return true;
             }
-            boolean isSummaryExpanded = ((Boolean) this.childrenExpanded.invoke(view, new Object[0])).booleanValue();
+            boolean isSummaryExpanded = ((Boolean) this.childrenExpanded.invoke(view, EMPTY_ARGS)).booleanValue();
             if (!isSummaryExpanded && !this.userExpanding.getBoolean(view)) {
                 if (this.groupHidesBackground.getBoolean(view)) {
                     this.groupHidesBackground.setBoolean(view, false);
                 }
                 return false;
             }
-            return groupAnimationRunning(view) || !ownsCollapsedGroup(isSummaryExpanded, ((Boolean) this.expansionChanging.invoke(view, new Object[0])).booleanValue(), this.userExpanding.getBoolean(view), this.groupHidesBackground.getBoolean(view));
+            return groupAnimationRunning(view) || !ownsCollapsedGroup(isSummaryExpanded, ((Boolean) this.expansionChanging.invoke(view, EMPTY_ARGS)).booleanValue(), this.userExpanding.getBoolean(view), this.groupHidesBackground.getBoolean(view));
         }
         return false;
     }
 
     boolean isExpandedGroupSummaryForJoin(View view) throws ReflectiveOperationException {
-        if (!((Boolean) this.groupSummary.invoke(view, new Object[0])).booleanValue()) {
+        if (!((Boolean) this.groupSummary.invoke(view, EMPTY_ARGS)).booleanValue()) {
             return false;
         }
-        if (restrictedSurface(view) || ((Boolean) this.gutsExposed.invoke(view, new Object[0])).booleanValue() || ((Boolean) this.launchRunning.invoke(view, new Object[0])).booleanValue()) {
+        if (restrictedSurface(view) || ((Boolean) this.gutsExposed.invoke(view, EMPTY_ARGS)).booleanValue() || ((Boolean) this.launchRunning.invoke(view, EMPTY_ARGS)).booleanValue()) {
             return false;
         }
         return isSummaryShowingExpandedCards(view);
@@ -1027,14 +1027,14 @@ final class NotificationCards {
         if (view == null) {
             return false;
         }
-        return ((Boolean) this.expansionChanging.invoke(view, new Object[0])).booleanValue()
+        return ((Boolean) this.expansionChanging.invoke(view, EMPTY_ARGS)).booleanValue()
                 || groupAnimationRunning(view)
                 || this.userExpanding.getBoolean(view);
     }
 
     private boolean groupAnimationRunning(View view) throws ReflectiveOperationException {
         Method method = this.childrenAnimating;
-        if (method != null && ((Boolean) method.invoke(view, new Object[0])).booleanValue()) {
+        if (method != null && ((Boolean) method.invoke(view, EMPTY_ARGS)).booleanValue()) {
             return true;
         }
         Field field = this.rowExtension;
@@ -1048,22 +1048,22 @@ final class NotificationCards {
             this.extensionChildrenAnimating = optional(cls, "isChildrenExpandedAnimating");
         }
         Method method2 = this.extensionChildrenAnimating;
-        return method2 != null && ((Boolean) method2.invoke(obj, new Object[0])).booleanValue();
+        return method2 != null && ((Boolean) method2.invoke(obj, EMPTY_ARGS)).booleanValue();
     }
 
     private boolean restrictedSurface(View view) throws ReflectiveOperationException {
-        return AospPanelsBridge.isRestrictedNotificationSurface(this.onKeyguard.getBoolean(view), ((Boolean) this.headsUp.invoke(view, new Object[0])).booleanValue());
+        return AospPanelsBridge.isRestrictedNotificationSurface(this.onKeyguard.getBoolean(view), ((Boolean) this.headsUp.invoke(view, EMPTY_ARGS)).booleanValue());
     }
 
     public boolean canTintBackground(View view) throws ReflectiveOperationException {
         if (!safeNativeBackground(view)) {
             return false;
         }
-        if (!((Boolean) this.groupChild.invoke(view, new Object[0])).booleanValue()) {
+        if (!((Boolean) this.groupChild.invoke(view, EMPTY_ARGS)).booleanValue()) {
             return true;
         }
         Method method = this.notificationParent;
-        View view2 = method == null ? null : (View) method.invoke(view, new Object[0]);
+        View view2 = method == null ? null : (View) method.invoke(view, EMPTY_ARGS);
         if (view2 == null || !safeNativeBackground(view2)) {
             return false;
         }
@@ -1074,7 +1074,7 @@ final class NotificationCards {
     }
 
     private boolean safeNativeBackground(View view) throws ReflectiveOperationException {
-        return (restrictedSurface(view) || ((Boolean) this.gutsExposed.invoke(view, new Object[0])).booleanValue() || ((Boolean) this.launchRunning.invoke(view, new Object[0])).booleanValue()) ? false : true;
+        return (restrictedSurface(view) || ((Boolean) this.gutsExposed.invoke(view, EMPTY_ARGS)).booleanValue() || ((Boolean) this.launchRunning.invoke(view, EMPTY_ARGS)).booleanValue()) ? false : true;
     }
 
     static int summaryHeight(int i, int i2, int i3) {
@@ -1117,13 +1117,13 @@ final class NotificationCards {
         Method method2;
         Method method3;
         Method method4 = this.entryAdapter;
-        Object objInvoke2 = method4 == null ? null : method4.invoke(view, new Object[0]);
-        if (objInvoke2 != null && (method3 = this.adapterBundle) != null && ((Boolean) method3.invoke(objInvoke2, new Object[0])).booleanValue()) {
+        Object objInvoke2 = method4 == null ? null : method4.invoke(view, EMPTY_ARGS);
+        if (objInvoke2 != null && (method3 = this.adapterBundle) != null && ((Boolean) method3.invoke(objInvoke2, EMPTY_ARGS)).booleanValue()) {
             return Surface.BUNDLE;
         }
-        StatusBarNotification statusBarNotification = (objInvoke2 == null || (method2 = this.adapterSbn) == null) ? null : (StatusBarNotification) method2.invoke(objInvoke2, new Object[0]);
-        if (statusBarNotification == null && this.sbn != null && (objInvoke = this.entry.invoke(view, new Object[0])) != null) {
-            statusBarNotification = (StatusBarNotification) this.sbn.invoke(objInvoke, new Object[0]);
+        StatusBarNotification statusBarNotification = (objInvoke2 == null || (method2 = this.adapterSbn) == null) ? null : (StatusBarNotification) method2.invoke(objInvoke2, EMPTY_ARGS);
+        if (statusBarNotification == null && this.sbn != null && (objInvoke = this.entry.invoke(view, EMPTY_ARGS)) != null) {
+            statusBarNotification = (StatusBarNotification) this.sbn.invoke(objInvoke, EMPTY_ARGS);
         }
         Notification notification = statusBarNotification == null ? null : statusBarNotification.getNotification();
         if (notification == null) {
@@ -1138,10 +1138,10 @@ final class NotificationCards {
             if (objInvoke2 == null || (method = this.adapterColorized) == null) {
                 Method method5 = this.notificationColorized;
                 if (method5 != null) {
-                    zBooleanValue = ((Boolean) method5.invoke(notification, new Object[0])).booleanValue();
+                    zBooleanValue = ((Boolean) method5.invoke(notification, EMPTY_ARGS)).booleanValue();
                 }
             } else {
-                zBooleanValue = ((Boolean) method.invoke(objInvoke2, new Object[0])).booleanValue();
+                zBooleanValue = ((Boolean) method.invoke(objInvoke2, EMPTY_ARGS)).booleanValue();
             }
         }
         Surface resolved = surface(string, notification.category, (notification.flags & 512) != 0 ? true : false, zBooleanValue);
@@ -1244,7 +1244,7 @@ final class NotificationCards {
                         this.seenSurfaces.add(surfaceForRow);
                         int rowTint = this.color;
                         if (surfaceForRow == Surface.COLORIZED) {
-                            int ct = this.currentTint == null ? 0 : ((Integer) this.currentTint.invoke(next, new Object[0])).intValue();
+                            int ct = this.currentTint == null ? 0 : ((Integer) this.currentTint.invoke(next, EMPTY_ARGS)).intValue();
                             if (ct == 0) {
                                 i6++;
                                 continue;
@@ -1363,7 +1363,7 @@ final class NotificationCards {
             int iDiscover = JOIN_TOP;
             try {
                 if (this.childrenContainer != null) {
-                    Object childCont = this.childrenContainer.invoke(view, new Object[0]);
+                    Object childCont = this.childrenContainer.invoke(view, EMPTY_ARGS);
                     if (childCont instanceof View) {
                         iDiscover += discover((View) childCont);
                     }
@@ -1389,9 +1389,9 @@ final class NotificationCards {
         try {
             for (int idx = 0; idx < viewGroup.getChildCount(); idx++) {
                 View ch = viewGroup.getChildAt(idx);
-                if (this.rowType.isInstance(ch) && ((Boolean) this.groupChild.invoke(ch, new Object[0])).booleanValue()) {
-                    View parentRow = this.notificationParent != null ? (View) this.notificationParent.invoke(ch, new Object[0]) : null;
-                    return parentRow != null && this.childrenContainer.invoke(parentRow, new Object[0]) == viewGroup;
+                if (this.rowType.isInstance(ch) && ((Boolean) this.groupChild.invoke(ch, EMPTY_ARGS)).booleanValue()) {
+                    View parentRow = this.notificationParent != null ? (View) this.notificationParent.invoke(ch, EMPTY_ARGS) : null;
+                    return parentRow != null && this.childrenContainer.invoke(parentRow, EMPTY_ARGS) == viewGroup;
                 }
             }
         } catch (Exception ignored) {}
@@ -1550,11 +1550,11 @@ final class NotificationCards {
             return -1;
         }
         try {
-            Object ent = this.entry.invoke(row, new Object[0]);
+            Object ent = this.entry.invoke(row, EMPTY_ARGS);
             if (ent == null) {
                 return -1;
             }
-            Object b = this.entryBucket.invoke(ent, new Object[0]);
+            Object b = this.entryBucket.invoke(ent, EMPTY_ARGS);
             return b instanceof Number ? ((Number) b).intValue() : -1;
         } catch (Throwable ignored) {
             return -1;
@@ -1599,29 +1599,29 @@ final class NotificationCards {
             View view = null;
             for (int i2 = 0; i2 < viewGroup.getChildCount(); i2++) {
                 View childAt = viewGroup.getChildAt(i2);
-                if (this.rowType.isInstance(childAt) && ((Boolean) this.groupChild.invoke(childAt, new Object[0])).booleanValue()) {
+                if (this.rowType.isInstance(childAt) && ((Boolean) this.groupChild.invoke(childAt, EMPTY_ARGS)).booleanValue()) {
                     Method method2 = this.notificationParent;
                     if (method2 != null) {
-                        view = (View) method2.invoke(childAt, new Object[0]);
+                        view = (View) method2.invoke(childAt, EMPTY_ARGS);
                         break;
                     }
                 }
             }
-            if (view == null || this.childrenContainer.invoke(view, new Object[0]) != viewGroup) {
+            if (view == null || this.childrenContainer.invoke(view, EMPTY_ARGS) != viewGroup) {
                 return -1;
             }
             Method method = this.userLocked;
             if (!isSummaryShowingExpandedCards(view)
-                    && !((Boolean) this.expansionChanging.invoke(view, new Object[0])).booleanValue()
+                    && !((Boolean) this.expansionChanging.invoke(view, EMPTY_ARGS)).booleanValue()
                     && !groupAnimationRunning(view)
                     && !this.userExpanding.getBoolean(view)
-                    && (method == null || !((Boolean) method.invoke(view, new Object[0])).booleanValue())) {
+                    && (method == null || !((Boolean) method.invoke(view, EMPTY_ARGS)).booleanValue())) {
                 return 0;
             }
             List<?> list;
             Method method3 = this.attachedGroupChildren;
             if (method3 != null) {
-                list = (List<?>) method3.invoke(viewGroup, new Object[0]);
+                list = (List<?>) method3.invoke(viewGroup, EMPTY_ARGS);
             } else {
                 ArrayList<View> arrayList = new ArrayList<>();
                 for (int i3 = 0; i3 < viewGroup.getChildCount(); i3++) {
@@ -1642,8 +1642,8 @@ final class NotificationCards {
                 if (obj instanceof View) {
                     View view2 = (View) obj;
                     if (view2.getParent() == viewGroup && this.rowType.isInstance(view2)
-                            && ((Boolean) this.groupChild.invoke(view2, new Object[0])).booleanValue()
-                            && this.notificationParent.invoke(view2, new Object[0]) == view) {
+                            && ((Boolean) this.groupChild.invoke(view2, EMPTY_ARGS)).booleanValue()
+                            && this.notificationParent.invoke(view2, EMPTY_ARGS) == view) {
                         if (isChildRowActiveInGroup(view2) && view2.getHeight() != 0) {
                             Card card2 = this.rows.get(view2);
                             if (card2 != null && card2.hasVisibleGroupBackground() && card2.measureStackPosition(true)) {
@@ -1937,7 +1937,7 @@ final class NotificationCards {
             if (this.keepNativeFill) {
                 return false;
             }
-            boolean zBooleanValue = ((Boolean) NotificationCards.this.groupChild.invoke(this.row, new Object[0])).booleanValue();
+            boolean zBooleanValue = ((Boolean) NotificationCards.this.groupChild.invoke(this.row, EMPTY_ARGS)).booleanValue();
             if (AospPanelsBridge.effectiveWindowAlpha(this.row) <= 0.01f) {
                 AospPanelsBridge.releaseCardBlur(this.row);
                 NotificationCards.this.lastPaint = "row effectively hidden";
@@ -1946,7 +1946,7 @@ final class NotificationCards {
             boolean keepDismissingPaint = false;
             View groupParentRow = null;
             if (zBooleanValue) {
-                groupParentRow = NotificationCards.this.notificationParent == null ? null : (View) NotificationCards.this.notificationParent.invoke(this.row, new Object[0]);
+                groupParentRow = NotificationCards.this.notificationParent == null ? null : (View) NotificationCards.this.notificationParent.invoke(this.row, EMPTY_ARGS);
                 keepDismissingPaint = NotificationCards.this.isDismissingGroupChild(this.row);
                 if (!keepDismissingPaint) {
                     boolean parentExpanded = NotificationCards.this.isSummaryShowingExpandedCards(groupParentRow);
@@ -1966,10 +1966,10 @@ final class NotificationCards {
                     && keepDismissingPaint
                     && groupParentRow != null
                     && AospPanelsBridge.isGroupCollapsingWithCards(groupParentRow);
-            boolean zBooleanValue2 = ((Boolean) NotificationCards.this.groupSummary.invoke(this.row, new Object[0])).booleanValue();
-            View view = zBooleanValue2 ? (View) NotificationCards.this.childrenContainer.invoke(this.row, new Object[0]) : null;
+            boolean zBooleanValue2 = ((Boolean) NotificationCards.this.groupSummary.invoke(this.row, EMPTY_ARGS)).booleanValue();
+            View view = zBooleanValue2 ? (View) NotificationCards.this.childrenContainer.invoke(this.row, EMPTY_ARGS) : null;
             if (view == null || !view.isShown() || view.getAlpha() <= 0.0f) {
-                view = (View) NotificationCards.this.privateLayout.invoke(this.row, new Object[0]);
+                view = (View) NotificationCards.this.privateLayout.invoke(this.row, EMPTY_ARGS);
             }
             View viewResolveVisibleCardContentLayout = AospPanelsBridge.resolveVisibleCardContentLayout(this.row, view);
             if (viewResolveVisibleCardContentLayout == null || !viewResolveVisibleCardContentLayout.isShown() || viewResolveVisibleCardContentLayout.getAlpha() <= 0.0f) {
@@ -1977,9 +1977,9 @@ final class NotificationCards {
                 NotificationCards.this.lastPaint = "no visible content";
                 return false;
             }
-            int iIntValue = ((Integer) NotificationCards.this.actualHeight.invoke(this.row, new Object[0])).intValue();
-            int iIntValue2 = ((Integer) NotificationCards.this.bgWidth.invoke(this.bg, new Object[0])).intValue();
-            int iIntValue3 = ((Integer) NotificationCards.this.bgHeight.invoke(this.bg, new Object[0])).intValue();
+            int iIntValue = ((Integer) NotificationCards.this.actualHeight.invoke(this.row, EMPTY_ARGS)).intValue();
+            int iIntValue2 = ((Integer) NotificationCards.this.bgWidth.invoke(this.bg, EMPTY_ARGS)).intValue();
+            int iIntValue3 = ((Integer) NotificationCards.this.bgHeight.invoke(this.bg, EMPTY_ARGS)).intValue();
             View view2 = (this.bg.getWidth() <= 0 || this.bg.getVisibility() != 0) ? viewResolveVisibleCardContentLayout : this.bg;
             if (view2 == viewResolveVisibleCardContentLayout || iIntValue2 <= 0) {
                 iIntValue2 = view2.getWidth();
@@ -1987,8 +1987,8 @@ final class NotificationCards {
             if (view2 == viewResolveVisibleCardContentLayout || iIntValue3 <= 0 || unclipCollapsingDismissChild) {
                 iIntValue3 = iIntValue;
             }
-            int iIntValue4 = unclipCollapsingDismissChild ? 0 : ((Integer) NotificationCards.this.clipTop.invoke(this.row, new Object[0])).intValue();
-            int iIntValue5 = unclipCollapsingDismissChild ? 0 : ((Integer) NotificationCards.this.clipBottom.invoke(this.row, new Object[0])).intValue();
+            int iIntValue4 = unclipCollapsingDismissChild ? 0 : ((Integer) NotificationCards.this.clipTop.invoke(this.row, EMPTY_ARGS)).intValue();
+            int iIntValue5 = unclipCollapsingDismissChild ? 0 : ((Integer) NotificationCards.this.clipBottom.invoke(this.row, EMPTY_ARGS)).intValue();
             int iMax3 = (unclipCollapsingDismissChild || view2 != this.bg || NotificationCards.this.topOverlap == null) ? 0 : Math.max(0, NotificationCards.this.topOverlap.getInt(this.bg));
             int iMax4 = (unclipCollapsingDismissChild || view2 != this.bg || NotificationCards.this.bottomOverlap == null) ? 0 : Math.max(0, NotificationCards.this.bottomOverlap.getInt(this.bg));
             if (zBooleanValue2) {
@@ -2012,7 +2012,7 @@ final class NotificationCards {
                 return false;
             }
             iIntValue3 = iMin;
-            int width = ((Boolean) NotificationCards.this.alignRight.invoke(this.bg, new Object[0])).booleanValue() ? view2.getWidth() - iIntValue2 : 0;
+            int width = ((Boolean) NotificationCards.this.alignRight.invoke(this.bg, EMPTY_ARGS)).booleanValue() ? view2.getWidth() - iIntValue2 : 0;
             prepare(zBooleanValue2, zBooleanValue);
             int iSave = canvas.save();
             try {
@@ -2044,7 +2044,7 @@ final class NotificationCards {
         */
         boolean measureStackPosition(boolean isGroupChild) {
             try {
-                if (!isGroupChild && ((Boolean) NotificationCards.this.groupChild.invoke(this.row, new Object[0])).booleanValue()) {
+                if (!isGroupChild && ((Boolean) NotificationCards.this.groupChild.invoke(this.row, EMPTY_ARGS)).booleanValue()) {
                     return false;
                 }
                 if (isGroupChild) {
@@ -2055,13 +2055,13 @@ final class NotificationCards {
                     return false;
                 }
                 if ((NotificationCards.this.removing != null && NotificationCards.this.removing.getBoolean(this.row))
-                        || ((Boolean) NotificationCards.this.gutsExposed.invoke(this.row, new Object[0])).booleanValue()
-                        || ((Boolean) NotificationCards.this.launchRunning.invoke(this.row, new Object[0])).booleanValue()) {
+                        || ((Boolean) NotificationCards.this.gutsExposed.invoke(this.row, EMPTY_ARGS)).booleanValue()
+                        || ((Boolean) NotificationCards.this.launchRunning.invoke(this.row, EMPTY_ARGS)).booleanValue()) {
                     return false;
                 }
-                int iIntValue = ((Integer) NotificationCards.this.actualHeight.invoke(this.row, new Object[0])).intValue();
-                this.topClip = ((Integer) NotificationCards.this.clipTop.invoke(this.row, new Object[0])).intValue();
-                this.bottomClip = ((Integer) NotificationCards.this.clipBottom.invoke(this.row, new Object[0])).intValue();
+                int iIntValue = ((Integer) NotificationCards.this.actualHeight.invoke(this.row, EMPTY_ARGS)).intValue();
+                this.topClip = ((Integer) NotificationCards.this.clipTop.invoke(this.row, EMPTY_ARGS)).intValue();
+                this.bottomClip = ((Integer) NotificationCards.this.clipBottom.invoke(this.row, EMPTY_ARGS)).intValue();
                 int visBeforeState = iIntValue - Math.max(0, this.topClip) - Math.max(0, this.bottomClip);
                 boolean rowOnKg = !isGroupChild && AospPanelsBridge.isRowOnKeyguard(this.row);
                 if (visBeforeState <= 0 || (rowOnKg && visBeforeState < dp(20))) {
@@ -2089,7 +2089,7 @@ final class NotificationCards {
         }
 
         boolean hasVisibleGroupBackground() throws ReflectiveOperationException {
-            View parentRow = NotificationCards.this.notificationParent == null ? null : (View) NotificationCards.this.notificationParent.invoke(this.row, new Object[0]);
+            View parentRow = NotificationCards.this.notificationParent == null ? null : (View) NotificationCards.this.notificationParent.invoke(this.row, EMPTY_ARGS);
             if (NotificationCards.this.isSummaryShowingExpandedCards(parentRow)) {
                 return true;
             }
@@ -2152,7 +2152,7 @@ final class NotificationCards {
             try {
                 Object obj = NotificationCards.this.nativeBackgroundExtension.get(this.bg);
                 if (obj != null && NotificationCards.this.nativeBlurProxy.getDeclaringClass().isInstance(obj)) {
-                    Object objInvoke = NotificationCards.this.nativeBlurProxy.invoke(obj, new Object[0]);
+                    Object objInvoke = NotificationCards.this.nativeBlurProxy.invoke(obj, EMPTY_ARGS);
                     NotificationNativeBlurSnapshot notificationNativeBlurSnapshot = this.nativeBlur;
                     if (notificationNativeBlurSnapshot != null && !notificationNativeBlurSnapshot.matches(objInvoke)) {
                         this.nativeBlur.restore();
@@ -2177,7 +2177,7 @@ final class NotificationCards {
             float fBottom = this.nativeCornerTransition.bottom(j);
             float pVar2 = pVar + ((this.innerRadius - pVar) * this.cornerTransition.top(j));
             float fBottom2 = fBottom + ((this.innerRadius - fBottom) * this.cornerTransition.bottom(j));
-            int iShelfClipBottom = ((Integer) NotificationCards.this.clipBottom.invoke(this.row, new Object[0])).intValue();
+            int iShelfClipBottom = ((Integer) NotificationCards.this.clipBottom.invoke(this.row, EMPTY_ARGS)).intValue();
             if (iShelfClipBottom > 0) {
                 float fShelfRound = Math.min(1.0f, iShelfClipBottom / (float) Math.max(1, this.innerRadius));
                 fBottom2 += (fBottom - fBottom2) * fShelfRound;
@@ -2346,7 +2346,7 @@ final class NotificationCards {
                     if (NotificationCards.this.nativeSetRadius != null) {
                         NotificationCards.this.nativeSetRadius.invoke(this.bg, Float.valueOf(this.originalTop), Float.valueOf(this.originalBottom), false);
                     }
-                    if (NotificationCards.this.nativeSyncClip != null && this.nativeClipOwner != null && this.nativeClipSource != null && (NotificationCards.this.nativeClipBackground == null || NotificationCards.this.nativeClipBackground.invoke(this.nativeClipOwner, new Object[0]) == this.bg)) {
+                    if (NotificationCards.this.nativeSyncClip != null && this.nativeClipOwner != null && this.nativeClipSource != null && (NotificationCards.this.nativeClipBackground == null || NotificationCards.this.nativeClipBackground.invoke(this.nativeClipOwner, EMPTY_ARGS) == this.bg)) {
                         NotificationCards.this.nativeSyncClip.invoke(this.nativeClipOwner, this.nativeClipSource);
                     }
                 }

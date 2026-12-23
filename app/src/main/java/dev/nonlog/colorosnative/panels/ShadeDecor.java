@@ -567,11 +567,11 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
         int iExpandedHeight = expandedHeight() - headerHeight();
         float fChromeAlpha = LockscreenQsMotion.chromeAlpha(f) * this.editExitAlpha;
         if (fChromeAlpha <= 0.005f) {
-            this.header.setVisibility(4);
-            this.expandedClock.setVisibility(4);
+            if (this.header.getVisibility() != 4) this.header.setVisibility(4);
+            if (this.expandedClock.getVisibility() != 4) this.expandedClock.setVisibility(4);
             return;
         }
-        this.header.setVisibility(0);
+        if (this.header.getVisibility() != 0) this.header.setVisibility(0);
         PanelRuntime panelRuntime = this.runtime;
         if (panelRuntime != null && (!this.actionsBound || this.clockGraph != panelRuntime.graph)) {
             bindClockAction();
@@ -586,19 +586,25 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
         this.header.setTranslationY(hdrShiftY + (zIsFinite ? LockscreenQsMotion.offset(f, dp(72.0f), f2) : 0.0f));
         float smallClockAlpha = Math.max(0.0f, 1.0f - (f3 / 0.18f));
         this.clock.setAlpha(smallClockAlpha);
-        this.clock.setVisibility(smallClockAlpha <= 0.005f ? 4 : 0);
+        int smallClockVis = smallClockAlpha <= 0.005f ? 4 : 0;
+        if (this.clock.getVisibility() != smallClockVis) this.clock.setVisibility(smallClockVis);
         this.clock.setTranslationY(-hdrShiftY);
-        this.clock.setImportantForAccessibility(f3 < 0.20f ? 1 : 2);
+        int clockA11y = f3 < 0.20f ? 1 : 2;
+        if (this.clock.getImportantForAccessibility() != clockA11y) this.clock.setImportantForAccessibility(clockA11y);
         float dateAlpha = f3 < 0.16f ? (1.0f - (f3 / 0.16f)) : Math.max(0.0f, (f3 - 0.68f) / 0.32f);
         this.date.setAlpha(dateAlpha);
-        this.date.setVisibility(dateAlpha <= 0.005f ? 4 : 0);
+        int dateVis = dateAlpha <= 0.005f ? 4 : 0;
+        if (this.date.getVisibility() != dateVis) this.date.setVisibility(dateVis);
         clockTarget(this.date, z && dateAlpha > 0.20f);
-        this.date.setImportantForAccessibility(dateAlpha > 0.20f ? 1 : 2);
+        int dateA11y = dateAlpha > 0.20f ? 1 : 2;
+        if (this.date.getImportantForAccessibility() != dateA11y) this.date.setImportantForAccessibility(dateA11y);
         float dateSlideT = f3 < 0.55f ? 0.0f : 1.0f;
         this.date.setTranslationX((this.header.getLayoutDirection() == 1 ? 1 : -1) * (this.clock.getWidth() + dp(10.0f)) * dateSlideT);
         float bigClockProgress = Math.min(1.0f, Math.max(0.0f, (f3 - 0.14f) / 0.66f));
-        this.expandedClock.setVisibility(bigClockProgress <= 0.005f ? 4 : 0);
-        this.expandedClock.setImportantForAccessibility(f3 >= 0.20f ? 1 : 2);
+        int bigClockVis = bigClockProgress <= 0.005f ? 4 : 0;
+        if (this.expandedClock.getVisibility() != bigClockVis) this.expandedClock.setVisibility(bigClockVis);
+        int bigClockA11y = f3 >= 0.20f ? 1 : 2;
+        if (this.expandedClock.getImportantForAccessibility() != bigClockA11y) this.expandedClock.setImportantForAccessibility(bigClockA11y);
         this.expandedClock.setAlpha(fChromeAlpha * bigClockProgress);
         float f4 = this.clockScale;
         float f5 = (((f4 - 1.0f) * (0.35f + 0.65f * bigClockProgress)) + 1.0f) / f4;
