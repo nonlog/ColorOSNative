@@ -689,6 +689,11 @@ internal object ColorOs17NotificationFixes {
     private fun dp(view: View, dpVal: Float): Int =
         (dpVal * view.resources.displayMetrics.density).roundToInt()
 
+    private val classSimpleNameCache = ConcurrentHashMap<Class<*>, String>()
+
+    private fun cachedSimpleName(cls: Class<*>): String =
+        classSimpleNameCache[cls] ?: cls.simpleName.also { classSimpleNameCache[cls] = it }
+
     private fun cachedPublicMethod(cls: Class<*>, name: String, paramCount: Int): Method? {
         val bucket: ConcurrentHashMap<String, Method>? = when (paramCount) {
             0 -> classMethodCache0[cls] ?: classMethodCache0.computeIfAbsent(cls) { ConcurrentHashMap(8) }
@@ -1241,7 +1246,7 @@ internal object ColorOs17NotificationFixes {
                         val hdrFade = if (hideHdr) 0f else ((latestLsCenterFraction - 0.60f) / 0.40f).coerceIn(0f, 1f)
                         list?.forEach { item ->
                             val v = item as? View ?: return@forEach
-                            if (v.javaClass.simpleName.contains("SectionHeader")) {
+                            if (cachedSimpleName(v.javaClass).contains("SectionHeader")) {
                                 syncSectionHeaderKeyguardVisibility(v, hideHdr)
                                 runCatching {
                                     val vs = cachedPublicMethod(v.javaClass, "getViewState", 0)?.invoke(v)
@@ -1319,7 +1324,7 @@ internal object ColorOs17NotificationFixes {
                                     var visibleCardCount = 0
                                     for (item in list) {
                                         val view = item as? View ?: continue
-                                        val simple = view.javaClass.simpleName
+                                        val simple = cachedSimpleName(view.javaClass)
                                         if (simple == "EmptyShadeView") continue
                                         val vs = cachedPublicMethod(view.javaClass, "getViewState", 0)?.invoke(view)
                                             ?: continue
@@ -3938,7 +3943,7 @@ internal object ColorOs17NotificationFixes {
                     }?.let { method ->
                         ModuleRuntime.hookFast("panels:cos17-algo-before-reset", method, XposedInterface.Hooker { chain ->
                             val ambient = chain.args.firstOrNull {
-                                it != null && it.javaClass.simpleName.endsWith("AmbientState")
+                                it != null && cachedSimpleName(it.javaClass).endsWith("AmbientState")
                             }
                             val onKg = if (ambient != null) {
                                 lastAmbientRef = WeakReference(ambient)
@@ -4006,7 +4011,7 @@ internal object ColorOs17NotificationFixes {
                                 runCatching {
                                     for (i in 0 until nssl.childCount) {
                                         val child = nssl.getChildAt(i) ?: continue
-                                        if (child.javaClass.simpleName.endsWith("NotificationShelf")) {
+                                        if (cachedSimpleName(child.javaClass).endsWith("NotificationShelf")) {
                                             ensureUnlockedShelfFlags(child)
                                             val vs = getViewStateMethod?.invoke(child) ?: continue
                                             syncKeyguardOverflowShelf(child, nssl, vs)
@@ -4043,7 +4048,7 @@ internal object ColorOs17NotificationFixes {
                                     if (qsCovering && AospPanelsBridge.isFullQsOrEditorCoveringNotifications()) {
                                         for (i in 0 until nssl.childCount) {
                                             val child = nssl.getChildAt(i) ?: continue
-                                            if (child.javaClass.simpleName.endsWith("NotificationShelf")) {
+                                            if (cachedSimpleName(child.javaClass).endsWith("NotificationShelf")) {
                                                 unlockedShelfOverflowActive[child] = false
                                                 if (child.visibility == View.VISIBLE) child.visibility = View.INVISIBLE
                                                 if (child.alpha != 0f) child.alpha = 0f
@@ -4096,7 +4101,7 @@ internal object ColorOs17NotificationFixes {
                                     var shelfChild: View? = null
                                     for (i in 0 until nssl.childCount) {
                                         val child = nssl.getChildAt(i) ?: continue
-                                        if (child.javaClass.simpleName.endsWith("NotificationShelf")) {
+                                        if (cachedSimpleName(child.javaClass).endsWith("NotificationShelf")) {
                                             shelfChild = child
                                             break
                                         }
@@ -4110,7 +4115,7 @@ internal object ColorOs17NotificationFixes {
                                     var blockedByHiddenHeader = false
                                     for (i in 0 until nssl.childCount) {
                                         val child = nssl.getChildAt(i) ?: continue
-                                        val simple = child.javaClass.simpleName
+                                        val simple = cachedSimpleName(child.javaClass)
                                         if (simple.contains("SectionHeader")) {
                                             val vs = getViewStateMethod?.invoke(child)
                                             val vsGone = vs?.let { vsGoneField?.getBoolean(it) } ?: (child.visibility == View.GONE)
@@ -4124,7 +4129,7 @@ internal object ColorOs17NotificationFixes {
                                                 for (nextIdx in (i + 1) until nssl.childCount) {
                                                     val nextChild = nssl.getChildAt(nextIdx) ?: continue
                                                     if (nextChild.visibility == View.GONE) continue
-                                                    val nextSimple = nextChild.javaClass.simpleName
+                                                    val nextSimple = cachedSimpleName(nextChild.javaClass)
                                                     if (nextSimple.contains("SectionHeader") || nextSimple.endsWith("FooterView")) {
                                                         break
                                                     }
@@ -4490,7 +4495,7 @@ internal object ColorOs17NotificationFixes {
                                         if (swipeCollapsedInGesture[self] == true) return@Hooker true
                                         val watching = runCatching { fWatching?.getBoolean(self) }.getOrNull() ?: false
                                         val resized = runCatching { fResized?.get(self) as? View }.getOrNull()
-                                        if (watching && resized != null && resized.javaClass.simpleName.endsWith("ExpandableNotificationRow")) {
+                                        if (watching && resized != null && cachedSimpleName(resized.javaClass).endsWith("ExpandableNotificationRow")) {
                                             val initY = runCatching { fInitY?.getFloat(self) }.getOrNull() ?: ev.rawY
                                             val initX = runCatching { fInitX?.getFloat(self) }.getOrNull() ?: ev.rawX
                                             val slop = (runCatching { fTouchSlop?.getInt(self) }.getOrNull() ?: 24).coerceAtLeast(16)
@@ -4613,7 +4618,7 @@ internal object ColorOs17NotificationFixes {
                         cur = cur.parent as? View
                     }
                 }
-                val simple = view.javaClass.simpleName
+                val simple = cachedSimpleName(view.javaClass)
                 return simple == "GroupOverlayContainerView" || simple == "GroupOverlayContainer" || simple == "NotificationShelf" || simple == "StackedNotificationContainer"
             }
 
@@ -7124,8 +7129,8 @@ internal object ColorOs17NotificationFixes {
                         val curr = chain.args.getOrNull(2) as? View ?: return@Hooker rawGap
                         val prev = chain.args.getOrNull(3) as? View ?: return@Hooker rawGap
                         if (visibleIdx <= 0) return@Hooker rawGap
-                        val prevName = prev.javaClass.simpleName
-                        val currName = curr.javaClass.simpleName
+                        val prevName = cachedSimpleName(prev.javaClass)
+                        val currName = cachedSimpleName(curr.javaClass)
                         if (prevName.contains("SectionHeader") || currName.contains("FooterView")) {
                             return@Hooker rawGap
                         }
@@ -7353,7 +7358,7 @@ internal object ColorOs17NotificationFixes {
                         }
                         // 1. Collapsed group summary single-line preview (`HybridConversationNotificationView`):
                         //    hide child 0 (`FrameLayout` wrapping the duplicate conversation icon + 8dp margin).
-                        if (singleLine != null && singleLine.javaClass.simpleName.contains("HybridConversation")) {
+                        if (singleLine != null && cachedSimpleName(singleLine.javaClass).contains("HybridConversation")) {
                             val firstChild = if (singleLine.childCount > 0) singleLine.getChildAt(0) else null
                             if (firstChild is ViewGroup && firstChild.visibility != View.GONE) {
                                 firstChild.visibility = View.GONE
@@ -7371,7 +7376,7 @@ internal object ColorOs17NotificationFixes {
                         val targetStartPx = dp(row, 16f)
                         val minIndentThreshold = dp(row, 38f)
                         for (root in roots) {
-                            if (!root.javaClass.simpleName.contains("ConversationLayout")) continue
+                            if (!cachedSimpleName(root.javaClass).contains("ConversationLayout")) continue
                             val iconBox = (if (convIconContainerId != 0) root.findViewById<View>(convIconContainerId) else null)
                                 ?: (if (convIconId != 0) root.findViewById<View>(convIconId) else null)
                             val altTarget = if (altExpandTargetId != 0) root.findViewById<View>(altExpandTargetId) else null
@@ -7475,7 +7480,7 @@ internal object ColorOs17NotificationFixes {
                         if (container is ViewGroup) {
                             for (idx in 0 until container.childCount) {
                                 val c = container.getChildAt(idx) ?: continue
-                                if (c.javaClass.simpleName.contains("Header")) headers.add(c)
+                                if (cachedSimpleName(c.javaClass).contains("Header")) headers.add(c)
                             }
                         }
                         for (lf in arrayOf("mPrivateLayout", "mPublicLayout")) {
@@ -8558,7 +8563,7 @@ internal object ColorOs17NotificationFixes {
                         if (abs(tx) > 0.5f || abs(child.translationX) > 0.5f) return true
                         val ncc = getObjectFieldInHierarchy(child, "mChildrenContainer") as? ViewGroup
                         if (ncc != null && ncc !== group && hasAnyActiveSwipe(ncc)) return true
-                    } else if (child is ViewGroup && child.javaClass.simpleName.contains("NotificationChildrenContainer")) {
+                    } else if (child is ViewGroup && cachedSimpleName(child.javaClass).contains("NotificationChildrenContainer")) {
                         if (hasAnyActiveSwipe(child)) return true
                     }
                 }
@@ -9818,7 +9823,7 @@ internal object ColorOs17NotificationFixes {
                                 ?: (bgView?.parent as? View)
                         }.getOrNull()
                         if (host != null) {
-                            if (host.javaClass.simpleName == "NotificationShelf") {
+                            if (cachedSimpleName(host.javaClass) == "NotificationShelf") {
                                 return@Hooker false
                             }
                             val clipTop = (runCatching {
@@ -9900,7 +9905,7 @@ internal object ColorOs17NotificationFixes {
             fun isVerticalOnlyTextTarget(view: View?): Boolean {
                 if (view == null) return false
                 if (view is TextView) return true
-                val simple = view.javaClass.simpleName
+                val simple = cachedSimpleName(view.javaClass)
                 return simple.contains("TopLine") || simple.contains("HeaderView")
             }
 
@@ -10246,7 +10251,7 @@ internal object ColorOs17NotificationFixes {
                                 break
                             }
                         }
-                        val sName = cur.javaClass.simpleName
+                        val sName = cachedSimpleName(cur.javaClass)
                         if (sName.endsWith("ExpandableNotificationRow") || sName.endsWith("NotificationContentView")) break
                         cur = cur.parent
                         steps++
@@ -10355,7 +10360,7 @@ internal object ColorOs17NotificationFixes {
                         } else if (timeIdx > 0 && (timeParent is LinearLayout ||
                                 timeParent.javaClass.name.endsWith("NotificationHeaderView") ||
                                 timeParent.javaClass.name.endsWith("NotificationTopLineView") ||
-                                timeParent.javaClass.simpleName.contains("Header"))
+                                cachedSimpleName(timeParent.javaClass).contains("Header"))
                         ) {
                             val pad4 = dp(timeParent, 4f)
                             val created = TextView(timeParent.context).apply {
@@ -10416,7 +10421,7 @@ internal object ColorOs17NotificationFixes {
                     var containerAnc: View? = null
                     var anc = pillView.parent
                     while (anc is View) {
-                        val name = anc.javaClass.simpleName
+                        val name = cachedSimpleName(anc.javaClass)
                         if (containerAnc == null && name.contains("ChildrenContainer", ignoreCase = true)) {
                             containerAnc = anc
                         }
@@ -10456,8 +10461,8 @@ internal object ColorOs17NotificationFixes {
                         rootOrButton.javaClass.name == "com.android.internal.widget.NotificationExpandButton" -> rootOrButton
                         btnId != 0 && rootOrButton.id == btnId -> rootOrButton
                         btnId != 0 -> rootOrButton.findViewById<View>(btnId)
-                            ?: ((pillView.parent as? View)?.takeIf { it.id == btnId || it.javaClass.simpleName == "NotificationExpandButton" })
-                        else -> (pillView.parent as? View)?.takeIf { it.javaClass.simpleName == "NotificationExpandButton" }
+                            ?: ((pillView.parent as? View)?.takeIf { it.id == btnId || cachedSimpleName(it.javaClass) == "NotificationExpandButton" })
+                        else -> (pillView.parent as? View)?.takeIf { cachedSimpleName(it.javaClass) == "NotificationExpandButton" }
                     }
 
                     // Strip ColorOS expand pill drop-shadow / outline elevation halo
@@ -10806,7 +10811,7 @@ internal object ColorOs17NotificationFixes {
                                         var row: View? = null
                                         var depth = 0
                                         while (p is View && depth < 6) {
-                                            if (p.javaClass.simpleName.endsWith("ExpandableNotificationRow")) {
+                                            if (cachedSimpleName(p.javaClass).endsWith("ExpandableNotificationRow")) {
                                                 row = p
                                                 break
                                             }
@@ -10871,7 +10876,7 @@ internal object ColorOs17NotificationFixes {
                                 var row: View? = null
                                 var depth = 0
                                 while (p is View && depth < 6) {
-                                    if (p.javaClass.simpleName.endsWith("ExpandableNotificationRow")) {
+                                    if (cachedSimpleName(p.javaClass).endsWith("ExpandableNotificationRow")) {
                                         row = p
                                         break
                                     }
@@ -12434,7 +12439,7 @@ internal object ColorOs17NotificationFixes {
                                         runCatching { cachedPublicMethod(fv.javaClass, "getValue", 0)?.invoke(fv) }
                                     } else if (!fName.contains("SliderState") && composeStateGetValue != null && composeStateGetValue.declaringClass.isInstance(fv)) {
                                         val gv = runCatching { composeStateGetValue.invoke(fv) }.getOrNull()
-                                        if (gv != null && gv.javaClass.simpleName == "Dp") {
+                                        if (gv != null && cachedSimpleName(gv.javaClass) == "Dp") {
                                             val dpField = dpFloatFields.getOrPut(gv.javaClass) {
                                                 gv.javaClass.declaredFields.first { it.type == Float::class.javaPrimitiveType }
                                                     .apply { isAccessible = true }
