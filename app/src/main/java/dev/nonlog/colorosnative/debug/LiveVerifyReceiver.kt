@@ -218,9 +218,41 @@ class LiveVerifyReceiver : BroadcastReceiver() {
                     .build()
                 nm.notify(ID_GRP_SUMMARY, summary)
             }
+            "progress_test" -> {
+                val ch = NotificationChannel(
+                    CH_HUN,
+                    "Heads-Up Contrast Check",
+                    NotificationManager.IMPORTANCE_HIGH,
+                ).apply {
+                    setSound(null, null)
+                    enableVibration(false)
+                }
+                nm.createNotificationChannel(ch)
+                val pi = PendingIntent.getActivity(
+                    context,
+                    105,
+                    Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+                )
+                val actPause = Notification.Action.Builder(null, "Pause", pi).build()
+                val actCancel = Notification.Action.Builder(null, "Cancel", pi).build()
+                val notif = Notification.Builder(context, CH_HUN)
+                    .setSmallIcon(Icon.createWithResource("android", android.R.drawable.stat_sys_download))
+                    .setContentTitle("Downloading System Update")
+                    .setContentText("62% • 1.24 GB of 2.00 GB")
+                    .setProgress(100, 62, false)
+                    .setOnlyAlertOnce(true)
+                    .setAutoCancel(true)
+                    .setContentIntent(pi)
+                    .addAction(actPause)
+                    .addAction(actCancel)
+                    .build()
+                nm.notify(ID_PROGRESS, notif)
+            }
             "clear" -> {
                 nm.cancel(ID_LIVE)
                 nm.cancel(ID_HUN)
+                nm.cancel(ID_PROGRESS)
                 nm.cancel(ID_GRP_CHILD_1)
                 nm.cancel(ID_GRP_CHILD_2)
                 nm.cancel(ID_GRP_CHILD_3)
@@ -237,6 +269,7 @@ class LiveVerifyReceiver : BroadcastReceiver() {
         private const val GRP_KEY = "dev.nonlog.colorosnative.VERIFY_GROUP"
         private const val ID_LIVE = 25801
         private const val ID_HUN = 25802
+        private const val ID_PROGRESS = 25803
         private const val ID_GRP_SUMMARY = 25900
         private const val ID_GRP_CHILD_1 = 25901
         private const val ID_GRP_CHILD_2 = 25902
