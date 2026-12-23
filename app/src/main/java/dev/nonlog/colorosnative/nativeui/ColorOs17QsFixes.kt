@@ -2132,6 +2132,9 @@ internal object ColorOs17QsFixes {
             s == "alarm" -> R.drawable.qs_evox_alarm
             s == "screenrecord" || s.contains("screenrecorder") ->
                 if (active) R.drawable.qs_evox_screen_record_on else R.drawable.qs_evox_screen_record_off
+            s == "screenshot" || s.contains("screenshot") ||
+                (!s.startsWith("custom(") && (label == "screenshot" || label == "截屏" || label == "屏幕截图")) ->
+                R.drawable.qs_evox_screenshot
             else -> null
         }
     }

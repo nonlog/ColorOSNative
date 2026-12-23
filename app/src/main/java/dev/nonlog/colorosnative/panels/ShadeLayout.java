@@ -774,10 +774,27 @@ final class ShadeLayout {
             Fragment fragment = this.selected.get();
             if (fragment != null) {
                 try {
-                    Object obj = Reflect.field(fragment.getClass(), "scrollState").get(fragment);
-                    int iIntValue = ((Integer) Reflect.method(obj.getClass(), "getValue", new Class[0]).invoke(obj, new Object[0])).intValue();
-                    if (iIntValue != 0) {
-                        Reflect.method(obj.getClass(), "dispatchRawDelta", Float.TYPE).invoke(obj, Float.valueOf(-iIntValue));
+                    Field ssf = this.cachedScrollStateField;
+                    if (ssf == null) {
+                        ssf = Reflect.field(fragment.getClass(), "scrollState");
+                        this.cachedScrollStateField = ssf;
+                    }
+                    Object obj = ssf.get(fragment);
+                    if (obj != null) {
+                        Method sgv = this.cachedScrollGetValue;
+                        if (sgv == null) {
+                            sgv = Reflect.method(obj.getClass(), "getValue", new Class[0]);
+                            this.cachedScrollGetValue = sgv;
+                        }
+                        int iIntValue = ((Integer) sgv.invoke(obj, EMPTY_ARGS)).intValue();
+                        if (iIntValue != 0) {
+                            Method sdd = this.cachedScrollDispatchDelta;
+                            if (sdd == null) {
+                                sdd = Reflect.method(obj.getClass(), "dispatchRawDelta", Float.TYPE);
+                                this.cachedScrollDispatchDelta = sdd;
+                            }
+                            sdd.invoke(obj, Float.valueOf(-iIntValue));
+                        }
                     }
                 } catch (Exception e) {
                     warn(e);
@@ -787,13 +804,18 @@ final class ShadeLayout {
         }
     }
 
+    private static final Object[] EMPTY_ARGS = new Object[0];
+    private Field cachedScrollStateField;
+    private Method cachedScrollGetValue;
+    private Method cachedScrollDispatchDelta;
+
     float contentTranslation() throws ReflectiveOperationException {
         Method method;
         Object obj = this.model.get();
         if (obj == null || (method = this.viewMotion) == null) {
             return Float.NaN;
         }
-        return ((Float) method.invoke(obj, new Object[0])).floatValue();
+        return ((Float) method.invoke(obj, EMPTY_ARGS)).floatValue();
     }
 
     Object selectedModel() {
@@ -814,7 +836,7 @@ final class ShadeLayout {
         if (obj == null || (method = this.viewAlpha) == null) {
             return 0.0f;
         }
-        return ((Float) method.invoke(obj, new Object[0])).floatValue();
+        return ((Float) method.invoke(obj, EMPTY_ARGS)).floatValue();
     }
 
     boolean isSelected(Object obj) {
@@ -904,6 +926,6 @@ final class ShadeLayout {
 
     boolean isEditing() throws ReflectiveOperationException {
         Fragment fragment = this.selected.get();
-        return fragment == null || ((Boolean) this.editing.invoke(fragment, new Object[0])).booleanValue();
+        return fragment == null || ((Boolean) this.editing.invoke(fragment, EMPTY_ARGS)).booleanValue();
     }
 }
