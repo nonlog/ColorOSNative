@@ -594,7 +594,7 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
         this.clock.setTranslationY(-hdrShiftY);
         int clockA11y = f3 < 0.20f ? 1 : 2;
         if (this.clock.getImportantForAccessibility() != clockA11y) this.clock.setImportantForAccessibility(clockA11y);
-        float dateAlpha = f3 < 0.16f ? (1.0f - (f3 / 0.16f)) : Math.max(0.0f, (f3 - 0.78f) / 0.22f);
+        float dateAlpha = f3 < 0.16f ? (1.0f - (f3 / 0.16f)) : Math.max(0.0f, (f3 - 0.90f) / 0.10f);
         this.date.setAlpha(dateAlpha);
         int dateVis = dateAlpha <= 0.005f ? 4 : 0;
         if (this.date.getVisibility() != dateVis) this.date.setVisibility(dateVis);
