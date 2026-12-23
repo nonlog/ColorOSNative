@@ -2955,14 +2955,17 @@ object AospPanelsBridge {
             row.setWillNotDraw(false)
         }
         ensureRowHandles(row)
-        trackedCardRows.add(row)
+        if (!trackedCardRows.contains(row)) trackedCardRows.add(row)
         val ctx = row.context
         val isDark = (ctx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
             Configuration.UI_MODE_NIGHT_YES
         val onKeyguard = isRowOnKeyguard(row)
-        val prevKg = lastRowKeyguardStates.put(row, onKeyguard)
-        if (prevKg != onKeyguard && onKeyguard) {
-            forceBlurRectSyncUntilMs = SystemClock.uptimeMillis() + 750L
+        val prevKg = lastRowKeyguardStates[row]
+        if (prevKg != onKeyguard) {
+            lastRowKeyguardStates[row] = onKeyguard
+            if (onKeyguard) {
+                forceBlurRectSyncUntilMs = SystemClock.uptimeMillis() + 750L
+            }
         }
         val wantTranslucent = if (onKeyguard) {
             isLockscreenCardTransparencyEnabled()
@@ -2988,7 +2991,9 @@ object AospPanelsBridge {
         val blurComposite = if (onKeyguard && wantTranslucent && art != null && base != null) {
             obtainConfiguredBlurComposite(row, base, radii, onKeyguard = true)
         } else {
-            releaseBlurCardEntry(row)
+            if (blurCardEntries.isNotEmpty()) {
+                releaseBlurCardEntry(row)
+            }
             null
         }
 
@@ -3052,21 +3057,34 @@ object AospPanelsBridge {
         }
 
         val touch = cardTouchStates[row]
-        val swiping = isRowSwiping(row)
-        if (touch != null && touch.pressed && !touch.suppressed && !swiping) {
-            ripple.setHotspot(touch.localX, touch.localY)
-            ripple.state = PRESSED_ENABLED_STATE
-        } else {
-            if (touch != null && swiping && touch.pressed) {
+        if (touch != null && touch.pressed) {
+            val swiping = isRowSwiping(row)
+            if (!touch.suppressed && !swiping) {
+                ripple.setHotspot(touch.localX, touch.localY)
+                if (!ripple.state.contentEquals(PRESSED_ENABLED_STATE)) {
+                    ripple.state = PRESSED_ENABLED_STATE
+                }
+                return
+            }
+            if (swiping) {
                 touch.pressed = false
             }
-            val rowState = row.drawableState
-            val hasPressed = rowState.any { it == android.R.attr.state_pressed }
-            ripple.state = if (hasPressed && (touch?.suppressed == true || swiping)) {
-                IDLE_ENABLED_STATE
-            } else {
-                rowState
+        }
+        val rowState = row.drawableState
+        var hasPressed = false
+        for (st in rowState) {
+            if (st == android.R.attr.state_pressed) {
+                hasPressed = true
+                break
             }
+        }
+        val targetState = if (hasPressed && (touch?.suppressed == true || isRowSwiping(row))) {
+            IDLE_ENABLED_STATE
+        } else {
+            rowState
+        }
+        if (!ripple.state.contentEquals(targetState)) {
+            ripple.state = targetState
         }
     }
 
