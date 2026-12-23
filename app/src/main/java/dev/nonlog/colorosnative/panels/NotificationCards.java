@@ -41,6 +41,8 @@ import java.util.function.Predicate;
 final class NotificationCards {
     private static final int JOIN_BOTTOM = 2;
     private static final int JOIN_TOP = 1;
+    private static final Object[] EMPTY_ARGS = new Object[0];
+    private final ArrayList<ViewGroup> groupContainersScratch = new ArrayList<>();
     private static final String ROW = "com.android.systemui.statusbar.notification.row.";
     private Method actualHeight;
     private Method adapterBundle;
@@ -1259,18 +1261,22 @@ final class NotificationCards {
                         View smallTpl = null;
                         View largeTpl = null;
                         boolean midQsAnim = AospPanelsBridge.isMidQsExpansion();
+                        boolean isSummary = false;
+                        boolean isChild = false;
                         if (existing != null && existing.bg == bgView && midQsAnim) {
                             smallTpl = existing.small;
                             largeTpl = existing.large;
+                            isSummary = existing.cachedIsSummary;
+                            isChild = existing.cachedIsChild;
                         } else {
-                            boolean isSummary = ((Boolean) this.groupSummary.invoke(next, new Object[0])).booleanValue();
-                            boolean isChild = ((Boolean) this.groupChild.invoke(next, new Object[0])).booleanValue();
+                            isSummary = ((Boolean) this.groupSummary.invoke(next, EMPTY_ARGS)).booleanValue();
+                            isChild = ((Boolean) this.groupChild.invoke(next, EMPTY_ARGS)).booleanValue();
                             Object priv = (surfaceForRow == Surface.STANDARD && !isSummary && !isChild)
-                                    ? this.privateLayout.invoke(next, new Object[0]) : null;
+                                    ? this.privateLayout.invoke(next, EMPTY_ARGS) : null;
                             if (priv != null) {
                                 try {
-                                    View cRoot = (View) this.contracted.invoke(priv, new Object[0]);
-                                    View eRoot = (View) this.expanded.invoke(priv, new Object[0]);
+                                    View cRoot = (View) this.contracted.invoke(priv, EMPTY_ARGS);
+                                    View eRoot = (View) this.expanded.invoke(priv, EMPTY_ARGS);
                                     if (existing != null && existing.bg == bgView
                                             && existing.cachedTemplatesReady
                                             && existing.cachedContractedRoot == cRoot
@@ -1309,6 +1315,8 @@ final class NotificationCards {
                             bgView.invalidate();
                         }
                         existing.wasRestricted = isRestr;
+                        existing.cachedIsSummary = isSummary;
+                        existing.cachedIsChild = isChild;
                         existing.present = true;
                         existing.update(surfaceForRow, smallTpl, largeTpl, rowTint);
                         if (smallTpl != null || largeTpl != null) {
@@ -1402,7 +1410,8 @@ final class NotificationCards {
             }
         }
         int i2 = 0;
-        ArrayList<ViewGroup> groupContainers = new ArrayList<>();
+        ArrayList<ViewGroup> groupContainers = this.groupContainersScratch;
+        groupContainers.clear();
         for (ViewGroup viewGroup : this.rowParents) {
             if (isGroupContainer(viewGroup)) {
                 groupContainers.add(viewGroup);
@@ -1458,15 +1467,13 @@ final class NotificationCards {
             if (!card.measuredThisPass) {
                 continue;
             }
-            try {
-                if (((Boolean) this.groupSummary.invoke(card.row, new Object[0])).booleanValue()) {
-                    AospPanelsBridge.setGroupSummaryJoinFlags(
-                            card.row,
-                            (card.nextJoined & JOIN_TOP) != 0,
-                            (card.nextJoined & JOIN_BOTTOM) != 0
-                    );
-                }
-            } catch (Exception ignored) {}
+            if (card.cachedIsSummary) {
+                AospPanelsBridge.setGroupSummaryJoinFlags(
+                        card.row,
+                        (card.nextJoined & JOIN_TOP) != 0,
+                        (card.nextJoined & JOIN_BOTTOM) != 0
+                );
+            }
         }
         for (ViewGroup groupVg : groupContainers) {
             int gSeams = joinGroupCorners(groupVg);
@@ -1491,8 +1498,8 @@ final class NotificationCards {
                 } else if (isGroupTransitionActive(card4.row)) {
                     anyRowMoving = true;
                 }
-                if (((Boolean) this.groupChild.invoke(card4.row, new Object[0])).booleanValue()) {
-                    View pRow = this.notificationParent == null ? null : (View) this.notificationParent.invoke(card4.row, new Object[0]);
+                if (card4.cachedIsChild) {
+                    View pRow = this.notificationParent == null ? null : (View) this.notificationParent.invoke(card4.row, EMPTY_ARGS);
                     View pCont = (card4.row.getParent() instanceof View) ? (View) card4.row.getParent() : null;
                     if ((pRow != null && isGroupTransitionActive(pRow)) || (pCont != null && !isGroupHeaderActiveForExpandedGroup(pCont, null))) {
                         skipJoinAnim = true;
@@ -1814,6 +1821,8 @@ final class NotificationCards {
         final View row;
         boolean joinSeeded;
         boolean measuredThisPass;
+        boolean cachedIsSummary;
+        boolean cachedIsChild;
         float prevStackTop = Float.NaN;
         float prevStackBottom = Float.NaN;
         int settleFrames;

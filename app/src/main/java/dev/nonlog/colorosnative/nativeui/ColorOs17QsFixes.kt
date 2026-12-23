@@ -524,6 +524,10 @@ internal object ColorOs17QsFixes {
                 it.name == "handleUpdateState" && it.parameterCount == 2
             } ?: return@runCatching
 
+            val slotPlaceholderRegex = Regex("^(SIM|Card|卡)\\s*\\d+$", RegexOption.IGNORE_CASE)
+            var cachedCbInfoField: Field? = null
+            var cachedDataSubNameField: Field? = null
+            var cachedGetSubInfoMethod: Method? = null
             ModuleRuntime.hookFast("panels:cos17-qs-cellular-two-line", handleUpdateState, XposedInterface.Hooker { chain ->
                 val res = chain.proceed()
                 if (!AospPanelsBridge.isCombinedQsEnabled()) return@Hooker res
@@ -541,17 +545,26 @@ internal object ColorOs17QsFixes {
                     if (st == 2) {
                         val sigCb = signalCallbackField?.get(tile)
                         val cbInfo = sigCb?.let { cb ->
-                            runCatching { cb.javaClass.getDeclaredField("mInfo").apply { isAccessible = true }.get(cb) }.getOrNull()
+                            runCatching {
+                                val f = cachedCbInfoField ?: cb.javaClass.getDeclaredField("mInfo").apply {
+                                    isAccessible = true
+                                    cachedCbInfoField = this
+                                }
+                                f.get(cb)
+                            }.getOrNull()
                         }
                         fun isSlotPlaceholder(s: String): Boolean =
                             s.isEmpty() ||
                                 s.equals("null", ignoreCase = true) ||
-                                Regex("^(SIM|Card|卡)\\s*\\d+$", RegexOption.IGNORE_CASE).matches(s)
+                                slotPlaceholderRegex.matches(s)
 
                         var carrierName = ""
                         if (cbInfo != null) {
                             carrierName = (runCatching {
-                                cbInfo.javaClass.getField("dataSubscriptionName").get(cbInfo) as? CharSequence
+                                val f = cachedDataSubNameField ?: cbInfo.javaClass.getField("dataSubscriptionName").apply {
+                                    cachedDataSubNameField = this
+                                }
+                                f.get(cbInfo) as? CharSequence
                             }.getOrNull())?.toString()?.trim().orEmpty()
                         }
                         if (isSlotPlaceholder(carrierName) ||
@@ -568,8 +581,11 @@ internal object ColorOs17QsFixes {
                             val kgm = keyguardMonitorField?.get(tile)
                             val subInfo = if (kgm != null && subId != -1) {
                                 runCatching {
-                                    kgm.javaClass.getMethod("getSubscriptionInfoForSubId", Int::class.javaPrimitiveType)
-                                        .invoke(kgm, subId) as? android.telephony.SubscriptionInfo
+                                    val m = cachedGetSubInfoMethod ?: kgm.javaClass.getMethod(
+                                        "getSubscriptionInfoForSubId",
+                                        Int::class.javaPrimitiveType
+                                    ).apply { cachedGetSubInfoMethod = this }
+                                    m.invoke(kgm, subId) as? android.telephony.SubscriptionInfo
                                 }.getOrNull()
                             } else null
                             val fromSub = subInfo?.carrierName?.toString()?.trim().orEmpty()
@@ -1694,9 +1710,7 @@ internal object ColorOs17QsFixes {
                     } else if (ctrl != null && collapseShadeBoolMethod != null && shadeCtrlClass?.isInstance(ctrl) == true) {
                         collapseShadeBoolMethod.invoke(ctrl, true)
                     } else if (ctrl != null) {
-                        val anyCollapse = ctrl.javaClass.methods.firstOrNull {
-                            it.name == "collapseShade" && it.parameterCount == 1 && it.parameterTypes[0] == Boolean::class.javaPrimitiveType
-                        } ?: collapseOnMainMethod
+                        val anyCollapse = findHierarchyMethod(ctrl.javaClass, "collapseShade", 1) ?: collapseOnMainMethod
                         if (anyCollapse != null) {
                             if (anyCollapse.parameterCount == 1) anyCollapse.invoke(ctrl, true) else anyCollapse.invoke(ctrl)
                         }

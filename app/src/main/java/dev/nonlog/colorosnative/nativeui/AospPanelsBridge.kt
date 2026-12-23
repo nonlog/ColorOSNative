@@ -990,6 +990,8 @@ object AospPanelsBridge {
     private val sectionRowGetEntryCache = Collections.synchronizedMap(WeakHashMap<Class<*>, Method>())
     private val sectionEntryGetBucketCache = Collections.synchronizedMap(WeakHashMap<Class<*>, Method>())
     private val sectionEntryGetSbnCache = Collections.synchronizedMap(WeakHashMap<Class<*>, Method>())
+    private class CachedRowBucket(var entryId: Int, var notifFlags: Int, var bucket: Int)
+    private val sectionRowBucketCache = Collections.synchronizedMap(WeakHashMap<View, CachedRowBucket>())
 
     @JvmStatic
     fun notificationSectionBucket(row: View?): Int {
@@ -1002,6 +1004,7 @@ object AospPanelsBridge {
                     ?: return@runCatching 2
             }
             val entry = getEntry.invoke(row) ?: return@runCatching 2
+            val entryId = System.identityHashCode(entry)
             val eCls = entry.javaClass
             val sbn = runCatching {
                 val getSbn = sectionEntryGetSbnCache.getOrPut(eCls) {
@@ -1010,52 +1013,56 @@ object AospPanelsBridge {
                 getSbn.invoke(entry) as? android.service.notification.StatusBarNotification
             }.getOrNull()
             val notif = sbn?.notification
+            val flags = notif?.flags ?: 0
+            val cached = sectionRowBucketCache[row]
+            if (cached != null && cached.entryId == entryId && cached.notifFlags == flags) {
+                return@runCatching cached.bucket
+            }
             val pkg = sbn?.packageName.orEmpty()
             val template = notif?.extras?.getString(android.app.Notification.EXTRA_TEMPLATE).orEmpty()
             val cat = notif?.category.orEmpty()
-            val isOngoing = notif != null && (notif.flags and android.app.Notification.FLAG_ONGOING_EVENT) != 0
+            val isOngoing = notif != null && (flags and android.app.Notification.FLAG_ONGOING_EVENT) != 0
 
-            // Bucket -1: Standalone Ongoing Call (always detached by 10dp/14dp gap, never joined to FGS or regular cards)
-            if (cat == android.app.Notification.CATEGORY_CALL ||
-                template.contains("CallStyle") ||
-                (isOngoing && (pkg == "com.android.incallui" || pkg == "com.google.android.dialer" || pkg == "com.android.dialer" || pkg == "com.android.server.telecom"))
-            ) {
-                return@runCatching -1
-            }
-
-            // Bucket 0: TopOngoing / Colorized FGS (always separate from regular cards)
-            if (notif?.extras?.getBoolean(android.app.Notification.EXTRA_COLORIZED) == true) {
-                return@runCatching 0
-            }
-
-            // Bucket 1: People / Conversations (Messages, Missed call / Dialer, MessagingStyle, CATEGORY_MESSAGE)
-            if (template.contains("MessagingStyle") ||
-                cat == android.app.Notification.CATEGORY_MESSAGE ||
-                pkg == "com.google.android.apps.messaging" ||
-                pkg == "com.android.mms" ||
-                pkg == "com.google.android.dialer" ||
-                pkg == "com.android.dialer" ||
-                pkg == "com.android.incallui"
-            ) {
-                return@runCatching 1
-            }
-
-            val rawBucket = runCatching {
-                val getBucket = sectionEntryGetBucketCache.getOrPut(eCls) {
-                    eCls.methods.firstOrNull { it.name == "getBucket" && it.parameterCount == 0 } ?: throw NoSuchMethodException()
-                }
-                (getBucket.invoke(entry) as? Number)?.toInt()
-            }.getOrNull()
-
-            if (rawBucket != null) {
-                return@runCatching when {
-                    rawBucket <= 4 -> 0 // BUCKET_TOP_ONGOING / MEDIA / HEADS_UP / FGS
-                    rawBucket == 5 -> 1 // BUCKET_PEOPLE
-                    rawBucket == 6 -> 2 // BUCKET_ALERTING
-                    else -> 3           // BUCKET_SILENT / UNKNOWN
+            val computed = when {
+                // Bucket -1: Standalone Ongoing Call (always detached by 10dp/14dp gap, never joined to FGS or regular cards)
+                cat == android.app.Notification.CATEGORY_CALL ||
+                    template.contains("CallStyle") ||
+                    (isOngoing && (pkg == "com.android.incallui" || pkg == "com.google.android.dialer" || pkg == "com.android.dialer" || pkg == "com.android.server.telecom")) -> -1
+                // Bucket 0: TopOngoing / Colorized FGS (always separate from regular cards)
+                notif?.extras?.getBoolean(android.app.Notification.EXTRA_COLORIZED) == true -> 0
+                // Bucket 1: People / Conversations (Messages, Missed call / Dialer, MessagingStyle, CATEGORY_MESSAGE)
+                template.contains("MessagingStyle") ||
+                    cat == android.app.Notification.CATEGORY_MESSAGE ||
+                    pkg == "com.google.android.apps.messaging" ||
+                    pkg == "com.android.mms" ||
+                    pkg == "com.google.android.dialer" ||
+                    pkg == "com.android.dialer" ||
+                    pkg == "com.android.incallui" -> 1
+                else -> {
+                    val rawBucket = runCatching {
+                        val getBucket = sectionEntryGetBucketCache.getOrPut(eCls) {
+                            eCls.methods.firstOrNull { it.name == "getBucket" && it.parameterCount == 0 } ?: throw NoSuchMethodException()
+                        }
+                        (getBucket.invoke(entry) as? Number)?.toInt()
+                    }.getOrNull()
+                    if (rawBucket != null) {
+                        when {
+                            rawBucket <= 4 -> 0 // BUCKET_TOP_ONGOING / MEDIA / HEADS_UP / FGS
+                            rawBucket == 5 -> 1 // BUCKET_PEOPLE
+                            rawBucket == 6 -> 2 // BUCKET_ALERTING
+                            else -> 3           // BUCKET_SILENT / UNKNOWN
+                        }
+                    } else 2
                 }
             }
-            2
+            if (cached != null) {
+                cached.entryId = entryId
+                cached.notifFlags = flags
+                cached.bucket = computed
+            } else {
+                sectionRowBucketCache[row] = CachedRowBucket(entryId, flags, computed)
+            }
+            computed
         }.getOrDefault(2)
     }
 
@@ -1240,32 +1247,36 @@ object AospPanelsBridge {
         return alpha
     }
 
+    private val ignoredStackChildClassCache = ConcurrentHashMap<Class<*>, Boolean>()
+    private val stackChildYComparator = Comparator<View> { a, b ->
+        (a.top + a.translationY).compareTo(b.top + b.translationY)
+    }
+
     @JvmStatic
     fun sortedVisibleStackChildren(parent: ViewGroup): List<View> {
         val count = parent.childCount
         if (count == 0) return emptyList()
+        val parentAlpha = effectiveWindowAlpha(parent)
+        if (parentAlpha <= 0.01f) return emptyList()
         val visible = ArrayList<View>(count)
         for (i in 0 until count) {
             val child = parent.getChildAt(i) ?: continue
-            if (child.visibility != View.VISIBLE || effectiveWindowAlpha(child) <= 0.01f || child.height == 0) continue
-            val simple = child.javaClass.simpleName
-            if (simple.contains("EmptyShade") ||
-                simple.contains("Ambient") ||
-                simple.endsWith("NotificationShelf") ||
-                simple.contains("SectionHeader") ||
-                simple.endsWith("FooterView")
-            ) {
-                continue
+            if (child.visibility != View.VISIBLE || child.alpha * parentAlpha <= 0.01f || child.height == 0) continue
+            val cls = child.javaClass
+            val ignored = ignoredStackChildClassCache.getOrPut(cls) {
+                val simple = cls.simpleName
+                simple.contains("EmptyShade") ||
+                    simple.contains("Ambient") ||
+                    simple.endsWith("NotificationShelf") ||
+                    simple.contains("SectionHeader") ||
+                    simple.endsWith("FooterView")
             }
+            if (ignored) continue
             visible.add(child)
         }
         if (visible.size > 1) {
-            visible.sortWith { a, b ->
-                val ya = a.top + a.translationY
-                val yb = b.top + b.translationY
-                val cmp = ya.compareTo(yb)
-                if (cmp != 0) cmp else parent.indexOfChild(a).compareTo(parent.indexOfChild(b))
-            }
+            // TimSort is stable, so equal-Y ties naturally preserve parent child order without O(N) indexOfChild!
+            visible.sortWith(stackChildYComparator)
         }
         return visible
     }

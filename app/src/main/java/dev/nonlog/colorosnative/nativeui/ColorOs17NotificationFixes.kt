@@ -13235,9 +13235,10 @@ internal object ColorOs17NotificationFixes {
                             }
                             val kgTopPad = (if (ctrl != null) getKgTopPadMethod?.invoke(ctrl) as? Number else null)?.toInt() ?: 0
                             val updTopPad = cachedPublicMethod(nsslView.javaClass, "updateTopPadding", 2)
-                            val updateChildrenNow = nsslView.javaClass.declaredMethods.firstOrNull {
-                                it.name.startsWith("updateChildren") && it.parameterCount == 0
-                            }?.apply { isAccessible = true }
+                            val updateChildrenNow = cachedPublicMethod(nsslView.javaClass, "updateChildren", 0)
+                                ?: nsslView.javaClass.declaredMethods.firstOrNull {
+                                    it.name.startsWith("updateChildren") && it.parameterCount == 0
+                                }?.apply { isAccessible = true }
                             if (instantSnap) {
                                 if (kgTopPad > 0) {
                                     updTopPad?.invoke(nsslView, kgTopPad.toFloat(), false)
