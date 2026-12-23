@@ -1195,11 +1195,11 @@ final class NotificationCards {
                     this.outerMargin = resources.getIdentifier("notification_2025_margin", "dimen", "android");
                 } else if (AospPanelsBridge.isMidQsExpansion() && !this.rows.isEmpty()) {
                     float qsFrac = AospPanelsBridge.currentQsExpansionFraction();
-                    if (qsFrac >= 0.48f) {
+                    if (qsFrac >= 0.35f) {
                         return;
                     }
                     long nowMs = SystemClock.uptimeMillis();
-                    if (nowMs - this.lastMidQsUpdateMs < 40L) {
+                    if (nowMs - this.lastMidQsUpdateMs < 48L) {
                         return;
                     }
                     this.lastMidQsUpdateMs = nowMs;

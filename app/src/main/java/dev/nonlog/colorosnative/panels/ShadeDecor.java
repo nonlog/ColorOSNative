@@ -153,6 +153,11 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
     private boolean wasEditing = false;
     private long editExitStartMs = 0L;
     private float editExitAlpha = 1.0f;
+    private WindowInsets lastInsetsObj = null;
+    private int lastInsetsFrameW = -1;
+    private int lastInsetsFrameTop = Integer.MIN_VALUE;
+    private int lastInsetsFrameLeft = Integer.MIN_VALUE;
+    private boolean lastInsetsSplit = false;
 
     boolean splitLayout() {
         ShadeLayout shadeLayout = this.layout;
@@ -1402,36 +1407,47 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
         }
         WindowInsets rootWindowInsets = this.frame.getRootWindowInsets();
         if (!this.sharedHeader.placed() && rootWindowInsets != null) {
-            Insets insetsIgnoringVisibility = rootWindowInsets.getInsetsIgnoringVisibility(WindowInsets.Type.statusBars() | WindowInsets.Type.displayCutout());
-            int iLayoutCoordinate = SplitShadeChrome.layoutCoordinate(this.frame, false);
-            int iLayoutCoordinate2 = SplitShadeChrome.layoutCoordinate(this.frame, true);
-            int iMax = Math.max(0, insetsIgnoringVisibility.top - Math.max(0, iLayoutCoordinate));
-            int iMax2 = Math.max(0, insetsIgnoringVisibility.left - iLayoutCoordinate2);
-            int iMax3 = Math.max(0, insetsIgnoringVisibility.right - ((this.frame.getRootView().getWidth() - iLayoutCoordinate2) - this.frame.getWidth()));
-            if (splitLayout()) {
-                this.lastSplitInset = iMax;
-            } else {
-                this.lastPortraitInset = iMax;
-            }
-            if (this.refreshInsets || iMax != this.top || iMax2 != this.sideLeft || iMax3 != this.sideRight) {
-                this.refreshInsets = false;
-                this.top = iMax;
-                this.sideLeft = iMax2;
-                this.sideRight = iMax3;
-                this.header.setPadding(dp(16.0f) + iMax2, 0, dp(16.0f) + iMax3, dp(8.0f));
-                FrameLayout.LayoutParams layoutParams = (FrameLayout.LayoutParams) this.header.getLayoutParams();
-                layoutParams.height = headerHeight();
-                this.header.setLayoutParams(layoutParams);
-                FrameLayout.LayoutParams layoutParams2 = (FrameLayout.LayoutParams) this.expandedClock.getLayoutParams();
-                int iDp = dp(16.0f);
-                if (this.frame.getLayoutDirection() == 1) {
-                    iMax2 = iMax3;
+            boolean curSplit = splitLayout();
+            int curW = this.frame.getWidth();
+            int curTop = this.frame.getTop();
+            int curLeft = this.frame.getLeft();
+            if (this.refreshInsets || rootWindowInsets != this.lastInsetsObj || curW != this.lastInsetsFrameW || curTop != this.lastInsetsFrameTop || curLeft != this.lastInsetsFrameLeft || curSplit != this.lastInsetsSplit) {
+                this.lastInsetsObj = rootWindowInsets;
+                this.lastInsetsFrameW = curW;
+                this.lastInsetsFrameTop = curTop;
+                this.lastInsetsFrameLeft = curLeft;
+                this.lastInsetsSplit = curSplit;
+                Insets insetsIgnoringVisibility = rootWindowInsets.getInsetsIgnoringVisibility(WindowInsets.Type.statusBars() | WindowInsets.Type.displayCutout());
+                int iLayoutCoordinate = SplitShadeChrome.layoutCoordinate(this.frame, false);
+                int iLayoutCoordinate2 = SplitShadeChrome.layoutCoordinate(this.frame, true);
+                int iMax = Math.max(0, insetsIgnoringVisibility.top - Math.max(0, iLayoutCoordinate));
+                int iMax2 = Math.max(0, insetsIgnoringVisibility.left - iLayoutCoordinate2);
+                int iMax3 = Math.max(0, insetsIgnoringVisibility.right - ((this.frame.getRootView().getWidth() - iLayoutCoordinate2) - curW));
+                if (curSplit) {
+                    this.lastSplitInset = iMax;
+                } else {
+                    this.lastPortraitInset = iMax;
                 }
-                layoutParams2.setMarginStart(iDp + iMax2);
-                layoutParams2.height = (expandedHeight() - headerHeight()) - this.top;
-                this.expandedClock.setLayoutParams(layoutParams2);
-                updateHostHeight();
-                this.layout.measuredHeader(headerHeight(), expandedHeight());
+                if (this.refreshInsets || iMax != this.top || iMax2 != this.sideLeft || iMax3 != this.sideRight) {
+                    this.refreshInsets = false;
+                    this.top = iMax;
+                    this.sideLeft = iMax2;
+                    this.sideRight = iMax3;
+                    this.header.setPadding(dp(16.0f) + iMax2, 0, dp(16.0f) + iMax3, dp(8.0f));
+                    FrameLayout.LayoutParams layoutParams = (FrameLayout.LayoutParams) this.header.getLayoutParams();
+                    layoutParams.height = headerHeight();
+                    this.header.setLayoutParams(layoutParams);
+                    FrameLayout.LayoutParams layoutParams2 = (FrameLayout.LayoutParams) this.expandedClock.getLayoutParams();
+                    int iDp = dp(16.0f);
+                    if (this.frame.getLayoutDirection() == 1) {
+                        iMax2 = iMax3;
+                    }
+                    layoutParams2.setMarginStart(iDp + iMax2);
+                    layoutParams2.height = (expandedHeight() - headerHeight()) - this.top;
+                    this.expandedClock.setLayoutParams(layoutParams2);
+                    updateHostHeight();
+                    this.layout.measuredHeader(headerHeight(), expandedHeight());
+                }
             }
         }
         try {

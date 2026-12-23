@@ -242,14 +242,16 @@ internal object NativeStatusBarIconsHooker {
         override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
     }
 
+    @Volatile
+    private var cachedSbIconPkgField: Field? = null
+
     private fun isScreenRecorderStatusIcon(slot: String, entryName: String, sbIcon: Any?, sbnObj: Any?): Boolean {
         if (slot.contains("screen_record") || slot == "screenrecord" || entryName.contains("screen_record") || entryName.contains("screenrecord")) {
             return true
         }
-        val pkg = runCatching {
-            (sbnObj?.javaClass?.methods?.firstOrNull { it.name == "getPackageName" && it.parameterCount == 0 }?.invoke(sbnObj) as? String)
-                ?: (sbIcon?.javaClass?.declaredFields?.firstOrNull { it.name == "pkg" }?.apply { isAccessible = true }?.get(sbIcon) as? String)
-        }.getOrNull()?.lowercase().orEmpty()
+        val pkg = ((sbnObj as? android.service.notification.StatusBarNotification)?.packageName
+            ?: runCatching { cachedSbIconPkgField?.get(sbIcon) as? String }.getOrNull())
+            ?.lowercase().orEmpty()
         return pkg == "com.oplus.screenrecorder" || pkg == "com.coloros.screenrecorder"
     }
 
@@ -267,6 +269,9 @@ internal object NativeStatusBarIconsHooker {
             val notifField: Field = sbivClass.getDeclaredField("mNotification").apply { isAccessible = true }
             val slotField: Field = sbivClass.getDeclaredField("mSlot").apply { isAccessible = true }
             val iconField: Field = sbIconClass.getDeclaredField("icon").apply { isAccessible = true }
+            cachedSbIconPkgField = runCatching {
+                sbIconClass.getDeclaredField("pkg").apply { isAccessible = true }
+            }.getOrNull()
             val getIconMethod: Method = sbivClass.getDeclaredMethod("getIcon", sbIconClass)
             sbivClass.declaredMethods.filter { it.name == "set" || it.name == "updateDrawable" }.forEach { m ->
                 runCatching { ModuleRuntime.requireModule().deoptimize(m) }

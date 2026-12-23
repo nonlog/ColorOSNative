@@ -2405,8 +2405,15 @@ object AospPanelsBridge {
         }
     }
 
+    @Volatile
+    private var lastPruneHiddenBlursMs: Long = 0L
+
     @JvmStatic
     fun pruneHiddenSurfaceBlurs() {
+        if (blurCardEntries.isEmpty() && shelfBlurEntries.isEmpty() && expandedHeaderBlurEntries.isEmpty()) return
+        val now = SystemClock.uptimeMillis()
+        if (now - lastPruneHiddenBlursMs < 80L) return
+        lastPruneHiddenBlursMs = now
         if (blurCardEntries.isNotEmpty()) {
             val cards = synchronized(blurCardEntries) { blurCardEntries.keys.toList() }
             for (row in cards) {
@@ -2620,17 +2627,19 @@ object AospPanelsBridge {
             is TrueCapsuleGradientDrawable -> rawDrawable.originalBase
             is FrostedBlurGradientDrawable -> rawDrawable.originalBase
             is GradientDrawable -> rawDrawable
-            is LayerDrawable -> (0 until rawDrawable.numberOfLayers)
-                .asSequence()
-                .mapNotNull { idx ->
-                    when (val d = rawDrawable.getDrawable(idx)) {
+            is LayerDrawable -> {
+                val count = rawDrawable.numberOfLayers
+                for (idx in 0 until count) {
+                    val found = when (val d = rawDrawable.getDrawable(idx)) {
                         is TrueCapsuleGradientDrawable -> d.originalBase
                         is FrostedBlurGradientDrawable -> d.originalBase
                         is GradientDrawable -> d
                         else -> null
                     }
+                    if (found != null) return found
                 }
-                .firstOrNull()
+                null
+            }
             else -> null
         }
     }
