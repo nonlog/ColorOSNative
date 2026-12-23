@@ -224,7 +224,7 @@ object AospPanelsBridge {
             val effRadius = if (isOplusPostEffect) {
                 if (effBlurAlpha > 2) targetRadiusPx else 0
             } else {
-                ((targetRadiusPx * drawableAlpha) / 255).coerceAtLeast(0)
+                ((targetRadiusPx * effBlurAlpha) / 255).coerceAtLeast(0)
             }
 
             if (bw <= 2 || bh <= 2 || effRadius <= 0 || effBlurAlpha <= 2) {
@@ -307,7 +307,14 @@ object AospPanelsBridge {
         }
 
         override fun draw(canvas: Canvas) {
-            if (!blurActive && targetRadiusPx > 0 && drawableAlpha > 2) {
+            hostViewRef?.get()?.let { hv ->
+                val liveAlpha = effectiveWindowAlpha(hv).coerceIn(0f, 1f)
+                if (abs(liveAlpha - blurOpacityScale) > 0.02f) {
+                    blurOpacityScale = liveAlpha
+                    syncGeometry()
+                }
+            }
+            if (!blurActive && targetRadiusPx > 0 && drawableAlpha > 2 && blurOpacityScale > 0.02f) {
                 syncGeometry()
             }
             if (blurActive) {
