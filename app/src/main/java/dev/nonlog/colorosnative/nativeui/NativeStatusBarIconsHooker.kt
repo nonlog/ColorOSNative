@@ -853,6 +853,13 @@ internal object NativeStatusBarIconsHooker {
         }
     }
 
+    private val btSetIconVisCache = ConcurrentHashMap<Class<*>, Method>()
+    private val wifiGetIconCache = ConcurrentHashMap<Class<*>, Method>()
+    private val flowGetValueCache = ConcurrentHashMap<Class<*>, Method>()
+    private val iconGetInnerCache = ConcurrentHashMap<Class<*>, Method>()
+    private val iconGetResCache = ConcurrentHashMap<Class<*>, Method>()
+    private val iconIntFieldCache = ConcurrentHashMap<Class<*>, java.lang.reflect.Field>()
+
     private fun enforceBluetoothConnectedOnlyVisibility(policy: Any) {
         if (!iconsEnabled()) return
         runCatching {
@@ -892,9 +899,10 @@ internal object NativeStatusBarIconsHooker {
                 }.getOrNull()) ?: (runCatching {
                     cls.getDeclaredField("mSlotBluetooth").apply { isAccessible = true }.get(policy) as? String
                 }.getOrNull()) ?: "bluetooth"
-                val setVis = iconCtrl.javaClass.methods.firstOrNull {
-                    it.name == "setIconVisibility" && it.parameterCount == 2
-                }
+                val setVis = btSetIconVisCache[iconCtrl.javaClass]
+                    ?: iconCtrl.javaClass.methods.firstOrNull {
+                        it.name == "setIconVisibility" && it.parameterCount == 2
+                    }?.also { btSetIconVisCache[iconCtrl.javaClass] = it }
                 setVis?.invoke(iconCtrl, slotBt, false)
             }
         }
@@ -1082,24 +1090,32 @@ internal object NativeStatusBarIconsHooker {
     private fun extractWifiModelResId(locationWifiVm: Any?): Int? {
         if (locationWifiVm == null) return null
         return runCatching {
-            val getWifiIcon = locationWifiVm.javaClass.methods.firstOrNull {
+            val vmCls = locationWifiVm.javaClass
+            val getWifiIcon = wifiGetIconCache[vmCls] ?: vmCls.methods.firstOrNull {
                 it.name == "getWifiIcon" && it.parameterCount == 0
-            } ?: return null
+            }?.also { wifiGetIconCache[vmCls] = it } ?: return null
             val flow = getWifiIcon.invoke(locationWifiVm) ?: return null
-            val wifiIcon = flow.javaClass.methods.firstOrNull {
+            val flowCls = flow.javaClass
+            val getVal = flowGetValueCache[flowCls] ?: flowCls.methods.firstOrNull {
                 it.name == "getValue" && it.parameterCount == 0
-            }?.invoke(flow) ?: return null
-            if (!wifiIcon.javaClass.simpleName.contains("Visible")) return null
-            val innerIcon = wifiIcon.javaClass.methods.firstOrNull {
+            }?.also { flowGetValueCache[flowCls] = it } ?: return null
+            val wifiIcon = getVal.invoke(flow) ?: return null
+            val wifiIconCls = wifiIcon.javaClass
+            if (!wifiIconCls.simpleName.contains("Visible")) return null
+            val getInner = iconGetInnerCache[wifiIconCls] ?: wifiIconCls.methods.firstOrNull {
                 it.name == "getIcon" && it.parameterCount == 0
-            }?.invoke(wifiIcon) ?: return null
-            val m = innerIcon.javaClass.methods.firstOrNull {
+            }?.also { iconGetInnerCache[wifiIconCls] = it } ?: return null
+            val innerIcon = getInner.invoke(wifiIcon) ?: return null
+            val innerCls = innerIcon.javaClass
+            val m = iconGetResCache[innerCls] ?: innerCls.methods.firstOrNull {
                 (it.name == "getResId" || it.name == "getRes") && it.parameterCount == 0
-            }
+            }?.also { iconGetResCache[innerCls] = it }
             (m?.invoke(innerIcon) as? Number)?.toInt()
-                ?: innerIcon.javaClass.declaredFields.firstOrNull {
+                ?: (iconIntFieldCache[innerCls] ?: innerCls.declaredFields.firstOrNull {
                     it.type == Int::class.javaPrimitiveType || it.type == Integer::class.java
-                }?.apply { isAccessible = true }?.let { (it.get(innerIcon) as? Number)?.toInt() }
+                }?.apply { isAccessible = true }?.also { iconIntFieldCache[innerCls] = it })?.let {
+                    (it.get(innerIcon) as? Number)?.toInt()
+                }
         }.getOrNull()
     }
 
