@@ -669,7 +669,8 @@ final class NotificationStackScrim {
     static float fraction(float f, float f2) {
         if (Float.isFinite(f) && Float.isFinite(f2)) {
             float shadeVis = Math.max(0.0f, Math.min(1.0f, (f - 0.35f) / 0.50f));
-            float qsFade = 1.0f - Math.max(0.0f, Math.min(1.0f, f2 / 0.68f));
+            float qsRem = 1.0f - Math.max(0.0f, Math.min(1.0f, f2 / 0.42f));
+            float qsFade = qsRem * qsRem;
             return shadeVis * qsFade;
         }
         return 0.0f;

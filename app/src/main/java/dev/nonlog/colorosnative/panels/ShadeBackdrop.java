@@ -549,7 +549,10 @@ final class ShadeBackdrop implements View.OnAttachStateChangeListener {
             this.paletteHasBlur = zBooleanValue;
         }
         float tintExp = this.activeExpansion;
-        if ("KEYGUARD".equals(stateName) && lsCenterActive && qsExp < 0.02f) {
+        if ("UNLOCKED".equals(stateName)) {
+            float e = Math.max(0.0f, Math.min(1.0f, (this.activeExpansion - 0.08f) / 0.62f));
+            tintExp = e * e * (3.0f - 2.0f * e);
+        } else if ("KEYGUARD".equals(stateName) && lsCenterActive && qsExp < 0.02f) {
             tintExp = Math.min(1.0f, 0.36f + 0.64f * lsCenterFrac);
         } else if ("SHADE_LOCKED".equals(stateName) && lsCenterClosing && qsExp < 0.02f) {
             tintExp = lsCenterFrac;

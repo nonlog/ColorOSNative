@@ -584,18 +584,19 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
         }
         float hdrShiftY = iExpandedHeight * f3;
         this.header.setTranslationY(hdrShiftY + (zIsFinite ? LockscreenQsMotion.offset(f, dp(72.0f), f2) : 0.0f));
-        float smallClockAlpha = Math.max(0.0f, 1.0f - (f3 / 0.16f));
+        float smallClockAlpha = Math.max(0.0f, 1.0f - (f3 / 0.18f));
         this.clock.setAlpha(smallClockAlpha);
         this.clock.setVisibility(smallClockAlpha <= 0.005f ? 4 : 0);
         this.clock.setTranslationY(-hdrShiftY);
         this.clock.setImportantForAccessibility(f3 < 0.20f ? 1 : 2);
-        float dateAlpha = f3 < 0.14f ? (1.0f - (f3 / 0.14f)) : Math.max(0.0f, (f3 - 0.68f) / 0.32f);
+        float dateAlpha = f3 < 0.16f ? (1.0f - (f3 / 0.16f)) : Math.max(0.0f, (f3 - 0.68f) / 0.32f);
         this.date.setAlpha(dateAlpha);
         this.date.setVisibility(dateAlpha <= 0.005f ? 4 : 0);
         clockTarget(this.date, z && dateAlpha > 0.20f);
         this.date.setImportantForAccessibility(dateAlpha > 0.20f ? 1 : 2);
-        this.date.setTranslationX((this.header.getLayoutDirection() == 1 ? 1 : -1) * (this.clock.getWidth() + dp(10.0f)) * Math.min(1.0f, Math.max(0.0f, (f3 - 0.55f) / 0.45f) > 0.0f ? 1.0f : f3));
-        float bigClockProgress = Math.min(1.0f, Math.max(0.0f, (f3 - 0.20f) / 0.65f));
+        float dateSlideT = f3 < 0.55f ? 0.0f : 1.0f;
+        this.date.setTranslationX((this.header.getLayoutDirection() == 1 ? 1 : -1) * (this.clock.getWidth() + dp(10.0f)) * dateSlideT);
+        float bigClockProgress = Math.min(1.0f, Math.max(0.0f, (f3 - 0.14f) / 0.66f));
         this.expandedClock.setVisibility(bigClockProgress <= 0.005f ? 4 : 0);
         this.expandedClock.setImportantForAccessibility(f3 >= 0.20f ? 1 : 2);
         this.expandedClock.setAlpha(fChromeAlpha * bigClockProgress);
