@@ -1231,6 +1231,20 @@ object AospPanelsBridge {
         return absTx >= 72f * density
     }
 
+    @Volatile
+    private var nsslClassCache: Class<*>? = null
+
+    private fun isNsslView(view: View): Boolean {
+        val cached = nsslClassCache
+        if (cached != null) return cached.isInstance(view)
+        val cls = view.javaClass
+        if (cls.name.endsWith("NotificationStackScrollLayout")) {
+            nsslClassCache = cls
+            return true
+        }
+        return false
+    }
+
     @JvmStatic
     fun effectiveWindowAlpha(view: View?): Float {
         var cur: Any? = view ?: return 0f
@@ -1240,7 +1254,7 @@ object AospPanelsBridge {
             if (cur.visibility != View.VISIBLE) return 0f
             alpha *= cur.alpha
             if (alpha <= 0.01f) return 0f
-            if (cur.javaClass.simpleName.endsWith("NotificationStackScrollLayout")) break
+            if (isNsslView(cur)) break
             cur = cur.parent
             steps++
         }
@@ -1737,7 +1751,7 @@ object AospPanelsBridge {
     fun isRowOnKeyguard(row: View): Boolean {
         var p = row.parent
         while (p is View) {
-            if (p.javaClass.name.endsWith("NotificationStackScrollLayout")) {
+            if (isNsslView(p)) {
                 val sf = stackStatusBarStateField ?: runCatching {
                     generateSequence<Class<*>>(p.javaClass) { it.superclass }
                         .mapNotNull { c -> runCatching { c.getDeclaredField("mStatusBarState") }.getOrNull() }
@@ -2016,7 +2030,7 @@ object AospPanelsBridge {
                 var hops = 0
                 while (p is View && hops < 4) {
                     p.postInvalidateOnAnimation()
-                    if (p.javaClass.name.endsWith("NotificationStackScrollLayout")) break
+                    if (isNsslView(p)) break
                     p = p.parent
                     hops++
                 }
@@ -3357,21 +3371,30 @@ object AospPanelsBridge {
     internal fun computeInnerContentSwipeTx(row: View): Float {
         ensureRowHandles(row)
         val rowTx = row.translationX
-        val logical = runCatching { (getTranslationMethod?.invoke(row) as? Number)?.toFloat() }.getOrNull()
+        val logical = try {
+            (getTranslationMethod?.invoke(row) as? Number)?.toFloat()
+        } catch (_: Throwable) {
+            null
+        }
         if (logical != null && abs(logical) > 0.05f && abs(rowTx) < 0.05f) {
             return logical
         }
-        val candidates = arrayOf(
-            runCatching { getShowingLayoutMethod?.invoke(row) as? View }.getOrNull(),
-            runCatching { privateLayoutField?.get(row) as? View }.getOrNull(),
-            runCatching { publicLayoutField?.get(row) as? View }.getOrNull(),
-            runCatching { childrenContainerField?.get(row) as? View }.getOrNull(),
-        )
-        for (v in candidates) {
-            if (v != null && v.isShown && abs(v.translationX) > 0.05f) {
-                return v.translationX
-            }
-        }
+        try {
+            val v1 = getShowingLayoutMethod?.invoke(row) as? View
+            if (v1 != null && v1.isShown && abs(v1.translationX) > 0.05f) return v1.translationX
+        } catch (_: Throwable) {}
+        try {
+            val v2 = privateLayoutField?.get(row) as? View
+            if (v2 != null && v2.isShown && abs(v2.translationX) > 0.05f) return v2.translationX
+        } catch (_: Throwable) {}
+        try {
+            val v3 = publicLayoutField?.get(row) as? View
+            if (v3 != null && v3.isShown && abs(v3.translationX) > 0.05f) return v3.translationX
+        } catch (_: Throwable) {}
+        try {
+            val v4 = childrenContainerField?.get(row) as? View
+            if (v4 != null && v4.isShown && abs(v4.translationX) > 0.05f) return v4.translationX
+        } catch (_: Throwable) {}
         return 0f
     }
 

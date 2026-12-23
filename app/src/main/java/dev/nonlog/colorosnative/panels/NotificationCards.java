@@ -1422,7 +1422,7 @@ final class NotificationCards {
             Card card2 = null;
             for (int i3 = 0; i3 < listSortedVisibleStackChildren.size(); i3++) {
                 View view = listSortedVisibleStackChildren.get(i3);
-                if (view.getVisibility() == 0 && AospPanelsBridge.effectiveWindowAlpha(view) > 0.01f && view.getHeight() != 0) {
+                if (view.getVisibility() == 0 && view.getHeight() != 0) {
                     Card card3 = this.rows.get(view);
                     if (card3 == null) {
                         card2 = null;
