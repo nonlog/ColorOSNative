@@ -71,29 +71,39 @@ final class NotificationOverlayRegistry {
         return ownerOf(drawable, view, true);
     }
 
+    boolean isEmpty() {
+        return this.entries.isEmpty();
+    }
+
     List<View> targetsForOwner(final View view, final View view2) {
         View view3;
-        prune();
         if (this.entries.isEmpty() || view == null || view2 == null) {
             return Collections.emptyList();
         }
-        ArrayList arrayList = new ArrayList();
-        for (Entry entry : this.entries) {
+        prune();
+        if (this.entries.isEmpty()) {
+            return Collections.emptyList();
+        }
+        ArrayList<View> arrayList = null;
+        for (int i = 0, n = this.entries.size(); i < n; i++) {
+            Entry entry = this.entries.get(i);
             if (entry.getter == null && entry.owner.get() == view && (view3 = entry.target.get()) != null) {
+                if (arrayList == null) {
+                    arrayList = new ArrayList<>(2);
+                }
                 arrayList.add(view3);
             }
         }
-        arrayList.removeIf(new Predicate() {
-            @Override // java.util.function.Predicate
-            public final boolean test(Object obj) {
-                try { return lambda$targetsForOwner$0(view2, view, (View) obj); } catch (Throwable _t) { throw Reflect.sneaky(_t); }
+        if (arrayList == null) {
+            return Collections.emptyList();
+        }
+        for (int i = arrayList.size() - 1; i >= 0; i--) {
+            View targetView = arrayList.get(i);
+            if (ownerOf(targetView.getBackground(), view2) != view) {
+                arrayList.remove(i);
             }
-        });
+        }
         return arrayList;
-    }
-
-    public /* synthetic */ boolean lambda$targetsForOwner$0(View view, View view2, View view3) throws Throwable {
-        return ownerOf(view3.getBackground(), view) != view2;
     }
 
     private View ownerOf(Drawable drawable, View view, boolean z) {

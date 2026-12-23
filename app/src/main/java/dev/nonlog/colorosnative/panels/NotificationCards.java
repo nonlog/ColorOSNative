@@ -2267,6 +2267,9 @@ final class NotificationCards {
         }
 
         void applyOverlayCorners() {
+            if (this.shapedOverlays.isEmpty() && NotificationCards.this.overlayBackgrounds.isEmpty()) {
+                return;
+            }
             List<View> listTargetsForOwner = NotificationCards.this.overlayBackgrounds.targetsForOwner(this.row, NotificationCards.this.shadeRoot);
             Iterator<View> it = this.shapedOverlays.iterator();
             while (it.hasNext()) {
