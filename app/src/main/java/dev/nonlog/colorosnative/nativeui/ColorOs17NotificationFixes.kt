@@ -7562,9 +7562,13 @@ internal object ColorOs17NotificationFixes {
                                 loneSurvivor = childRow
                             }
                         }
-                        // 2 -> 1 auto-ungroup: keep lone surviving child as a full standalone M3 card until
-                        // ShadeListBuilder finishes ungrouping it out of summaryRow!
-                        if (!expanded && activeNonDismissed == 1 && loneSurvivor != null && AospPanelsBridge.isGroupCollapsingWithCards(summaryRow)) {
+                        // 2 -> 1 auto-ungroup: keep lone surviving child as a full standalone M3 card immediately
+                        // (both while still expanded during the ~400ms pre-ungroup window and during collapse)
+                        // until ShadeListBuilder finishes ungrouping it out of summaryRow!
+                        if (activeNonDismissed == 1 && loneSurvivor != null &&
+                            ((!expanded && AospPanelsBridge.isGroupCollapsingWithCards(summaryRow)) ||
+                                (expanded && occupyingCount <= 1))
+                        ) {
                             invalidateRowResetPassCache(summaryRow)
                             clearRowExpandAnimFlags(summaryRow)
                             clearRowExpandAnimFlags(loneSurvivor)
@@ -8022,7 +8026,7 @@ internal object ColorOs17NotificationFixes {
                                                 if (isChildVisuallyOccupyingGroupSlot(ch, container)) occupyingKids++
                                                 if (!isGroupChildRemovedOrDismissedFlag(ch)) nonDismissedKids++
                                             }
-                                            val ungroupingSingle = collapsingCards && nonDismissedKids == 1 && occupyingKids <= 1
+                                            val ungroupingSingle = (collapsingCards || expanded) && nonDismissedKids == 1 && occupyingKids <= 1
                                             val total = attached.size
                                             (uNccGroupHeaderField?.get(container) as? View)?.let { gh ->
                                                 gh.translationZ = (total + 1) * 0.01f

@@ -620,19 +620,19 @@ final class CombinedMedia {
         }
         try {
             this.entries.refresh(this.store);
-            boolean hasActiveEntry = false;
-            if (this.entries.size() > 0 && this.repository != null) {
+            boolean hasLiveEntry = false;
+            if (this.entries.size() > 0 && this.repository != null && !this.store.dismissed()) {
                 Map<?, ?> liveEntries = this.store.entries();
                 if (liveEntries != null) {
                     for (Object val : liveEntries.values()) {
-                        if (val != null && Boolean.TRUE.equals(this.getActive.invoke(val, new Object[0]))) {
-                            hasActiveEntry = true;
+                        if (val != null) {
+                            hasLiveEntry = true;
                             break;
                         }
                     }
                 }
             }
-            AospPanelsBridge.onBridgedMediaUpdated(hasActiveEntry);
+            AospPanelsBridge.onBridgedMediaUpdated(hasLiveEntry);
         } catch (Exception e) {
             this.layout.warn(e);
         }
