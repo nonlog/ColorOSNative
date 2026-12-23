@@ -134,7 +134,7 @@ final class CombinedQsExpansion {
         } else {
             z = zIsSelected;
             try {
-                this.closingUpdate = ((Boolean) method.invoke(method2.invoke(field3.get(chain.getThisObject()), new Object[0]), new Object[0])).booleanValue();
+                this.closingUpdate = ((Boolean) method.invoke(method2.invoke(field3.get(chain.getThisObject()), Reflect.EMPTY_ARGS), Reflect.EMPTY_ARGS)).booleanValue();
             } catch (Throwable th) {
                 panelRuntime.combinedQs.layout.warn(th);
             }
@@ -143,7 +143,7 @@ final class CombinedQsExpansion {
             try {
                 if (field2.getInt(thisObject) == 1 && !field4.getBoolean(thisObject) && method3 != null) {
                     try {
-                        this.keyguardDrag = ((Float) method3.invoke(thisObject, new Object[0])).floatValue();
+                        this.keyguardDrag = ((Float) method3.invoke(thisObject, Reflect.EMPTY_ARGS)).floatValue();
                     } catch (Exception e) {
                         panelRuntime.combinedQs.layout.warn(e);
                     }
@@ -181,11 +181,11 @@ final class CombinedQsExpansion {
                         z4 = false;
                     } else {
                         if (i == 1) {
-                            fFloatValue = method3 == null ? 0.0f : ((Float) method3.invoke(thisObject2, new Object[0])).floatValue();
+                            fFloatValue = method3 == null ? 0.0f : ((Float) method3.invoke(thisObject2, Reflect.EMPTY_ARGS)).floatValue();
                         }
                         z2 = false;
-                        z3 = method4 != null && ((Boolean) method4.invoke(thisObject2, new Object[0])).booleanValue();
-                        z4 = method5 != null && ((Boolean) method5.invoke(thisObject2, new Object[0])).booleanValue();
+                        z3 = method4 != null && ((Boolean) method4.invoke(thisObject2, Reflect.EMPTY_ARGS)).booleanValue();
+                        z4 = method5 != null && ((Boolean) method5.invoke(thisObject2, Reflect.EMPTY_ARGS)).booleanValue();
                     }
                     boolean zIsOpen = isOpen(fFloatValue, i, z9, z3, z4);
                     method6.invoke(fragment, Boolean.valueOf(zIsOpen));
@@ -244,7 +244,7 @@ final class CombinedQsExpansion {
         LockscreenQsRelease.Curve curveClosing;
         ValueAnimator valueAnimator;
         Object thisObject = chain.getThisObject();
-        if (thisObject != this.releasingTouch || ((Integer) chain.getArg(1)).intValue() != 1 || ((Boolean) chain.getArg(3)).booleanValue() || this.releaseMotionMissing || field.getInt(thisObject) != 1 || field2.getBoolean(thisObject) || field3.getBoolean(thisObject) || field4.getBoolean(thisObject) || field5.getFloat(thisObject) != 0.0f || !((Boolean) method.invoke(thisObject, new Object[0])).booleanValue() || !ValueAnimator.areAnimatorsEnabled()) {
+        if (thisObject != this.releasingTouch || ((Integer) chain.getArg(1)).intValue() != 1 || ((Boolean) chain.getArg(3)).booleanValue() || this.releaseMotionMissing || field.getInt(thisObject) != 1 || field2.getBoolean(thisObject) || field3.getBoolean(thisObject) || field4.getBoolean(thisObject) || field5.getFloat(thisObject) != 0.0f || !((Boolean) method.invoke(thisObject, Reflect.EMPTY_ARGS)).booleanValue() || !ValueAnimator.areAnimatorsEnabled()) {
             return chain.proceed();
         }
         Fragment fragment = (Fragment) field6.get(thisObject);
@@ -252,8 +252,8 @@ final class CombinedQsExpansion {
             return chain.proceed();
         }
         float fFloatValue = ((Float) chain.getArg(0)).floatValue();
-        float fFloatValue2 = ((Float) method2.invoke(thisObject, new Object[0])).floatValue();
-        float fIntValue = ((Integer) method3.invoke(thisObject, new Object[0])).intValue();
+        float fFloatValue2 = ((Float) method2.invoke(thisObject, Reflect.EMPTY_ARGS)).floatValue();
+        float fIntValue = ((Integer) method3.invoke(thisObject, Reflect.EMPTY_ARGS)).intValue();
         if (!Float.isFinite(fFloatValue) || fFloatValue > 0.0f || !Float.isFinite(fFloatValue2) || fFloatValue2 <= fIntValue) {
             return chain.proceed();
         }
@@ -298,7 +298,7 @@ final class CombinedQsExpansion {
     }
 
     static /* synthetic */ boolean lambda$installLockedDrag$3(Field field, Field field2, PanelRuntime panelRuntime, Field field3, Method method, Object obj) throws Throwable {
-        return field.getInt(obj) == 1 && !field2.getBoolean(obj) && panelRuntime.combinedQs.layout.isSelected(field3.get(obj)) && ((Boolean) method.invoke(obj, new Object[0])).booleanValue() && Float.isFinite(panelRuntime.combinedQs.layout.directLockProgress());
+        return field.getInt(obj) == 1 && !field2.getBoolean(obj) && panelRuntime.combinedQs.layout.isSelected(field3.get(obj)) && ((Boolean) method.invoke(obj, Reflect.EMPTY_ARGS)).booleanValue() && Float.isFinite(panelRuntime.combinedQs.layout.directLockProgress());
     }
 
     private void installLockedClipping(final PanelRuntime panelRuntime, Class<?> cls, Class<?> cls2, final Field field, final Field field2, final Field field3, final Method method) throws ReflectiveOperationException {
@@ -331,10 +331,10 @@ final class CombinedQsExpansion {
         }
         View view = fragment.getView();
         Object obj2 = field5.get(fragment);
-        if (view == null || view.getHeight() <= 0 || view.getRootWindowInsets() == null || obj2 == null || !((Boolean) method.invoke(obj, new Object[0])).booleanValue()) {
+        if (view == null || view.getHeight() <= 0 || view.getRootWindowInsets() == null || obj2 == null || !((Boolean) method.invoke(obj, Reflect.EMPTY_ARGS)).booleanValue()) {
             return chain.proceed();
         }
-        float fLockedClipProgress = lockedClipProgress(((Float) method2.invoke(method3.invoke(obj2, new Object[0]), new Object[0])).floatValue(), ((Float) method4.invoke(obj2, new Object[0])).floatValue(), panelRuntime.combinedQs.layout.directLockProgress());
+        float fLockedClipProgress = lockedClipProgress(((Float) method2.invoke(method3.invoke(obj2, Reflect.EMPTY_ARGS), Reflect.EMPTY_ARGS)).floatValue(), ((Float) method4.invoke(obj2, Reflect.EMPTY_ARGS)).floatValue(), panelRuntime.combinedQs.layout.directLockProgress());
         int iIntValue = ((Integer) chain.getArg(1)).intValue();
         int iIntValue2 = ((Integer) chain.getArg(3)).intValue();
         int iLockedClipTop = lockedClipTop(iIntValue, iIntValue2, fLockedClipProgress);
@@ -383,7 +383,7 @@ final class CombinedQsExpansion {
         Object obj = this.scrollingPanel;
         try {
             Object obj2 = field.get(chain.getThisObject());
-            this.scrollingPanel = (((Integer) chain.getArg(0)).intValue() <= 0 || field2.getBoolean(obj2) || field3.getBoolean(obj2) || field4.getInt(obj2) != 0 || field5.getBoolean(obj2) || !panelRuntime.combinedQs.layout.isSelected(field6.get(obj2)) || panelRuntime.combinedQs.layout.isEditing()) ? null : method.invoke(field7.get(obj2), new Object[0]);
+            this.scrollingPanel = (((Integer) chain.getArg(0)).intValue() <= 0 || field2.getBoolean(obj2) || field3.getBoolean(obj2) || field4.getInt(obj2) != 0 || field5.getBoolean(obj2) || !panelRuntime.combinedQs.layout.isSelected(field6.get(obj2)) || panelRuntime.combinedQs.layout.isEditing()) ? null : method.invoke(field7.get(obj2), Reflect.EMPTY_ARGS);
             return chain.proceed();
         } finally {
             this.scrollingPanel = obj;

@@ -45,16 +45,16 @@ final class FluidCardClip {
 
     public /* synthetic */ Object lambda$install$0(Predicate predicate, Field field, Field field2, Method method, Method method2, Method method3, Method method4, Method method5, Method method6, XposedInterface.Chain chain) throws Throwable {
         View view = (View) chain.getThisObject();
-        if (!predicate.test(view) || field.getBoolean(view) || field2.getBoolean(view) || ((Float) method.invoke(view, new Object[0])).floatValue() != 0.0f) {
+        if (!predicate.test(view) || field.getBoolean(view) || field2.getBoolean(view) || ((Float) method.invoke(view, Reflect.EMPTY_ARGS)).floatValue() != 0.0f) {
             return chain.proceed();
         }
-        Object objInvoke = method2.invoke(view, new Object[0]);
+        Object objInvoke = method2.invoke(view, Reflect.EMPTY_ARGS);
         if (objInvoke != null) {
-            Object objInvoke2 = method3.invoke(objInvoke, new Object[0]);
+            Object objInvoke2 = method3.invoke(objInvoke, Reflect.EMPTY_ARGS);
             if (objInvoke2 instanceof View) {
                 View view2 = (View) objInvoke2;
-                if (view2.getParent() == view && view2.isShown() && view2.getMatrix().isIdentity() && !((Boolean) method4.invoke(method5.invoke(view, new Object[0]), new Object[0])).booleanValue()) {
-                    Path pathPathFor = pathFor(view2, ((Integer) method6.invoke(view, new Object[0])).intValue());
+                if (view2.getParent() == view && view2.isShown() && view2.getMatrix().isIdentity() && !((Boolean) method4.invoke(method5.invoke(view, Reflect.EMPTY_ARGS), Reflect.EMPTY_ARGS)).booleanValue()) {
+                    Path pathPathFor = pathFor(view2, ((Integer) method6.invoke(view, Reflect.EMPTY_ARGS)).intValue());
                     if (pathPathFor == null) {
                         return chain.proceed();
                     }

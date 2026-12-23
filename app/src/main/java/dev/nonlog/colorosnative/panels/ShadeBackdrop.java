@@ -535,12 +535,12 @@ final class ShadeBackdrop implements View.OnAttachStateChangeListener {
             this.depth = obj2;
             view.addOnAttachStateChangeListener(this);
             this.updateSpring.invoke(this.depth, 0, Float.valueOf(this.activeExpansion), Float.valueOf(0.0f), false);
-            this.schedule.invoke(this.depth, new Object[0]);
+            this.schedule.invoke(this.depth, Reflect.EMPTY_ARGS);
         } else if ((lsCenterActive || lsCenterClosing) && Math.abs(this.activeExpansion - prevExp) > 0.002f) {
             this.updateSpring.invoke(this.depth, 0, Float.valueOf(this.activeExpansion), Float.valueOf(0.0f), false);
-            this.schedule.invoke(this.depth, new Object[0]);
+            this.schedule.invoke(this.depth, Reflect.EMPTY_ARGS);
         }
-        boolean zBooleanValue = ((Boolean) this.blurSupported.invoke(this.scrim, new Object[0])).booleanValue();
+        boolean zBooleanValue = ((Boolean) this.blurSupported.invoke(this.scrim, Reflect.EMPTY_ARGS)).booleanValue();
         Configuration configuration = this.behind.getResources().getConfiguration();
         if (this.paletteHasBlur != zBooleanValue || configuration.uiMode != this.paletteUiMode || configuration.densityDpi != this.paletteDensityDpi) {
             this.panelColor = AospPanelsBridge.resolveShadeBackdropColor(this.behind.getContext(), zBooleanValue);
@@ -606,8 +606,8 @@ final class ShadeBackdrop implements View.OnAttachStateChangeListener {
             Object obj2 = this.windowBlur.get(this.depth);
             if (!((Boolean) this.clearBlur.invoke(obj2, Float.valueOf(1.0f), 0)).booleanValue()) {
                 Object obj3 = this.repository.get(obj2);
-                this.setValue.invoke(this.blurRequest.invoke(obj3, new Object[0]), Float.valueOf(0.0f));
-                this.setValue.invoke(this.scaleRequest.invoke(obj3, new Object[0]), Float.valueOf(1.0f));
+                this.setValue.invoke(this.blurRequest.invoke(obj3, Reflect.EMPTY_ARGS), Float.valueOf(0.0f));
+                this.setValue.invoke(this.scaleRequest.invoke(obj3, Reflect.EMPTY_ARGS), Float.valueOf(1.0f));
             }
             this.onBlurApplied.invoke(null, this.depth, 0, Float.valueOf(0.0f));
         } catch (Exception e2) {

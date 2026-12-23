@@ -95,12 +95,12 @@ final class CombinedTouch {
         this.contains = this.r.type("androidx.compose.ui.semantics.SemanticsConfiguration").getMethod("contains", this.r.type("androidx.compose.ui.semantics.SemanticsPropertyKey"));
         Class<?> clsType3 = this.r.type("androidx.compose.ui.semantics.SemanticsActions");
         Object obj = clsType3.getField("INSTANCE").get(null);
-        this.click = clsType3.getMethod("getOnClick", new Class[0]).invoke(obj, new Object[0]);
-        this.progress = clsType3.getMethod("getSetProgress", new Class[0]).invoke(obj, new Object[0]);
+        this.click = clsType3.getMethod("getOnClick", new Class[0]).invoke(obj, Reflect.EMPTY_ARGS);
+        this.progress = clsType3.getMethod("getSetProgress", new Class[0]).invoke(obj, Reflect.EMPTY_ARGS);
         Class<?> clsType4 = this.r.type("androidx.compose.ui.semantics.SemanticsProperties");
-        this.pager = clsType4.getMethod("getHorizontalScrollAxisRange", new Class[0]).invoke(clsType4.getField("INSTANCE").get(null), new Object[0]);
+        this.pager = clsType4.getMethod("getHorizontalScrollAxisRange", new Class[0]).invoke(clsType4.getField("INSTANCE").get(null), Reflect.EMPTY_ARGS);
         try {
-            this.scrollAxis = clsType4.getMethod("getVerticalScrollAxisRange", new Class[0]).invoke(clsType4.getField("INSTANCE").get(null), new Object[0]);
+            this.scrollAxis = clsType4.getMethod("getVerticalScrollAxisRange", new Class[0]).invoke(clsType4.getField("INSTANCE").get(null), Reflect.EMPTY_ARGS);
             this.getProperty = this.r.type("androidx.compose.ui.semantics.SemanticsConfiguration").getMethod("get", this.r.type("androidx.compose.ui.semantics.SemanticsPropertyKey"));
             Class<?> clsType5 = this.r.type("androidx.compose.ui.semantics.ScrollAxisRange");
             this.scrollValue = clsType5.getMethod("getValue", new Class[0]);
@@ -186,7 +186,7 @@ final class CombinedTouch {
             try {
                 if (shadeDecorHapticOwner != this.r.combinedQs.layout.touchOwner() || shadeDecorHapticOwner.frame != this.collapseDrag.frame) {
                     this.collapseDrag.clear();
-                } else if (!((Boolean) this.scrollForward.invoke(this.canScrollQs.get(shadeDecorHapticOwner.frame), new Object[0])).booleanValue()) {
+                } else if (!((Boolean) this.scrollForward.invoke(this.canScrollQs.get(shadeDecorHapticOwner.frame), Reflect.EMPTY_ARGS)).booleanValue()) {
                     this.collapseDrag.handBack();
                     cancelSplitGesture();
                 }
@@ -517,17 +517,17 @@ final class CombinedTouch {
                 return;
             }
             this.lastSplit = "no scroll range at point";
-            for (Object obj : (List) this.all.invoke(null, this.semantics.invoke(view3, new Object[0]), true, true)) {
-                Object objInvoke = this.config.invoke(obj, new Object[0]);
+            for (Object obj : (List) this.all.invoke(null, this.semantics.invoke(view3, Reflect.EMPTY_ARGS), true, true)) {
+                Object objInvoke = this.config.invoke(obj, Reflect.EMPTY_ARGS);
                 if (((Boolean) this.contains.invoke(objInvoke, this.scrollAxis)).booleanValue()) {
-                    Object objInvoke2 = this.bounds.invoke(obj, new Object[0]);
+                    Object objInvoke2 = this.bounds.invoke(obj, Reflect.EMPTY_ARGS);
                     if (x >= this.left.getFloat(objInvoke2) && x < this.right.getFloat(objInvoke2) && y >= this.top.getFloat(objInvoke2) && y < this.bottom.getFloat(objInvoke2)) {
                         Object objInvoke3 = this.getProperty.invoke(objInvoke, this.scrollAxis);
-                        float fFloatValue = ((Number) this.invokeValue.invoke(this.scrollMax.invoke(objInvoke3, new Object[0]), new Object[0])).floatValue();
+                        float fFloatValue = ((Number) this.invokeValue.invoke(this.scrollMax.invoke(objInvoke3, Reflect.EMPTY_ARGS), Reflect.EMPTY_ARGS)).floatValue();
                         if (fFloatValue > 0.0f) {
                             this.initialMax = fFloatValue;
-                            this.initialScroll = ((Number) this.invokeValue.invoke(this.scrollValue.invoke(objInvoke3, new Object[0]), new Object[0])).floatValue();
-                            this.reversed = ((Boolean) this.scrollReverse.invoke(objInvoke3, new Object[0])).booleanValue();
+                            this.initialScroll = ((Number) this.invokeValue.invoke(this.scrollValue.invoke(objInvoke3, Reflect.EMPTY_ARGS), Reflect.EMPTY_ARGS)).floatValue();
+                            this.reversed = ((Boolean) this.scrollReverse.invoke(objInvoke3, Reflect.EMPTY_ARGS)).booleanValue();
                             this.scrollX = motionEvent.getRawX();
                             this.scrollY = motionEvent.getRawY();
                             this.lastSplit = "inside scroll region";
@@ -679,10 +679,10 @@ final class CombinedTouch {
             if (shadeDecor.hitControl(f, f2)) {
                 return true;
             }
-            for (Object obj : (List) this.all.invoke(null, this.semantics.invoke(this.host, new Object[0]), true, true)) {
-                Object objInvoke = this.bounds.invoke(obj, new Object[0]);
+            for (Object obj : (List) this.all.invoke(null, this.semantics.invoke(this.host, Reflect.EMPTY_ARGS), true, true)) {
+                Object objInvoke = this.bounds.invoke(obj, Reflect.EMPTY_ARGS);
                 if (f >= this.left.getFloat(objInvoke) && f2 >= this.top.getFloat(objInvoke) && f < this.right.getFloat(objInvoke) && f2 < this.bottom.getFloat(objInvoke)) {
-                    Object objInvoke2 = this.config.invoke(obj, new Object[0]);
+                    Object objInvoke2 = this.config.invoke(obj, Reflect.EMPTY_ARGS);
                     if (((Boolean) this.contains.invoke(objInvoke2, this.click)).booleanValue() || ((Boolean) this.contains.invoke(objInvoke2, this.progress)).booleanValue() || ((Boolean) this.contains.invoke(objInvoke2, this.pager)).booleanValue()) {
                         return true;
                     }

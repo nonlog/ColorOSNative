@@ -38,10 +38,10 @@ final class NotificationNativeBlurSnapshot {
         Method method = method(obj, "getBlurConfig", false);
         this.getConfig = method;
         this.applyConfig = method(obj, "applyBlurConfig", false);
-        Object objInvoke = method.invoke(obj, new Object[0]);
+        Object objInvoke = method.invoke(obj, Reflect.EMPTY_ARGS);
         Method method2 = method(objInvoke, "getGradientStrokeCornerParam", false);
         this.getStroke = method2;
-        Object objInvoke2 = method2.invoke(objInvoke, new Object[0]);
+        Object objInvoke2 = method2.invoke(objInvoke, Reflect.EMPTY_ARGS);
         this.config = new WeakReference<>(objInvoke);
         this.stroke = new WeakReference<>(objInvoke2);
         int i = 0;
@@ -53,7 +53,7 @@ final class NotificationNativeBlurSnapshot {
             Object obj2 = i == 4 ? objInvoke2 : objInvoke;
             this.getters[i] = method(obj2, "get" + strArr[i], false);
             this.setters[i] = method(obj2, "set" + strArr[i], true);
-            this.original[i] = ((Number) this.getters[i].invoke(obj2, new Object[0])).floatValue();
+            this.original[i] = ((Number) this.getters[i].invoke(obj2, Reflect.EMPTY_ARGS)).floatValue();
             i++;
         }
     }
@@ -64,7 +64,7 @@ final class NotificationNativeBlurSnapshot {
             Object obj3 = this.stroke.get();
             if (obj2 != null && obj3 != null) {
                 try {
-                    if (this.getConfig.invoke(obj, new Object[0]) == obj2 && this.getStroke.invoke(obj2, new Object[0]) == obj3) {
+                    if (this.getConfig.invoke(obj, Reflect.EMPTY_ARGS) == obj2 && this.getStroke.invoke(obj2, Reflect.EMPTY_ARGS) == obj3) {
                         return true;
                     }
                 } catch (Exception unused) {
@@ -142,7 +142,7 @@ final class NotificationNativeBlurSnapshot {
         Object obj3 = this.proxy.get();
         if (z && matches(obj3)) {
             try {
-                this.applyConfig.invoke(obj3, new Object[0]);
+                this.applyConfig.invoke(obj3, Reflect.EMPTY_ARGS);
             } catch (Exception unused2) {
             }
         }
@@ -162,7 +162,7 @@ final class NotificationNativeBlurSnapshot {
                 if (i >= fArr.length) {
                     return fArr;
                 }
-                fArr[i] = ((Number) this.getters[i].invoke(i == 4 ? obj2 : obj, new Object[0])).floatValue();
+                fArr[i] = ((Number) this.getters[i].invoke(i == 4 ? obj2 : obj, Reflect.EMPTY_ARGS)).floatValue();
                 i++;
             } catch (Exception unused) {
                 return null;

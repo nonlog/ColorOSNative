@@ -2985,10 +2985,11 @@ object AospPanelsBridge {
             setGradientRadiiIfChanged(maskDrawable, radii)
         }
 
-        // Per AGENTS.md §7.2: ONLY create per-card BlurDrawable on raw Lockscreen (onKeyguard == true).
+        // Per AGENTS.md §7.2: ONLY create per-card BlurDrawable on raw Lockscreen (onKeyguard == true),
+        // and skip while dozing (pure-black AOD) to avoid wasted SurfaceControl blur passes on #000000.
         // Unlocked Shade already has 250px ShadeBackdrop + NotificationStackScrim; per-card BlurDrawable
         // in Shade caused 6-8 concurrent BlurService HardwareBuffer uploads (19.4% jank) & raw desktop blotches.
-        val blurComposite = if (onKeyguard && wantTranslucent && art != null && base != null) {
+        val blurComposite = if (onKeyguard && !cachedDozingState && wantTranslucent && art != null && base != null) {
             obtainConfiguredBlurComposite(row, base, radii, onKeyguard = true)
         } else {
             if (blurCardEntries.isNotEmpty()) {

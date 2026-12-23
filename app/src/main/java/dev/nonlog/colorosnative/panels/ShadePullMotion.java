@@ -128,10 +128,10 @@ final class ShadePullMotion {
     private int currentStackScrollY(Object qsController) {
         try {
             Object stackCtrl = this.listController == null ? null : this.listController.get(qsController);
-            Object viewObj = stackCtrl == null ? null : this.listView.invoke(stackCtrl, new Object[0]);
+            Object viewObj = stackCtrl == null ? null : this.listView.invoke(stackCtrl, Reflect.EMPTY_ARGS);
             if (viewObj instanceof View) {
                 if (this.ownScrollY != null) {
-                    Object val = this.ownScrollY.invoke(viewObj, new Object[0]);
+                    Object val = this.ownScrollY.invoke(viewObj, Reflect.EMPTY_ARGS);
                     if (val instanceof Number) {
                         return Math.max(0, ((Number) val).intValue());
                     }
@@ -151,7 +151,7 @@ final class ShadePullMotion {
             if (this.scrollerField != null && this.scrollerAbort != null) {
                 Object scroller = this.scrollerField.get(nsslView);
                 if (scroller != null) {
-                    this.scrollerAbort.invoke(scroller, new Object[0]);
+                    this.scrollerAbort.invoke(scroller, Reflect.EMPTY_ARGS);
                 }
             }
         } catch (Throwable ignored) {
@@ -167,7 +167,7 @@ final class ShadePullMotion {
                         this.extSetFlingState = Reflect.optionalMethod(ext.getClass(), "setFlingState", Boolean.TYPE);
                     }
                     if (this.extCancelScrollAnimator != null) {
-                        this.extCancelScrollAnimator.invoke(ext, new Object[0]);
+                        this.extCancelScrollAnimator.invoke(ext, Reflect.EMPTY_ARGS);
                     }
                     if (this.extSetFlingState != null) {
                         this.extSetFlingState.invoke(ext, Boolean.FALSE);
@@ -187,9 +187,9 @@ final class ShadePullMotion {
         }
         try {
             if (this.resetScrollMethod != null) {
-                this.resetScrollMethod.invoke(nsslView, new Object[0]);
+                this.resetScrollMethod.invoke(nsslView, Reflect.EMPTY_ARGS);
             }
-            int remaining = this.ownScrollY != null ? ((Integer) this.ownScrollY.invoke(nsslView, new Object[0])).intValue() : nsslView.getScrollY();
+            int remaining = this.ownScrollY != null ? ((Integer) this.ownScrollY.invoke(nsslView, Reflect.EMPTY_ARGS)).intValue() : nsslView.getScrollY();
             if (remaining != 0) {
                 if (this.setOwnScrollYMethod != null) {
                     this.setOwnScrollYMethod.invoke(nsslView, 0);
@@ -224,7 +224,7 @@ final class ShadePullMotion {
     public /* synthetic */ Object lambda$install$1(Method method, Field field, Field field2, XposedInterface.Chain chain) throws Throwable {
         float fFloatValue = ((Float) chain.proceed()).floatValue();
         Object thisObject = chain.getThisObject();
-        if (pane(thisObject) != Pane.PORTRAIT || ((Float) method.invoke(thisObject, new Object[0])).floatValue() > 0.0f) {
+        if (pane(thisObject) != Pane.PORTRAIT || ((Float) method.invoke(thisObject, Reflect.EMPTY_ARGS)).floatValue() > 0.0f) {
             return Float.valueOf(fFloatValue);
         }
         return Float.valueOf(revealEdge(fFloatValue, field.getInt(thisObject), field2.getFloat(thisObject)));
@@ -242,12 +242,12 @@ final class ShadePullMotion {
         if (obj3 == null) {
             return Pane.STOCK;
         }
-        Object objInvoke = this.listView.invoke(obj3, new Object[0]);
+        Object objInvoke = this.listView.invoke(obj3, Reflect.EMPTY_ARGS);
         if (obj2 != null && obj2 != objInvoke) {
             return Pane.STOCK;
         }
         Object obj4 = objInvoke == null ? null : this.panel.get(objInvoke);
-        if (obj4 == null || this.bouncer.getBoolean(obj4) || this.fromHeadsUp.getBoolean(obj4) || this.pinned.getBoolean(objInvoke) || this.headsUpAway.getBoolean(objInvoke) || ((Boolean) this.headsUp.invoke(objInvoke, new Object[0])).booleanValue()) {
+        if (obj4 == null || this.bouncer.getBoolean(obj4) || this.fromHeadsUp.getBoolean(obj4) || this.pinned.getBoolean(objInvoke) || this.headsUpAway.getBoolean(objInvoke) || ((Boolean) this.headsUp.invoke(objInvoke, Reflect.EMPTY_ARGS)).booleanValue()) {
             return Pane.STOCK;
         }
         return this.split.getBoolean(obj) ? Pane.SPLIT : Pane.PORTRAIT;
@@ -280,9 +280,9 @@ final class ShadePullMotion {
             Object obj = this.panel.get(view);
             Object qsCtrl = obj == null ? null : this.panelQs.get(obj);
             if (qsCtrl != null && this.bar.getInt(qsCtrl) == 0) {
-                int beforeClose = ((Integer) method.invoke(view, new Object[0])).intValue();
+                int beforeClose = ((Integer) method.invoke(view, Reflect.EMPTY_ARGS)).intValue();
                 Object scroller = field5.get(view);
-                if (beforeClose > 0 || (scroller != null && !((Boolean) method2.invoke(scroller, new Object[0])).booleanValue())) {
+                if (beforeClose > 0 || (scroller != null && !((Boolean) method2.invoke(scroller, Reflect.EMPTY_ARGS)).booleanValue())) {
                     resetStackScrollImmediate(view);
                 }
             }
@@ -293,12 +293,12 @@ final class ShadePullMotion {
             Object obj2 = field5.get(view);
             Object qsCtrl = obj == null ? null : this.panelQs.get(obj);
             if (qsCtrl != null && obj2 != null && this.bar.getInt(qsCtrl) == 0 && !this.dozing.getBoolean(qsCtrl)) {
-                int iIntValue = ((Integer) method.invoke(view, new Object[0])).intValue();
+                int iIntValue = ((Integer) method.invoke(view, Reflect.EMPTY_ARGS)).intValue();
                 this.openingScrollBefore = iIntValue;
-                if (iIntValue > 0 || !((Boolean) method2.invoke(obj2, new Object[0])).booleanValue()) {
+                if (iIntValue > 0 || !((Boolean) method2.invoke(obj2, Reflect.EMPTY_ARGS)).booleanValue()) {
                     resetStackScrollImmediate(view);
                 }
-                this.openingScrollAfter = ((Integer) method.invoke(view, new Object[0])).intValue();
+                this.openingScrollAfter = ((Integer) method.invoke(view, Reflect.EMPTY_ARGS)).intValue();
             }
         }
         return objProceed;
@@ -335,7 +335,7 @@ final class ShadePullMotion {
         try {
             Object obj = this.listExtension.get(view);
             if (this.shouldAnimateStackAlpha.getDeclaringClass().isInstance(obj)) {
-                return (Boolean) this.shouldAnimateStackAlpha.invoke(obj, new Object[0]);
+                return (Boolean) this.shouldAnimateStackAlpha.invoke(obj, Reflect.EMPTY_ARGS);
             }
         } catch (Exception unused) {
         }
@@ -382,7 +382,7 @@ final class ShadePullMotion {
         if (field.get(thisObject) == null) {
             return Float.valueOf(0.0f);
         }
-        return field2.get(thisObject) == null ? Float.valueOf(((Integer) method.invoke(thisObject, new Object[0])).floatValue()) : chain.proceed();
+        return field2.get(thisObject) == null ? Float.valueOf(((Integer) method.invoke(thisObject, Reflect.EMPTY_ARGS)).floatValue()) : chain.proceed();
     }
 
     private void installRows(Class<?> cls) throws ReflectiveOperationException {
@@ -450,7 +450,7 @@ final class ShadePullMotion {
                 }
                 view.setScaleX(1.0f);
                 view.setScaleY(1.0f);
-                method3.invoke(field.get(view), new Object[0]);
+                method3.invoke(field.get(view), Reflect.EMPTY_ARGS);
                 this.normalized = new WeakReference<>(view);
             }
             return chain.proceed();
@@ -498,7 +498,7 @@ final class ShadePullMotion {
         if (!this.rowsReady) {
             return chain.proceed();
         }
-        View view = (View) method.invoke(z ? chain.getArg(0) : chain.getThisObject(), new Object[0]);
+        View view = (View) method.invoke(z ? chain.getArg(0) : chain.getThisObject(), Reflect.EMPTY_ARGS);
         if (view == null || listPane(view) == Pane.STOCK) {
             return chain.proceed();
         }

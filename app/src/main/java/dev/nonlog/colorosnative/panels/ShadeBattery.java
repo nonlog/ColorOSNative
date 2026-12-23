@@ -177,7 +177,7 @@ final class ShadeBattery {
         Object obj3 = clsType6.getField("Companion").get(null);
         this.companion = obj3;
         this.batteryHeight = obj3.getClass().getMethod("getStatusBarBatteryHeight-kPz2Gy4", Context.class);
-        this.localDensity = panelRuntime.type("androidx.compose.ui.platform.CompositionLocalsKt").getMethod("getLocalDensity", new Class[0]).invoke(null, new Object[0]);
+        this.localDensity = panelRuntime.type("androidx.compose.ui.platform.CompositionLocalsKt").getMethod("getLocalDensity", new Class[0]).invoke(null, Reflect.EMPTY_ARGS);
         this.consume = clsType3.getMethod("consume", panelRuntime.type("androidx.compose.runtime.CompositionLocal"));
         this.toDp = panelRuntime.type("androidx.compose.ui.unit.FontScaling").getMethod("toDp-GaN1DYA", Long.TYPE);
         this.height = panelRuntime.type("androidx.compose.foundation.layout.SizeKt").getMethod("height-3ABfNKs", clsType4, Float.TYPE);
@@ -203,24 +203,24 @@ final class ShadeBattery {
     }
 
     public /* synthetic */ Object lambda$new$3(Object[] objArr) throws Throwable {
-        return this.level.invoke(this.model, new Object[0]);
+        return this.level.invoke(this.model, Reflect.EMPTY_ARGS);
     }
 
     public /* synthetic */ Object lambda$new$4(Object[] objArr) throws Throwable {
-        return this.full.invoke(this.model, new Object[0]);
+        return this.full.invoke(this.model, Reflect.EMPTY_ARGS);
     }
 
     public /* synthetic */ Object lambda$new$5(Object[] objArr) throws Throwable {
-        return ((Boolean) this.get.invoke(this.percentState, new Object[0])).booleanValue() ? this.glyphs.invoke(this.model, new Object[0]) : Collections.emptyList();
+        return ((Boolean) this.get.invoke(this.percentState, Reflect.EMPTY_ARGS)).booleanValue() ? this.glyphs.invoke(this.model, Reflect.EMPTY_ARGS) : Collections.emptyList();
     }
 
     public /* synthetic */ Object lambda$new$6(Object[] objArr) throws Throwable {
         Object objInvoke;
-        boolean z = CombinedStatusIcons.darkIntensity(((Integer) this.get.invoke(this.tintState, new Object[0])).intValue()) == 0.0f;
+        boolean z = CombinedStatusIcons.darkIntensity(((Integer) this.get.invoke(this.tintState, Reflect.EMPTY_ARGS)).intValue()) == 0.0f;
         if (completedCharging()) {
             objInvoke = z ? this.normalDark : this.normalLight;
         } else {
-            objInvoke = (z ? this.dark : this.light).invoke(this.profile.invoke(this.model, new Object[0]), new Object[0]);
+            objInvoke = (z ? this.dark : this.light).invoke(this.profile.invoke(this.model, Reflect.EMPTY_ARGS), Reflect.EMPTY_ARGS);
         }
         return this.themedPalettes.getOrDefault(objInvoke.getClass(), objInvoke);
     }
@@ -233,13 +233,13 @@ final class ShadeBattery {
     private void render(Object obj) throws Throwable {
         this.model = Reflect.invoke(this.remember, null, "BatteryWithEstimate", null, null, this.create, obj, 0, 6);
         Object objInvoke = this.height.invoke(null, this.modifier, Float.valueOf(((Float) this.toDp.invoke(this.consume.invoke(obj, this.localDensity), this.batteryHeight.invoke(this.companion, this.context))).floatValue()));
-        String strCompletedDescription = (String) this.description.invoke(null, this.contentDescription.invoke(this.model, new Object[0]), obj, 0);
+        String strCompletedDescription = (String) this.description.invoke(null, this.contentDescription.invoke(this.model, Reflect.EMPTY_ARGS), obj, 0);
         boolean zCompletedCharging = completedCharging();
         if (zCompletedCharging) {
-            strCompletedDescription = completedDescription(this.context, (Integer) this.level.invoke(this.model, new Object[0]), strCompletedDescription);
+            strCompletedDescription = completedDescription(this.context, (Integer) this.level.invoke(this.model, Reflect.EMPTY_ARGS), strCompletedDescription);
         }
         Method method = this.layout;
-        Object objInvoke2 = zCompletedCharging ? null : this.attribution.invoke(this.model, new Object[0]);
+        Object objInvoke2 = zCompletedCharging ? null : this.attribution.invoke(this.model, Reflect.EMPTY_ARGS);
         Object obj2 = this.levelSource;
         String str = strCompletedDescription;
         Object obj3 = this.fullSource;
@@ -253,14 +253,14 @@ final class ShadeBattery {
     }
 
     private boolean completedCharging() throws ReflectiveOperationException {
-        return completedCharging(((Boolean) this.get.invoke(this.chargedState, new Object[0])).booleanValue(), this.attribution.invoke(this.model, new Object[0]), this.chargingGlyph);
+        return completedCharging(((Boolean) this.get.invoke(this.chargedState, Reflect.EMPTY_ARGS)).booleanValue(), this.attribution.invoke(this.model, Reflect.EMPTY_ARGS), this.chargingGlyph);
     }
 
     CharSequence completedDescription(CharSequence charSequence) {
         if (this.model != null) {
             try {
                 if (completedCharging()) {
-                    return completedDescription(this.context, (Integer) this.level.invoke(this.model, new Object[0]), charSequence == null ? null : charSequence.toString());
+                    return completedDescription(this.context, (Integer) this.level.invoke(this.model, Reflect.EMPTY_ARGS), charSequence == null ? null : charSequence.toString());
                 }
             } catch (Exception unused) {
             }
@@ -296,13 +296,13 @@ final class ShadeBattery {
             case "getAttribution-0d7_KjU":
             case "getFill-0d7_KjU":
             case "getBackgroundWithGlyph-0d7_KjU":
-                return this.pack.invoke(null, Integer.valueOf(tone(((Integer) this.get.invoke(this.tintState, new Object[0])).intValue(), ((Integer) this.toArgb.invoke(null, method.invoke(obj, new Object[0]))).intValue())));
+                return this.pack.invoke(null, Integer.valueOf(tone(((Integer) this.get.invoke(this.tintState, Reflect.EMPTY_ARGS)).intValue(), ((Integer) this.toArgb.invoke(null, method.invoke(obj, Reflect.EMPTY_ARGS))).intValue())));
             case "equals":
                 return Boolean.valueOf(obj2 == objArr[0]);
             case "hashCode":
                 return Integer.valueOf(System.identityHashCode(obj2));
             case "getGlyph-0d7_KjU":
-                return method.invoke(obj, new Object[0]);
+                return method.invoke(obj, Reflect.EMPTY_ARGS);
             default:
                 return method.invoke(obj, objArr);
         }

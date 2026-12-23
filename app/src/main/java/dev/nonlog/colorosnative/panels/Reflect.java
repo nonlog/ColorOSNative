@@ -5,6 +5,9 @@ import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 
 final class Reflect {
+    static final Object[] EMPTY_ARGS = new Object[0];
+    static final Class<?>[] EMPTY_TYPES = new Class<?>[0];
+
     Reflect() {
     }
 
@@ -53,7 +56,7 @@ final class Reflect {
     }
 
     static Object call(Object obj, String str) throws ReflectiveOperationException {
-        return invoke(method(obj.getClass(), str, new Class[0]), obj, new Object[0]);
+        return invoke(method(obj.getClass(), str, EMPTY_TYPES), obj, Reflect.EMPTY_ARGS);
     }
 
     static Object invoke(Method method, Object obj, Object... objArr) throws ReflectiveOperationException {

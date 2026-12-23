@@ -64,12 +64,12 @@ final class CombinedMedia {
     private final MediaEntryBridge.Store store = new MediaEntryBridge.Store() {
         @Override // dev.nonlog.colorosnative.panels.MediaEntryBridge.Store
         public Map<?, ?> entries() throws Exception {
-            return (Map) CombinedMedia.this.getValue.invoke(CombinedMedia.this.getEntries.invoke(CombinedMedia.this.repository, new Object[0]), new Object[0]);
+            return (Map) CombinedMedia.this.getValue.invoke(CombinedMedia.this.getEntries.invoke(CombinedMedia.this.repository, Reflect.EMPTY_ARGS), Reflect.EMPTY_ARGS);
         }
 
         @Override // dev.nonlog.colorosnative.panels.MediaEntryBridge.Store
         public boolean dismissed() throws Exception {
-            return ((Boolean) CombinedMedia.this.isSwipedAway.invoke(CombinedMedia.this.repository, new Object[0])).booleanValue();
+            return ((Boolean) CombinedMedia.this.isSwipedAway.invoke(CombinedMedia.this.repository, Reflect.EMPTY_ARGS)).booleanValue();
         }
 
         @Override // dev.nonlog.colorosnative.panels.MediaEntryBridge.Store
@@ -192,7 +192,7 @@ final class CombinedMedia {
         final Class<?> clsType16 = this.runtime.type("kotlin.jvm.functions.Function3");
         final Class<?> clsType17 = this.runtime.type("kotlin.jvm.functions.Function1");
         Class<?> clsType18 = this.runtime.type("com.android.systemui.media.remedia.ui.compose.Media$Elements");
-        final Object objInvoke = clsType18.getMethod("getMediaCarousel", new Class[0]).invoke(clsType18.getField("INSTANCE").get(null), new Object[0]);
+        final Object objInvoke = clsType18.getMethod("getMediaCarousel", new Class[0]).invoke(clsType18.getField("INSTANCE").get(null), Reflect.EMPTY_ARGS);
         final Method method = clsType14.getMethod("Element", clsType15, clsType3, clsType16, cls, Integer.TYPE);
         final Object obj2 = clsType9.getField("SHADE").get(null);
         final Method method2 = this.runtime.type("androidx.compose.runtime.internal.ComposableLambdaKt").getMethod("rememberComposableLambda", Integer.TYPE, Boolean.TYPE, Object.class, cls, Integer.TYPE);
@@ -334,7 +334,7 @@ final class CombinedMedia {
                 }
                 return null;
             } finally {
-                method8.invoke(arg, new Object[0]);
+                method8.invoke(arg, Reflect.EMPTY_ARGS);
             }
         }
         return chain.proceed();
@@ -349,7 +349,7 @@ final class CombinedMedia {
             case "equals":
                 return Boolean.valueOf(obj2 == objArr[0]);
             case "invoke":
-                return method.invoke(objArr[0], Float.valueOf(mediaHeight(f, f2, ((Float) method2.invoke(obj, new Object[0])).floatValue())));
+                return method.invoke(objArr[0], Float.valueOf(mediaHeight(f, f2, ((Float) method2.invoke(obj, Reflect.EMPTY_ARGS)).floatValue())));
             case "hashCode":
                 return Integer.valueOf(System.identityHashCode(obj2));
             default:
@@ -426,12 +426,12 @@ final class CombinedMedia {
     static /* synthetic */ Object lambda$installTransportGlyph$6(Class cls, Method method, Method method2, Map map, Method method3, XposedInterface.Chain chain) throws Throwable {
         Object objProceed = chain.proceed();
         if (cls.isInstance(objProceed)) {
-            Object objInvoke = method.invoke(chain.getArg(0), new Object[0]);
-            Icon icon = objInvoke == null ? null : (Icon) method2.invoke(objInvoke, new Object[0]);
+            Object objInvoke = method.invoke(chain.getArg(0), Reflect.EMPTY_ARGS);
+            Icon icon = objInvoke == null ? null : (Icon) method2.invoke(objInvoke, Reflect.EMPTY_ARGS);
             if (icon != null && icon.getType() == 2) {
                 int resId = icon.getResId();
                 if (resId > 0 && (resId >>> 24) != 0 && (resId >>> 24) != 0xff) {
-                    map.put(method3.invoke(objProceed, new Object[0]), icon);
+                    map.put(method3.invoke(objProceed, Reflect.EMPTY_ARGS), icon);
                 }
             }
         }
@@ -440,7 +440,7 @@ final class CombinedMedia {
 
     public /* synthetic */ Object lambda$installTransportGlyph$7(Method method, Map map, Constructor constructor, Method method2, Method method3, Method method4, Method method5, XposedInterface.Chain chain) throws Throwable {
         Object arg = chain.getArg(1);
-        Object objInvoke = method.invoke(arg, new Object[0]);
+        Object objInvoke = method.invoke(arg, Reflect.EMPTY_ARGS);
         Icon icon = (Icon) map.get(objInvoke);
         if (icon == null) {
             return chain.proceed();
@@ -487,9 +487,9 @@ final class CombinedMedia {
             if (identifier == 0) {
                 return chain.proceed();
             }
-            Object objNewInstance = constructor.newInstance(Integer.valueOf(identifier), method2.invoke(objInvoke, new Object[0]));
+            Object objNewInstance = constructor.newInstance(Integer.valueOf(identifier), method2.invoke(objInvoke, Reflect.EMPTY_ARGS));
             Object[] array = chain.getArgs().toArray();
-            array[1] = method3.invoke(arg, method4.invoke(arg, new Object[0]), objNewInstance, method5.invoke(arg, new Object[0]));
+            array[1] = method3.invoke(arg, method4.invoke(arg, Reflect.EMPTY_ARGS), objNewInstance, method5.invoke(arg, Reflect.EMPTY_ARGS));
             array[7] = Integer.valueOf(((Integer) array[7]).intValue() & (-57));
             return chain.proceed(array);
         } catch (Resources.NotFoundException unused) {
@@ -507,13 +507,13 @@ final class CombinedMedia {
 
     private Scenes scenes() throws ReflectiveOperationException {
         boolean z = false;
-        Feed feed = (Feed) this.getState.invoke(this.published, new Object[0]);
+        Feed feed = (Feed) this.getState.invoke(this.published, Reflect.EMPTY_ARGS);
         if (feed == null) {
             return Scenes.LEGACY;
         }
-        boolean zBooleanValue = ((Boolean) this.hasAny.invoke(feed.interactor, new Object[0])).booleanValue();
-        boolean z2 = zBooleanValue && ((Boolean) this.isSwipedAway.invoke(feed.repository, new Object[0])).booleanValue();
-        if (zBooleanValue && !z2 && ((Boolean) this.hasActive.invoke(feed.interactor, new Object[0])).booleanValue()) {
+        boolean zBooleanValue = ((Boolean) this.hasAny.invoke(feed.interactor, Reflect.EMPTY_ARGS)).booleanValue();
+        boolean z2 = zBooleanValue && ((Boolean) this.isSwipedAway.invoke(feed.repository, Reflect.EMPTY_ARGS)).booleanValue();
+        if (zBooleanValue && !z2 && ((Boolean) this.hasActive.invoke(feed.interactor, Reflect.EMPTY_ARGS)).booleanValue()) {
             z = true;
         }
         return Scenes.fromCards(zBooleanValue, z, z2);
@@ -650,7 +650,7 @@ final class CombinedMedia {
     }
 
     private MediaEntryBridge.Entry mediaEntry(Object obj) throws ReflectiveOperationException {
-        return new MediaEntryBridge.Entry(obj, this.getId.invoke(obj, new Object[0]), this.getToken.invoke(obj, new Object[0]), Boolean.TRUE.equals(this.isPlaying.invoke(obj, new Object[0])));
+        return new MediaEntryBridge.Entry(obj, this.getId.invoke(obj, Reflect.EMPTY_ARGS), this.getToken.invoke(obj, Reflect.EMPTY_ARGS), Boolean.TRUE.equals(this.isPlaying.invoke(obj, Reflect.EMPTY_ARGS)));
     }
 
     private void sourceChanged(Object obj, String str, Object[] objArr) {

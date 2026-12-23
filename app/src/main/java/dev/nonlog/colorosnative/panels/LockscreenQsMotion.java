@@ -96,12 +96,12 @@ final class LockscreenQsMotion {
         if (!Float.isFinite(fProgress) || shadeDecorHapticOwner == null) {
             return Float.valueOf(fFloatValue);
         }
-        return Float.valueOf(offset(fProgress, shadeDecorHapticOwner.frame.getResources().getDisplayMetrics().density * 172.0f, ((Float) method.invoke(thisObject, new Object[0])).floatValue()));
+        return Float.valueOf(offset(fProgress, shadeDecorHapticOwner.frame.getResources().getDisplayMetrics().density * 172.0f, ((Float) method.invoke(thisObject, Reflect.EMPTY_ARGS)).floatValue()));
     }
 
     float progress(Object obj) throws ReflectiveOperationException {
-        if (obj != null && ((Boolean) this.forceQs.invoke(obj, new Object[0])).booleanValue() && !((Boolean) this.split.invoke(obj, new Object[0])).booleanValue() && !((Boolean) this.stackOverscroll.invoke(obj, new Object[0])).booleanValue() && ((Integer) this.overscroll.invoke(obj, new Object[0])).intValue() == 0) {
-            float fFloatValue = ((Float) this.panel.invoke(obj, new Object[0])).floatValue();
+        if (obj != null && ((Boolean) this.forceQs.invoke(obj, Reflect.EMPTY_ARGS)).booleanValue() && !((Boolean) this.split.invoke(obj, Reflect.EMPTY_ARGS)).booleanValue() && !((Boolean) this.stackOverscroll.invoke(obj, Reflect.EMPTY_ARGS)).booleanValue() && ((Integer) this.overscroll.invoke(obj, Reflect.EMPTY_ARGS)).intValue() == 0) {
+            float fFloatValue = ((Float) this.panel.invoke(obj, Reflect.EMPTY_ARGS)).floatValue();
             if (fFloatValue >= 0.0f && fFloatValue <= 1.0f) {
                 return fFloatValue;
             }
@@ -133,22 +133,22 @@ final class LockscreenQsMotion {
 
     static /* synthetic */ Object lambda$dragHook$3(Method method, Class cls, Field field, Field field2, Method method2, DirectDrag directDrag, Method method3, Method method4, Method method5, Method method6, Method method7, Method method8, Method method9, XposedInterface.Chain chain) throws Throwable {
         Object thisObject = chain.getThisObject();
-        Object objInvoke = method.invoke(thisObject, new Object[0]);
+        Object objInvoke = method.invoke(thisObject, Reflect.EMPTY_ARGS);
         if (!cls.isInstance(objInvoke)) {
             return chain.proceed();
         }
         Object obj = field.get(objInvoke);
         float fFloatValue = ((Float) chain.getArg(0)).floatValue();
-        if (obj == null || !Float.isFinite(fFloatValue) || field2.getBoolean(obj) || !((Boolean) method2.invoke(obj, new Object[0])).booleanValue() || !directDrag.active(obj)) {
+        if (obj == null || !Float.isFinite(fFloatValue) || field2.getBoolean(obj) || !((Boolean) method2.invoke(obj, Reflect.EMPTY_ARGS)).booleanValue() || !directDrag.active(obj)) {
             return chain.proceed();
         }
-        Object objInvoke2 = method3.invoke(thisObject, new Object[0]);
-        if (((Boolean) method4.invoke(objInvoke2, new Object[0])).booleanValue()) {
-            method5.invoke(objInvoke2, new Object[0]);
+        Object objInvoke2 = method3.invoke(thisObject, Reflect.EMPTY_ARGS);
+        if (((Boolean) method4.invoke(objInvoke2, Reflect.EMPTY_ARGS)).booleanValue()) {
+            method5.invoke(objInvoke2, Reflect.EMPTY_ARGS);
         }
         method6.invoke(thisObject, new Object[]{null});
         method7.invoke(obj, Float.valueOf(fFloatValue));
-        method8.invoke(objInvoke2, method9.invoke(obj, new Object[0]));
+        method8.invoke(objInvoke2, method9.invoke(obj, Reflect.EMPTY_ARGS));
         return null;
     }
 
