@@ -48,11 +48,19 @@ final class BatteryFrameSize {
         return RecordSupport.m($record$getFieldsAsObjects(), BatteryFrameSize.class, "bodyWidth;bodyHeight;capWidth");
     }
 
+    private static volatile BatteryFrameSize cached;
+
     static BatteryFrameSize read(PanelRuntime panelRuntime) throws ReflectiveOperationException {
+        BatteryFrameSize existing = cached;
+        if (existing != null) {
+            return existing;
+        }
         Object obj = panelRuntime.type("com.android.systemui.statusbar.pipeline.battery.shared.ui.BatteryFrame").getField("INSTANCE").get(null);
         Object objInvoke = Reflect.method(obj.getClass(), "getBodyPathSpec", new Class[0]).invoke(obj, Reflect.EMPTY_ARGS);
         Object objInvoke2 = Reflect.method(obj.getClass(), "getCapPathSpec", new Class[0]).invoke(obj, Reflect.EMPTY_ARGS);
-        return new BatteryFrameSize(objInvoke.getClass().getField("viewportWidth").getFloat(objInvoke), objInvoke.getClass().getField("viewportHeight").getFloat(objInvoke), objInvoke2.getClass().getField("viewportWidth").getFloat(objInvoke2));
+        BatteryFrameSize built = new BatteryFrameSize(objInvoke.getClass().getField("viewportWidth").getFloat(objInvoke), objInvoke.getClass().getField("viewportHeight").getFloat(objInvoke), objInvoke2.getClass().getField("viewportWidth").getFloat(objInvoke2));
+        cached = built;
+        return built;
     }
 
     static float fitScale(float f, float f2, float f3, float f4) {
