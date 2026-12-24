@@ -2237,6 +2237,10 @@ object AospPanelsBridge {
     }
 
     private val tmpSeedLoc = IntArray(2)
+    private val tmpCardBoundsRect = Rect()
+    private val EMPTY_INT_ARRAY = IntArray(0)
+    private val RIPPLE_CSL_DARK = ColorStateList.valueOf(0x33FFFFFF)
+    private val RIPPLE_CSL_LIGHT = ColorStateList.valueOf(0x22000000)
 
     /**
      * ColorOS 17 / AOSP `BackgroundBlurDrawable$Aggregator.getBlurRegionsForFrameLocked()` clears
@@ -3138,7 +3142,8 @@ object AospPanelsBridge {
             val targetBounds = if (art.bounds.width() > 2 && art.bounds.height() > 2) {
                 art.bounds
             } else if (row.width > 2 && row.height > 2) {
-                Rect(0, 0, row.width, row.height)
+                tmpCardBoundsRect.set(0, 0, row.width, row.height)
+                tmpCardBoundsRect
             } else {
                 art.bounds
             }
@@ -3183,7 +3188,7 @@ object AospPanelsBridge {
 
         val rippleColor = if (isDark) 0x33FFFFFF else 0x22000000
         if (configuredRipples[ripple] != rippleColor) {
-            ripple.setColor(ColorStateList.valueOf(rippleColor))
+            ripple.setColor(if (isDark) RIPPLE_CSL_DARK else RIPPLE_CSL_LIGHT)
             configuredRipples[ripple] = rippleColor
         }
 
@@ -4501,7 +4506,7 @@ object AospPanelsBridge {
             fun resetDrawable(d: Drawable?) {
                 if (d == null) return
                 if (d is RippleDrawable) {
-                    d.state = IntArray(0)
+                    d.state = EMPTY_INT_ARRAY
                     d.jumpToCurrentState()
                 }
                 if (d is LayerDrawable) {
