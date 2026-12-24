@@ -6210,15 +6210,16 @@ internal object ColorOs17NotificationFixes {
                 }.forEach { method ->
                     val isSetNumber = method.name == "setExpandButtonNumber"
                     val isAttachBadge = method.name == "attachCollapsedGroupBadge"
-                    ModuleRuntime.hookFast("panels:cos17-group-hdr-no-rendereffect:${method.name}:${method.parameterCount}", method, XposedInterface.Hooker { chain ->
+                    val paramCount = method.parameterCount
+                    ModuleRuntime.hookFast("panels:cos17-group-hdr-no-rendereffect:${method.name}:$paramCount", method, XposedInterface.Hooker { chain ->
                         val res = chain.proceed()
                         if (AospPanelsBridge.isNotificationCardsEnabled()) {
                             val containerArg = when {
-                                isAttachBadge -> chain.args.getOrNull(2)
+                                isAttachBadge -> if (paramCount >= 3) chain.getArg(2) else null
                                 isSetNumber -> null
-                                else -> chain.args.getOrNull(0)
+                                else -> if (paramCount >= 1) chain.getArg(0) else null
                             }
-                            val explicitCount = if (isSetNumber) (chain.args.getOrNull(0) as? Number)?.toInt() else null
+                            val explicitCount = if (isSetNumber && paramCount >= 1) (chain.getArg(0) as? Number)?.toInt() else null
                             syncNativeCollapsedGroupHeader(chain.thisObject, containerArg, explicitCount)
                         }
                         res
@@ -6231,7 +6232,7 @@ internal object ColorOs17NotificationFixes {
                 }?.let { method ->
                     ModuleRuntime.hookFast("panels:cos17-group-top-margin", method, XposedInterface.Hooker { chain ->
                         if (!AospPanelsBridge.isNotificationCardsEnabled()) return@Hooker chain.proceed()
-                        (chain.args.getOrNull(3) as? Number)?.toInt() ?: chain.proceed()
+                        (chain.getArg(3) as? Number)?.toInt() ?: chain.proceed()
                     })
                 }
 
@@ -6241,7 +6242,7 @@ internal object ColorOs17NotificationFixes {
                 }?.let { method ->
                     ModuleRuntime.hookFast("panels:cos17-group-first-y-pos", method, XposedInterface.Hooker { chain ->
                         if (!AospPanelsBridge.isNotificationCardsEnabled()) return@Hooker chain.proceed()
-                        (chain.args.getOrNull(4) as? Number)?.toInt() ?: chain.proceed()
+                        (chain.getArg(4) as? Number)?.toInt() ?: chain.proceed()
                     })
                 }
 
@@ -6250,7 +6251,7 @@ internal object ColorOs17NotificationFixes {
                 }?.let { method ->
                     ModuleRuntime.hookFast("panels:cos17-group-collapsed-top-pad", method, XposedInterface.Hooker { chain ->
                         if (!AospPanelsBridge.isNotificationCardsEnabled()) return@Hooker chain.proceed()
-                        (chain.args.getOrNull(0) as? Number)?.toInt() ?: chain.proceed()
+                        (chain.getArg(0) as? Number)?.toInt() ?: chain.proceed()
                     })
                 }
 
@@ -6259,7 +6260,7 @@ internal object ColorOs17NotificationFixes {
                 }?.let { method ->
                     ModuleRuntime.hookFast("panels:cos17-group-singleline-pad", method, XposedInterface.Hooker { chain ->
                         if (!AospPanelsBridge.isNotificationCardsEnabled()) return@Hooker chain.proceed()
-                        val row = chain.args.getOrNull(0) as? View ?: return@Hooker null
+                        val row = chain.getArg(0) as? View ?: return@Hooker null
                         val singleLine = runCatching {
                             cachedPublicMethod(row.javaClass, "getSingleLineView", 0)?.invoke(row) as? View
                         }.getOrNull() ?: return@Hooker null
@@ -6449,10 +6450,11 @@ internal object ColorOs17NotificationFixes {
                         it.name == "onOplusNotificationHeaderCreated"
                 }.forEach { method ->
                     val isFlush = method.name == "flushBackground"
-                    ModuleRuntime.hookFast("panels:cos17-group-overlay-strip:${method.name}:${method.parameterCount}", method, XposedInterface.Hooker { chain ->
-                        val view = if (isFlush) chain.args.getOrNull(0) as? View else null
-                        val owner = if (isFlush) chain.args.getOrNull(1) as? View else null
-                        if (view != null && owner != null) {
+                    val paramCount = method.parameterCount
+                    ModuleRuntime.hookFast("panels:cos17-group-overlay-strip:${method.name}:$paramCount", method, XposedInterface.Hooker { chain ->
+                        val view = if (isFlush && paramCount >= 1) chain.getArg(0) as? View else null
+                        val owner = if (isFlush && paramCount >= 2) chain.getArg(1) as? View else null
+                        if (view != null && owner != null && surfaceOwners[view]?.get() !== owner) {
                             surfaceOwners[view] = WeakReference(owner)
                         }
                         val res = chain.proceed()
@@ -6466,8 +6468,9 @@ internal object ColorOs17NotificationFixes {
                 "com.oplus.systemui.notification.material.NotificationSpotLightDelegate\$Companion",
                 loader
             )?.declaredMethods?.filter { it.name == "draw" }?.forEach { method ->
-                ModuleRuntime.hookFast("panels:cos17-no-spotlight:${method.parameterCount}", method, XposedInterface.Hooker { chain ->
-                    val view = chain.args.getOrNull(0) as? View
+                val paramCount = method.parameterCount
+                ModuleRuntime.hookFast("panels:cos17-no-spotlight:$paramCount", method, XposedInterface.Hooker { chain ->
+                    val view = if (paramCount >= 1) chain.getArg(0) as? View else null
                     if (isNotificationBlurTarget(view)) null else chain.proceed()
                 })
             }
