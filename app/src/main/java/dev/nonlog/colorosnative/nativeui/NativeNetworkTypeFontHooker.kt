@@ -435,9 +435,10 @@ internal object NativeNetworkTypeFontHooker {
                 inner.declaredMethods.filter { it.name == "invoke" }.forEach { deoptimizeSafe(it) }
             }
 
+            val fn2Interfaces = fn2Class?.let { arrayOf(it) }
             ModuleRuntime.hookFast("5g-font:compose-network-type", targetMethod, XposedInterface.Hooker { chain ->
                 if (!isEnabled()) return@Hooker chain.proceed()
-                val args = chain.args.toTypedArray()
+                val rawArgs = chain.args
 
                 // Both STYLE_VECTOR (marble / custom pack vector) and STYLE_FONT (Google Sans Rounded Bold
                 // with superscript SA & 10.8dp optical cap height matching !!!!) render via Compose Icon(ImageBitmap)
@@ -451,9 +452,9 @@ internal object NativeNetworkTypeFontHooker {
                 ) {
                     val ctx = resolveHostContext()
                     val label = if (ctx != null) {
-                        upgradeStandalone5gIfNeeded(ctx, extractNetworkTypeLabel(args.getOrNull(1)))
+                        upgradeStandalone5gIfNeeded(ctx, extractNetworkTypeLabel(rawArgs.getOrNull(1)))
                     } else {
-                        extractNetworkTypeLabel(args.getOrNull(1))
+                        extractNetworkTypeLabel(rawArgs.getOrNull(1))
                     }
                     if (!label.isNullOrBlank() && ctx != null) {
                         val packMode = ModuleRuntime.getInt(PrefKeys.STATUS_BAR_ICON_PACK_MODE, StatusBarIconPackStore.MODE_BUILTIN_EVOX)
@@ -471,19 +472,19 @@ internal object NativeNetworkTypeFontHooker {
                             }
                         }
                         if (imgBmp != null) {
-                            val defaultMask = (args.getOrNull(12) as? Int) ?: 0
-                            val effectiveMod = if ((defaultMask and 8) != 0 || args.getOrNull(3) == null) {
+                            val defaultMask = (rawArgs.getOrNull(12) as? Int) ?: 0
+                            val effectiveMod = if ((defaultMask and 8) != 0 || rawArgs.getOrNull(3) == null) {
                                 modifierCompanion
                             } else {
-                                args[3]
+                                rawArgs[3]
                             }
-                            val subComposer = startRestartGroup.invoke(args[10], 1680629599)
-                            iconKtBitmapMethod.invoke(null, imgBmp, label, effectiveMod, args[2], subComposer, 0, 0)
+                            val subComposer = startRestartGroup.invoke(rawArgs[10], 1680629599)
+                            iconKtBitmapMethod.invoke(null, imgBmp, label, effectiveMod, rawArgs[2], subComposer, 0, 0)
                             val scope = endRestartGroup.invoke(subComposer)
-                            if (scope != null && updateScope != null && fn2Class != null) {
+                            if (scope != null && updateScope != null && fn2Class != null && fn2Interfaces != null) {
                                 val self = chain.thisObject
-                                val savedArgs = args.copyOf()
-                                val proxy = Proxy.newProxyInstance(fn2Class.classLoader, arrayOf(fn2Class)) { _, m, pArgs ->
+                                val savedArgs = rawArgs.toTypedArray()
+                                val proxy = Proxy.newProxyInstance(fn2Class.classLoader, fn2Interfaces) { _, m, pArgs ->
                                     if (m.name == "invoke" && pArgs != null && pArgs.size == 2) {
                                         val replay = savedArgs.copyOf()
                                         replay[10] = pArgs[0]
@@ -501,6 +502,7 @@ internal object NativeNetworkTypeFontHooker {
 
                 // Style 1 (or fallback for unmapped labels): Isolated GoogleSansRounded-Bold Typeface
                 if (composeFontFamily != null && boldWeight != null) {
+                    val args = rawArgs.toTypedArray()
                     args[4] = composeFontFamily
                     args[5] = boldWeight
                     args[6] = composeFontFamily

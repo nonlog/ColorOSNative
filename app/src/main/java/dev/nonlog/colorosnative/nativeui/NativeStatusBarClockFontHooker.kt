@@ -219,7 +219,7 @@ internal object NativeStatusBarClockFontHooker {
             )
         }
         if (isEnabled()) {
-            val tf = loadGoogleSansFlex(weight = 600, opsz = 14f, rond = 100f) ?: return
+            val tf = resolveStatusBarClockTypeface()
             applyClockTypography(tv, tf, targetLetterSpacing = 0f)
         } else {
             val orig = originalClockStyles[tv]
@@ -317,12 +317,16 @@ internal object NativeStatusBarClockFontHooker {
                     if (!isEnabled()) {
                         return@Hooker chain.proceed()
                     }
-                    val tf = loadGoogleSansFlex(weight = 600, opsz = 14f, rond = 100f) ?: return@Hooker chain.proceed()
-                    val args = chain.args.toTypedArray()
-                    if (args.isNotEmpty() && (args[0] == null || args[0] is Typeface)) {
-                        args[0] = tf
+                    val tf = resolveStatusBarClockTypeface()
+                    val res = if (incoming === tf) {
+                        chain.proceed()
+                    } else {
+                        val args = chain.args.toTypedArray()
+                        if (args.isNotEmpty() && (args[0] == null || args[0] is Typeface)) {
+                            args[0] = tf
+                        }
+                        chain.proceed(args)
                     }
-                    val res = chain.proceed(args)
                     runCatching {
                         if (!tv.fontFeatureSettings.isNullOrEmpty()) tv.fontFeatureSettings = ""
                         if (tv.letterSpacing != 0f) tv.letterSpacing = 0f
