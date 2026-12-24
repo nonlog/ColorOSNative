@@ -1211,7 +1211,7 @@ internal object ColorOs17QsFixes {
                 }?.let { method ->
                     ModuleRuntime.hookFast("panels:cos17-unclamped-fling-speed", method, XposedInterface.Hooker { chain ->
                         if (!AospPanelsBridge.isCombinedQsEnabled()) return@Hooker chain.proceed()
-                        (chain.args.getOrNull(0) as? Number)?.toFloat() ?: chain.proceed()
+                        (chain.getArg(0) as? Number)?.toFloat() ?: chain.proceed()
                     })
                 }
 

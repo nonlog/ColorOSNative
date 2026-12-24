@@ -2558,7 +2558,9 @@ object AospPanelsBridge {
             entry = CardBlurCompositeDrawable(vri, created.first, created.second, base, listener)
             blurCardEntries[row] = entry
         }
-        entry.hostViewRef = WeakReference(row)
+        if (entry.hostViewRef?.get() !== row) {
+            entry.hostViewRef = WeakReference(row)
+        }
 
         val radiusPx = cardBlurRadiusPx(ctx)
         val tintColor = resolveFrostedCardTintColor(ctx, onKeyguard)
@@ -2592,7 +2594,9 @@ object AospPanelsBridge {
         shape.bottom = bottom
         shape.updatedAtMs = SystemClock.uptimeMillis()
         blurCardEntries[row]?.let { entry ->
-            entry.hostViewRef = WeakReference(row)
+            if (entry.hostViewRef?.get() !== row) {
+                entry.hostViewRef = WeakReference(row)
+            }
             entry.canvasOffsetLeft = offsetLeft
             entry.canvasOffsetTop = offsetTop
             entry.updateClipBounds(left, top, right, bottom)
@@ -2806,7 +2810,9 @@ object AospPanelsBridge {
             }
             if (entry != null) {
                 entry.capsuleShape = true
-                entry.hostViewRef = WeakReference(bgNormal)
+                if (entry.hostViewRef?.get() !== bgNormal) {
+                    entry.hostViewRef = WeakReference(bgNormal)
+                }
                 entry.applyManagedStyle(
                     blurRadiusPx = cardBlurRadiusPx(ctx),
                     fillColor = resolveFrostedCardTintColor(ctx, onKeyguard = true),
@@ -4367,7 +4373,9 @@ object AospPanelsBridge {
             setSplitGradientRadiiIfChanged(this, topRadiusPx, innerRadiusPx)
             setColor(resolveCardColorForSurface(ctx, onKg))
         }
-        active.hostViewRef = WeakReference(groupHeader)
+        if (active.hostViewRef?.get() !== groupHeader) {
+            active.hostViewRef = WeakReference(groupHeader)
+        }
         active.applyManagedStyle(
             blurRadiusPx = cardBlurRadiusPx(ctx),
             fillColor = resolveFrostedCardTintColor(ctx, onKeyguard = true),
@@ -4378,7 +4386,10 @@ object AospPanelsBridge {
         if (groupHeader.width > 2 && groupHeader.height > 2) {
             active.setBounds(0, 0, groupHeader.width, groupHeader.height)
         }
-        activeExpandedGroupHeaders[summaryRow] = WeakReference(groupHeader) to WeakReference(active)
+        val prevPair = activeExpandedGroupHeaders[summaryRow]
+        if (prevPair?.first?.get() !== groupHeader || prevPair.second.get() !== active) {
+            activeExpandedGroupHeaders[summaryRow] = WeakReference(groupHeader) to WeakReference(active)
+        }
         return active
     }
 
