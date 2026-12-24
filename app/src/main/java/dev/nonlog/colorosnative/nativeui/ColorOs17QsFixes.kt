@@ -263,7 +263,7 @@ internal object ColorOs17QsFixes {
             val cachedProviders = ConcurrentHashMap<Int, Any>()
             ModuleRuntime.hookFast("panels:cos17-qs-tile-icons", toIconProvider, XposedInterface.Hooker { chain ->
                 if (!AospPanelsBridge.isCombinedQsEnabled()) return@Hooker chain.proceed()
-                val rawState = chain.args.getOrNull(0) ?: return@Hooker chain.proceed()
+                val rawState = chain.getArg(0) ?: return@Hooker chain.proceed()
 
                 val rawSpec = (runCatching { specField.get(rawState) as? String }.getOrNull())?.lowercase()?.trim().orEmpty()
                 val labelText = (runCatching { labelField?.get(rawState) as? CharSequence }.getOrNull())
@@ -356,7 +356,7 @@ internal object ColorOs17QsFixes {
                     companionHooked = ModuleRuntime.hookFast("panels:cos17-qs-scheme-invoke", invokeMethod, XposedInterface.Hooker { chain ->
                         val scheme = chain.proceed() ?: return@Hooker null
                         if (!AospPanelsBridge.isCombinedQsEnabled()) return@Hooker scheme
-                        val ctx = (chain.args.getOrNull(0) as? Context)
+                        val ctx = (chain.getArg(0) as? Context)
                             ?: AospPanelsBridge.hostApplicationContext()
                             ?: return@Hooker scheme
                         runCatching {
@@ -440,7 +440,7 @@ internal object ColorOs17QsFixes {
 
             ModuleRuntime.hookFast("panels:cos17-qs-dual-target-whitelist", toUiState, XposedInterface.Hooker { chain ->
                 if (!AospPanelsBridge.isCombinedQsEnabled()) return@Hooker chain.proceed()
-                val rawState = chain.args.getOrNull(0) ?: return@Hooker chain.proceed()
+                val rawState = chain.getArg(0) ?: return@Hooker chain.proceed()
                 val spec = (runCatching { specField.get(rawState) as? String }.getOrNull())
                     ?.lowercase()?.trim().orEmpty()
                 if (spec in flashlightSpecs && AospPanelsBridge.isPanelFeatureEnabled("flashlight")) {
@@ -451,7 +451,7 @@ internal object ColorOs17QsFixes {
                         if (copied != null) {
                             runCatching { handlesSecondaryField.setBoolean(copied, true) }
                             runCatching { dualTargetField?.setBoolean(copied, true) }
-                            return@Hooker chain.proceed(arrayOf(copied, chain.args.getOrNull(1)))
+                            return@Hooker chain.proceed(arrayOf(copied, chain.getArg(1)))
                         }
                     }
                     return@Hooker chain.proceed()
@@ -464,7 +464,7 @@ internal object ColorOs17QsFixes {
                         if (copied != null) {
                             runCatching { handlesSecondaryField.setBoolean(copied, false) }
                             runCatching { dualTargetField?.setBoolean(copied, false) }
-                            return@Hooker chain.proceed(arrayOf(copied, chain.args.getOrNull(1)))
+                            return@Hooker chain.proceed(arrayOf(copied, chain.getArg(1)))
                         }
                     }
                 }
@@ -532,7 +532,7 @@ internal object ColorOs17QsFixes {
                 val res = chain.proceed()
                 if (!AospPanelsBridge.isCombinedQsEnabled()) return@Hooker res
                 val tile = chain.thisObject ?: return@Hooker res
-                val booleanState = chain.args.getOrNull(0) ?: return@Hooker res
+                val booleanState = chain.getArg(0) ?: return@Hooker res
                 runCatching {
                     val simDisplayLabel = (labelField.get(booleanState) as? CharSequence)?.toString()?.trim().orEmpty()
                     val genericTitle = (getTileLabelMethod?.invoke(tile) as? CharSequence)?.toString()?.trim().orEmpty()
@@ -1574,9 +1574,10 @@ internal object ColorOs17QsFixes {
                 Reflect.findClassIfExists(clsName, loader)?.declaredMethods?.filter {
                     it.name == "onCloseSystemDialogs" || it.name == "collapseShadePanel"
                 }?.forEach { m ->
+                    val strIdx = m.parameterTypes.indexOfFirst { it == String::class.java }
                     ModuleRuntime.hookFast("panels:cos17-qs-dlg-close-sys:${clsName.substringAfterLast('.')}:${m.name}:${m.parameterCount}", m, XposedInterface.Hooker { chain ->
                         if (!AospPanelsBridge.isCombinedQsEnabled()) return@Hooker chain.proceed()
-                        val reason = chain.args.firstOrNull { it is String } as? String
+                        val reason = if (strIdx >= 0) chain.getArg(strIdx) as? String else null
                         if (reason == "homekey" || reason == "recentapps" || reason == "fs_gesture" || reason == "dream" || reason == "globalactions") {
                             AospPanelsBridge.clearQsDialogShadeHold()
                             return@Hooker chain.proceed()
@@ -1611,7 +1612,7 @@ internal object ColorOs17QsFixes {
                     it.parameterTypes[0] == Int::class.javaPrimitiveType
             }?.forEach { m ->
                 ModuleRuntime.hookFast("panels:cos17-sb-state-kg-reset:${m.name}:${m.parameterCount}", m, XposedInterface.Hooker { chain ->
-                    val newState = (chain.args.getOrNull(0) as? Number)?.toInt()
+                    val newState = (chain.getArg(0) as? Number)?.toInt()
                     if (newState == 1) {
                         AospPanelsBridge.forceCloseShadeDecorForKeyguard()
                     }
@@ -1774,7 +1775,7 @@ internal object ColorOs17QsFixes {
                 it.name == "call" && it.parameterCount == 1 && it.parameterTypes[0] == android.os.Bundle::class.java
             }?.let { m ->
                 ModuleRuntime.hookFast("panels:cos17-seedling-launch-collapse", m, XposedInterface.Hooker { chain ->
-                    val bundle = chain.args.getOrNull(0) as? android.os.Bundle
+                    val bundle = chain.getArg(0) as? android.os.Bundle
                     val methodStr = runCatching { bundle?.getString("method") }.getOrNull()
                     val res = chain.proceed()
                     if (methodStr != null && AospPanelsBridge.isCombinedQsEnabled() &&
@@ -1817,7 +1818,7 @@ internal object ColorOs17QsFixes {
                 it.name == "handleMessage" && it.parameterCount == 1 && it.parameterTypes[0] == android.os.Message::class.java
             }?.let { m ->
                 ModuleRuntime.hookFast("panels:cos17-task-stack-shade-collapse", m, XposedInterface.Hooker { chain ->
-                    val msg = chain.args.getOrNull(0) as? android.os.Message
+                    val msg = chain.getArg(0) as? android.os.Message
                     val what = msg?.what ?: -1
                     val msgObj = msg?.obj
                     val msgArg1 = msg?.arg1 ?: -1
@@ -2020,7 +2021,7 @@ internal object ColorOs17QsFixes {
                     val styleIdx = m.parameterTypes.indexOfFirst { textStyleClass != null && it == textStyleClass }
                     ModuleRuntime.hookFast("panels:cos17-qs-tile-label-fit:${m.parameterCount}", m, XposedInterface.Hooker { chain ->
                         if (!AospPanelsBridge.isCombinedQsEnabled()) return@Hooker chain.proceed()
-                        val label = chain.args.getOrNull(0) as? String ?: return@Hooker chain.proceed()
+                        val label = chain.getArg(0) as? String ?: return@Hooker chain.proceed()
                         if (isNarrowScreenFast() && label.length >= 12 && styleIdx >= 0) {
                             val args = chain.args.toTypedArray()
                             val baseStyle = args[styleIdx]
