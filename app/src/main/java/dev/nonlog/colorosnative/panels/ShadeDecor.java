@@ -121,6 +121,7 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
     int brightnessBand = -1;
     private final Rect clockBounds = new Rect();
     private final Rect dateBounds = new Rect();
+    private final Rect controlBounds = new Rect();
     private final Map<ImageButton, ButtonColors> buttons = new WeakHashMap();
     private final int[] location = new int[2];
     private final ContentObserver observer = new ContentObserver(new Handler(Looper.getMainLooper())) {
@@ -972,7 +973,8 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
 
     boolean hitControl(float f, float f2) {
         boolean z;
-        int[] iArr = new int[2];
+        int[] iArr = this.location;
+        Rect rect = this.controlBounds;
         Iterator<ImageButton> it = this.buttons.keySet().iterator();
         while (true) {
             z = false;
@@ -980,7 +982,6 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
                 break;
             }
             ImageButton next = it.next();
-            Rect rect = new Rect();
             if (next.isShown() && next.getLocalVisibleRect(rect)) {
                 next.getLocationInWindow(iArr);
                 z = true;
@@ -1351,7 +1352,7 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
                 return true;
             }
             AospPanelsBridge.updateShadeDecorState(true, zIsEditing || (this.fraction >= 0.98f && !isSplitNow));
-            boolean z = (this.lockedShade || zIsEditing || this.preview.visible() || !splitLayout() || !this.frame.isShown()) ? false : true;
+            boolean z = !(this.lockedShade || zIsEditing || this.preview.visible() || !isSplitNow);
             if (z) {
                 this.sharedHeader.place(this.frame, this.header, this.headerHost, dp(16.0f));
             } else {
@@ -1377,7 +1378,7 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
             this.layout.cards.setEnabled(zEnabled);
             if (((this.lockedShade || zIsEditing) && !AospPanelsBridge.isLockscreenNotificationCardsEnabled()) || this.preview.visible() || !zEnabled) {
                 this.layout.cards.clear();
-            } else if (!zIsEditing && !AospPanelsBridge.shouldSuppressNotificationStackDraw() && (this.fraction < 0.94f || splitLayout())) {
+            } else if (!zIsEditing && !AospPanelsBridge.shouldSuppressNotificationStackDraw() && (this.fraction < 0.94f || isSplitNow)) {
                 this.layout.cards.update(this.frame);
             }
             if (zIsEditing) {

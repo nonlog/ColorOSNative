@@ -620,17 +620,22 @@ final class CombinedTouch {
         }
     }
 
+    private static final RectF EXCLUDE_RECT_F = new RectF();
+    private static final Rect EXCLUDE_RECT = new Rect();
+    private static final Region EXCLUDE_REGION = new Region();
+    private static final Region EXCLUDE_CLIP = new Region();
+
     static boolean excludes(Path path, float f, float f2) {
-        RectF rectF = new RectF();
-        path.computeBounds(rectF, true);
-        if (!rectF.contains(f, f2)) {
+        EXCLUDE_RECT_F.setEmpty();
+        path.computeBounds(EXCLUDE_RECT_F, true);
+        if (!EXCLUDE_RECT_F.contains(f, f2)) {
             return false;
         }
-        Rect rect = new Rect();
-        rectF.roundOut(rect);
-        Region region = new Region();
-        region.setPath(path, new Region(rect));
-        return region.contains((int) Math.floor(f), (int) Math.floor(f2));
+        EXCLUDE_RECT_F.roundOut(EXCLUDE_RECT);
+        EXCLUDE_CLIP.set(EXCLUDE_RECT);
+        EXCLUDE_REGION.setEmpty();
+        EXCLUDE_REGION.setPath(path, EXCLUDE_CLIP);
+        return EXCLUDE_REGION.contains((int) Math.floor(f), (int) Math.floor(f2));
     }
 
     private boolean belongs(View view, View view2) {
