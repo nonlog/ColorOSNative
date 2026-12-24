@@ -728,6 +728,7 @@ object AospPanelsBridge {
 
     private val cardTouchStates = Collections.synchronizedMap(WeakHashMap<View, CardTouchState>())
     private val ownedCardShapes = Collections.synchronizedMap(WeakHashMap<View, OwnedCardShape>())
+    private val rippleMaskCache = WeakHashMap<RippleDrawable, GradientDrawable>()
     private val configuredRipples = Collections.synchronizedMap(WeakHashMap<RippleDrawable, Int>())
     private val blurCardEntries = Collections.synchronizedMap(WeakHashMap<View, CardBlurCompositeDrawable>())
     private val shelfBlurEntries = Collections.synchronizedMap(WeakHashMap<View, FrostedBlurGradientDrawable>())
@@ -3052,12 +3053,12 @@ object AospPanelsBridge {
             row.setWillNotDraw(false)
         }
         ensureRowHandles(row)
-        if (!trackedCardRows.contains(row)) trackedCardRows.add(row)
+        val prevKg = lastRowKeyguardStates[row]
+        if (prevKg == null && !trackedCardRows.contains(row)) trackedCardRows.add(row)
         val ctx = row.context
         val isDark = (ctx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
             Configuration.UI_MODE_NIGHT_YES
         val onKeyguard = isRowOnKeyguard(row)
-        val prevKg = lastRowKeyguardStates[row]
         if (prevKg != onKeyguard) {
             lastRowKeyguardStates[row] = onKeyguard
             if (onKeyguard) {
@@ -3078,7 +3079,11 @@ object AospPanelsBridge {
         }
 
         // Sync RippleDrawable rounded mask only when corner radii actually change so cached card RenderNodes stay valid
-        (ripple.findDrawableByLayerId(android.R.id.mask) as? GradientDrawable)?.let { maskDrawable ->
+        val maskDrawable = rippleMaskCache[ripple]
+            ?: (ripple.findDrawableByLayerId(android.R.id.mask) as? GradientDrawable)?.also {
+                rippleMaskCache[ripple] = it
+            }
+        if (maskDrawable != null) {
             setGradientRadiiIfChanged(maskDrawable, radii)
         }
 

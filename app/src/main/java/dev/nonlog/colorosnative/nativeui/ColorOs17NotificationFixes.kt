@@ -434,30 +434,85 @@ internal object ColorOs17NotificationFixes {
     }
     private val keyguardOverflowSuppressedRows = Collections.synchronizedMap(WeakHashMap<View, Boolean>())
 
+    private class SbnRowHandles(
+        val getEntry: Method?,
+        val mEntryField: Field?,
+        val getEntryAdapter: Method?,
+    )
+
+    private class SbnEntryHandles(
+        val getSbn: Method?,
+        val mSbnField: Field?,
+    )
+
+    private val sbnRowHandlesCache = ConcurrentHashMap<Class<*>, SbnRowHandles>()
+    private val sbnEntryHandlesCache = ConcurrentHashMap<Class<*>, SbnEntryHandles>()
+    private val sbnAdapterEntryFieldCache = ConcurrentHashMap<Class<*>, Field>()
+    private val notifIsColorizedMethod: Method? by lazy {
+        cachedPublicMethod(android.app.Notification::class.java, "isColorized", 0)
+    }
+    private val sbnColorizedCache = Collections.synchronizedMap(WeakHashMap<Any, Boolean>())
+
     private fun extractNotificationSbn(row: View?): android.service.notification.StatusBarNotification? {
         if (row == null) return null
         return runCatching {
-            val adapter = runCatching { cachedPublicMethod(row.javaClass, "getEntryAdapter", 0)?.invoke(row) }.getOrNull()
-            val entry = runCatching {
-                cachedPublicMethod(row.javaClass, "getEntry", 0)?.invoke(row)
-                    ?: getObjectFieldInHierarchy(row, "mEntry")
-                    ?: adapter?.let { getObjectFieldInHierarchy(it, "entry") ?: getObjectFieldInHierarchy(it, "mEntry") }
-            }.getOrNull()
-            (entry?.let {
-                (cachedPublicMethod(it.javaClass, "getSbn", 0)?.invoke(it)
-                    ?: getObjectFieldInHierarchy(it, "mSbn")) as? android.service.notification.StatusBarNotification
-            }) ?: (adapter?.let {
-                cachedPublicMethod(it.javaClass, "getSbn", 0)?.invoke(it) as? android.service.notification.StatusBarNotification
-            })
+            val rCls = row.javaClass
+            val rh = sbnRowHandlesCache[rCls] ?: SbnRowHandles(
+                getEntry = cachedPublicMethod(rCls, "getEntry", 0),
+                mEntryField = findFieldInHierarchy(rCls, "mEntry"),
+                getEntryAdapter = cachedPublicMethod(rCls, "getEntryAdapter", 0),
+            ).also { sbnRowHandlesCache[rCls] = it }
+
+            var entry = rh.getEntry?.invoke(row) ?: rh.mEntryField?.get(row)
+            var adapter: Any? = null
+            if (entry == null && rh.getEntryAdapter != null) {
+                adapter = rh.getEntryAdapter.invoke(row)
+                if (adapter != null) {
+                    val aCls = adapter.javaClass
+                    val af = sbnAdapterEntryFieldCache[aCls]
+                        ?: (findFieldInHierarchy(aCls, "entry")
+                            ?: findFieldInHierarchy(aCls, "mEntry")
+                            ?: NO_FIELD_SENTINEL).also { sbnAdapterEntryFieldCache[aCls] = it }
+                    if (af !== NO_FIELD_SENTINEL) {
+                        entry = af.get(adapter)
+                    }
+                }
+            }
+            if (entry != null) {
+                val eCls = entry.javaClass
+                val eh = sbnEntryHandlesCache[eCls] ?: SbnEntryHandles(
+                    getSbn = cachedPublicMethod(eCls, "getSbn", 0),
+                    mSbnField = findFieldInHierarchy(eCls, "mSbn"),
+                ).also { sbnEntryHandlesCache[eCls] = it }
+                val sbn = (eh.getSbn?.invoke(entry) ?: eh.mSbnField?.get(entry))
+                    as? android.service.notification.StatusBarNotification
+                if (sbn != null) return@runCatching sbn
+            }
+            if (adapter == null && rh.getEntryAdapter != null) {
+                adapter = rh.getEntryAdapter.invoke(row)
+            }
+            if (adapter != null) {
+                val aCls = adapter.javaClass
+                val ah = sbnEntryHandlesCache[aCls] ?: SbnEntryHandles(
+                    getSbn = cachedPublicMethod(aCls, "getSbn", 0),
+                    mSbnField = findFieldInHierarchy(aCls, "mSbn"),
+                ).also { sbnEntryHandlesCache[aCls] = it }
+                (ah.getSbn?.invoke(adapter) ?: ah.mSbnField?.get(adapter))
+                    as? android.service.notification.StatusBarNotification
+            } else null
         }.getOrNull()
     }
 
     private fun isNotificationColorized(row: View?): Boolean {
-        val notif = extractNotificationSbn(row)?.notification ?: return false
-        return runCatching {
-            (cachedPublicMethod(notif.javaClass, "isColorized", 0)?.invoke(notif) as? Boolean)
+        val sbn = extractNotificationSbn(row) ?: return false
+        sbnColorizedCache[sbn]?.let { return it }
+        val notif = sbn.notification ?: return false
+        val result = runCatching {
+            (notifIsColorizedMethod?.invoke(notif) as? Boolean)
                 ?: (notif.extras?.getBoolean(android.app.Notification.EXTRA_COLORIZED, false) == true && notif.color != 0)
         }.getOrDefault(false)
+        sbnColorizedCache[sbn] = result
+        return result
     }
 
     private fun tightenCallLayoutActionButtons(callRoot: View) {
@@ -5082,7 +5137,6 @@ internal object ColorOs17NotificationFixes {
                 if (!AospPanelsBridge.isNotificationCardsEnabled()) return
                 if (!force && AospPanelsBridge.isMidQsExpansion() && rowContrastStamps.containsKey(row)) return
                 runCatching {
-                    if (isNotificationColorized(row)) return
                     val isDark = (row.context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
                         Configuration.UI_MODE_NIGHT_YES
                     val currentlyHun = isHeadsUpRow(row)
@@ -5136,6 +5190,10 @@ internal object ColorOs17NotificationFixes {
                         stamp = stamp * 31L + cc.childCount
                     }
                     if (!force && rowContrastStamps[row] == stamp) return
+                    if (isNotificationColorized(row)) {
+                        rowContrastStamps[row] = stamp
+                        return
+                    }
                     rowContrastStamps[row] = stamp
 
                     if (privHun != null) normalizeHunSubtreeTextContrast(privHun, row, isDark)
