@@ -3235,7 +3235,7 @@ object AospPanelsBridge {
         adjacentSlot: String?,
         mobileAdjacent: Boolean,
         keyguard: Boolean,
-    ): Pair<Int, Int> {
+    ): Long {
         val density = host.resources.displayMetrics.density
         val trailPx = ((if (keyguard) 1.5f else 0.5f) * density).roundToInt()
 
@@ -3318,7 +3318,8 @@ object AospPanelsBridge {
             "mobile" -> 2.0f    // stacked_mobile / mobile flush right bars + 2.0dp + 2.25dp internal -> 18px gap
             else -> 0.0f        // StatusBarIconView 2.25dp trailing + 2.25dp internal -> 18px gap
         }
-        return ((leadDp * density).roundToInt()) to trailPx
+        val leadPx = (leadDp * density).roundToInt()
+        return (leadPx.toLong() shl 32) or (trailPx.toLong() and 0xFFFFFFFFL)
     }
 
     @JvmStatic
@@ -3342,7 +3343,9 @@ object AospPanelsBridge {
         }
         val scale = ((12.8f * density) / bh.toFloat()).coerceIn(0.5f, 2.0f)
         val renderedW = ceil((bw * scale).toDouble()).toInt()
-        val (leadPx, trailPx) = resolveBatteryLeadingAndTrailingPx(host, adjacentSlot, mobileAdjacent, keyguard)
+        val packed = resolveBatteryLeadingAndTrailingPx(host, adjacentSlot, mobileAdjacent, keyguard)
+        val leadPx = (packed shr 32).toInt()
+        val trailPx = packed.toInt()
         return (leadPx + renderedW + trailPx).coerceAtLeast(1)
     }
 
@@ -3362,7 +3365,9 @@ object AospPanelsBridge {
         val scale = ((12.8f * density) / bh.toFloat()).coerceIn(0.5f, 2.0f)
         val renderedWf = bw * scale
         val renderedW = ceil(renderedWf.toDouble()).toInt()
-        val (leadPx, trailPx) = resolveBatteryLeadingAndTrailingPx(host, adjacentSlot, mobileAdjacent, keyguard)
+        val packed = resolveBatteryLeadingAndTrailingPx(host, adjacentSlot, mobileAdjacent, keyguard)
+        val leadPx = (packed shr 32).toInt()
+        val trailPx = packed.toInt()
         val expectedW = (leadPx + renderedW + trailPx).coerceAtLeast(1)
 
         if (host.width > 0 && abs(host.width - expectedW) > 1) {
@@ -3377,7 +3382,7 @@ object AospPanelsBridge {
         val origContainer = (host as? ViewGroup)?.getChildAt(0)
         if (origContainer != null && origContainer !== batteryView && origContainer.visibility != View.VISIBLE) {
             // StatBatteryMeterView.hidden == true (Fluid Cloud covers battery): hide ShadeBattery cleanly
-            batteryView.alpha = 0f
+            if (batteryView.alpha != 0f) batteryView.alpha = 0f
         }
 
         val coordTx = if (origContainer != null && origContainer !== batteryView) {
@@ -3394,10 +3399,10 @@ object AospPanelsBridge {
             runCatching { (statBatteryTransXMethod?.invoke(origContainer) as? Number)?.toFloat() ?: 0f }.getOrDefault(0f)
         } else 0f
 
-        batteryView.pivotX = 0f
-        batteryView.pivotY = 0f
-        batteryView.scaleX = scale
-        batteryView.scaleY = scale
+        if (batteryView.pivotX != 0f) batteryView.pivotX = 0f
+        if (batteryView.pivotY != 0f) batteryView.pivotY = 0f
+        if (batteryView.scaleX != scale) batteryView.scaleX = scale
+        if (batteryView.scaleY != scale) batteryView.scaleY = scale
 
         val hostW = if (host.width > 0) host.width else expectedW
         val isRtl = host.layoutDirection == View.LAYOUT_DIRECTION_RTL
@@ -3412,8 +3417,8 @@ object AospPanelsBridge {
             else -> bh * scale
         }
         val ty = ((hostH - bh * scale) / 2f)
-        batteryView.translationX = tx
-        batteryView.translationY = ty
+        if (batteryView.translationX != tx) batteryView.translationX = tx
+        if (batteryView.translationY != ty) batteryView.translationY = ty
         return true
     }
 
