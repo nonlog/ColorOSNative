@@ -15,7 +15,8 @@ import java.util.function.Function;
 
 final class NotificationOverlayCorners {
     private final ArrayList<State> states = new ArrayList<>();
-    private final Map<Class<?>, Map<String, Method>> methods = new HashMap();
+    private final Map<Class<?>, Map<String, Method>> methods0 = new HashMap<>();
+    private final Map<Class<?>, Map<String, Method>> methodsFloat = new HashMap<>();
 
     NotificationOverlayCorners() {
     }
@@ -156,27 +157,23 @@ final class NotificationOverlayCorners {
         return method(obj, str, false).invoke(obj, Reflect.EMPTY_ARGS);
     }
 
-    static /* synthetic */ Map lambda$method$0(Class cls) throws Throwable {
-        return new HashMap();
-    }
-
     public Method method(Object obj, String str, boolean z) throws ReflectiveOperationException {
         if (obj == null) {
             throw new IllegalStateException("missing " + str);
         }
-        Map<String, Method> mapComputeIfAbsent = this.methods.computeIfAbsent(obj.getClass(), new Function() {
-            @Override // java.util.function.Function
-            public final Object apply(Object obj2) {
-                try { return NotificationOverlayCorners.lambda$method$0((Class) obj2); } catch (Throwable _t) { throw Reflect.sneaky(_t); }
-            }
-        });
-        String str2 = z ? str + "(float)" : str;
-        Method method = mapComputeIfAbsent.get(str2);
+        Class<?> cls = obj.getClass();
+        Map<Class<?>, Map<String, Method>> table = z ? this.methodsFloat : this.methods0;
+        Map<String, Method> bucket = table.get(cls);
+        if (bucket == null) {
+            bucket = new HashMap<>();
+            table.put(cls, bucket);
+        }
+        Method method = bucket.get(str);
         if (method != null) {
             return method;
         }
-        Method method2 = obj.getClass().getMethod(str, z ? new Class[]{Float.TYPE} : new Class[0]);
-        mapComputeIfAbsent.put(str2, method2);
+        Method method2 = cls.getMethod(str, z ? new Class[]{Float.TYPE} : new Class[0]);
+        bucket.put(str, method2);
         return method2;
     }
 
