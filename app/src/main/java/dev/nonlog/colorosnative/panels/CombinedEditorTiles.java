@@ -563,7 +563,6 @@ final class CombinedEditorTiles {
         try {
             Drawable d = (Drawable) this.loadedIconGetDrawable.invoke(iconObj, Reflect.EMPTY_ARGS);
             if (!(d instanceof AdaptiveIconDrawable)) {
-                this.flattenedIconCache.put(iconObj, iconObj);
                 return iconObj;
             }
             // Pre-rasterize AdaptiveIconDrawable ONCE into a BitmapDrawable to bypass ColorOS
@@ -571,9 +570,17 @@ final class CombinedEditorTiles {
             int sz = Math.max(64, Math.min(128, Math.round(res.getDisplayMetrics().density * 28f)));
             Bitmap bmp = Bitmap.createBitmap(sz, sz, Bitmap.Config.ARGB_8888);
             Canvas canvas = new Canvas(bmp);
-            Drawable copy = d.getConstantState() != null ? d.getConstantState().newDrawable(res).mutate() : d;
-            copy.setBounds(0, 0, sz, sz);
-            copy.draw(canvas);
+            Drawable.ConstantState cs = d.getConstantState();
+            Drawable copy = cs != null ? cs.newDrawable(res).mutate() : d;
+            android.graphics.Rect savedBounds = cs == null ? d.copyBounds() : null;
+            try {
+                copy.setBounds(0, 0, sz, sz);
+                copy.draw(canvas);
+            } finally {
+                if (savedBounds != null) {
+                    d.setBounds(savedBounds);
+                }
+            }
             Object desc = this.loadedIconGetDesc != null ? this.loadedIconGetDesc.invoke(iconObj, Reflect.EMPTY_ARGS) : null;
             Object flat = this.loadedIcon.newInstance(new BitmapDrawable(res, bmp), desc);
             this.flattenedIconCache.put(iconObj, flat);
@@ -736,9 +743,15 @@ final class CombinedEditorTiles {
             final Handler bgHandler = (Handler) this.queryHandler.get(helper);
             final Session warmSession = new Session(targetVm, source, context, userId, helper);
             this.warming = true;
+            final boolean[] warmFinished = new boolean[]{false};
             final Runnable finishWarm = new Runnable() {
                 @Override
                 public void run() {
+                    if (warmFinished[0]) {
+                        return;
+                    }
+                    warmFinished[0] = true;
+                    runtime.main.removeCallbacks(this);
                     warming = false;
                     warmSession.cleanup();
                     Catalog cat = warmCatalog;

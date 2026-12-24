@@ -154,7 +154,9 @@ internal object NativeNotifyIconHooker {
         if (d.intrinsicWidth > maxPx || d.intrinsicHeight > maxPx) return false
         val key = d.constantState?.let { CacheKey(System.identityHashCode(it), d.javaClass.name, d.intrinsicWidth, d.intrinsicHeight) }
         key?.let { cache[it] }?.let { return it }
-        val probe = d.constantState?.newDrawable()?.mutate() ?: d.mutate()
+        val cs = d.constantState
+        val probe = cs?.newDrawable()?.mutate() ?: d
+        val savedBounds = if (cs == null) d.copyBounds() else null
         val w = (probe.intrinsicWidth.takeIf { it > 0 } ?: 64).coerceIn(16, GRAYSCALE_PROBE_MAX_PX)
         val h = (probe.intrinsicHeight.takeIf { it > 0 } ?: 64).coerceIn(16, GRAYSCALE_PROBE_MAX_PX)
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
@@ -162,7 +164,12 @@ internal object NativeNotifyIconHooker {
             probe.setBounds(0, 0, w, h)
             probe.draw(Canvas(bmp))
             isGrayscaleBitmap(bmp)
-        } finally { bmp.recycle() }
+        } finally {
+            if (savedBounds != null) {
+                d.setBounds(savedBounds)
+            }
+            bmp.recycle()
+        }
         key?.let { cache[it] = res }
         return res
     }

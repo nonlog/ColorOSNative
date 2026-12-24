@@ -9061,9 +9061,6 @@ internal object ColorOs17NotificationFixes {
                 if (target.clipBounds != null) {
                     target.clipBounds = null
                 }
-                if (target.clipBounds == null && prev.clipBounds != null) {
-                    target.clipBounds = Rect(prev.clipBounds)
-                }
                 if (target is ViewGroup) {
                     if (target.clipChildren) target.clipChildren = false
                     if (target.clipToPadding) target.clipToPadding = false
