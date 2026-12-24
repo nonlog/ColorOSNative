@@ -6670,6 +6670,9 @@ internal object ColorOs17NotificationFixes {
                             val owner = findOwningRow(bgView)
                             if (owner != null && bgView != null && AospPanelsBridge.isNotificationCardsEnabled() && isHeadsUpRow(owner)) {
                                 val hunR = dp(owner, 24f).toFloat()
+                                if (chain.args[0] == hunR && chain.args[1] == hunR) {
+                                    return@Hooker chain.proceed()
+                                }
                                 val modified = chain.args.toTypedArray()
                                 modified[0] = hunR
                                 modified[1] = hunR
@@ -12502,6 +12505,7 @@ internal object ColorOs17NotificationFixes {
                     })
                 }
 
+                val zeroFArg = arrayOf<Any?>(0f)
                 setFullShadeProgressMethod?.let { method ->
                     deoptimizeSafe(method)
                     ModuleRuntime.hookFast("panels:cos17-kg-media-fullshade-prog", method, XposedInterface.Hooker { chain ->
@@ -12512,9 +12516,7 @@ internal object ColorOs17NotificationFixes {
                                 val sbCtrl = getObjectFieldInHierarchy(ctrl, "statusBarStateController")
                                 val sbState = (sbCtrl?.let { cachedPublicMethod(it.javaClass, "getState", 0)?.invoke(it) as? Number })?.toInt() ?: 0
                                 if (sbState == 2 || (sbState == 1 && !latestLsAnimatingToExpand && !latestLsCenterActive)) {
-                                    val args = chain.args.toTypedArray()
-                                    args[0] = 0f
-                                    return@Hooker chain.proceed(args)
+                                    return@Hooker chain.proceed(zeroFArg)
                                 }
                             }
                         }
