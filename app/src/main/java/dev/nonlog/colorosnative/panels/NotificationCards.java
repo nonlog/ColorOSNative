@@ -155,6 +155,7 @@ final class NotificationCards {
     private int visiblePeak;
     private final FluidCardClip fluidCards = new FluidCardClip();
     private final Map<View, Card> rows = new IdentityHashMap();
+    private final Map<View, Card> bgToCard = new IdentityHashMap();
     private final Set<ViewGroup> rowParents = Collections.newSetFromMap(new IdentityHashMap());
     private final NotificationOverlayRegistry overlayBackgrounds = new NotificationOverlayRegistry();
     private final NotificationOverlayCorners overlayCorners = new NotificationOverlayCorners();
@@ -911,14 +912,14 @@ final class NotificationCards {
         if (view == null) {
             return null;
         }
+        Card byBg = this.bgToCard.get(view);
+        if (byBg != null && byBg.bg == view) {
+            return byBg;
+        }
         Card card = this.rows.get(view.getParent());
         if (card != null && card.bg == view) {
+            this.bgToCard.put(view, card);
             return card;
-        }
-        for (Card card2 : this.rows.values()) {
-            if (card2.bg == view) {
-                return card2;
-            }
         }
         return null;
     }
@@ -1310,6 +1311,7 @@ final class NotificationCards {
                         if (existing == null) {
                             existing = new Card(next, bgView);
                             this.rows.put(next, existing);
+                            this.bgToCard.put(bgView, existing);
                             next.invalidate();
                         } else if (existing.wasRestricted && !isRestr) {
                             existing.wasRestricted = false;
@@ -1761,6 +1763,7 @@ final class NotificationCards {
     }
 
     private void remove(Card card) {
+        this.bgToCard.remove(card.bg);
         AospPanelsBridge.releaseCardBlur(card.row);
         card.releaseCorners();
         card.restore();
@@ -1783,6 +1786,7 @@ final class NotificationCards {
         this.overlayBackgrounds.invalidateAll();
         this.overlayCorners.clear();
         this.rowParents.clear();
+        this.bgToCard.clear();
         this.rows.clear();
         this.shadeRoot = null;
     }

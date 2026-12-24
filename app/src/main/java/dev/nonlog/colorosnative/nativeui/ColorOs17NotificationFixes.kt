@@ -5356,9 +5356,10 @@ internal object ColorOs17NotificationFixes {
                         }
                     }
                 }
+                val density = groupHeader.resources.displayMetrics.density
                 val effectiveExpanded = expanded && (
                     activeChildRows >= 2 ||
-                        (activeChildRows == 1 && singleActiveChildTopPx >= dp(groupHeader, 36f))
+                        (activeChildRows == 1 && singleActiveChildTopPx >= (36f * density).roundToInt())
                     )
                 if (effectiveExpanded || !expanded) {
                     if (groupHeader.visibility != View.VISIBLE) groupHeader.visibility = View.VISIBLE
@@ -5381,15 +5382,14 @@ internal object ColorOs17NotificationFixes {
                         if (ic.alpha < 1f) ic.alpha = 1f
                     }
                 }
-                val maxHdrH = dp(groupHeader, 48f)
+                val maxHdrH = (48f * density).roundToInt()
                 if (groupHeader.bottom - groupHeader.top > maxHdrH) {
                     groupHeader.bottom = groupHeader.top + maxHdrH
                 }
                 if (effectiveExpanded && summaryRow != null) {
                     collapsedHeaderSurfaceCleared.remove(groupHeader)
-                    val setHdrBg = cachedPublicMethod(groupHeader.javaClass, "setHeaderBackgroundDrawable", 1)
-                    val outerR = dp(groupHeader, 24f).toFloat()
-                    val innerR = dp(groupHeader, 4f).toFloat()
+                    val outerR = (24f * density).roundToInt().toFloat()
+                    val innerR = (4f * density).roundToInt().toFloat()
                     val joinFlags = AospPanelsBridge.getGroupSummaryJoinFlags(summaryRow)
                     val topR = if ((joinFlags and AospPanelsBridge.GROUP_JOIN_TOP) != 0) innerR else outerR
                     val hdrCard = AospPanelsBridge.obtainExpandedGroupHeaderSurface(
@@ -5398,16 +5398,17 @@ internal object ColorOs17NotificationFixes {
                         topR,
                         innerR,
                     )
-                    clearHeaderWrapperRoundnessClip(container)
                     if (groupHeader.background !== hdrCard) {
+                        clearHeaderWrapperRoundnessClip(container)
+                        val setHdrBg = cachedPublicMethod(groupHeader.javaClass, "setHeaderBackgroundDrawable", 1)
                         if (setHdrBg != null) {
                             runCatching { setHdrBg.invoke(groupHeader, hdrCard) }
                         } else {
                             groupHeader.background = hdrCard
                         }
-                    }
-                    cachedPublicMethod(groupHeader.javaClass, "setAcceptAllTouches", 1)?.let {
-                        runCatching { it.invoke(groupHeader, true) }
+                        cachedPublicMethod(groupHeader.javaClass, "setAcceptAllTouches", 1)?.let {
+                            runCatching { it.invoke(groupHeader, true) }
+                        }
                     }
                 } else {
                     if (collapsedHeaderSurfaceCleared[groupHeader] != true ||
@@ -7267,6 +7268,14 @@ internal object ColorOs17NotificationFixes {
                     })
                 }
 
+                val sbnIsCallCache = Collections.synchronizedMap(WeakHashMap<Any, Boolean>())
+                var cachedRowClass: Class<*>? = null
+                var cachedRowGetEntry: Method? = null
+                var cachedRowEntryField: Field? = null
+                var cachedRowGetEntryAdapter: Method? = null
+                var cachedEntryClass: Class<*>? = null
+                var cachedEntryGetSbn: Method? = null
+
                 algoClass.declaredMethods.firstOrNull {
                     it.name == "getGapHeightForChild" && it.parameterCount == 6
                 }?.let { method ->
@@ -7275,11 +7284,10 @@ internal object ColorOs17NotificationFixes {
                         if (!AospPanelsBridge.isNotificationCardsEnabled() || rawGap > 0.5f) {
                             return@Hooker rawGap
                         }
-                        val sectionProvider = chain.args.getOrNull(0) ?: return@Hooker rawGap
                         val visibleIdx = (chain.args.getOrNull(1) as? Number)?.toInt() ?: 0
+                        if (visibleIdx <= 0) return@Hooker rawGap
                         val curr = chain.args.getOrNull(2) as? View ?: return@Hooker rawGap
                         val prev = chain.args.getOrNull(3) as? View ?: return@Hooker rawGap
-                        if (visibleIdx <= 0) return@Hooker rawGap
                         val prevName = cachedSimpleName(prev.javaClass)
                         val currName = cachedSimpleName(curr.javaClass)
                         if (prevName.contains("SectionHeader") || currName.contains("FooterView")) {
@@ -7296,13 +7304,31 @@ internal object ColorOs17NotificationFixes {
                         // Aligned with marble Android 17: keep 12dp/16dp detached gap after CallStyle / ongoing call
                         // notifications (so Ongoing call is a standalone 24dp card on lockscreen & shade).
                         val prevIsCall = runCatching {
-                            val entry = cachedPublicMethod(prev.javaClass, "getEntry", 0)?.invoke(prev)
-                                ?: getObjectFieldInHierarchy(prev, "mEntry")
-                                ?: cachedPublicMethod(prev.javaClass, "getEntryAdapter", 0)?.invoke(prev)
-                            val sbn = entry?.let { cachedPublicMethod(it.javaClass, "getSbn", 0)?.invoke(it) as? android.service.notification.StatusBarNotification }
-                            val n = sbn?.notification
-                            n != null && (n.category == android.app.Notification.CATEGORY_CALL ||
-                                n.extras?.getString(android.app.Notification.EXTRA_TEMPLATE)?.contains("CallStyle") == true)
+                            val prevCls = prev.javaClass
+                            if (prevCls !== cachedRowClass) {
+                                cachedRowGetEntry = cachedPublicMethod(prevCls, "getEntry", 0)
+                                cachedRowEntryField = findFieldInHierarchy(prevCls, "mEntry")
+                                cachedRowGetEntryAdapter = cachedPublicMethod(prevCls, "getEntryAdapter", 0)
+                                cachedRowClass = prevCls
+                            }
+                            val entry = cachedRowGetEntry?.invoke(prev)
+                                ?: cachedRowEntryField?.get(prev)
+                                ?: cachedRowGetEntryAdapter?.invoke(prev)
+                                ?: return@runCatching false
+                            val entryCls = entry.javaClass
+                            if (entryCls !== cachedEntryClass) {
+                                cachedEntryGetSbn = cachedPublicMethod(entryCls, "getSbn", 0)
+                                cachedEntryClass = entryCls
+                            }
+                            val sbn = cachedEntryGetSbn?.invoke(entry) as? android.service.notification.StatusBarNotification
+                                ?: return@runCatching false
+                            sbnIsCallCache[sbn] ?: run {
+                                val n = sbn.notification
+                                val isCall = n != null && (n.category == android.app.Notification.CATEGORY_CALL ||
+                                    n.extras?.getString(android.app.Notification.EXTRA_TEMPLATE)?.contains("CallStyle") == true)
+                                sbnIsCallCache[sbn] = isCall
+                                isCall
+                            }
                         }.getOrDefault(false)
                         if (prevIsCall) {
                             val onKeyguard = (chain.args.getOrNull(5) as? Boolean) ?: false
