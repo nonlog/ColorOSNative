@@ -483,7 +483,7 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
         this.addedMotion = 0.0f;
     }
 
-    private void syncContentMotion() throws ReflectiveOperationException {
+    private float syncContentMotion() throws ReflectiveOperationException {
         boolean z = false;
         View childAt = this.frame.getChildCount() > 0 ? this.frame.getChildAt(0) : null;
         if (childAt != this.movingContent) {
@@ -492,22 +492,21 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
         if (childAt == null || childAt == this.headerHost || this.runtime.settingsLaunch.isTracking(this.frame)) {
             resetContentMotion();
             syncHeaderTranslation();
-            return;
+            return Float.NaN;
         }
         float fContentTranslation = this.layout.contentTranslation();
         if (!Float.isFinite(fContentTranslation)) {
             resetContentMotion();
             syncHeaderTranslation();
-            return;
+            return Float.NaN;
         }
         if (fContentTranslation == 0.0f) {
             resetContentMotion();
             FrameLayout frameLayout = this.headerHost;
-            if (frameLayout == null || frameLayout.getTranslationY() == 0.0f) {
-                return;
+            if (frameLayout != null && frameLayout.getTranslationY() != 0.0f) {
+                this.headerHost.setTranslationY(0.0f);
             }
-            this.headerHost.setTranslationY(0.0f);
-            return;
+            return 0.0f;
         }
         this.movingContent = childAt;
         float translationY = childAt.getTranslationY();
@@ -538,6 +537,7 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
                 this.headerHost.setTranslationY(fRemainingTranslation);
             }
         }
+        return fContentTranslation;
     }
 
     private void syncHeaderTranslation() {
@@ -1451,6 +1451,8 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
             }
         }
         try {
+            float cachedContentTranslation = Float.NaN;
+            boolean computedContentTranslation = false;
             if (this.preview.visible() || splitLayout()) {
                 resetContentMotion();
                 FrameLayout frameLayout = this.headerHost;
@@ -1458,7 +1460,8 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
                     this.headerHost.setTranslationY(0.0f);
                 }
             } else {
-                syncContentMotion();
+                cachedContentTranslation = syncContentMotion();
+                computedContentTranslation = true;
             }
             if (!this.lockedShade && this.layout != null && !this.preview.visible()) {
                 float se = this.layout.shadeExpansion;
@@ -1470,16 +1473,26 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
                 this.frame.setAlpha(1.0f);
             }
             FrameLayout frameLayout2 = this.headerHost;
-            if (frameLayout2 != null && frameLayout2.getParent() == this.frame) {
-                this.headerHost.setAlpha(this.layout.qsAlpha());
-            }
-            if (this.sharedHeader.placed()) {
-                this.header.setAlpha(this.layout.qsAlpha());
-                this.lastSharedWidth = this.header.getWidth();
-                this.lastSharedHeight = this.sharedHeader.height;
+            boolean needHostAlpha = frameLayout2 != null && frameLayout2.getParent() == this.frame;
+            boolean needSharedAlpha = this.sharedHeader.placed();
+            if (needHostAlpha || needSharedAlpha) {
+                float qsA = this.layout.qsAlpha();
+                if (needHostAlpha && Math.abs(this.headerHost.getAlpha() - qsA) > 0.002f) {
+                    this.headerHost.setAlpha(qsA);
+                }
+                if (needSharedAlpha) {
+                    if (Math.abs(this.header.getAlpha() - qsA) > 0.002f) {
+                        this.header.setAlpha(qsA);
+                    }
+                    this.lastSharedWidth = this.header.getWidth();
+                    this.lastSharedHeight = this.sharedHeader.height;
+                }
             }
             float fDirectLockProgress = (!this.lockedShade || this.preview.visible()) ? Float.NaN : this.layout.directLockProgress();
-            positionHeader(fDirectLockProgress, Float.isFinite(fDirectLockProgress) ? this.layout.contentTranslation() : 0.0f);
+            float headerMotion = Float.isFinite(fDirectLockProgress)
+                    ? (computedContentTranslation ? cachedContentTranslation : this.layout.contentTranslation())
+                    : 0.0f;
+            positionHeader(fDirectLockProgress, Float.isFinite(headerMotion) ? headerMotion : 0.0f);
             if (!this.lockedShade && !this.buttons.isEmpty() && this.resolver == null && this.listening && SystemClock.uptimeMillis() >= this.retryBrightnessAt) {
                 bindBrightness();
             }
