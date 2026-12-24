@@ -993,10 +993,13 @@ object AospPanelsBridge {
     fun setGroupSummaryJoinFlags(summaryRow: View?, joinTop: Boolean, joinBottom: Boolean) {
         if (summaryRow == null) return
         val mask = (if (joinTop) GROUP_JOIN_TOP else 0) or (if (joinBottom) GROUP_JOIN_BOTTOM else 0)
-        if (mask == 0) {
-            groupSummaryJoinFlags.remove(summaryRow)
-        } else {
-            groupSummaryJoinFlags[summaryRow] = mask
+        val prevMask = groupSummaryJoinFlags[summaryRow] ?: 0
+        if (prevMask != mask) {
+            if (mask == 0) {
+                groupSummaryJoinFlags.remove(summaryRow)
+            } else {
+                groupSummaryJoinFlags[summaryRow] = mask
+            }
         }
         val active = activeExpandedGroupHeaders[summaryRow]
         if (active != null) {
@@ -1007,9 +1010,9 @@ object AospPanelsBridge {
                 val outerR = 24f * density
                 val innerR = 4f * density
                 val topR = if (joinTop) innerR else outerR
-                val desired = floatArrayOf(topR, topR, topR, topR, innerR, innerR, innerR, innerR)
                 val cur = dr.cornerRadii
-                if (cur == null || !cur.contentEquals(desired)) {
+                if (cur == null || cur.size < 8 || cur[0] != topR || cur[4] != innerR) {
+                    val desired = floatArrayOf(topR, topR, topR, topR, innerR, innerR, innerR, innerR)
                     dr.cornerRadii = desired
                     if (dr is FrostedBlurGradientDrawable) {
                         dr.applyManagedStyle(

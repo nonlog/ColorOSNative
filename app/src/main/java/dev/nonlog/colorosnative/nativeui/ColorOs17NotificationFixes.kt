@@ -2234,10 +2234,25 @@ internal object ColorOs17NotificationFixes {
                             lastNsslRef = WeakReference(parentGroup)
                         }
                     }
-                    val targetH = dp(shelf, 48f)
-                    val targetIconSize = dp(shelf, 22f)
-                    val curActual = (runCatching { getActualHeightMethod?.invoke(shelf) as? Number }.getOrNull())?.toInt() ?: 0
+                    val density = shelf.resources.displayMetrics.density
+                    val targetH = (48f * density).roundToInt()
+                    val targetIconSize = (22f * density).roundToInt()
                     val iconsObj = runCatching { shelfIconsField?.get(shelf) as? View }.getOrNull()
+                    if (!force &&
+                        configuredShelfHeights[shelf] == targetH &&
+                        shelf.layoutParams?.height == targetH &&
+                        shelf.height >= targetH
+                    ) {
+                        val curIconSize = if (iconsObj != null && shelfIconSizeField != null) {
+                            runCatching { shelfIconSizeField.getInt(iconsObj) }.getOrDefault(0)
+                        } else {
+                            targetIconSize
+                        }
+                        if (curIconSize >= targetIconSize) {
+                            return
+                        }
+                    }
+                    val curActual = (runCatching { getActualHeightMethod?.invoke(shelf) as? Number }.getOrNull())?.toInt() ?: 0
                     val curIconSize = if (iconsObj != null && shelfIconSizeField != null) {
                         runCatching { shelfIconSizeField.getInt(iconsObj) }.getOrDefault(0)
                     } else {
