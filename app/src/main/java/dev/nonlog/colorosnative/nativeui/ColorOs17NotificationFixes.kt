@@ -2164,6 +2164,7 @@ internal object ColorOs17NotificationFixes {
                 )
                 val shelfIconSizeField = shelfIconsClass?.let { findFieldInHierarchy(it, "mIconSize") }
                 val shelfDotDiamField = shelfIconsClass?.let { findFieldInHierarchy(it, "mStaticDotDiameter") }
+                val shelfStaticDotRadiusField = shelfIconsClass?.let { findFieldInHierarchy(it, "mStaticDotRadius") }
                 val shelfDotPadField = shelfIconsClass?.let { findFieldInHierarchy(it, "mDotPadding") }
                 val shelfThemedPrimaryField = shelfIconsClass?.let { findFieldInHierarchy(it, "mThemedTextColorPrimary") }
                 val shelfThemedInverseField = shelfIconsClass?.let { findFieldInHierarchy(it, "mThemedTextColorPrimaryInverse") }
@@ -2407,6 +2408,14 @@ internal object ColorOs17NotificationFixes {
                 var overflowRowIntrinsicHeightMethod: Method? = null
                 var overflowRowClass: Class<*>? = null
 
+                var lastOverflowCheckMs = 0L
+                var lastOverflowNssl: ViewGroup? = null
+                var lastOverflowStackEnd = Float.NaN
+                var lastOverflowMargin = Int.MIN_VALUE
+                var lastOverflowScrollY = Int.MIN_VALUE
+                var lastOverflowChildCount = -1
+                var lastOverflowResult = false
+
                 fun doesUnlockedStackOverflow(
                     nssl: ViewGroup?,
                     ambient: Any?,
@@ -2418,15 +2427,26 @@ internal object ColorOs17NotificationFixes {
                     if (ambient != null) {
                         ensureAmbientFields(ambient)
                     }
-                    val density = nssl.resources.displayMetrics.density
-                    val inSplit = isNsslInSplitShade(nssl, ambient)
-                    val effMargin = resolveUnlockedStackBottomMargin(nssl, ambient, margin, density)
-                    val effStackEnd = stackEnd - effMargin
                     val scrollY = runCatching {
                         (if (ambient != null) ambScrollYField?.getInt(ambient) else null)
                             ?: (cachedPublicMethod(nssl.javaClass, "getOwnScrollY", 0)?.invoke(nssl) as? Number)?.toInt()
                             ?: nssl.scrollY
                     }.getOrDefault(0).coerceAtLeast(0)
+                    val nowMs = SystemClock.uptimeMillis()
+                    val childCount = nssl.childCount
+                    if (nowMs - lastOverflowCheckMs < 12L &&
+                        lastOverflowNssl === nssl &&
+                        lastOverflowStackEnd == stackEnd &&
+                        lastOverflowMargin == margin &&
+                        lastOverflowScrollY == scrollY &&
+                        lastOverflowChildCount == childCount
+                    ) {
+                        return lastOverflowResult
+                    }
+                    val density = nssl.resources.displayMetrics.density
+                    val inSplit = isNsslInSplitShade(nssl, ambient)
+                    val effMargin = resolveUnlockedStackBottomMargin(nssl, ambient, margin, density)
+                    val effStackEnd = stackEnd - effMargin
 
                     val liveTopPad = runCatching {
                         (if (ambient != null) (ambTopPadField?.get(ambient) as? Number)?.toFloat() else null)
@@ -2440,7 +2460,7 @@ internal object ColorOs17NotificationFixes {
                     var rowCount = 0
                     var itemCount = 0
 
-                    for (i in 0 until nssl.childCount) {
+                    for (i in 0 until childCount) {
                         val child = nssl.getChildAt(i) ?: continue
                         if (child.visibility == View.GONE) continue
                         if (isCustomOrExpandableRowFast(child)) {
@@ -2477,7 +2497,7 @@ internal object ColorOs17NotificationFixes {
                             cumHeight += intrinsicH + (if (itemCount > 0) rowGap else 0f)
                             rowCount++
                             itemCount++
-                        } else if (child.javaClass.name.contains("SectionHeader")) {
+                        } else if (cachedSimpleName(child.javaClass).contains("SectionHeader")) {
                             val vs = runCatching { getViewStateMethod?.invoke(child) }.getOrNull()
                             val isGone = (vs?.let { runCatching { vsGoneField?.getBoolean(it) }.getOrNull() }) ?: false
                             if (isGone) continue
@@ -2486,9 +2506,17 @@ internal object ColorOs17NotificationFixes {
                             itemCount++
                         }
                     }
-                    if (rowCount == 0) return false
-                    if (effStackEnd < baseTopPad + 80f * density) return false
-                    return (baseTopPad + scrimTopPad + cumHeight - scrollY) > (effStackEnd + tol)
+                    val result = rowCount > 0 &&
+                        effStackEnd >= baseTopPad + 80f * density &&
+                        (baseTopPad + scrimTopPad + cumHeight - scrollY) > (effStackEnd + tol)
+                    lastOverflowCheckMs = nowMs
+                    lastOverflowNssl = nssl
+                    lastOverflowStackEnd = stackEnd
+                    lastOverflowMargin = margin
+                    lastOverflowScrollY = scrollY
+                    lastOverflowChildCount = childCount
+                    lastOverflowResult = result
+                    return result
                 }
 
                 fun syncShelfHorizontalAlignment(shelf: View, explicitCompactWidth: Int? = null) {
@@ -2579,14 +2607,15 @@ internal object ColorOs17NotificationFixes {
                             shelfUseInverseField?.setBoolean(icons, false)
                             // Keep dynamic shelf mMaxIcons = Int.MAX_VALUE so visible rows (index 0..2) never consume
                             // the icon quota and collapse actual overflowed shelf icons into a lone dot!
-                            findFieldInHierarchy(icons.javaClass, "mStaticDotRadius")?.let { f ->
+                            shelfStaticDotRadiusField?.let { f ->
                                 val cur = (f.get(icons) as? Number)?.toFloat() ?: 0f
                                 if (cur <= 0.5f) {
-                                    if (f.type == Float::class.javaPrimitiveType) f.setFloat(icons, 2.5f * shelf.resources.displayMetrics.density)
-                                    else f.setInt(icons, dp(shelf, 2.5f))
+                                    val d = shelf.resources.displayMetrics.density
+                                    if (f.type == Float::class.javaPrimitiveType) f.setFloat(icons, 2.5f * d)
+                                    else f.setInt(icons, (2.5f * d).roundToInt())
                                 }
                             }
-                            findFieldInHierarchy(icons.javaClass, "mDotPadding")?.let { f ->
+                            shelfDotPadField?.let { f ->
                                 val cur = (f.get(icons) as? Number)?.toInt() ?: 0
                                 if (cur <= 0) f.setInt(icons, dp(shelf, 6f))
                             }
@@ -3071,24 +3100,28 @@ internal object ColorOs17NotificationFixes {
                             val dSz = plan.dotSize
                             val dLeft = curX + ((plan.iconSize - dSz) / 2).coerceAtLeast(0)
                             val dTop = ((h - dSz) / 2).coerceAtLeast(0)
-                            val dSpec = View.MeasureSpec.makeMeasureSpec(dSz, View.MeasureSpec.EXACTLY)
-                            v.measure(dSpec, dSpec)
-                            v.layout(dLeft, dTop, dLeft + dSz, dTop + dSz)
+                            if (v.left != dLeft || v.top != dTop || v.width != dSz || v.height != dSz) {
+                                val dSpec = View.MeasureSpec.makeMeasureSpec(dSz, View.MeasureSpec.EXACTLY)
+                                v.measure(dSpec, dSpec)
+                                v.layout(dLeft, dTop, dLeft + dSz, dTop + dSz)
+                            }
                         } else {
                             val sz = plan.iconSize
                             if (v.paddingLeft != iconInset || v.paddingTop != iconInset) {
                                 v.setPadding(iconInset, iconInset, iconInset, iconInset)
                             }
                             val top = ((h - sz) / 2).coerceAtLeast(0)
-                            val exactSpec = View.MeasureSpec.makeMeasureSpec(sz, View.MeasureSpec.EXACTLY)
-                            v.measure(exactSpec, exactSpec)
-                            v.layout(curX, top, curX + sz, top + sz)
+                            if (v.left != curX || v.top != top || v.width != sz || v.height != sz) {
+                                val exactSpec = View.MeasureSpec.makeMeasureSpec(sz, View.MeasureSpec.EXACTLY)
+                                v.measure(exactSpec, exactSpec)
+                                v.layout(curX, top, curX + sz, top + sz)
+                            }
                         }
-                        v.translationX = 0f
-                        v.translationY = 0f
-                        v.scaleX = 1f
-                        v.scaleY = 1f
-                        v.alpha = 1f
+                        if (v.translationX != 0f) v.translationX = 0f
+                        if (v.translationY != 0f) v.translationY = 0f
+                        if (v.scaleX != 1f) v.scaleX = 1f
+                        if (v.scaleY != 1f) v.scaleY = 1f
+                        if (v.alpha != 1f) v.alpha = 1f
                         if (v.visibility != View.VISIBLE) v.visibility = View.VISIBLE
                         if (!isDot) {
                             lockShelfIconAppearance(v, iconTint)
@@ -3413,12 +3446,16 @@ internal object ColorOs17NotificationFixes {
                         return 0
                     }
                     return runCatching {
-                        val shelfH = dp(shelf, 48f)
+                        val density = shelf.resources.displayMetrics.density
+                        val shelfH = (48f * density).roundToInt()
                         val shelfTop = explicitShelfTop
                             ?: (shelfVs?.let { runCatching { vsYField?.getFloat(it) }.getOrNull() })
-                            ?: (if (shelf.y > 100f) shelf.y else (nssl.height - shelfH - dp(shelf, 16f)).toFloat())
-                        val tol = dp(shelf, 4f).toFloat()
-                        val overflowCandidates = ArrayList<Pair<Float, View>>(8)
+                            ?: (if (shelf.y > 100f) shelf.y else (nssl.height - shelfH - (16f * density).roundToInt()).toFloat())
+                        val tol = (4f * density).roundToInt().toFloat()
+                        val enter46 = (46f * density).roundToInt()
+                        val enter24 = (24f * density).roundToInt()
+                        val enter160 = (160f * density).roundToInt()
+                        var overflowCandidates: ArrayList<Pair<Float, View>>? = null
                         for (i in 0 until nssl.childCount) {
                             val child = nssl.getChildAt(i) ?: continue
                             if (child === shelf) continue
@@ -3457,11 +3494,16 @@ internal object ColorOs17NotificationFixes {
                             // Match marble NotificationShelf.java:214-247: a card's icon enters NotificationShelf
                             // when NotificationShelf covers the card's header/icon transformation target (~46dp),
                             // NEVER duplicating the icon while the card's own header icon is clearly visible above the shelf!
-                            val iconEnterOffset = minOf(dp(shelf, 46f), (rH * 0.55f).toInt()).coerceAtLeast(dp(shelf, 24f))
+                            val iconEnterOffset = minOf(enter46, (rH * 0.55f).toInt()).coerceAtLeast(enter24)
                             val entersShelf = (rH > 0 && rY + iconEnterOffset >= shelfTop - tol) ||
-                                (rHidden && rY >= shelfTop - dp(shelf, 160f))
+                                (rHidden && rY >= shelfTop - enter160)
                             if (!entersShelf) continue
+                            if (overflowCandidates == null) overflowCandidates = ArrayList(8)
                             overflowCandidates.add(rY to child)
+                        }
+                        if (overflowCandidates == null || overflowCandidates.isEmpty()) {
+                            clearPackedShelfIcons(shelf, iconsGroup, shelfVs)
+                            return@runCatching 0
                         }
                         if (overflowCandidates.size > 1) {
                             overflowCandidates.sortBy { it.first }
@@ -3489,15 +3531,16 @@ internal object ColorOs17NotificationFixes {
                             clearPackedShelfIcons(shelf, iconsGroup, shelfVs)
                             return@runCatching 0
                         }
-                        val iconSize = dp(shelf, 22f)
+                        val iconSize = (22f * density).roundToInt()
                         val iconGap = 0
-                        val padH = dp(shelf, 13f)
-                        val dotSize = dp(shelf, 4f)
+                        val padH = (13f * density).roundToInt()
+                        val dotSize = (4f * density).roundToInt()
+                        val min120 = (120f * density).roundToInt()
                         // marble Unlocked Shade NotificationShelf uses full card width (getWidth() = 328dp -> ~13 slots),
                         // NEVER an artificial 3- or 4-icon cutoff!
-                        val pillWidth = shelf.width.takeIf { it > dp(shelf, 120f) }
-                            ?: (nssl.width - dp(shelf, 32f)).takeIf { it > dp(shelf, 120f) }
-                            ?: dp(shelf, 328f)
+                        val pillWidth = shelf.width.takeIf { it > min120 }
+                            ?: (nssl.width - (32f * density).roundToInt()).takeIf { it > min120 }
+                            ?: (328f * density).roundToInt()
                         val maxSlots = ((pillWidth - padH * 2) / iconSize.coerceAtLeast(1)).coerceIn(4, 16)
                         val (shownIcons, showDot) = selectAospShelfIconsAndDot(
                             nonAmbientIcons = nonAmbientOverflowIcons,
