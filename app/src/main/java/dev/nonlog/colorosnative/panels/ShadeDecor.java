@@ -91,7 +91,7 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
     private final ShadeLayout layout;
     private boolean listening;
     private Locale locale;
-    private boolean lockedShade;
+    boolean lockedShade;
     int mirrorClears;
     private View movingContent;
     private boolean open;

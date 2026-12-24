@@ -684,7 +684,7 @@ internal object NativeStatusBarIconsHooker {
             val lp = v.layoutParams ?: continue
             if (hideOplusBadges) {
                 if (v.getTag(TAG_ORIG_LP) == null) {
-                    v.setTag(TAG_ORIG_LP, intArrayOf(lp.width, lp.height))
+                    v.setTag(TAG_ORIG_LP, intArrayOf(lp.width, lp.height, v.visibility))
                 }
                 if (lp.width != 0 || lp.height != 0 || v.alpha != 0f) {
                     lp.width = 0
@@ -694,10 +694,16 @@ internal object NativeStatusBarIconsHooker {
                 }
             } else {
                 val saved = v.getTag(TAG_ORIG_LP) as? IntArray
-                if (saved != null && (lp.width != saved[0] || lp.height != saved[1])) {
-                    lp.width = saved[0]
-                    lp.height = saved[1]
-                    v.layoutParams = lp
+                if (saved != null) {
+                    if (lp.width != saved[0] || lp.height != saved[1]) {
+                        lp.width = saved[0]
+                        lp.height = saved[1]
+                        v.layoutParams = lp
+                    }
+                    if (saved.size >= 3 && v.visibility != saved[2]) {
+                        v.visibility = saved[2]
+                    }
+                    v.setTag(TAG_ORIG_LP, null)
                 }
                 if (v.alpha != 1f) v.alpha = 1f
             }
