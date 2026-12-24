@@ -807,7 +807,9 @@ final class NotificationCards {
             return chain.proceed();
         }
         cardCardForBackground.prepareNativeBlur();
-        cardCardForBackground.captureNativeCorners(((Float) chain.getArg(0)).floatValue(), ((Float) chain.getArg(JOIN_TOP)).floatValue());
+        float origTop = ((Float) chain.getArg(0)).floatValue();
+        float origBottom = ((Float) chain.getArg(JOIN_TOP)).floatValue();
+        cardCardForBackground.captureNativeCorners(origTop, origBottom);
         try {
             zCanTintBackground = ((this.enabled && this.shadeRoot != null && cardCardForBackground.row.getRootView() == this.shadeRoot) ? true : false) & canTintBackground(cardCardForBackground.row);
             if (zCanTintBackground) {
@@ -832,7 +834,9 @@ final class NotificationCards {
         cardCardForBackground.nativeCornersOwned = true;
         cardCardForBackground.appliedTop = cardCardForBackground.radii[0];
         cardCardForBackground.appliedBottom = cardCardForBackground.radii[4];
-        Object objProceed = chain.proceed(new Object[]{Float.valueOf(cardCardForBackground.appliedTop), Float.valueOf(cardCardForBackground.appliedBottom), chain.getArg(JOIN_BOTTOM)});
+        Object objProceed = (origTop == cardCardForBackground.appliedTop && origBottom == cardCardForBackground.appliedBottom)
+            ? chain.proceed()
+            : chain.proceed(new Object[]{Float.valueOf(cardCardForBackground.appliedTop), Float.valueOf(cardCardForBackground.appliedBottom), chain.getArg(JOIN_BOTTOM)});
         if (cardCardForBackground.nativeBlur != null) {
             cardCardForBackground.nativeBlur.written();
         }
@@ -874,7 +878,14 @@ final class NotificationCards {
         if (card == null || card.row != view) {
             return chain.proceed();
         }
-        return chain.proceed(new Object[]{chain.getArg(0), chain.getArg(JOIN_TOP), chain.getArg(JOIN_BOTTOM), chain.getArg(3), Float.valueOf(backgroundClipRadius(view, ((Float) chain.getArg(4)).floatValue(), true)), Float.valueOf(backgroundClipRadius(view, ((Float) chain.getArg(5)).floatValue(), false)), chain.getArg(6)});
+        float origTop = ((Float) chain.getArg(4)).floatValue();
+        float origBot = ((Float) chain.getArg(5)).floatValue();
+        float newTop = backgroundClipRadius(view, origTop, true);
+        float newBot = backgroundClipRadius(view, origBot, false);
+        if (newTop == origTop && newBot == origBot) {
+            return chain.proceed();
+        }
+        return chain.proceed(new Object[]{chain.getArg(0), chain.getArg(JOIN_TOP), chain.getArg(JOIN_BOTTOM), chain.getArg(3), Float.valueOf(newTop), Float.valueOf(newBot), chain.getArg(6)});
     }
 
     public /* synthetic */ Object lambda$installNativeClip$10(Method method, XposedInterface.Chain chain) throws Throwable {
