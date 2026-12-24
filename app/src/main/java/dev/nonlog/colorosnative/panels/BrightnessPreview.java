@@ -118,9 +118,9 @@ final class BrightnessPreview {
     void reset() {
         this.down = -1L;
         if (this.visible) {
-            this.visible = false;
             try {
                 this.writeState.invoke(this.mirrorState, false);
+                this.visible = false;
             } catch (Exception e) {
                 this.layout.warn(e);
             }
@@ -138,10 +138,10 @@ final class BrightnessPreview {
                     this.cachedSetMirrorVisible = Reflect.method(obj.getClass(), "setBrightnessMirrorVisible", Boolean.TYPE);
                 }
                 this.cachedSetMirrorVisible.invoke(this.depth, false);
+                this.depth = null;
             } catch (Exception e2) {
                 this.layout.warn(e2);
             }
-            this.depth = null;
         }
     }
 

@@ -218,8 +218,13 @@ public final class ShadeBackdrop implements View.OnAttachStateChangeListener {
         if (this.clearBlur != null) {
             this.runtime.module.hook(this.clearBlur).setId("native-panels:shade-no-interactor-scale").intercept(new XposedInterface.Hooker() {
                 public final Object intercept(XposedInterface.Chain chain) throws Throwable {
-                    if (AospPanelsBridge.isCombinedQsEnabled() && ((Float) chain.getArg(0)).floatValue() != 1.0f) {
-                        return chain.proceed(new Object[]{Float.valueOf(1.0f), chain.getArg(1)});
+                    if (AospPanelsBridge.isCombinedQsEnabled()) {
+                        float scale = ((Float) chain.getArg(0)).floatValue();
+                        int blurRadius = ((Integer) chain.getArg(1)).intValue();
+                        boolean clampZeroBlur = blurRadius != 0 && ShadeBackdrop.this.lastTintExpansion <= 0.0f && !isBouncerStateActive();
+                        if (scale != 1.0f || clampZeroBlur) {
+                            return chain.proceed(new Object[]{Float.valueOf(1.0f), Integer.valueOf(clampZeroBlur ? 0 : blurRadius)});
+                        }
                     }
                     return chain.proceed();
                 }
@@ -515,7 +520,21 @@ public final class ShadeBackdrop implements View.OnAttachStateChangeListener {
         } else {
             this.activeExpansion = panelExp;
         }
-        if ("UNLOCKED".equals(stateName) && this.activeExpansion <= 0.002f) {
+        float tintExp = this.activeExpansion;
+        if ("UNLOCKED".equals(stateName)) {
+            if (AospPanelsBridge.isSplitShadeActive()) {
+                tintExp = ShadePullMotion.splitContentAlpha(this.activeExpansion);
+            } else {
+                tintExp = Math.max(0.0f, Math.min(1.0f, (this.activeExpansion - 0.12f) / 0.43f));
+            }
+        } else if ("KEYGUARD".equals(stateName) && lsCenterActive && qsExp < 0.02f) {
+            tintExp = Math.max(0.0f, Math.min(1.0f, lsCenterFrac));
+        } else if ("KEYGUARD".equals(stateName) && qsExp >= 0.02f) {
+            tintExp = Math.max(0.0f, Math.min(1.0f, (this.activeExpansion - 0.12f) / 0.43f));
+        } else if ("SHADE_LOCKED".equals(stateName) && lsCenterClosing && qsExp < 0.02f) {
+            tintExp = lsCenterFrac;
+        }
+        if ("UNLOCKED".equals(stateName) && (this.activeExpansion <= 0.002f || tintExp <= 0.0f)) {
             if (prevExp > 0.002f) {
                 if (this.releasedScrimRef == null || this.releasedScrimRef.get() != obj) {
                     this.releasedScrimRef = new WeakReference<>(obj);
@@ -557,10 +576,10 @@ public final class ShadeBackdrop implements View.OnAttachStateChangeListener {
             this.scrim = obj;
             this.depth = obj2;
             view.addOnAttachStateChangeListener(this);
-            this.updateSpring.invoke(this.depth, 0, Float.valueOf(this.activeExpansion), Float.valueOf(0.0f), false);
+            this.updateSpring.invoke(this.depth, 0, Float.valueOf(tintExp), Float.valueOf(0.0f), false);
             this.schedule.invoke(this.depth, Reflect.EMPTY_ARGS);
         } else if ((lsCenterActive || lsCenterClosing) && Math.abs(this.activeExpansion - prevExp) > 0.002f) {
-            this.updateSpring.invoke(this.depth, 0, Float.valueOf(this.activeExpansion), Float.valueOf(0.0f), false);
+            this.updateSpring.invoke(this.depth, 0, Float.valueOf(tintExp), Float.valueOf(0.0f), false);
             this.schedule.invoke(this.depth, Reflect.EMPTY_ARGS);
         }
         boolean zBooleanValue = ((Boolean) this.blurSupported.invoke(this.scrim, Reflect.EMPTY_ARGS)).booleanValue();
@@ -570,20 +589,6 @@ public final class ShadeBackdrop implements View.OnAttachStateChangeListener {
             this.paletteUiMode = configuration.uiMode;
             this.paletteDensityDpi = configuration.densityDpi;
             this.paletteHasBlur = zBooleanValue;
-        }
-        float tintExp = this.activeExpansion;
-        if ("UNLOCKED".equals(stateName)) {
-            if (AospPanelsBridge.isSplitShadeActive()) {
-                tintExp = ShadePullMotion.splitContentAlpha(this.activeExpansion);
-            } else {
-                tintExp = Math.max(0.0f, Math.min(1.0f, (this.activeExpansion - 0.12f) / 0.43f));
-            }
-        } else if ("KEYGUARD".equals(stateName) && lsCenterActive && qsExp < 0.02f) {
-            tintExp = Math.max(0.0f, Math.min(1.0f, lsCenterFrac));
-        } else if ("KEYGUARD".equals(stateName) && qsExp >= 0.02f) {
-            tintExp = Math.max(0.0f, Math.min(1.0f, (this.activeExpansion - 0.12f) / 0.43f));
-        } else if ("SHADE_LOCKED".equals(stateName) && lsCenterClosing && qsExp < 0.02f) {
-            tintExp = lsCenterFrac;
         }
         this.lastTintExpansion = tintExp;
         applyTint(tintExp);
