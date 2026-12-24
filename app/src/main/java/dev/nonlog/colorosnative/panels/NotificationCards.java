@@ -1425,6 +1425,12 @@ final class NotificationCards {
                 continue;
             }
             boolean nsslOverscrolling = isStackOverscrolling(viewGroup);
+            float density = viewGroup.getResources().getDisplayMetrics().density;
+            int dp120 = Math.round(120.0f * density);
+            int dp1 = Math.round(density);
+            int dp20 = Math.round(20.0f * density);
+            boolean unlockedShadeResolved = false;
+            boolean unlockedShade = false;
             List<View> listSortedVisibleStackChildren = AospPanelsBridge.sortedVisibleStackChildren(viewGroup);
             Card card2 = null;
             for (int i3 = 0; i3 < listSortedVisibleStackChildren.size(); i3++) {
@@ -1437,7 +1443,10 @@ final class NotificationCards {
                         card2 = null;
                     } else {
                         card3.measuredThisPass = true;
-                        boolean unlockedShade = !AospPanelsBridge.isRowOnKeyguard(view);
+                        if (!unlockedShadeResolved) {
+                            unlockedShade = !AospPanelsBridge.isRowOnKeyguard(view);
+                            unlockedShadeResolved = true;
+                        }
                         boolean sameSectionPair = card2 != null && unlockedShade && sameNotificationBucket(card2.row, view);
                         boolean wasJoinedPair = card2 != null
                                 && (card2.joined & JOIN_BOTTOM) != 0
@@ -1446,12 +1455,12 @@ final class NotificationCards {
                         // getCurrentOverScrollAmount(); consecutive rows in the same section bucket (with no
                         // intervening SectionHeaderView/MediaContainerView) must keep 4dp inner corners joined.
                         int effGap = (unlockedShade && (sameSectionPair || (nsslOverscrolling && wasJoinedPair)))
-                                ? card3.dp(120)
+                                ? dp120
                                 : card3.joinGap;
                         int effTol = card3.alignmentTolerance;
                         int clipLimit = card3.joinGap;
                         float card3VisH = (card3.stackBottom - card3.stackTop) - Math.max(0, card3.topClip) - Math.max(0, card3.bottomClip);
-                        int minJoinVisH = unlockedShade ? card3.dp(1) : card3.dp(20);
+                        int minJoinVisH = unlockedShade ? dp1 : dp20;
                         if (card2 != null
                                 && card3VisH >= minJoinVisH
                                 && sameSeam(card2.stackBottom, card3.stackTop, card2.stackX, card3.stackX, card2.row.getWidth(), view.getWidth(), effGap, effTol)
