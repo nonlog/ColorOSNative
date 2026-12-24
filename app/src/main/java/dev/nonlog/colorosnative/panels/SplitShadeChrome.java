@@ -15,9 +15,9 @@ import android.widget.FrameLayout;
 import java.lang.reflect.Method;
 
 final class SplitShadeChrome {
-    private static int panelId;
-    private static int qsId;
-    private static int statusHeightId;
+    private static int panelId = -1;
+    private static int qsId = -1;
+    private static int statusHeightId = -1;
     private View battery;
     private View header;
     private boolean hidBattery;
@@ -39,7 +39,7 @@ final class SplitShadeChrome {
     }
 
     static View qsSlot(View view) {
-        if (qsId == 0) {
+        if (qsId < 0) {
             qsId = view.getResources().getIdentifier("qs_frame", "id", "com.android.systemui");
         }
         int i = qsId;
@@ -83,7 +83,7 @@ final class SplitShadeChrome {
     }
 
     static int barHeight(View view, WindowInsets windowInsets) {
-        if (statusHeightId == 0) {
+        if (statusHeightId < 0) {
             statusHeightId = view.getResources().getIdentifier("status_bar_height", "dimen", "android");
         }
         int dimensionPixelSize = statusHeightId == 0 ? 0 : view.getResources().getDimensionPixelSize(statusHeightId);
@@ -187,7 +187,7 @@ final class SplitShadeChrome {
                 if (frameLayout == null || view2.getParent() != frameLayout) {
                     return;
                 }
-                if (SplitShadeChrome.panelId == 0) {
+                if (SplitShadeChrome.panelId < 0) {
                     SplitShadeChrome.panelId = view.getResources().getIdentifier("notification_panel", "id", "com.android.systemui");
                 }
                 View view3 = view;

@@ -594,9 +594,12 @@ internal object ColorOs17QsFixes {
                                 val subTm = if (subId != -1) tm?.createForSubscriptionId(subId) else tm
                                 subTm?.networkOperatorName?.trim().orEmpty()
                             } else ""
-                            val bestCandidate = listOf(fromSub, opName, carrierName)
-                                .firstOrNull { !isSlotPlaceholder(it) }
-                                .orEmpty()
+                            val bestCandidate = when {
+                                !isSlotPlaceholder(fromSub) -> fromSub
+                                !isSlotPlaceholder(opName) -> opName
+                                !isSlotPlaceholder(carrierName) -> carrierName
+                                else -> ""
+                            }
                             if (bestCandidate.isNotEmpty()) {
                                 carrierName = bestCandidate
                             }
@@ -870,9 +873,9 @@ internal object ColorOs17QsFixes {
                 "com.android.systemui.scrim.ScrimView",
                 loader
             )?.let { scrimViewClass ->
-                var cachedNotifScrimId = 0
+                var cachedNotifScrimId = -1
                 fun isNotifScrimView(view: View): Boolean {
-                    if (cachedNotifScrimId == 0) {
+                    if (cachedNotifScrimId < 0) {
                         cachedNotifScrimId = view.resources.getIdentifier("scrim_notifications", "id", view.context.packageName)
                     }
                     return cachedNotifScrimId != 0 && view.id == cachedNotifScrimId
