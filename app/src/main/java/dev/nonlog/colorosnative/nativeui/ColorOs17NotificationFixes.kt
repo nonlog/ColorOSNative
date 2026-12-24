@@ -5474,16 +5474,19 @@ internal object ColorOs17NotificationFixes {
             headsUpLayoutClass?.declaredMethods?.filter {
                 it.name == "setHeadsUpBlur"
             }?.forEach { method ->
-                ModuleRuntime.hookFast("panels:cos17-hun-no-blur:${method.parameterCount}", method, XposedInterface.Hooker { chain ->
+                val paramCount = method.parameterCount
+                ModuleRuntime.hookFast("panels:cos17-hun-no-blur:$paramCount", method, XposedInterface.Hooker { chain ->
                     if (!AospPanelsBridge.isNotificationCardsEnabled()) return@Hooker chain.proceed()
-                    val res = if (chain.args.size >= 2 && chain.args[1] == true) {
+                    val res = if (paramCount >= 2 && chain.getArg(1) == true) {
                         val args = chain.args.toTypedArray()
                         args[1] = false
                         chain.proceed(args)
                     } else {
                         chain.proceed()
                     }
-                    (chain.args.getOrNull(0) as? View)?.let { styleHunRowAndBackground(it) }
+                    if (paramCount >= 1) {
+                        (chain.getArg(0) as? View)?.let { styleHunRowAndBackground(it) }
+                    }
                     res
                 })
             }
@@ -5496,8 +5499,8 @@ internal object ColorOs17NotificationFixes {
                 it.name == "setupBlurRadio" && it.parameterCount == 2
             }?.let { method ->
                 ModuleRuntime.hookFast("panels:cos17-group-no-blur-radio", method, XposedInterface.Hooker { chain ->
-                    val view = chain.args.getOrNull(1) as? View
-                    if (isNotificationBlurTarget(view) && chain.args[0] != 0f) {
+                    val view = chain.getArg(1) as? View
+                    if (isNotificationBlurTarget(view) && chain.getArg(0) != 0f) {
                         chain.proceed(arrayOf(0f, view))
                     } else {
                         chain.proceed()
@@ -5518,12 +5521,15 @@ internal object ColorOs17NotificationFixes {
             )?.declaredMethods?.filter {
                 it.name == "updateGroupBadgePillShadow"
             }?.forEach { method ->
-                ModuleRuntime.hookFast("panels:cos17-no-group-badge-shadow:${method.parameterCount}", method, XposedInterface.Hooker { chain ->
+                val paramCount = method.parameterCount
+                ModuleRuntime.hookFast("panels:cos17-no-group-badge-shadow:$paramCount", method, XposedInterface.Hooker { chain ->
                     if (!AospPanelsBridge.isNotificationCardsEnabled()) return@Hooker chain.proceed()
-                    (chain.args.getOrNull(0) as? View)?.let { pill ->
-                        if (pill.elevation != 0f) pill.elevation = 0f
-                        if (pill.translationZ != 0f) pill.translationZ = 0f
-                        if (pill.outlineProvider != null) pill.outlineProvider = null
+                    if (paramCount >= 1) {
+                        (chain.getArg(0) as? View)?.let { pill ->
+                            if (pill.elevation != 0f) pill.elevation = 0f
+                            if (pill.translationZ != 0f) pill.translationZ = 0f
+                            if (pill.outlineProvider != null) pill.outlineProvider = null
+                        }
                     }
                     null
                 })
@@ -8692,10 +8698,10 @@ internal object ColorOs17NotificationFixes {
                     it.name == "requestRowScale" && it.parameterCount >= 2
                 }?.forEach { method ->
                     ModuleRuntime.hookFast("panels:cos17-no-row-touch-scale:${method.parameterCount}", method, XposedInterface.Hooker { chain ->
-                        val tag = chain.args.getOrNull(0)
+                        val tag = chain.getArg(0)
                         if ((AospPanelsBridge.isNotificationCardsEnabled() || AospPanelsBridge.isCombinedQsEnabled()) &&
                             (tag == "scale_for_touch" || tag == "tag_for_show_animation" || tag == "key_grouped_notification_expanding") &&
-                            chain.args[1] !== identityScaleState
+                            chain.getArg(1) !== identityScaleState
                         ) {
                             val args = chain.args.toTypedArray()
                             args[1] = identityScaleState
@@ -8712,10 +8718,10 @@ internal object ColorOs17NotificationFixes {
                     it.name == "requestRowAlpha" && it.parameterCount >= 2
                 }?.forEach { method ->
                     ModuleRuntime.hookFast("panels:cos17-no-stuck-show-alpha:${method.parameterCount}", method, XposedInterface.Hooker { chain ->
-                        val tag = chain.args.getOrNull(0)
+                        val tag = chain.getArg(0)
                         if ((AospPanelsBridge.isNotificationCardsEnabled() || AospPanelsBridge.isCombinedQsEnabled()) &&
                             tag == "tag_for_show_animation" &&
-                            chain.args[1] !== identityAlphaState
+                            chain.getArg(1) !== identityAlphaState
                         ) {
                             val args = chain.args.toTypedArray()
                             args[1] = identityAlphaState
@@ -8740,7 +8746,7 @@ internal object ColorOs17NotificationFixes {
                 }?.let { method ->
                     ModuleRuntime.hookFast("panels:cos17-show-anim-reset-visible", method, XposedInterface.Hooker { chain ->
                         if (AospPanelsBridge.isNotificationCardsEnabled() || AospPanelsBridge.isCombinedQsEnabled()) {
-                            if (chain.args[1] == false) return@Hooker chain.proceed()
+                            if (chain.getArg(1) == false) return@Hooker chain.proceed()
                             val args = chain.args.toTypedArray()
                             args[1] = false
                             chain.proceed(args)
@@ -8755,7 +8761,7 @@ internal object ColorOs17NotificationFixes {
                 }?.let { method ->
                     ModuleRuntime.hookFast("panels:cos17-show-anim-bypass-layered", method, XposedInterface.Hooker { chain ->
                         if (AospPanelsBridge.isNotificationCardsEnabled() || AospPanelsBridge.isCombinedQsEnabled()) {
-                            val rowView = chain.args.getOrNull(0)
+                            val rowView = chain.getArg(0)
                             if (rowView != null && chain.thisObject != null) {
                                 runCatching { clearStateMethod?.invoke(chain.thisObject, rowView) }
                             }
@@ -8773,7 +8779,7 @@ internal object ColorOs17NotificationFixes {
                         if ((AospPanelsBridge.isNotificationCardsEnabled() || AospPanelsBridge.isCombinedQsEnabled()) &&
                             AospPanelsBridge.currentShadeExpansionFraction() >= 0.98f
                         ) {
-                            if (chain.args[1] == 1.0f) return@Hooker chain.proceed()
+                            if (chain.getArg(1) == 1.0f) return@Hooker chain.proceed()
                             val args = chain.args.toTypedArray()
                             args[1] = 1.0f
                             chain.proceed(args)
@@ -10212,7 +10218,7 @@ internal object ColorOs17NotificationFixes {
                     }?.let { method ->
                         ModuleRuntime.hookFast("panels:cos17-no-bg-canvas-radius:${cls.simpleName}", method, XposedInterface.Hooker { chain ->
                             if (!AospPanelsBridge.isNotificationCardsEnabled()) return@Hooker chain.proceed()
-                            if (chain.args[0] == 0f && chain.args[3] == 0f) return@Hooker chain.proceed()
+                            if (chain.getArg(0) == 0f && chain.getArg(3) == 0f) return@Hooker chain.proceed()
                             val modified = chain.args.toTypedArray()
                             modified[0] = 0f
                             modified[3] = 0f
@@ -10244,7 +10250,7 @@ internal object ColorOs17NotificationFixes {
                 }?.let { method ->
                     ModuleRuntime.hookFast("panels:cos17-std-roundrect-path", method, XposedInterface.Hooker { chain ->
                         if (!AospPanelsBridge.isNotificationCardsEnabled()) return@Hooker chain.proceed()
-                        if (chain.args[6] == false) return@Hooker chain.proceed()
+                        if (chain.getArg(6) == false) return@Hooker chain.proceed()
                         val modified = chain.args.toTypedArray()
                         modified[6] = false
                         chain.proceed(modified)
@@ -10256,7 +10262,7 @@ internal object ColorOs17NotificationFixes {
                 }?.let { method ->
                     ModuleRuntime.hookFast("panels:cos17-no-unclipped-bg-shave", method, XposedInterface.Hooker { chain ->
                         if (!AospPanelsBridge.isNotificationCardsEnabled()) return@Hooker chain.proceed()
-                        val bgView = chain.args.getOrNull(0) as? View
+                        val bgView = chain.getArg(0) as? View
                         val host = (bgView?.parent as? View)
                             ?: (chain.thisObject?.let { runCatching { outlineGetViewMethod?.invoke(it) as? View }.getOrNull() })
                         if (host != null) {
@@ -10303,7 +10309,7 @@ internal object ColorOs17NotificationFixes {
                     if (view != null) {
                         if (hunStyledRows[view] == true) {
                             val hunR = dp(view, 24f).toFloat()
-                            if (chain.args[4] == hunR && chain.args[5] == hunR) {
+                            if (chain.getArg(4) == hunR && chain.getArg(5) == hunR) {
                                 return@Hooker chain.proceed()
                             }
                             val modified = chain.args.toTypedArray()
@@ -10313,7 +10319,7 @@ internal object ColorOs17NotificationFixes {
                         }
                         val owned = AospPanelsBridge.getOwnedCardRadii(view)
                         if (owned != null) {
-                            if (chain.args[4] == owned.first && chain.args[5] == owned.second) {
+                            if (chain.getArg(4) == owned.first && chain.getArg(5) == owned.second) {
                                 return@Hooker chain.proceed()
                             }
                             val modified = chain.args.toTypedArray()
@@ -10362,7 +10368,7 @@ internal object ColorOs17NotificationFixes {
                         if (self != null) transformedViewField?.get(self) as? View else null
                     }.getOrNull()
                     if (isVerticalOnlyTextTarget(targetView)) {
-                        val flags = (chain.args[1] as? Number)?.toInt() ?: 0
+                        val flags = (chain.getArg(1) as? Number)?.toInt() ?: 0
                         val res = if ((flags and 0x1) != 0) {
                             val modified = chain.args.toTypedArray()
                             modified[1] = flags and 0x1.inv()
