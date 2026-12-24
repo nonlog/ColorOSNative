@@ -505,14 +505,16 @@ final class ShadeBackdrop implements View.OnAttachStateChangeListener {
             this.activeExpansion = panelExp;
         }
         if ("UNLOCKED".equals(stateName) && prevExp > 0.002f && this.activeExpansion <= 0.002f) {
-            this.releasedScrimRef = new WeakReference<>(obj);
-            if (view != null) {
+            if (this.releasedScrimRef == null || this.releasedScrimRef.get() != obj) {
+                this.releasedScrimRef = new WeakReference<>(obj);
+            }
+            if (view != null && (this.releasedBehindViewRef == null || this.releasedBehindViewRef.get() != view)) {
                 this.releasedBehindViewRef = new WeakReference<>(view);
             }
-            if (obj2 != null) {
+            if (obj2 != null && (this.releasedDepthRef == null || this.releasedDepthRef.get() != obj2)) {
                 this.releasedDepthRef = new WeakReference<>(obj2);
             }
-            if (this.viewExtension != null) {
+            if (this.viewExtension != null && (this.releasedViewExtRef == null || this.releasedViewExtRef.get() != this.viewExtension)) {
                 this.releasedViewExtRef = new WeakReference<>(this.viewExtension);
             }
         }
@@ -597,10 +599,22 @@ final class ShadeBackdrop implements View.OnAttachStateChangeListener {
                 if ("BOUNCER".equals(stName) || "BOUNCER_SCRIMMED".equals(stName)) {
                     restoreAmount = this.lastVendorAmount;
                 } else {
-                    this.releasedScrimRef = new WeakReference<>(scrimRef);
-                    this.releasedBehindViewRef = new WeakReference<>(view);
-                    this.releasedDepthRef = depthRef != null ? new WeakReference<>(depthRef) : null;
-                    this.releasedViewExtRef = obj != null ? new WeakReference<>(obj) : null;
+                    if (this.releasedScrimRef == null || this.releasedScrimRef.get() != scrimRef) {
+                        this.releasedScrimRef = new WeakReference<>(scrimRef);
+                    }
+                    if (this.releasedBehindViewRef == null || this.releasedBehindViewRef.get() != view) {
+                        this.releasedBehindViewRef = new WeakReference<>(view);
+                    }
+                    if (depthRef == null) {
+                        this.releasedDepthRef = null;
+                    } else if (this.releasedDepthRef == null || this.releasedDepthRef.get() != depthRef) {
+                        this.releasedDepthRef = new WeakReference<>(depthRef);
+                    }
+                    if (obj == null) {
+                        this.releasedViewExtRef = null;
+                    } else if (this.releasedViewExtRef == null || this.releasedViewExtRef.get() != obj) {
+                        this.releasedViewExtRef = new WeakReference<>(obj);
+                    }
                 }
             }
         } catch (Throwable ignored) {}
