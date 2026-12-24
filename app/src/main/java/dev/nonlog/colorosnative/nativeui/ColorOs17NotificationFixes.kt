@@ -1348,7 +1348,7 @@ internal object ColorOs17NotificationFixes {
                             val m = if (ctrl != null) cachedPublicMethod(ctrl.javaClass, "getNotificationDragAmount", 0) else null
                             (m?.invoke(ctrl) as? Number)?.toFloat() ?: 0f
                         }.getOrDefault(0f)
-                        val list = chain.args.getOrNull(1) as? Iterable<*>
+                        val list = chain.getArg(1) as? Iterable<*>
                         val hideHdr = latestLsAnimatingToCollapse || (!latestLsAnimatingToExpand && !latestLsCenterActive) || latestLsCenterFraction < 0.60f
                         val hdrFade = if (hideHdr) 0f else ((latestLsCenterFraction - 0.60f) / 0.40f).coerceIn(0f, 1f)
                         list?.forEach { item ->
@@ -1425,7 +1425,7 @@ internal object ColorOs17NotificationFixes {
                                 }
                                 latestKeyguardDragAmount = dragAmount
 
-                                val list = chain.args.getOrNull(0) as? Iterable<*>
+                                val list = chain.getArg(0) as? Iterable<*>
                                 val activeKeyguardClip = latestLsAnimatingToCollapse || (!latestLsAnimatingToExpand && !latestLsCenterActive)
                                 if (list != null && bottomBorder > 100f && activeKeyguardClip) {
                                     var visibleCardCount = 0
@@ -1600,8 +1600,9 @@ internal object ColorOs17NotificationFixes {
             )?.declaredMethods?.filter {
                 it.name == "triggerFlashlightSeedling"
             }?.forEach { method ->
+                val hasArgs = method.parameterCount >= 1
                 ModuleRuntime.hookFast("panels:cos17-torch-seedling-routing:${method.parameterCount}", method, XposedInterface.Hooker { chain ->
-                    val turningOn = (chain.args.getOrNull(0) as? Boolean) == true
+                    val turningOn = if (hasArgs) (chain.getArg(0) as? Boolean) == true else false
                     val pureNativeNoFluidCloud = ModuleRuntime.getBool(PrefKeys.NATIVE_LIVE_UPDATE, false) &&
                         !ModuleRuntime.getBool(PrefKeys.NATIVE_LIVE_UPDATE_COS_FALLBACK, true)
                     if (turningOn && pureNativeNoFluidCloud) false else chain.proceed()
@@ -2045,8 +2046,8 @@ internal object ColorOs17NotificationFixes {
                     }?.let { descMethod ->
                         ModuleRuntime.hookFast("panels:cos17-gemini-icon-descriptor", descMethod, XposedInterface.Hooker { chain ->
                             val mgr = chain.thisObject ?: return@Hooker chain.proceed()
-                            val entry = chain.args.getOrNull(0) ?: return@Hooker chain.proceed()
-                            val redact = (chain.args.getOrNull(1) as? Boolean) ?: false
+                            val entry = chain.getArg(0) ?: return@Hooker chain.proceed()
+                            val redact = (chain.getArg(1) as? Boolean) ?: false
                             val sbn = runCatching {
                                 cachedPublicMethod(entry.javaClass, "getSbn", 0)?.invoke(entry) as? android.service.notification.StatusBarNotification
                             }.getOrNull()
@@ -2091,7 +2092,7 @@ internal object ColorOs17NotificationFixes {
                                                 runCatching {
                                                     cachedPublicMethod(iconsPack.javaClass, "setSmallIconDescriptor", 1)?.invoke(iconsPack, builtMono)
                                                     if (useAospMono) {
-                                                        cachedPublicMethod(iconsPack.javaClass, "setPeopleAvatarDescriptor", 1)?.invoke(iconsPack, *arrayOf<Any?>(null))
+                                                        cachedPublicMethod(iconsPack.javaClass, "setPeopleAvatarDescriptor", 1)?.invoke(iconsPack, *NULL_ONE_ARG)
                                                     }
                                                 }
                                             }
@@ -2112,8 +2113,8 @@ internal object ColorOs17NotificationFixes {
                             val res = chain.proceed()
                             if (!AospPanelsBridge.isNotificationCardsEnabled()) return@Hooker res
                             val mgr = chain.thisObject ?: return@Hooker res
-                            latestNotifIconMgrRef = WeakReference(mgr)
-                            val entry = chain.args.getOrNull(0) ?: return@Hooker res
+                            if (latestNotifIconMgrRef?.get() !== mgr) latestNotifIconMgrRef = WeakReference(mgr)
+                            val entry = chain.getArg(0) ?: return@Hooker res
                             val sbn = runCatching {
                                 cachedPublicMethod(entry.javaClass, "getSbn", 0)?.invoke(entry) as? android.service.notification.StatusBarNotification
                             }.getOrNull()
@@ -5420,7 +5421,7 @@ internal object ColorOs17NotificationFixes {
                         val view = runCatching { getViewMethod?.invoke(proxy) as? View }.getOrNull()
                         if (!isNotificationBlurTarget(view)) return@Hooker chain.proceed()
                         disableProxy(proxy)
-                        val fallback = chain.args.getOrNull(0) as? Drawable
+                        val fallback = chain.getArg(0) as? Drawable
                         val owner = findOwningRow(view)
                         if (owner != null) {
                             val color = if (isHeadsUpRow(owner)) {
@@ -5455,9 +5456,10 @@ internal object ColorOs17NotificationFixes {
                     mgrClass.declaredMethods.filter {
                         it.name == "getBlurProxyForView" || it.name == "requireBlurProxyForView"
                     }.forEach { method ->
+                        val hasArgs = method.parameterCount >= 1
                         ModuleRuntime.hookFast("panels:cos17-blur-mgr:${method.name}:${method.parameterCount}", method, XposedInterface.Hooker { chain ->
                             val proxy = chain.proceed()
-                            val view = chain.args.getOrNull(0) as? View
+                            val view = if (hasArgs) chain.getArg(0) as? View else null
                             if (proxy != null && isNotificationBlurTarget(view)) {
                                 disableProxy(proxy)
                             }
@@ -6328,7 +6330,7 @@ internal object ColorOs17NotificationFixes {
                 }?.let { method ->
                     ModuleRuntime.hookFast("panels:cos17-ncc-ext-collapsed-intrinsic-h", method, XposedInterface.Hooker { chain ->
                         if (!AospPanelsBridge.isNotificationCardsEnabled()) return@Hooker chain.proceed()
-                        val ncc = chain.args.getOrNull(0) as? View
+                        val ncc = chain.getArg(0) as? View
                         if (ncc != null) {
                             val isExp = runCatching { nccExpandedField?.getBoolean(ncc) == true }.getOrDefault(false)
                             if (!isExp) {
