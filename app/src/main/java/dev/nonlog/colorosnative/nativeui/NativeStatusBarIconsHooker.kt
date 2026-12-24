@@ -620,8 +620,8 @@ internal object NativeStatusBarIconsHooker {
                                     view.layoutParams = lp
                                 }
                             }
-                            view.alpha = 0f
-                            view.visibility = View.GONE
+                            if (view.alpha != 0f) view.alpha = 0f
+                            if (view.visibility != View.GONE) view.visibility = View.GONE
                             return@Hooker null
                         }
                         break
@@ -694,12 +694,12 @@ internal object NativeStatusBarIconsHooker {
                 }
             } else {
                 val saved = v.getTag(TAG_ORIG_LP) as? IntArray
-                if (saved != null) {
+                if (saved != null && (lp.width != saved[0] || lp.height != saved[1])) {
                     lp.width = saved[0]
                     lp.height = saved[1]
                     v.layoutParams = lp
                 }
-                v.alpha = 1f
+                if (v.alpha != 1f) v.alpha = 1f
             }
         }
     }

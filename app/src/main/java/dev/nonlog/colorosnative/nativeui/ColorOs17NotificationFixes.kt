@@ -3517,10 +3517,9 @@ internal object ColorOs17NotificationFixes {
                         val ordered = ArrayList<View>(shownIcons.size + (if (showDot) 1 else 0))
                         ordered.addAll(shownIcons)
                         if (showDot) ordered.add(dotView)
-                        val activeSet = HashSet<View>(ordered)
                         for (idx in iconsGroup.childCount - 1 downTo 0) {
                             val ex = iconsGroup.getChildAt(idx) ?: continue
-                            if (!activeSet.contains(ex)) {
+                            if (!ordered.contains(ex)) {
                                 activePackedShelfIcons.remove(ex)
                                 clearContinuousClippingOnIcon(ex)
                                 iconsGroup.removeViewAt(idx)
@@ -3733,10 +3732,9 @@ internal object ColorOs17NotificationFixes {
                         val ordered = ArrayList<View>(shownIcons.size + (if (showDot) 1 else 0))
                         ordered.addAll(shownIcons)
                         if (showDot) ordered.add(dotView)
-                        val activeSet = HashSet<View>(ordered)
                         for (idx in iconsGroup.childCount - 1 downTo 0) {
                             val existing = iconsGroup.getChildAt(idx) ?: continue
-                            if (!activeSet.contains(existing)) {
+                            if (!ordered.contains(existing)) {
                                 activePackedShelfIcons.remove(existing)
                                 clearContinuousClippingOnIcon(existing)
                                 if (existing.alpha != 1f) existing.alpha = 1f
