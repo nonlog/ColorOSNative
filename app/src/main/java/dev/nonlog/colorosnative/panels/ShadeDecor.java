@@ -1054,6 +1054,11 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
         }
         this.lockedShade = z2;
         this.open = z;
+        if (!z) {
+            this.wasEditing = false;
+            this.editExitStartMs = 0L;
+            this.editExitAlpha = 1.0f;
+        }
         AospPanelsBridge.updateSplitShadeActive(z && splitLayout());
         AospPanelsBridge.updateShadeDecorState(z, false);
         ShadeLayout shadeLayout2 = this.layout;
@@ -1410,7 +1415,7 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
                 int i = this.lastReserve;
                 shadeLayout.measuredHeader(i, i);
             }
-            this.splitChrome.showNativeHeader(this.frame, this.headerBound && z);
+            this.splitChrome.showNativeHeader(this.frame, this.headerBound && this.sharedHeader.placed());
             this.splitChrome.syncPrivacy(this.sharedHeader.placed() && (combinedStatusIcons = this.statusIcons) != null && combinedStatusIcons.chipVisible());
             boolean closingLsCenter = this.lockedShade && AospPanelsBridge.isLockscreenCenterClosing() && this.fraction < 0.05f;
             boolean showLockedShadeScrim = this.lockedShade && !closingLsCenter && !zIsEditing && !this.preview.visible() && this.layout.shadeExpansion > 0.35f && this.fraction < 0.68f;
@@ -1497,7 +1502,7 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
                         iMax2 = iMax3;
                     }
                     layoutParams2.setMarginStart(pad16 + iMax2);
-                    layoutParams2.height = (expH - hdrH) - this.top;
+                    layoutParams2.height = expandedClockHeight();
                     this.expandedClock.setLayoutParams(layoutParams2);
                     updateHostHeight();
                     this.layout.measuredHeader(hdrH, expH);
