@@ -1263,20 +1263,20 @@ object AospPanelsBridge {
     @JvmStatic
     fun isRowSwiping(row: View?): Boolean {
         if (row == null) return false
-        val density = row.resources.displayMetrics.density
         val absTx = maxOf(abs(computeInnerContentSwipeTx(row)), abs(row.translationX))
-        return absTx > 6f * density
+        if (absTx < 1f) return false
+        return absTx > 6f * row.resources.displayMetrics.density
     }
 
     @JvmStatic
     fun shouldForceSwipedOuterCorners(row: View?): Boolean {
         if (row == null) return false
         if (row === magneticDetachedRowRef?.get()) return true
-        val density = row.resources.displayMetrics.density
         val absTx = maxOf(abs(computeInnerContentSwipeTx(row)), abs(row.translationX))
+        if (absTx < 1f) return false
         // Native Android 17 keeps 4dp connected seams throughout magnetic adsorption (PULLING, visual <= 36dp)
         // and only transitions to 24dp outer rounded corners once detached (>= 72dp detach threshold or DETACHED state).
-        return absTx >= 72f * density
+        return absTx >= 72f * row.resources.displayMetrics.density
     }
 
     @Volatile
