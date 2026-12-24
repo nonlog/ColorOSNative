@@ -4234,7 +4234,7 @@ object AospPanelsBridge {
             if (shadeDecorCurrentlyOpen || shadeFullQsOrEditing) return
             val now = SystemClock.uptimeMillis()
             if (now - lastShadeDecorDriveUptimeMs < 250L) return
-            if (nsslState == 0 && currentShadeExpansion <= 0.005f && now - lastStandaloneDriveUptimeMs < 48L) return
+            if (nsslState == 0 && currentShadeExpansionFraction <= 0.005f && now - lastStandaloneDriveUptimeMs < 48L) return
         }
         driveNotificationCardsInternal(shadeWindow, allowWhenCombinedQsEnabled = true)
     }
