@@ -34,12 +34,17 @@ internal object AospVolumeOptionsHooker {
             canPrepare = { !sizer.isShowing() }, canReload = { !sizer.isShowing() })
         val binder = HostClassLookup.load("com.android.systemui.volume.dialog.ui.binder.VolumeDialogViewBinder", false, loader)
         val bind = binder.declaredMethods.single { it.name == "bind" && Dialog::class.java in it.parameterTypes }
+        var cachedVolumeDialogId = -1
         ModuleRuntime.hookFast("aosp-volume:size:dialog", bind, XposedInterface.Hooker { chain ->
             val result = chain.proceed()
             runCatching {
                 val dialog = chain.args.filterIsInstance<Dialog>().single()
-                val id = dialog.context.resources.getIdentifier("volume_dialog", "id", "com.android.systemui")
-                dialog.findViewById<View>(id)?.let { sizer.apply(it, AospVolumeSettings.scaleXposed()) }
+                if (cachedVolumeDialogId < 0) {
+                    cachedVolumeDialogId = dialog.context.resources.getIdentifier("volume_dialog", "id", "com.android.systemui")
+                }
+                if (cachedVolumeDialogId != 0) {
+                    dialog.findViewById<View>(cachedVolumeDialogId)?.let { sizer.apply(it, AospVolumeSettings.scaleXposed()) }
+                }
             }.onFailure { HookLog.i(TAG, "Native volume sizing failed: $it") }
             result
         })
@@ -123,9 +128,24 @@ internal object AospVolumeOptionsHooker {
 }
 
 internal object AospVolumeQsState {
-    fun visible(state: Any?): Boolean = state?.let {
-        listOf("qsExpanded", "qsPanelVisible").any { name ->
-            runCatching { state.javaClass.getDeclaredField(name).apply { isAccessible = true }.getBoolean(state) }.getOrDefault(false)
+    @Volatile
+    private var resolvedClass: Class<*>? = null
+    @Volatile
+    private var qsExpandedField: java.lang.reflect.Field? = null
+    @Volatile
+    private var qsPanelVisibleField: java.lang.reflect.Field? = null
+
+    fun visible(state: Any?): Boolean {
+        if (state == null) return false
+        val cls = state.javaClass
+        if (resolvedClass !== cls) {
+            qsExpandedField = runCatching { cls.getDeclaredField("qsExpanded").apply { isAccessible = true } }.getOrNull()
+            qsPanelVisibleField = runCatching { cls.getDeclaredField("qsPanelVisible").apply { isAccessible = true } }.getOrNull()
+            resolvedClass = cls
         }
-    } ?: false
+        val f1 = qsExpandedField
+        if (f1 != null && runCatching { f1.getBoolean(state) }.getOrDefault(false)) return true
+        val f2 = qsPanelVisibleField
+        return f2 != null && runCatching { f2.getBoolean(state) }.getOrDefault(false)
+    }
 }
