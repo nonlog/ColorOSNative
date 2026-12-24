@@ -607,15 +607,31 @@ internal object NativeSettingsHooker {
         value: Float,
     ): Int = (value * context.resources.displayMetrics.density).roundToInt()
 
+    private val hierarchyFieldCache = ConcurrentHashMap<String, Any>()
+    private val hierarchyMethodCache = ConcurrentHashMap<String, Any>()
+    private val MISSING_MEMBER = Any()
+    @Volatile private var cachedOutlineVariantDarkId = -1
+    @Volatile private var cachedOutlineVariantLightId = -1
+    @Volatile private var cachedTxtContentId = -1
+    @Volatile private var cachedTxtContentPkg: String? = null
+
     private fun findFieldInHierarchy(
         cls: Class<*>?,
         name: String,
     ): Field? {
+        if (cls == null) return null
+        val key = "${cls.name}#$name"
+        hierarchyFieldCache[key]?.let { return if (it === MISSING_MEMBER) null else it as Field }
         var cur = cls
         while (cur != null && cur != Any::class.java) {
-            runCatching { return cur.getDeclaredField(name).apply { isAccessible = true } }
+            val found = runCatching { cur.getDeclaredField(name).apply { isAccessible = true } }.getOrNull()
+            if (found != null) {
+                hierarchyFieldCache[key] = found
+                return found
+            }
             cur = cur.superclass
         }
+        hierarchyFieldCache[key] = MISSING_MEMBER
         return null
     }
 
@@ -624,15 +640,23 @@ internal object NativeSettingsHooker {
         name: String,
         paramCount: Int,
     ): Method? {
-        cls?.methods?.firstOrNull { it.name == name && it.parameterCount == paramCount }?.let { return it }
+        if (cls == null) return null
+        val key = "${cls.name}#$name/$paramCount"
+        hierarchyMethodCache[key]?.let { return if (it === MISSING_MEMBER) null else it as Method }
+        cls.methods.firstOrNull { it.name == name && it.parameterCount == paramCount }?.let {
+            hierarchyMethodCache[key] = it
+            return it
+        }
         var cur = cls
         while (cur != null && cur != Any::class.java) {
             cur.declaredMethods.firstOrNull { it.name == name && it.parameterCount == paramCount }?.let {
                 it.isAccessible = true
+                hierarchyMethodCache[key] = it
                 return it
             }
             cur = cur.superclass
         }
+        hierarchyMethodCache[key] = MISSING_MEMBER
         return null
     }
 
@@ -677,9 +701,18 @@ internal object NativeSettingsHooker {
 
     private fun resolveSearchPillStrokeColor(context: Context): Int {
         val night = isNight(context.resources)
-        val resName = if (night) "system_outline_variant_dark" else "system_outline_variant_light"
         return runCatching {
-            val id = Resources.getSystem().getIdentifier(resName, "color", "android")
+            val id = if (night) {
+                if (cachedOutlineVariantDarkId < 0) {
+                    cachedOutlineVariantDarkId = Resources.getSystem().getIdentifier("system_outline_variant_dark", "color", "android")
+                }
+                cachedOutlineVariantDarkId
+            } else {
+                if (cachedOutlineVariantLightId < 0) {
+                    cachedOutlineVariantLightId = Resources.getSystem().getIdentifier("system_outline_variant_light", "color", "android")
+                }
+                cachedOutlineVariantLightId
+            }
             if (id != 0) {
                 context.getColor(id)
             } else {
@@ -1477,7 +1510,12 @@ internal object NativeSettingsHooker {
                                 }
 
                                 // Apply 2dp vertical gap between joined items (TOP / MIDDLE) without distorting custom card heights/paddings
-                                val txtContentId = ctx.resources.getIdentifier("txt_content", "id", ctx.packageName)
+                                val pkg = ctx.packageName
+                                if (cachedTxtContentId < 0 || cachedTxtContentPkg != pkg) {
+                                    cachedTxtContentId = ctx.resources.getIdentifier("txt_content", "id", pkg)
+                                    cachedTxtContentPkg = pkg
+                                }
+                                val txtContentId = cachedTxtContentId
                                 val isTextBlock = txtContentId != 0 && view.findViewById<View>(txtContentId) != null
                                 val lp = view.layoutParams
                                 if (lp is ViewGroup.MarginLayoutParams) {
