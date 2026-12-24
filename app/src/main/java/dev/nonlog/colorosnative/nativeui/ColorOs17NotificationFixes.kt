@@ -5653,7 +5653,10 @@ internal object ColorOs17NotificationFixes {
                     }
                 }
                 val density = groupHeader.resources.displayMetrics.density
-                val effectiveExpanded = expanded && activeChildRows >= 2
+                val effectiveExpanded = expanded && (
+                    activeChildRows >= 2 ||
+                    (rawExpanded && countNonDismissedGroupChildren(container) >= 2)
+                )
                 if (effectiveExpanded || !expanded) {
                     if (groupHeader.visibility != View.VISIBLE) groupHeader.visibility = View.VISIBLE
                     if (groupHeader.alpha < 1f) groupHeader.alpha = 1f
@@ -5719,7 +5722,7 @@ internal object ColorOs17NotificationFixes {
                         }
                         collapsedHeaderMaxH[groupHeader] = maxHdrH
                     }
-                    if (expanded && activeChildRows < 2) {
+                    if (expanded && !effectiveExpanded) {
                         if (groupHeader.alpha != 0f) groupHeader.alpha = 0f
                         if (groupHeader.visibility != View.INVISIBLE) groupHeader.visibility = View.INVISIBLE
                     }

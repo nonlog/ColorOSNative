@@ -58,6 +58,10 @@ final class NotificationStackScrim {
     private boolean nsslTopPaddingResolved;
     private Method clipTopAmountMethod;
     private boolean clipTopAmountResolved;
+    private Field nsslPinnedField;
+    private Field nsslHeadsUpAwayField;
+    private Method nsslHeadsUpTransition;
+    private boolean splitStackSuppressed;
     private boolean tracking;
     private boolean visible;
     private Class<?> windowType;
@@ -100,6 +104,9 @@ final class NotificationStackScrim {
             }
         });
         Class<?> clsType2 = panelRuntime.type("com.android.systemui.statusbar.notification.stack.NotificationStackScrollLayout");
+        this.nsslPinnedField = Reflect.optionalField(clsType2, "mInHeadsUpPinnedMode");
+        this.nsslHeadsUpAwayField = Reflect.optionalField(clsType2, "mHeadsUpAnimatingAway");
+        this.nsslHeadsUpTransition = Reflect.optionalMethod(clsType2, "isHeadsUpTransition");
         panelRuntime.module.hook(clsType2.getDeclaredMethod("dispatchDraw", Canvas.class)).setId("native-panels:split-notification-clip").setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(new XposedInterface.Hooker() {
             public final Object intercept(XposedInterface.Chain chain) throws Throwable {
                 return lambda$install$1(chain);
@@ -144,8 +151,34 @@ final class NotificationStackScrim {
         return chain.proceed();
     }
 
+    private boolean isHeadsUpActiveOnStack(View view) {
+        if (view == null) {
+            return false;
+        }
+        try {
+            if (this.nsslPinnedField != null && this.nsslPinnedField.getBoolean(view)) {
+                return true;
+            }
+            if (this.nsslHeadsUpAwayField != null && this.nsslHeadsUpAwayField.getBoolean(view)) {
+                return true;
+            }
+            if (this.nsslHeadsUpTransition != null && Boolean.TRUE.equals(this.nsslHeadsUpTransition.invoke(view, Reflect.EMPTY_ARGS))) {
+                return true;
+            }
+        } catch (Throwable unused) {
+        }
+        return false;
+    }
+
     public /* synthetic */ Object lambda$install$1(XposedInterface.Chain chain) throws Throwable {
         View view = (View) chain.getThisObject();
+        if (this.effectiveSplit && !AospPanelsBridge.isRowOnKeyguard(view)) {
+            if (ShadePullMotion.splitContentAlpha(AospPanelsBridge.currentShadeExpansionFraction()) <= 0.0f
+                    && !isHeadsUpActiveOnStack(view)) {
+                this.splitStackSuppressed = true;
+                return null;
+            }
+        }
         SplitShadeChrome.Surface surface = this.splitLayer;
         if (surface != null && surface.forList(view)) {
             Canvas canvas = (Canvas) chain.getArg(0);
@@ -323,6 +356,7 @@ final class NotificationStackScrim {
             }
         }
         this.splitLayer = null;
+        this.splitStackSuppressed = false;
     }
 
     static /* synthetic */ void lambda$releaseColumn$5(View view, ViewGroup viewGroup) throws Throwable {
@@ -403,6 +437,12 @@ final class NotificationStackScrim {
                     hide();
                 }
                 updateColumn(view, iSurfaceAlpha);
+                if (iSurfaceAlpha > 0 && this.splitStackSuppressed) {
+                    this.splitStackSuppressed = false;
+                    if (this.stack != null) {
+                        this.stack.invalidate();
+                    }
+                }
                 return;
             }
             if (this.splitLayer != null) {
@@ -711,6 +751,7 @@ final class NotificationStackScrim {
         }
         boolean wasActive = this.visible || this.paintedTop > 0 || !this.shape.isEmpty();
         this.visible = false;
+        this.splitStackSuppressed = false;
         this.paintedTop = 0;
         this.rawTop = 0;
         this.lastStackScrollY = 0;
