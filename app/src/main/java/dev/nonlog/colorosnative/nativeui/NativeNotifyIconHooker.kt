@@ -11,10 +11,12 @@ import dev.nonlog.colorosnative.xposed.ModuleRuntime
 import dev.nonlog.colorosnative.xposed.PrefKeys
 import dev.nonlog.colorosnative.xposed.Reflect
 import io.github.libxposed.api.XposedInterface
+import java.lang.reflect.Field
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 import java.util.Collections
 import java.util.LinkedHashMap
+import java.util.concurrent.ConcurrentHashMap
 
 internal object NativeNotifyIconHooker {
     private const val TAG = "ColorOSNative-NotifyIcon"
@@ -29,14 +31,31 @@ internal object NativeNotifyIconHooker {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<CacheKey, Boolean>?) = size > GRAYSCALE_CACHE_MAX_ENTRIES
     })
     @Volatile private var systemResolvers: List<Resolver>? = null
+    @Volatile private var cachedSbivNotifField: Field? = null
+    @Volatile private var sbivNotifFieldSearched = false
+    private val NO_METHOD_SENTINEL: Method = Any::class.java.declaredMethods.first()
+    private val sbnGetterCache = ConcurrentHashMap<Class<*>, Method>()
 
     private fun isGoogleColoredIconView(iv: ImageView): Boolean {
         return runCatching {
             val sbivClass = iv.javaClass
             if (sbivClass.name.endsWith("StatusBarIconView")) {
-                val notifField = sbivClass.getDeclaredField("mNotification").apply { isAccessible = true }
-                val sbn = notifField.get(iv)
-                val pkg = (sbn?.javaClass?.getMethod("getPackageName")?.invoke(sbn) as? String)?.lowercase().orEmpty()
+                if (!sbivNotifFieldSearched) {
+                    cachedSbivNotifField = runCatching {
+                        sbivClass.getDeclaredField("mNotification").apply { isAccessible = true }
+                    }.getOrNull()
+                    sbivNotifFieldSearched = true
+                }
+                val sbn = cachedSbivNotifField?.get(iv)
+                val pkg = when (sbn) {
+                    is android.service.notification.StatusBarNotification -> sbn.packageName?.lowercase().orEmpty()
+                    else -> (sbn?.let {
+                        val m = sbnGetterCache.getOrPut(it.javaClass) {
+                            runCatching { it.javaClass.getMethod("getPackageName").apply { isAccessible = true } }.getOrNull() ?: NO_METHOD_SENTINEL
+                        }
+                        if (m === NO_METHOD_SENTINEL) null else m.invoke(it) as? String
+                    })?.lowercase().orEmpty()
+                }
                 if (pkg.startsWith("com.google.") || pkg == "com.android.vending" || pkg == "com.android.chrome") {
                     return true
                 }
@@ -62,10 +81,14 @@ internal object NativeNotifyIconHooker {
                         when (arg) {
                             is String -> arg == "com.google.android.googlequicksearchbox"
                             is android.service.notification.StatusBarNotification -> arg.packageName == "com.google.android.googlequicksearchbox"
-                            else -> runCatching {
-                                val sbn = arg?.javaClass?.getMethod("getSbn")?.invoke(arg) as? android.service.notification.StatusBarNotification
-                                sbn?.packageName == "com.google.android.googlequicksearchbox"
-                            }.getOrDefault(false)
+                            else -> if (arg != null) {
+                                val m = sbnGetterCache.getOrPut(arg.javaClass) {
+                                    runCatching { arg.javaClass.getMethod("getSbn").apply { isAccessible = true } }.getOrNull() ?: NO_METHOD_SENTINEL
+                                }
+                                if (m === NO_METHOD_SENTINEL) false else runCatching {
+                                    (m.invoke(arg) as? android.service.notification.StatusBarNotification)?.packageName == "com.google.android.googlequicksearchbox"
+                                }.getOrDefault(false)
+                            } else false
                         }
                     }
                     if (isGoogleApp) chain.proceed() else false
