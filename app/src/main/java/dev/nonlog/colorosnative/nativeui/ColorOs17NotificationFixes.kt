@@ -10290,6 +10290,9 @@ internal object ColorOs17NotificationFixes {
                     if (view != null) {
                         if (hunStyledRows[view] == true) {
                             val hunR = dp(view, 24f).toFloat()
+                            if (chain.args[4] == hunR && chain.args[5] == hunR) {
+                                return@Hooker chain.proceed()
+                            }
                             val modified = chain.args.toTypedArray()
                             modified[4] = hunR
                             modified[5] = hunR
@@ -10297,6 +10300,9 @@ internal object ColorOs17NotificationFixes {
                         }
                         val owned = AospPanelsBridge.getOwnedCardRadii(view)
                         if (owned != null) {
+                            if (chain.args[4] == owned.first && chain.args[5] == owned.second) {
+                                return@Hooker chain.proceed()
+                            }
                             val modified = chain.args.toTypedArray()
                             modified[4] = owned.first
                             modified[5] = owned.second
@@ -10343,10 +10349,14 @@ internal object ColorOs17NotificationFixes {
                         if (self != null) transformedViewField?.get(self) as? View else null
                     }.getOrNull()
                     if (isVerticalOnlyTextTarget(targetView)) {
-                        val modified = chain.args.toTypedArray()
-                        val flags = (modified[1] as? Number)?.toInt() ?: 0
-                        modified[1] = flags and 0x1.inv()
-                        val res = chain.proceed(modified)
+                        val flags = (chain.args[1] as? Number)?.toInt() ?: 0
+                        val res = if ((flags and 0x1) != 0) {
+                            val modified = chain.args.toTypedArray()
+                            modified[1] = flags and 0x1.inv()
+                            chain.proceed(modified)
+                        } else {
+                            chain.proceed()
+                        }
                         if (targetView != null && targetView.translationX != 0f) {
                             targetView.translationX = 0f
                         }
