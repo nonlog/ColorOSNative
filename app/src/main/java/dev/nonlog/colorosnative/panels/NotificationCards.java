@@ -1531,13 +1531,25 @@ final class NotificationCards {
                     View pRow = this.notificationParent == null ? null : (View) this.notificationParent.invoke(card4.row, EMPTY_ARGS);
                     View pCont = (card4.row.getParent() instanceof View) ? (View) card4.row.getParent() : null;
                     if ((pRow != null && isGroupTransitionActive(pRow)) || (pCont != null && !isGroupHeaderActiveForExpandedGroup(pCont, null))) {
-                        skipJoinAnim = true;
                         anyRowMoving = true;
                     }
                 }
             } catch (Exception ignored) {}
             if (!card4.measuredThisPass) {
-                card4.joinSeeded = false;
+                boolean keepSeeded = false;
+                try {
+                    if (isGroupTransitionActive(card4.row)) {
+                        keepSeeded = true;
+                    } else if (card4.cachedIsChild && this.notificationParent != null) {
+                        View pRow = (View) this.notificationParent.invoke(card4.row, EMPTY_ARGS);
+                        if (pRow != null && isGroupTransitionActive(pRow)) {
+                            keepSeeded = true;
+                        }
+                    }
+                } catch (Exception ignored) {}
+                if (!keepSeeded) {
+                    card4.joinSeeded = false;
+                }
             } else if (!skipJoinAnim && card4.nextJoined != 0 && AospPanelsBridge.isShadePullingDown() && !AospPanelsBridge.isRowOnKeyguard(card4.row)) {
                 skipJoinAnim = true;
             }

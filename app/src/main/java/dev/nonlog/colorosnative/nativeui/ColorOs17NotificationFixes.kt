@@ -6090,13 +6090,10 @@ internal object ColorOs17NotificationFixes {
                                         ?: (getObjectFieldInHierarchy(ncc, "mContainingNotification") as? View)
                                     val expChanging = isGroupTransitioning(sumRow, ncc)
                                     if (curExp) {
-                                        if (isPrepareExp || expChanging) {
-                                            // Override prepareExpansionChanged / active group-expand startAnimationToState resetting
-                                            // Child 2..N back to collapsed y=272px & alpha=0f so summaryRow.actualHeight unfolds top-down!
+                                        if (isPrepareExp) {
+                                            // Pre-seed children layout before animation starts; do NOT abort animations inside startAnimationToState!
                                             syncGroupSurfacesImmediateOnToggle(ncc, true)
                                         } else {
-                                            // Group is already settled-expanded (e.g. child swipe-dismiss reflow): never abort
-                                            // Y_TRANSLATION animations or snap remaining children to Slot 1 in 0ms!
                                             runCatching { cachedPublicMethod(ncc.javaClass, "updateChildrenClipping", 0)?.invoke(ncc) }
                                             syncExpandedGroupHeaderCardSurface(ncc)
                                             if (sumRow != null) {
@@ -6104,31 +6101,6 @@ internal object ColorOs17NotificationFixes {
                                             }
                                         }
                                     } else if (AospPanelsBridge.isGroupCollapsingWithCards(sumRow)) {
-                                        val nonDismissedKids = countNonDismissedGroupChildren(ncc)
-                                        if (nonDismissedKids >= 2) {
-                                            val attached = getObjectFieldInHierarchy(ncc, "mAttachedChildren") as? List<*>
-                                            var stackedY = dp(ncc, 50f).toFloat()
-                                            val gapPx = dp(ncc, 2f).toFloat()
-                                            attached?.forEach { c ->
-                                                val childRow = c as? View ?: return@forEach
-                                                if (!isChildVisuallyOccupyingGroupSlot(childRow, ncc)) return@forEach
-                                                if (physAbortMethodForGroup != null && kotlin.math.abs(childRow.translationX) < 0.5f && allGroupAnimTags != null) {
-                                                    for (tag in allGroupAnimTags) {
-                                                        runCatching { physAbortMethodForGroup.invoke(null, childRow, tag) }
-                                                    }
-                                                }
-                                                runCatching {
-                                                    val cvs = cachedPublicMethod(childRow.javaClass, "getViewState", 0)?.invoke(childRow)
-                                                    if (cvs != null && vsCancelAnimsForGroup != null) vsCancelAnimsForGroup.invoke(cvs, childRow)
-                                                }
-                                                childRow.translationY = stackedY
-                                                if (childRow.alpha < 1f) childRow.alpha = 1f
-                                                val chH = (runCatching {
-                                                    (cachedPublicMethod(childRow.javaClass, "getActualHeight", 0)?.invoke(childRow) as? Number)?.toInt()
-                                                }.getOrNull()) ?: childRow.height
-                                                if (chH > 0) stackedY += chH + gapPx
-                                            }
-                                        }
                                         runCatching { cachedPublicMethod(ncc.javaClass, "updateChildrenClipping", 0)?.invoke(ncc) }
                                         syncExpandedGroupHeaderCardSurface(ncc)
                                     }
@@ -7137,7 +7109,7 @@ internal object ColorOs17NotificationFixes {
                                             (rowIntrinsicHeightMethod?.invoke(row) as? Number)?.toInt()
                                         }.getOrNull()) ?: 0
                                         val targetColH = maxOf(colH, intrColH)
-                                        if (targetColH > 0 && h <= targetColH + dp(row, 12f)) {
+                                        if (targetColH > 0 && h <= targetColH + dp(row, 2f)) {
                                             finalizeCollapsedGroupSurfacesNow(container)
                                         }
                                     }
@@ -10267,18 +10239,8 @@ internal object ColorOs17NotificationFixes {
                         })
                     }
 
-                    cls.declaredMethods.firstOrNull {
-                        it.name == "syncClipCanvasToBgView" && it.parameterCount == 6
-                    }?.let { method ->
-                        ModuleRuntime.hookFast("panels:cos17-no-bg-canvas-radius:${cls.simpleName}", method, XposedInterface.Hooker { chain ->
-                            if (!AospPanelsBridge.isNotificationCardsEnabled()) return@Hooker chain.proceed()
-                            if (chain.getArg(0) == 0f && chain.getArg(3) == 0f) return@Hooker chain.proceed()
-                            val modified = chain.args.toTypedArray()
-                            modified[0] = 0f
-                            modified[3] = 0f
-                            chain.proceed(modified)
-                        })
-                    }
+                    // NotificationCards.lambda$installNativeClip$10 already owns syncClipCanvasToBgView
+                    // with animated Card.radii; do NOT clobber radii to 0f here.
                 }
             }
 
