@@ -3418,19 +3418,34 @@ internal object ColorOs17NotificationFixes {
                             val child = nssl.getChildAt(i) ?: continue
                             if (child === shelf) continue
                             if (!isExpandableRowFast(child)) continue
-                            val dismissed = runCatching {
-                                (findFieldInHierarchy(child.javaClass, "mDismissed")?.getBoolean(child)) ?: false
-                            }.getOrDefault(false)
-                            val removed = runCatching {
-                                (findFieldInHierarchy(child.javaClass, "mRemoved")?.getBoolean(child)) ?: false
-                            }.getOrDefault(false)
+                            val childCls = child.javaClass
+                            val dismissedF: Field?
+                            val removedF: Field?
+                            val intrinsicM: Method?
+                            if (childCls === overflowRowClass) {
+                                dismissedF = overflowRowDismissedField
+                                removedF = overflowRowRemovedField
+                                intrinsicM = overflowRowIntrinsicHeightMethod
+                            } else {
+                                dismissedF = findFieldInHierarchy(childCls, "mDismissed")
+                                removedF = findFieldInHierarchy(childCls, "mRemoved")
+                                intrinsicM = cachedPublicMethod(childCls, "getIntrinsicHeight", 0)
+                                if (overflowRowClass == null) {
+                                    overflowRowClass = childCls
+                                    overflowRowDismissedField = dismissedF
+                                    overflowRowRemovedField = removedF
+                                    overflowRowIntrinsicHeightMethod = intrinsicM
+                                }
+                            }
+                            val dismissed = runCatching { dismissedF?.getBoolean(child) ?: false }.getOrDefault(false)
+                            val removed = runCatching { removedF?.getBoolean(child) ?: false }.getOrDefault(false)
                             if (dismissed || removed) continue
                             val rvs = getViewStateMethod?.invoke(child)
                             val rGone = (rvs?.let { runCatching { vsGoneField?.getBoolean(it) }.getOrNull() }) ?: (child.visibility == View.GONE)
                             if (rGone) continue
                             val rY = (rvs?.let { runCatching { vsYField?.getFloat(it) }.getOrNull() }) ?: child.translationY
                             val rH = (runCatching {
-                                (cachedPublicMethod(child.javaClass, "getIntrinsicHeight", 0)?.invoke(child) as? Number)?.toInt()
+                                (intrinsicM?.invoke(child) as? Number)?.toInt()
                             }.getOrNull() ?: (rvs?.let { runCatching { vsHeightField?.getInt(it) }.getOrNull() }) ?: child.height).coerceAtLeast(0)
                             val rHidden = (rvs?.let { runCatching { vsHiddenField?.getBoolean(it) }.getOrNull() })
                                 ?: (child.visibility == View.INVISIBLE || child.alpha <= 0.05f)
@@ -6078,7 +6093,10 @@ internal object ColorOs17NotificationFixes {
                 }
 
                 fun stripGroupOverlayWhiteMask(extObj: Any?, explicitView: View? = null) {
-                    if (!AospPanelsBridge.isNotificationCardsEnabled() || AospPanelsBridge.isFullQsOrEditorCoveringNotifications()) return
+                    if (!AospPanelsBridge.isNotificationCardsEnabled() ||
+                        AospPanelsBridge.isFullQsOrEditorCoveringNotifications() ||
+                        AospPanelsBridge.isMidQsExpansion()
+                    ) return
                     if (explicitView != null) stripSingleOverlayView(explicitView)
                     val fromField = if (extObj != null) {
                         runCatching { overlayContainerField?.get(extObj) as? View }.getOrNull()
