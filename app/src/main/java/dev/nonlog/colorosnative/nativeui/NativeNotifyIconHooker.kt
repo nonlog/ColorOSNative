@@ -107,7 +107,7 @@ internal object NativeNotifyIconHooker {
             }?.forEach { method ->
                 if (ModuleRuntime.hookFast("sysui:notify-icon:gray:${method.toGenericString()}", method, XposedInterface.Hooker { chain ->
                         if (!ModuleRuntime.getBool(PrefKeys.NATIVE_NOTIFY_ICON, false)) return@Hooker chain.proceed()
-                        val iv = chain.args.firstOrNull() as? ImageView ?: return@Hooker chain.proceed()
+                        val iv = chain.getArg(0) as? ImageView ?: return@Hooker chain.proceed()
                         // Preserve Google apps' native multi-color small icons untouched
                         if (isGoogleColoredIconView(iv)) return@Hooker chain.proceed()
                         val d = iv.drawable ?: return@Hooker chain.proceed()

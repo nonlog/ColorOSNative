@@ -160,8 +160,8 @@ internal object NativeBackGestureHooker {
             val onMotionImpl = detector.getDeclaredMethod("onMotionEventImpl", MotionEvent::class.java, Map::class.java)
             ModuleRuntime.hookFast("back-gesture:motion", onMotionImpl, XposedInterface.Hooker { chain ->
                 val owner = chain.thisObject
-                val event = chain.args.getOrNull(0) as? MotionEvent
-                val handlers = chain.args.getOrNull(1) as? Map<*, *>
+                val event = chain.getArg(0) as? MotionEvent
+                val handlers = chain.getArg(1) as? Map<*, *>
                 if (owner == null || event == null || handlers == null) {
                     chain.proceed()
                 } else {
@@ -391,7 +391,7 @@ internal object NativeBackGestureHooker {
 
             ModuleRuntime.hookFast("back-gesture:haptic-input", input, XposedInterface.Hooker { chain ->
                 val owner = chain.thisObject ?: return@Hooker chain.proceed()
-                val event = chain.args.getOrNull(0) as? MotionEvent ?: return@Hooker chain.proceed()
+                val event = chain.getArg(0) as? MotionEvent ?: return@Hooker chain.proceed()
                 if (event.actionMasked == MotionEvent.ACTION_DOWN) {
                     synchronized(gestures) {
                         gestures.remove(owner)
@@ -431,7 +431,7 @@ internal object NativeBackGestureHooker {
 
             ModuleRuntime.hookFast("back-gesture:haptic-view", perform, XposedInterface.Hooker { chain ->
                 val current = feedback.get() ?: return@Hooker chain.proceed()
-                val effect = (chain.args.getOrNull(0) as? Int) ?: return@Hooker chain.proceed()
+                val effect = (chain.getArg(0) as? Int) ?: return@Hooker chain.proceed()
                 if (emitting.get() == true ||
                     current.view !== chain.thisObject ||
                     !current.nativeAosp ||

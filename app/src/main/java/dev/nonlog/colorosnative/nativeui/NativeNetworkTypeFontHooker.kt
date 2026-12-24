@@ -590,10 +590,12 @@ internal object NativeNetworkTypeFontHooker {
             }.forEach { method ->
                 val isStaticAccess = Modifier.isStatic(method.modifiers)
                 val isBindText = method.name == "bindNetworkTypeText"
+                val hasArgs = method.parameterCount >= 1
                 ModuleRuntime.hookFast("5g-font:os17-${method.name}:${method.parameterCount}", method, XposedInterface.Hooker { chain ->
                     val res = chain.proceed()
-                    val target = if (isStaticAccess) chain.args.firstOrNull() else chain.thisObject
-                    val modelArg = if (isBindText) chain.args.firstOrNull() else null
+                    val firstArg = if (hasArgs) chain.getArg(0) else null
+                    val target = if (isStaticAccess) firstArg else chain.thisObject
+                    val modelArg = if (isBindText) firstArg else null
                     applyToBinding(target, modelArg)
                     res
                 })
