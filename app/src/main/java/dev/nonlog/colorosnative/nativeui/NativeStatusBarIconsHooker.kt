@@ -409,8 +409,8 @@ internal object NativeStatusBarIconsHooker {
                 }?.let { wifiBindMethod ->
                     ModuleRuntime.hookFast("sb-icons:wifi-view-binder-bind", wifiBindMethod, XposedInterface.Hooker { chain ->
                         val binding = chain.proceed()
-                        val vg = chain.args.getOrNull(0) as? ViewGroup ?: return@Hooker binding
-                        val vm = chain.args.getOrNull(1)
+                        val vg = chain.getArg(0) as? ViewGroup ?: return@Hooker binding
+                        val vm = chain.getArg(1)
                         trackedWifiContainers.add(vg)
                         syncWifiExtras(vg, iconsEnabled())
                         val wId = wifiSignalId(vg.resources)
@@ -479,16 +479,14 @@ internal object NativeStatusBarIconsHooker {
 
             ModuleRuntime.hookFast("sb-icons:icon-view-binder", bindMethod, XposedInterface.Hooker { chain ->
                 val result = chain.proceed()
-                val modelIcon = chain.args.getOrNull(0) ?: return@Hooker result
-                val imageView = chain.args.getOrNull(1) as? ImageView ?: return@Hooker result
+                val modelIcon = chain.getArg(0) ?: return@Hooker result
+                val imageView = chain.getArg(1) as? ImageView ?: return@Hooker result
                 val res = imageView.resources
                 val viewId = imageView.id
 
                 val wifiId = wifiSignalId(res)
                 val mobileTypeId = mobileTypeId(res)
-                val isWifiView = (viewId != View.NO_ID && viewId == wifiId) ||
-                    (viewId == wifiId && wifiId != 0) ||
-                    (hasAncestorOf(imageView, modernWifiViewClass) && viewId == wifiId)
+                val isWifiView = wifiId != 0 && viewId == wifiId
                 val isMobileTypeView = viewId != View.NO_ID && viewId == mobileTypeId
                 val isModernSystemSlot = !isWifiView && !isMobileTypeView && hasAncestorOf(imageView, modernSbViewClass)
 
@@ -566,7 +564,7 @@ internal object NativeStatusBarIconsHooker {
                 val extras = wifiExtraIds(res)
 
                 if (wId != 0 && viewId == wId) {
-                    val resId = (chain.args.getOrNull(0) as? Number)?.toInt() ?: 0
+                    val resId = (chain.getArg(0) as? Number)?.toInt() ?: 0
                     trackedWifiSignals.add(view)
                     if (isValidResId(resId)) {
                         view.setTag(TAG_LAST_RES_ID, resId)
@@ -592,7 +590,7 @@ internal object NativeStatusBarIconsHooker {
                 }
 
                 if (mTypeId != 0 && viewId == mTypeId) {
-                    val resId = (chain.args.getOrNull(0) as? Number)?.toInt() ?: 0
+                    val resId = (chain.getArg(0) as? Number)?.toInt() ?: 0
                     trackedMobileTypes.add(view)
                     if (isValidResId(resId)) {
                         view.setTag(TAG_LAST_RES_ID, resId)

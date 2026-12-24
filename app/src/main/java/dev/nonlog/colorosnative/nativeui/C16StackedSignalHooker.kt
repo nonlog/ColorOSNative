@@ -372,7 +372,7 @@ internal object C16StackedSignalHooker {
                 ?.forEach { deoptimizeSafe(it) }
 
             ModuleRuntime.hookFast("c16-signal:bigtype-stacked-entry", stackedMobileIconMethod, XposedInterface.Hooker { chain ->
-                val composer = chain.args.getOrNull(6) ?: return@Hooker chain.proceed()
+                val composer = chain.getArg(6) ?: return@Hooker chain.proceed()
                 val prev = swapFrameLocal.get()
                 val frame = SwapFrame(composer)
                 swapFrameLocal.set(frame)
