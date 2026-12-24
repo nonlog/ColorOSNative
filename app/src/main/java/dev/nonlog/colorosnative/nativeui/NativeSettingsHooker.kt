@@ -971,7 +971,7 @@ internal object NativeSettingsHooker {
                         XposedInterface.Hooker { chain ->
                             if (!isThemeEnabled() || resolvingDrawable.get() == true) return@Hooker chain.proceed()
                             val res = chain.thisObject as? Resources ?: return@Hooker chain.proceed()
-                            val resId = (chain.args.getOrNull(0) as? Int) ?: return@Hooker chain.proceed()
+                            val resId = (chain.getArg(0) as? Int) ?: return@Hooker chain.proceed()
                             resolvingDrawable.set(true)
                             val nativeDrawable =
                                 try {
@@ -999,7 +999,7 @@ internal object NativeSettingsHooker {
                         XposedInterface.Hooker { chain ->
                             if (!isThemeEnabled() || resolvingDrawable.get() == true) return@Hooker chain.proceed()
                             val ta = chain.thisObject as? TypedArray ?: return@Hooker chain.proceed()
-                            val idx = (chain.args.getOrNull(0) as? Int) ?: return@Hooker chain.proceed()
+                            val idx = (chain.getArg(0) as? Int) ?: return@Hooker chain.proceed()
                             val resId = runCatching { ta.getResourceId(idx, 0) }.getOrDefault(0)
                             if (resId == 0 || (resId ushr 24) == 0x01) return@Hooker chain.proceed()
                             resolvingDrawable.set(true)
@@ -1032,7 +1032,7 @@ internal object NativeSettingsHooker {
                         XposedInterface.Hooker { chain ->
                             if (!isThemeEnabled() || resolvingColor.get() == true) return@Hooker chain.proceed()
                             val res = chain.thisObject as? Resources ?: return@Hooker chain.proceed()
-                            val resId = (chain.args.getOrNull(0) as? Int) ?: return@Hooker chain.proceed()
+                            val resId = (chain.getArg(0) as? Int) ?: return@Hooker chain.proceed()
                             resolvingColor.set(true)
                             val mapped =
                                 try {
@@ -1055,7 +1055,7 @@ internal object NativeSettingsHooker {
                         XposedInterface.Hooker { chain ->
                             if (!isThemeEnabled()) return@Hooker chain.proceed()
                             val res = chain.thisObject as? Resources ?: return@Hooker chain.proceed()
-                            val resId = (chain.args.getOrNull(0) as? Int) ?: return@Hooker chain.proceed()
+                            val resId = (chain.getArg(0) as? Int) ?: return@Hooker chain.proceed()
                             if ((resId ushr 24) == 0x01 || resId == 0) return@Hooker chain.proceed()
                             val flag =
                                 boolIdCache.getOrPut(resCacheKey(res, resId)) {
@@ -1079,7 +1079,7 @@ internal object NativeSettingsHooker {
                         XposedInterface.Hooker { chain ->
                             if (!isThemeEnabled()) return@Hooker chain.proceed()
                             val res = chain.thisObject as? Resources ?: return@Hooker chain.proceed()
-                            val resId = (chain.args.getOrNull(0) as? Int) ?: return@Hooker chain.proceed()
+                            val resId = (chain.getArg(0) as? Int) ?: return@Hooker chain.proceed()
                             if ((resId ushr 24) == 0x01 || resId == 0) return@Hooker chain.proceed()
                             val dpVal =
                                 dimenIdCache.getOrPut(resCacheKey(res, resId)) {
@@ -1110,8 +1110,8 @@ internal object NativeSettingsHooker {
                             m,
                             XposedInterface.Hooker { chain ->
                                 if (!isThemeEnabled()) return@Hooker chain.proceed()
-                                val ctx = chain.args.getOrNull(0) as? Context ?: return@Hooker chain.proceed()
-                                val attrId = (chain.args.getOrNull(1) as? Int) ?: return@Hooker chain.proceed()
+                                val ctx = chain.getArg(0) as? Context ?: return@Hooker chain.proceed()
+                                val attrId = (chain.getArg(1) as? Int) ?: return@Hooker chain.proceed()
                                 if (attrId == 0) return@Hooker chain.proceed()
                                 val res = ctx.resources
                                 val spec =
@@ -1356,7 +1356,7 @@ internal object NativeSettingsHooker {
                             val res = chain.proceed()
                             if (!isThemeEnabled()) return@Hooker res
                             val view = chain.thisObject as? View ?: return@Hooker res
-                            val rawPos = (chain.args.getOrNull(0) as? Int) ?: return@Hooker res
+                            val rawPos = (chain.getArg(0) as? Int) ?: return@Hooker res
                             runCatching {
                                 val ctx = view.context
                                 val actName = findActivity(ctx)?.javaClass?.name ?: ""
@@ -1672,8 +1672,8 @@ internal object NativeSettingsHooker {
                             val res = chain.proceed()
                             if (!isThemeEnabled()) return@Hooker res
                             val v = chain.thisObject as? View ?: return@Hooker res
-                            val wSpec = (chain.args.getOrNull(0) as? Int) ?: return@Hooker res
-                            val hSpec = (chain.args.getOrNull(1) as? Int) ?: return@Hooker res
+                            val wSpec = (chain.getArg(0) as? Int) ?: return@Hooker res
+                            val hSpec = (chain.getArg(1) as? Int) ?: return@Hooker res
                             val targetW = View.resolveSize(dp(v.context, 52f) + v.paddingLeft + v.paddingRight, wSpec)
                             val targetH = View.resolveSize(dp(v.context, 32f) + v.paddingTop + v.paddingBottom, hSpec)
                             if (v.measuredWidth != targetW || v.measuredHeight != targetH) {
@@ -1704,7 +1704,7 @@ internal object NativeSettingsHooker {
                                         ?: false
                                 }.getOrDefault(false)
                             if (loading) return@Hooker chain.proceed()
-                            val canvas = chain.args.getOrNull(0) as? Canvas ?: return@Hooker chain.proceed()
+                            val canvas = chain.getArg(0) as? Canvas ?: return@Hooker chain.proceed()
                             runCatching {
                                 if (v.buttonDrawable != null) v.buttonDrawable = null
                                 if (v.background != null) v.background = null
