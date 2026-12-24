@@ -575,7 +575,7 @@ final class NotificationCards {
             if (AospPanelsBridge.isRowOnKeyguard(row)) {
                 return false;
             }
-            if (this.childInGroup != null && Boolean.TRUE.equals(this.childInGroup.invoke(row, EMPTY_ARGS))
+            if (this.groupChild != null && Boolean.TRUE.equals(this.groupChild.invoke(row, EMPTY_ARGS))
                     && isDismissingGroupChild(row)) {
                 View groupParent = this.notificationParent == null ? null : (View) this.notificationParent.invoke(row, EMPTY_ARGS);
                 if (groupParent != null && AospPanelsBridge.isGroupCollapsingWithCards(groupParent)) {

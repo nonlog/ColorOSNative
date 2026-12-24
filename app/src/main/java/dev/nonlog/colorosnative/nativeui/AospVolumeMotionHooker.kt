@@ -140,7 +140,13 @@ internal object AospVolumeMotionHooker {
             )
 
             ModuleRuntime.hookFast("aosp-volume:expressive-frame", updateMethod, XposedInterface.Hooker { chain ->
-                if (!AospVolumeSettings.enabledXposed()) return@Hooker chain.proceed()
+                if (!AospVolumeSettings.enabledXposed()) {
+                    (cbView.get(chain.thisObject) as? View)?.let { v ->
+                        if (v.scaleX != 1f) v.scaleX = 1f
+                        if (v.scaleY != 1f) v.scaleY = 1f
+                    }
+                    return@Hooker chain.proceed()
+                }
                 val root = cbView.get(chain.thisObject) as? View ?: return@Hooker chain.proceed()
                 val surface = synchronized(surfaces) { surfaces[root] } ?: return@Hooker chain.proceed()
                 val active = surface.activeAnim?.get()
