@@ -992,7 +992,7 @@ internal object ColorOs17NotificationFixes {
                 ModuleRuntime.hookFast("panels:cos17-notif-colormode", method, XposedInterface.Hooker { chain ->
                     if (AospPanelsBridge.isNotificationCardsEnabled()) {
                         ensureNormalPalettesLoaded()
-                        if (chain.args[4] == true) return@Hooker chain.proceed()
+                        if (chain.getArg(4) == true) return@Hooker chain.proceed()
                         val modified = chain.args.toTypedArray()
                         modified[4] = true
                         chain.proceed(modified)
@@ -1007,7 +1007,7 @@ internal object ColorOs17NotificationFixes {
             }?.let { method ->
                 ModuleRuntime.hookFast("panels:cos17-notif-blurmode", method, XposedInterface.Hooker { chain ->
                     if (AospPanelsBridge.isNotificationCardsEnabled()) {
-                        if (chain.args[3] == true) return@Hooker chain.proceed()
+                        if (chain.getArg(3) == true) return@Hooker chain.proceed()
                         val modified = chain.args.toTypedArray()
                         modified[3] = true
                         chain.proceed(modified)
@@ -1036,7 +1036,7 @@ internal object ColorOs17NotificationFixes {
             }?.let { method ->
                 ModuleRuntime.hookFast("panels:cos17-notif-row-colormode", method, XposedInterface.Hooker { chain ->
                     val res = chain.proceed()
-                    val row = chain.args.getOrNull(0) as? View
+                    val row = chain.getArg(0) as? View
                     if (!AospPanelsBridge.isNotificationCardsEnabled() || res == null) return@Hooker res
                     if (res !== modeAod && res !== modeColorNotif) {
                         ensureNormalPalettesLoaded()
@@ -1057,7 +1057,7 @@ internal object ColorOs17NotificationFixes {
             }?.let { method ->
                 ModuleRuntime.hookFast("panels:cos17-notif-row-blurmode", method, XposedInterface.Hooker { chain ->
                     val res = chain.proceed()
-                    val row = chain.args.getOrNull(0) as? View
+                    val row = chain.getArg(0) as? View
                     if (!AospPanelsBridge.isNotificationCardsEnabled() || res == null) return@Hooker res
                     if (res !== blurAod) {
                         val target = if (isNightContext(chain.thisObject, ctrlContextField, row)) {
@@ -1077,9 +1077,9 @@ internal object ColorOs17NotificationFixes {
             }
             applyColorModeForRowMethod?.let { method ->
                 ModuleRuntime.hookFast("panels:cos17-apply-row-colormode", method, XposedInterface.Hooker { chain ->
-                    val row = chain.args.getOrNull(0) as? View
+                    val row = chain.getArg(0) as? View
                     if (!AospPanelsBridge.isNotificationCardsEnabled()) return@Hooker chain.proceed()
-                    val mode = chain.args.getOrNull(1)
+                    val mode = chain.getArg(1)
                     if (mode != null && mode !== modeAod && mode !== modeColorNotif) {
                         ensureNormalPalettesLoaded()
                         val replacement = if (isNightContext(chain.thisObject, exContextField, row)) {
@@ -1121,7 +1121,7 @@ internal object ColorOs17NotificationFixes {
                 ModuleRuntime.hookFast("panels:cos17-apply-hun-colormode", method, XposedInterface.Hooker { chain ->
                     val out = chain.proceed()
                     if (!AospPanelsBridge.isNotificationCardsEnabled()) return@Hooker out
-                    val row = chain.args.getOrNull(0) as? View ?: return@Hooker out
+                    val row = chain.getArg(0) as? View ?: return@Hooker out
                     if (!isNotificationColorized(row)) {
                         ensureNormalPalettesLoaded()
                         val target = if (isNightContext(chain.thisObject, exContextField, row)) {
@@ -1145,7 +1145,7 @@ internal object ColorOs17NotificationFixes {
                 ModuleRuntime.hookFast("panels:cos17-update-row-uimode", method, XposedInterface.Hooker { chain ->
                     val out = chain.proceed()
                     if (AospPanelsBridge.isNotificationCardsEnabled()) {
-                        (chain.args.getOrNull(0) as? View)?.let { row ->
+                        (chain.getArg(0) as? View)?.let { row ->
                             hunContrastSyncer?.invoke(row, true)
                             syncRowTimestampDividers(row)
                         }
@@ -4023,9 +4023,9 @@ internal object ColorOs17NotificationFixes {
                         it.name == "tryForceDisableFeature" && it.parameterCount == 2
                     }?.let { method ->
                         ModuleRuntime.hookFast("panels:cos17-shelf-keep-enabled", method, XposedInterface.Hooker { chain ->
-                            val shelf = chain.args.getOrNull(0) as? View
+                            val shelf = chain.getArg(0) as? View
                             if (AospPanelsBridge.isNotificationCardsEnabled() && shelf != null) {
-                                (chain.args.getOrNull(1) as? View)?.let { icons ->
+                                (chain.getArg(1) as? View)?.let { icons ->
                                     if (icons.visibility != View.VISIBLE) icons.visibility = View.VISIBLE
                                 }
                                 return@Hooker null
@@ -4044,9 +4044,9 @@ internal object ColorOs17NotificationFixes {
                         var clipRowClass: Class<*>? = null
                         var clipRowNeedsMethod: Method? = null
                         ModuleRuntime.hookFast("panels:cos17-shelf-aosp-appearance", method, XposedInterface.Hooker { chain ->
-                            val shelf = chain.args.getOrNull(0) as? View
-                            val nssl = chain.args.getOrNull(1) as? ViewGroup
-                            val ambient = chain.args.getOrNull(2)
+                            val shelf = chain.getArg(0) as? View
+                            val nssl = chain.getArg(1) as? ViewGroup
+                            val ambient = chain.getArg(2)
                             if (AospPanelsBridge.isNotificationCardsEnabled() &&
                                 shelf != null && nssl != null && ambient != null
                             ) {
@@ -4207,7 +4207,7 @@ internal object ColorOs17NotificationFixes {
                             ModuleRuntime.hookFast("panels:cos17-group-no-stacked-children", method, XposedInterface.Hooker { chain ->
                                 if (AospPanelsBridge.isNotificationCardsEnabled()) {
                                     runCatching {
-                                        val childVs = chain.args.getOrNull(1)
+                                        val childVs = chain.getArg(1)
                                         val vsEx = if (childVs != null) getObjectFieldInHierarchy(childVs, "mExpandableViewStateEx") else null
                                         if (vsEx != null) {
                                             cachedPublicMethod(vsEx.javaClass, "setNotificationStackedProgress", 1)?.invoke(vsEx, 0f)
@@ -4223,17 +4223,21 @@ internal object ColorOs17NotificationFixes {
                     algoExClass.declaredMethods.firstOrNull {
                         it.name == "beforeResetViewStates"
                     }?.let { method ->
+                        val paramCount = method.parameterCount
+                        val ambientIndex = method.parameterTypes.indexOfFirst { it.simpleName.endsWith("AmbientState") }
                         ModuleRuntime.hookFast("panels:cos17-algo-before-reset", method, XposedInterface.Hooker { chain ->
-                            val ambient = chain.args.firstOrNull {
-                                it != null && cachedSimpleName(it.javaClass).endsWith("AmbientState")
+                            val ambient = if (ambientIndex >= 0) {
+                                chain.getArg(ambientIndex)
+                            } else {
+                                chain.args.firstOrNull { it != null && cachedSimpleName(it.javaClass).endsWith("AmbientState") }
                             }
                             val onKg = if (ambient != null) {
-                                lastAmbientRef = WeakReference(ambient)
+                                if (lastAmbientRef?.get() !== ambient) lastAmbientRef = WeakReference(ambient)
                                 isAmbientOnKeyguard(ambient).also { algoOnKeyguard.set(it) }
                             } else {
                                 algoOnKeyguard.get()
                             }
-                            val nssl = chain.args.getOrNull(0) as? ViewGroup
+                            val nssl = if (paramCount >= 1) chain.getArg(0) as? ViewGroup else null
                             if (nssl != null) {
                                 if (lastNsslRef?.get() !== nssl) lastNsslRef = WeakReference(nssl)
                                 cachedDensity = nssl.resources.displayMetrics.density
@@ -4271,9 +4275,9 @@ internal object ColorOs17NotificationFixes {
                         it.name == "afterResetViewStates" && it.parameterCount == 3
                     }?.let { method ->
                         ModuleRuntime.hookFast("panels:cos17-algo-shelf-kg-track", method, XposedInterface.Hooker { chain ->
-                            val nssl = chain.args.getOrNull(0)
-                            val ambient = chain.args.getOrNull(2)
-                            if (ambient != null) lastAmbientRef = WeakReference(ambient)
+                            val nssl = chain.getArg(0)
+                            val ambient = chain.getArg(2)
+                            if (ambient != null && lastAmbientRef?.get() !== ambient) lastAmbientRef = WeakReference(ambient)
                             val onKg = isAmbientOnKeyguard(ambient)
                             algoOnKeyguard.set(onKg)
                             if (nssl is ViewGroup) {
