@@ -370,6 +370,8 @@ internal object ColorOs17NotificationFixes {
     private val NO_FIELD_SENTINEL: Field = ClipSnapshot::class.java.declaredFields.first()
     private val NO_METHOD_SENTINEL: Method = Any::class.java.declaredMethods.first()
     private val EMPTY_INT_ARRAY = IntArray(0)
+    private val SHELF_TINT_DARK = ColorStateList.valueOf(0xFFE1E3E3.toInt())
+    private val SHELF_TINT_LIGHT = ColorStateList.valueOf(0xFF191C1C.toInt())
     private val declaredFieldsMapCache = ConcurrentHashMap<Class<*>, Map<String, Field>>()
     private val hierarchyFieldCache = ConcurrentHashMap<Class<*>, ConcurrentHashMap<String, Field>>()
     private val classMethodCache0 = ConcurrentHashMap<Class<*>, ConcurrentHashMap<String, Method>>()
@@ -2162,9 +2164,9 @@ internal object ColorOs17NotificationFixes {
                                                 (cloneIv.parent as? ViewGroup)?.let { p ->
                                                     if (shelfPackedPlans.containsKey(p)) {
                                                         val isNightNow = (p.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
-                                                        val tintNow = if (isNightNow) 0xFFE1E3E3.toInt() else 0xFF191C1C.toInt()
-                                                        cloneIv.colorFilter = null
-                                                        cloneIv.imageTintList = ColorStateList.valueOf(tintNow)
+                                                        val tintCsl = if (isNightNow) SHELF_TINT_DARK else SHELF_TINT_LIGHT
+                                                        if (cloneIv.colorFilter != null) cloneIv.colorFilter = null
+                                                        if (cloneIv.imageTintList !== tintCsl) cloneIv.imageTintList = tintCsl
                                                         p.invalidate()
                                                     }
                                                 }
@@ -3156,7 +3158,11 @@ internal object ColorOs17NotificationFixes {
                             (v as? ImageView)?.let { iv ->
                                 if (iv.colorFilter != null) iv.colorFilter = null
                                 if (iv.imageTintList?.defaultColor != tintColor) {
-                                    iv.imageTintList = ColorStateList.valueOf(tintColor)
+                                    iv.imageTintList = when (tintColor) {
+                                        0xFFE1E3E3.toInt() -> SHELF_TINT_DARK
+                                        0xFF191C1C.toInt() -> SHELF_TINT_LIGHT
+                                        else -> ColorStateList.valueOf(tintColor)
+                                    }
                                 }
                             }
                         }
@@ -10364,28 +10370,39 @@ internal object ColorOs17NotificationFixes {
                         val fg = ctx.getColor(
                             if (isDark) android.R.color.system_neutral1_100 else android.R.color.system_neutral1_800
                         )
-                        label.setTextColor(fg)
-                        label.typeface = mediumTf
-                        label.setShadowLayer(0f, 0f, 0f, 0)
-                        label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                        if (label.currentTextColor != fg) label.setTextColor(fg)
+                        if (label.typeface !== mediumTf) label.typeface = mediumTf
+                        if (label.shadowRadius != 0f) label.setShadowLayer(0f, 0f, 0f, 0)
+                        val dm = label.resources.displayMetrics
+                        val targetTextPx = 14f * dm.scaledDensity
+                        if (kotlin.math.abs(label.textSize - targetTextPx) > 0.5f) {
+                            label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                        }
 
                         val contents = label.parent as? ViewGroup
                         if (contents != null) {
+                            val d = dm.density
                             val existingMarginStart = (contents.layoutParams as? ViewGroup.MarginLayoutParams)?.marginStart ?: 0
-                            val targetStart = (dp(label, 24f) - existingMarginStart).coerceAtLeast(dp(label, 12f))
-                            val targetEnd = (dp(label, 20f) - existingMarginStart).coerceAtLeast(dp(label, 10f))
-                            val padTop = dp(label, 6f)
-                            val padBottom = dp(label, 6f)
+                            val targetStart = ((24f * d).toInt() - existingMarginStart).coerceAtLeast((12f * d).toInt())
+                            val targetEnd = ((20f * d).toInt() - existingMarginStart).coerceAtLeast((10f * d).toInt())
+                            val padTop = (6f * d).toInt()
+                            val padBottom = padTop
                             if (contents.paddingStart != targetStart || contents.paddingEnd != targetEnd ||
                                 contents.paddingTop != padTop || contents.paddingBottom != padBottom
                             ) {
                                 contents.setPaddingRelative(targetStart, padTop, targetEnd, padBottom)
                             }
-                            label.setPaddingRelative(0, 0, 0, 0)
+                            if (label.paddingStart != 0 || label.paddingEnd != 0 || label.paddingTop != 0 || label.paddingBottom != 0) {
+                                label.setPaddingRelative(0, 0, 0, 0)
+                            }
                         }
-                        clearBtn?.background = null
-                        clearBtn?.drawable?.mutate()?.setTint(fg)
-                        clearBtn?.imageTintList = ColorStateList.valueOf(fg)
+                        if (clearBtn != null) {
+                            if (clearBtn.background != null) clearBtn.background = null
+                            if (clearBtn.imageTintList?.defaultColor != fg) {
+                                clearBtn.drawable?.mutate()?.setTint(fg)
+                                clearBtn.imageTintList = ColorStateList.valueOf(fg)
+                            }
+                        }
 
                         val hdr = contents?.parent as? View
                         if (hdr != null && !AospPanelsBridge.isRowOnKeyguard(hdr)) {
