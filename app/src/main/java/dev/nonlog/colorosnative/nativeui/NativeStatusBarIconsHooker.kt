@@ -244,6 +244,26 @@ internal object NativeStatusBarIconsHooker {
 
     @Volatile
     private var cachedSbIconPkgField: Field? = null
+    private val resEntryNameCache = java.util.concurrent.ConcurrentHashMap<Int, String>()
+    private val wifiContainerClassCache = java.util.concurrent.ConcurrentHashMap<Class<*>, Boolean>()
+
+    private fun cachedEntryName(res: Resources, resId: Int): String {
+        resEntryNameCache[resId]?.let { return it }
+        val name = runCatching { res.getResourceEntryName(resId).lowercase() }.getOrNull().orEmpty()
+        if (resEntryNameCache.size < 512) {
+            resEntryNameCache[resId] = name
+        }
+        return name
+    }
+
+    private fun isWifiContainerClass(cls: Class<*>, modernWifiViewClass: Class<*>?): Boolean {
+        wifiContainerClassCache[cls]?.let { return it }
+        val matched = (modernWifiViewClass?.isAssignableFrom(cls) == true) || cls.simpleName.contains("WifiView")
+        if (wifiContainerClassCache.size < 128) {
+            wifiContainerClassCache[cls] = matched
+        }
+        return matched
+    }
 
     private fun isScreenRecorderStatusIcon(slot: String, entryName: String, sbIcon: Any?, sbnObj: Any?): Boolean {
         if (slot.contains("screen_record") || slot == "screenrecord" || entryName.contains("screen_record") || entryName.contains("screenrecord")) {
@@ -489,7 +509,7 @@ internal object NativeStatusBarIconsHooker {
                 } else if (isMobileTypeView) {
                     trackedMobileTypes.add(imageView)
                     if (iconsEnabled() && isValidResId(resId)) {
-                        val entry = runCatching { res.getResourceEntryName(resId).lowercase() }.getOrNull().orEmpty()
+                        val entry = cachedEntryName(res, resId)
                         val key = mapNetworkTypeEntry(entry)
                         val drawable = key?.let { loadPackDrawable(imageView.context, it) }
                         if (drawable != null) {
@@ -497,7 +517,7 @@ internal object NativeStatusBarIconsHooker {
                         }
                     }
                 } else if (isModernSystemSlot && iconsEnabled() && isValidResId(resId)) {
-                    val entry = runCatching { res.getResourceEntryName(resId).lowercase() }.getOrNull().orEmpty()
+                    val entry = cachedEntryName(res, resId)
                     val key = mapSystemStatusSlot("", entry)
                     val drawable = key?.let { loadPackDrawable(imageView.context, it) }
                     if (drawable != null) {
@@ -551,7 +571,7 @@ internal object NativeStatusBarIconsHooker {
                     }
                     var p = view.parent
                     while (p is ViewGroup) {
-                        if (modernWifiViewClass?.isInstance(p) == true || p.javaClass.simpleName.contains("WifiView")) {
+                        if (isWifiContainerClass(p.javaClass, modernWifiViewClass)) {
                             trackedWifiContainers.add(p)
                             syncWifiExtras(p, iconsEnabled())
                             break
@@ -576,7 +596,7 @@ internal object NativeStatusBarIconsHooker {
                         view.setTag(TAG_LAST_RES_ID, resId)
                     }
                     if (iconsEnabled() && isValidResId(resId)) {
-                        val entry = runCatching { res.getResourceEntryName(resId).lowercase() }.getOrNull().orEmpty()
+                        val entry = cachedEntryName(res, resId)
                         val key = mapNetworkTypeEntry(entry)
                         val drawable = key?.let { loadPackDrawable(ctx, it) }
                         if (drawable != null) {
