@@ -406,7 +406,10 @@ final class HomeStatusBattery extends FrameLayout implements ViewTreeObserver.On
                 View view2 = this.battery.view;
                 if (view2.getWidth() > 0 && view2.getHeight() > 0) {
                     this.requiredExtraWidth = 0;
-                    view2.setAlpha(artworkAlpha(iIntValue, this.original.getAlpha(), view.getAlpha()));
+                    float targetAlpha = artworkAlpha(iIntValue, this.original.getAlpha(), view.getAlpha());
+                    if (view2.getAlpha() != targetAlpha) {
+                        view2.setAlpha(targetAlpha);
+                    }
                     return AospPanelsBridge.positionStatusBatteryArtwork(this, view, view2, this.adjacentSlot, this.mobileAdjacent, this.keyguard);
                 }
                 return false;
