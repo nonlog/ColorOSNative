@@ -369,6 +369,7 @@ internal object ColorOs17NotificationFixes {
 
     private val NO_FIELD_SENTINEL: Field = ClipSnapshot::class.java.declaredFields.first()
     private val NO_METHOD_SENTINEL: Method = Any::class.java.declaredMethods.first()
+    private val EMPTY_INT_ARRAY = IntArray(0)
     private val declaredFieldsMapCache = ConcurrentHashMap<Class<*>, Map<String, Field>>()
     private val hierarchyFieldCache = ConcurrentHashMap<Class<*>, ConcurrentHashMap<String, Field>>()
     private val classMethodCache0 = ConcurrentHashMap<Class<*>, ConcurrentHashMap<String, Method>>()
@@ -5691,7 +5692,7 @@ internal object ColorOs17NotificationFixes {
                         (getObjectFieldInHierarchy(summaryRow, "mBackgroundNormal") as? View)?.let { sBg ->
                             AospPanelsBridge.clearRowTouchAndRipple(sBg)
                             (getObjectFieldInHierarchy(sBg, "mBackground") as? RippleDrawable)?.let { rp ->
-                                rp.state = IntArray(0)
+                                rp.state = EMPTY_INT_ARRAY
                                 rp.jumpToCurrentState()
                             }
                             runCatching { findFieldInHierarchy(sBg.javaClass, "mBottomOverlap")?.setInt(sBg, 0) }
@@ -8277,7 +8278,7 @@ internal object ColorOs17NotificationFixes {
                                                     AospPanelsBridge.clearRowTouchAndRipple(bgNorm)
                                                     val customBg = getObjectFieldInHierarchy(bgNorm, "mBackground") as? Drawable
                                                     if (customBg is RippleDrawable) {
-                                                        customBg.state = IntArray(0)
+                                                        customBg.state = EMPTY_INT_ARRAY
                                                         customBg.jumpToCurrentState()
                                                     }
                                                     cachedPublicMethod(bgNorm.javaClass, "setPressedAllowed", 1)?.invoke(bgNorm, false)
@@ -12874,7 +12875,11 @@ internal object ColorOs17NotificationFixes {
                         style = Paint.Style.FILL
                         color = 0x3C000000
                     }
-                    val thumbPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+                    val thumbPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        style = Paint.Style.FILL
+                        color = Color.WHITE
+                    }
+                    var lastThumbShadowDensity = -1f
                     val xsBuf = FloatArray(512)
                     val ysBuf = FloatArray(512)
 
@@ -12885,7 +12890,10 @@ internal object ColorOs17NotificationFixes {
                         ) ?: continue
                         val stateF = lamCls.declaredFields.firstOrNull { sliderStateClass.isAssignableFrom(it.type) }?.apply { isAccessible = true } ?: continue
                         val colorsF = lamCls.declaredFields.firstOrNull { sliderColorsClass.isAssignableFrom(it.type) }?.apply { isAccessible = true } ?: continue
-                        val allFields = lamCls.declaredFields.map { it.apply { isAccessible = true } }
+                        val snapshotFields = lamCls.declaredFields
+                            .filter { it != stateF && it != colorsF }
+                            .onEach { it.isAccessible = true }
+                            .toTypedArray()
                         val invokeM = lamCls.declaredMethods.firstOrNull { it.name == "invoke" && it.parameterCount == 1 } ?: continue
                         ModuleRuntime.hookFast("panels:cos17-evox-waveform-draw:$idx", invokeM, XposedInterface.Hooker { chain ->
                             if (!AospPanelsBridge.isMediaWaveformEnabled()) return@Hooker chain.proceed()
@@ -12894,12 +12902,12 @@ internal object ColorOs17NotificationFixes {
                             val drew = runCatching {
                                 // Read captured Animatable & State<Dp> values so Compose registers snapshot reads while playing
                                 var ampDp = -1f
-                                for (f in allFields) {
+                                for (f in snapshotFields) {
                                     val fv = f.get(self) ?: continue
                                     val fName = fv.javaClass.name
                                     if (fName.contains("Animatable")) {
                                         runCatching { cachedPublicMethod(fv.javaClass, "getValue", 0)?.invoke(fv) }
-                                    } else if (!fName.contains("SliderState") && composeStateGetValue != null && composeStateGetValue.declaringClass.isInstance(fv)) {
+                                    } else if (composeStateGetValue != null && composeStateGetValue.declaringClass.isInstance(fv)) {
                                         val gv = runCatching { composeStateGetValue.invoke(fv) }.getOrNull()
                                         if (gv != null && cachedSimpleName(gv.javaClass) == "Dp") {
                                             val dpField = dpFloatFields.getOrPut(gv.javaClass) {
@@ -12912,7 +12920,8 @@ internal object ColorOs17NotificationFixes {
                                         }
                                     }
                                 }
-                                if (ampDp <= 0.05f && AospPanelsBridge.isAnyMediaCurrentlyPlaying()) {
+                                val playingNow = AospPanelsBridge.isAnyMediaCurrentlyPlaying()
+                                if (ampDp <= 0.05f && playingNow) {
                                     ampDp = 3.0f
                                 } else if (ampDp < 0f) {
                                     ampDp = 0f
@@ -12941,12 +12950,11 @@ internal object ColorOs17NotificationFixes {
                                 val maxVal = (if (rangeObj != null) cachedPublicMethod(rangeObj.javaClass, "getEndInclusive", 0)?.invoke(rangeObj) as? Number else null)?.toFloat() ?: 1f
                                 val frac = if (maxVal > minVal) ((rawVal - minVal) / (maxVal - minVal)).coerceIn(0f, 1f) else 0f
 
-                                val colorsObj = colorsF.get(self) ?: return@runCatching false
-                                val fallbackAccent = AospPanelsBridge.hostApplicationContext()?.let { ctx ->
-                                    runCatching { ctx.getColor(android.R.color.system_accent1_100) }.getOrNull()
-                                } ?: 0xFFD9E4F0.toInt()
-                                val sliderActiveColor = (activeTrackField?.getLong(colorsObj)?.let { toArgbMethod.invoke(null, it) as? Int }) ?: Color.WHITE
-                                val wavePrimaryColor = latestMediaPrimaryArgb.get().takeIf { Color.alpha(it) > 40 } ?: fallbackAccent
+                                val wavePrimaryColor = latestMediaPrimaryArgb.get().takeIf { Color.alpha(it) > 40 } ?: (
+                                    AospPanelsBridge.hostApplicationContext()?.let { ctx ->
+                                        runCatching { ctx.getColor(android.R.color.system_accent1_100) }.getOrNull()
+                                    } ?: 0xFFD9E4F0.toInt()
+                                )
 
                                 // Exact 1:1 marble WaveformSeekBar geometry & colors:
                                 // progressPaint = mediaColorScheme.primary (same as Play/Pause pill), backgroundPaint = primary @ alpha 77,
@@ -12966,7 +12974,6 @@ internal object ColorOs17NotificationFixes {
                                 nativeCanvas.drawRoundRect(trackRect, cornerR, cornerR, bgTrackPaint)
 
                                 waveFillPaint.color = Color.argb(255, Color.red(wavePrimaryColor), Color.green(wavePrimaryColor), Color.blue(wavePrimaryColor))
-                                val playingNow = AospPanelsBridge.isAnyMediaCurrentlyPlaying()
                                 val waveAmpMul = if (playingNow) maxOf((ampDp / 3f).coerceIn(0f, 1f), 1f) else (ampDp / 3f).coerceIn(0f, 1f)
                                 val wavePhase = ((android.os.SystemClock.uptimeMillis() % 3500L).toFloat() / 3500f) * 6.2831855f
 
@@ -13051,8 +13058,10 @@ internal object ColorOs17NotificationFixes {
                                 // Pure white 16dp circular thumb with drop shadow matching marble WaveformSeekBar lines 268-269
                                 val thumbCx = progress
                                 nativeCanvas.drawCircle(thumbCx, centerY + 2.0f * density, thumbR, thumbShadowPaint)
-                                thumbPaint.color = if (Color.alpha(sliderActiveColor) > 20) Color.WHITE else Color.WHITE
-                                thumbPaint.setShadowLayer(4.0f * density, 0f, 2.0f * density, Color.argb(80, 0, 0, 0))
+                                if (density != lastThumbShadowDensity) {
+                                    lastThumbShadowDensity = density
+                                    thumbPaint.setShadowLayer(4.0f * density, 0f, 2.0f * density, 0x50000000)
+                                }
                                 nativeCanvas.drawCircle(thumbCx, centerY, thumbR, thumbPaint)
                                 true
                             }.getOrDefault(false)
