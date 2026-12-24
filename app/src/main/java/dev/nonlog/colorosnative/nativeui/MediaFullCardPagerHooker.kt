@@ -332,13 +332,17 @@ internal object MediaFullCardPagerHooker {
                 return ((runCatching { m?.invoke(vm) }.getOrNull()) as? List<*>)?.size ?: 0
             }
 
+            val contInterfaces = continuationClass?.let { arrayOf(it) }
+            val fn1Interfaces = arrayOf(fn1Class)
+            val fn4Interfaces = arrayOf(fn4Class)
+            val cachedSpring = runCatching { springDefaultMethod?.invoke(null, 0.0f, 420.0f, null, 5, null) }.getOrNull()
+
             fun scrollPagerTo(carouselState: Any, pagerState: Any, targetPage: Int, applyCoroutineCtx: Any?) {
                 val animated = runCatching {
-                    if (animateScrollToItemMethod != null && continuationClass != null && applyCoroutineCtx != null && springDefaultMethod != null) {
-                        val spring = springDefaultMethod.invoke(null, 0.0f, 420.0f, null, 5, null)
+                    if (animateScrollToItemMethod != null && contInterfaces != null && applyCoroutineCtx != null && cachedSpring != null) {
                         val cont = Proxy.newProxyInstance(
                             loader,
-                            arrayOf(continuationClass),
+                            contInterfaces,
                             InvocationHandler { proxy, m, args ->
                                 when (m.name) {
                                     "getContext" -> applyCoroutineCtx
@@ -350,7 +354,7 @@ internal object MediaFullCardPagerHooker {
                                 }
                             },
                         )
-                        animateScrollToItemMethod.invoke(carouselState, targetPage, spring, cont)
+                        animateScrollToItemMethod.invoke(carouselState, targetPage, cachedSpring, cont)
                         true
                     } else false
                 }.getOrDefault(false)
@@ -368,7 +372,7 @@ internal object MediaFullCardPagerHooker {
             fun fn1Proxy(tag: String, block: (Any?) -> Any?): Any =
                 Proxy.newProxyInstance(
                     loader,
-                    arrayOf(fn1Class),
+                    fn1Interfaces,
                     InvocationHandler { proxy, m, args ->
                         when (m.name) {
                             "invoke" -> block(args?.getOrNull(0))
@@ -420,7 +424,7 @@ internal object MediaFullCardPagerHooker {
 
                 val pageContentFn4 = Proxy.newProxyInstance(
                     loader,
-                    arrayOf(fn4Class),
+                    fn4Interfaces,
                     InvocationHandler { proxy, m, args ->
                         when (m.name) {
                             "invoke" -> {
