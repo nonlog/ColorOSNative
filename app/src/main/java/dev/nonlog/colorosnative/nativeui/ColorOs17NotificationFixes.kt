@@ -3149,17 +3149,23 @@ internal object ColorOs17NotificationFixes {
                     if (lockingShelfIcon.get() == true) return
                     lockingShelfIcon.set(true)
                     try {
-                        activePackedShelfIcons[v] = tintColor
+                        val prevTint = activePackedShelfIcons.put(v, tintColor)
                         clearContinuousClippingOnIcon(v)
                         val isSbIcon = sbIconViewClass != null && sbIconViewClass.isInstance(v)
                         if (isSbIcon) {
-                            runCatching { v.animate().cancel() }
+                            var needsFullLock = prevTint != tintColor
                             runCatching {
                                 (sbIconAppearAnimField?.get(v) as? android.animation.Animator)?.let { anim ->
-                                    if (anim.isRunning || anim.isStarted) anim.cancel()
+                                    if (anim.isRunning || anim.isStarted) {
+                                        anim.cancel()
+                                        needsFullLock = true
+                                    }
                                 }
                                 (sbIconDotAppearAnimField?.get(v) as? android.animation.Animator)?.let { anim ->
-                                    if (anim.isRunning || anim.isStarted) anim.cancel()
+                                    if (anim.isRunning || anim.isStarted) {
+                                        anim.cancel()
+                                        needsFullLock = true
+                                    }
                                 }
                                 var needsInvalid = false
                                 if (sbIconAppearAmountField != null && sbIconAppearAmountField.getFloat(v) < 0.999f) {
@@ -3170,23 +3176,36 @@ internal object ColorOs17NotificationFixes {
                                     sbIconDotAppearAmountField.setFloat(v, 0f)
                                     needsInvalid = true
                                 }
-                                if (needsInvalid) v.invalidate()
-                            }
-                            runCatching {
-                                sbSetVisState2Method?.invoke(v, 0, false)
-                                    ?: sbSetVisState1Method?.invoke(v, 0)
-                            }
-                            (v as? ImageView)?.let { iv ->
-                                if (iv.imageTintList != null) iv.imageTintList = null
-                                if (iv.colorFilter == null) {
-                                    runCatching { sbCurrentSetColorField?.setInt(v, 0) }
+                                if (needsInvalid) {
+                                    v.invalidate()
+                                    needsFullLock = true
                                 }
                             }
-                            runCatching { sbSetShowsConvMethod?.invoke(v, false) }
-                            runCatching { sbSetStaticColorMethod?.invoke(v, tintColor) }
-                            runCatching { sbSetDecorColorMethod?.invoke(v, tintColor) }
-                            (v as? ImageView)?.let { iv ->
+                            val iv = v as? ImageView
+                            if (iv != null) {
+                                if (iv.imageTintList != null) {
+                                    iv.imageTintList = null
+                                    needsFullLock = true
+                                }
                                 if (iv.colorFilter == null) {
+                                    runCatching { sbCurrentSetColorField?.setInt(v, 0) }
+                                    needsFullLock = true
+                                }
+                            }
+                            if (!needsFullLock && sbCurrentSetColorField != null) {
+                                val curColor = runCatching { sbCurrentSetColorField.getInt(v) }.getOrDefault(0)
+                                if (curColor != tintColor) needsFullLock = true
+                            }
+                            if (needsFullLock) {
+                                runCatching { v.animate().cancel() }
+                                runCatching {
+                                    sbSetVisState2Method?.invoke(v, 0, false)
+                                        ?: sbSetVisState1Method?.invoke(v, 0)
+                                }
+                                runCatching { sbSetShowsConvMethod?.invoke(v, false) }
+                                runCatching { sbSetStaticColorMethod?.invoke(v, tintColor) }
+                                runCatching { sbSetDecorColorMethod?.invoke(v, tintColor) }
+                                if (iv != null && iv.colorFilter == null) {
                                     iv.setColorFilter(tintColor, PorterDuff.Mode.SRC_IN)
                                 }
                             }
