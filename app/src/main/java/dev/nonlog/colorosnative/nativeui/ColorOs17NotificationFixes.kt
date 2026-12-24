@@ -4768,8 +4768,14 @@ internal object ColorOs17NotificationFixes {
                 return fill
             }
 
+            val lastFallbackFillColor = Collections.synchronizedMap(WeakHashMap<View, Int>())
+
             fun applyFallbackSurfaceToTarget(t: View, surfaceColor: Int) {
-                t.isForceDarkAllowed = false
+                if (t.isForceDarkAllowed) t.isForceDarkAllowed = false
+                if (lastFallbackFillColor[t] == surfaceColor) {
+                    val curTint = runCatching { tintColorField?.getInt(t) }.getOrNull()
+                    if (curTint == surfaceColor) return
+                }
                 val fill = extractDealiasedGradient(t)
                 if (fill != null) {
                     fill.clearColorFilter()
@@ -4779,10 +4785,12 @@ internal object ColorOs17NotificationFixes {
                     }
                 }
                 runCatching { tintColorField?.setInt(t, surfaceColor) }
+                lastFallbackFillColor[t] = surfaceColor
             }
 
-            fun ensureFallbackRowSurfaceFill(row: View, bgView: View? = null) {
-                if (!AospPanelsBridge.isNotificationCardsEnabled() || isHeadsUpRow(row)) return
+            fun ensureFallbackRowSurfaceFill(row: View, bgView: View? = null, knownNotHun: Boolean = false) {
+                if (!AospPanelsBridge.isNotificationCardsEnabled()) return
+                if (!knownNotHun && isHeadsUpRow(row)) return
                 val surfaceColor = AospPanelsBridge.resolveCardColorForRow(row)
                 if (bgView != null) {
                     applyFallbackSurfaceToTarget(bgView, surfaceColor)
@@ -6407,7 +6415,7 @@ internal object ColorOs17NotificationFixes {
                             }
                         }
                         if (!isHun && owner != null) {
-                            ensureFallbackRowSurfaceFill(owner, bgView)
+                            ensureFallbackRowSurfaceFill(owner, bgView, knownNotHun = true)
                         }
                         val prev = drawingHunBg.get()
                         drawingHunBg.set(isHun || (owner != null && AospPanelsBridge.isNotificationCardsEnabled()))
@@ -6457,7 +6465,8 @@ internal object ColorOs17NotificationFixes {
                         val res = chain.proceed()
                         if (owner != null && bgView != null) {
                             if (!styleHunRowAndBackground(owner, bgView)) {
-                                ensureFallbackRowSurfaceFill(owner, bgView)
+                                lastFallbackFillColor.remove(bgView)
+                                ensureFallbackRowSurfaceFill(owner, bgView, knownNotHun = true)
                             }
                         }
                         res

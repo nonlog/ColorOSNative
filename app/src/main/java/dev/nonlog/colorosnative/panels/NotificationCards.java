@@ -1449,7 +1449,7 @@ final class NotificationCards {
                         int effTol = card3.alignmentTolerance;
                         int clipLimit = card3.joinGap;
                         float card3VisH = (card3.stackBottom - card3.stackTop) - Math.max(0, card3.topClip) - Math.max(0, card3.bottomClip);
-                        int minJoinVisH = AospPanelsBridge.isRowOnKeyguard(view) ? card3.dp(20) : card3.dp(1);
+                        int minJoinVisH = unlockedShade ? card3.dp(1) : card3.dp(20);
                         if (card2 != null
                                 && card3VisH >= minJoinVisH
                                 && sameSeam(card2.stackBottom, card3.stackTop, card2.stackX, card3.stackX, card2.row.getWidth(), view.getWidth(), effGap, effTol)
@@ -1495,13 +1495,15 @@ final class NotificationCards {
             card4.joined = card4.nextJoined;
             boolean skipJoinAnim = false;
             try {
-                if (this.animatingY != null && ((Boolean) this.animatingY.invoke(null, card4.row)).booleanValue()) {
-                    anyRowMoving = true;
-                } else if (this.animatingHeight != null && this.heightProperty != null
-                        && ((Boolean) this.animatingHeight.invoke(null, card4.row, this.heightProperty)).booleanValue()) {
-                    anyRowMoving = true;
-                } else if (isGroupTransitionActive(card4.row)) {
-                    anyRowMoving = true;
+                if (!anyRowMoving) {
+                    if (this.animatingY != null && ((Boolean) this.animatingY.invoke(null, card4.row)).booleanValue()) {
+                        anyRowMoving = true;
+                    } else if (this.animatingHeight != null && this.heightProperty != null
+                            && ((Boolean) this.animatingHeight.invoke(null, card4.row, this.heightProperty)).booleanValue()) {
+                        anyRowMoving = true;
+                    } else if (isGroupTransitionActive(card4.row)) {
+                        anyRowMoving = true;
+                    }
                 }
                 if (card4.cachedIsChild) {
                     View pRow = this.notificationParent == null ? null : (View) this.notificationParent.invoke(card4.row, EMPTY_ARGS);
