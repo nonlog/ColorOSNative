@@ -2329,6 +2329,11 @@ internal object ColorOs17NotificationFixes {
                 val activePackedShelfIcons = Collections.synchronizedMap(WeakHashMap<View, Int>())
                 val lockingShelfIcon = ThreadLocal<Boolean>()
                 val sbCurrentSetColorField = sbIconViewClass?.let { findFieldInHierarchy(it, "mCurrentSetColor") }
+                val sbSetVisState2Method = sbIconViewClass?.let { cachedPublicMethod(it, "setVisibleState", 2) }
+                val sbSetVisState1Method = sbIconViewClass?.let { cachedPublicMethod(it, "setVisibleState", 1) }
+                val sbSetShowsConvMethod = sbIconViewClass?.let { cachedPublicMethod(it, "setShowsConversation", 1) }
+                val sbSetStaticColorMethod = sbIconViewClass?.let { cachedPublicMethod(it, "setStaticDrawableColor", 1) }
+                val sbSetDecorColorMethod = sbIconViewClass?.let { cachedPublicMethod(it, "setDecorColor", 1) }
 
                 fun ensureUnlockedShelfFlags(shelf: View, force: Boolean = false) {
                     if (!AospPanelsBridge.isNotificationCardsEnabled()) return
@@ -2988,7 +2993,9 @@ internal object ColorOs17NotificationFixes {
                     val isNight = (view.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
                     val fallback = if (isNight) 0xFFE1E3E3.toInt() else 0xFF191C1C.toInt()
                     val themed = runCatching {
-                        (findFieldInHierarchy(view.javaClass, "mThemedTextColorPrimary")?.get(view) as? Number)?.toInt()
+                        val f = if (shelfIconsClass?.isInstance(view) == true) shelfThemedPrimaryField
+                        else findFieldInHierarchy(view.javaClass, "mThemedTextColorPrimary")
+                        (f?.get(view) as? Number)?.toInt()
                     }.getOrNull()
                     return if (themed != null && themed != 0) (themed or -0x1000000) else fallback
                 }
@@ -3102,8 +3109,8 @@ internal object ColorOs17NotificationFixes {
                                 if (needsInvalid) v.invalidate()
                             }
                             runCatching {
-                                cachedPublicMethod(v.javaClass, "setVisibleState", 2)?.invoke(v, 0, false)
-                                    ?: cachedPublicMethod(v.javaClass, "setVisibleState", 1)?.invoke(v, 0)
+                                sbSetVisState2Method?.invoke(v, 0, false)
+                                    ?: sbSetVisState1Method?.invoke(v, 0)
                             }
                             (v as? ImageView)?.let { iv ->
                                 if (iv.imageTintList != null) iv.imageTintList = null
@@ -3111,9 +3118,9 @@ internal object ColorOs17NotificationFixes {
                                     runCatching { sbCurrentSetColorField?.setInt(v, 0) }
                                 }
                             }
-                            runCatching { cachedPublicMethod(v.javaClass, "setShowsConversation", 1)?.invoke(v, false) }
-                            runCatching { cachedPublicMethod(v.javaClass, "setStaticDrawableColor", 1)?.invoke(v, tintColor) }
-                            runCatching { cachedPublicMethod(v.javaClass, "setDecorColor", 1)?.invoke(v, tintColor) }
+                            runCatching { sbSetShowsConvMethod?.invoke(v, false) }
+                            runCatching { sbSetStaticColorMethod?.invoke(v, tintColor) }
+                            runCatching { sbSetDecorColorMethod?.invoke(v, tintColor) }
                             (v as? ImageView)?.let { iv ->
                                 if (iv.colorFilter == null) {
                                     iv.setColorFilter(tintColor, PorterDuff.Mode.SRC_IN)

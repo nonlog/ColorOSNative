@@ -870,6 +870,8 @@ object AospPanelsBridge {
     @Volatile private var cachedShadeTransparency: Boolean = true
     @Volatile private var cachedLockscreenTransparency: Boolean = true
     @Volatile private var cachedMediaWaveform: Boolean = true
+    @Volatile private var cachedNotificationChannels: Boolean = false
+    @Volatile private var cachedQsDetailPanels: Boolean = true
 
     private fun refreshPrefBoolCache() {
         ModuleRuntime.onPrefsChanged = { prefBoolCacheReady = false }
@@ -879,6 +881,8 @@ object AospPanelsBridge {
         cachedShadeTransparency = ModuleRuntime.getBool(PrefKeys.AOSP_NOTIF_TRANSPARENCY_SHADE, true)
         cachedLockscreenTransparency = ModuleRuntime.getBool(PrefKeys.AOSP_NOTIF_TRANSPARENCY_LOCKSCREEN, true)
         cachedMediaWaveform = ModuleRuntime.getBool(PrefKeys.AOSP_MEDIA_WAVEFORM, true)
+        cachedNotificationChannels = ModuleRuntime.getBool(PrefKeys.AOSP_NOTIFICATION_CHANNELS, false)
+        cachedQsDetailPanels = ModuleRuntime.getBool(PrefKeys.AOSP_QS_DETAIL_PANELS, true)
         prefBoolCacheReady = true
     }
 
@@ -1310,6 +1314,7 @@ object AospPanelsBridge {
     }
 
     private val ignoredStackChildClassCache = ConcurrentHashMap<Class<*>, Boolean>()
+    private val sortedVisibleScratch = ArrayList<View>(16)
     private val stackChildYComparator = Comparator<View> { a, b ->
         (a.top + a.translationY).compareTo(b.top + b.translationY)
     }
@@ -1320,18 +1325,22 @@ object AospPanelsBridge {
         if (count == 0) return emptyList()
         val parentAlpha = effectiveWindowAlpha(parent)
         if (parentAlpha <= 0.01f) return emptyList()
-        val visible = ArrayList<View>(count)
+        val visible = sortedVisibleScratch
+        visible.clear()
+        if (count > 16) visible.ensureCapacity(count)
         for (i in 0 until count) {
             val child = parent.getChildAt(i) ?: continue
             if (child.visibility != View.VISIBLE || child.alpha * parentAlpha <= 0.01f || child.height == 0) continue
             val cls = child.javaClass
-            val ignored = ignoredStackChildClassCache.getOrPut(cls) {
+            val ignored = ignoredStackChildClassCache[cls] ?: run {
                 val simple = cls.simpleName
-                simple.contains("EmptyShade") ||
+                val v = simple.contains("EmptyShade") ||
                     simple.contains("Ambient") ||
                     simple.endsWith("NotificationShelf") ||
                     simple.contains("SectionHeader") ||
                     simple.endsWith("FooterView")
+                ignoredStackChildClassCache[cls] = v
+                v
             }
             if (ignored) continue
             visible.add(child)
@@ -1349,11 +1358,12 @@ object AospPanelsBridge {
 
     @JvmStatic
     fun isPanelFeatureEnabled(feature: String?): Boolean {
+        if (!prefBoolCacheReady) refreshPrefBoolCache()
         return when (feature) {
-            "notification_cards" -> isNotificationCardsEnabled()
-            "channels" -> ModuleRuntime.getBool(PrefKeys.AOSP_NOTIFICATION_CHANNELS, false)
+            "notification_cards" -> cachedNotificationCards
+            "channels" -> cachedNotificationChannels
             "internet", "bluetooth", "media", "modes", "flashlight", "privacy", "users" ->
-                isCombinedQsEnabled() && ModuleRuntime.getBool(PrefKeys.AOSP_QS_DETAIL_PANELS, true)
+                cachedCombinedQs && cachedQsDetailPanels
             else -> false
         }
     }
