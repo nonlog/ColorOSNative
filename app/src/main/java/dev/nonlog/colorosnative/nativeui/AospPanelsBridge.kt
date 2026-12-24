@@ -2920,7 +2920,6 @@ object AospPanelsBridge {
         val w = (if (bgView.width > 0) bgView.width else row.width).coerceAtLeast(2)
         val h = (if (bgView.height > 0) bgView.height else row.height).coerceAtLeast(2)
 
-        val targetRadii = floatArrayOf(radiusPx, radiusPx, radiusPx, radiusPx, radiusPx, radiusPx, radiusPx, radiusPx)
         runCatching {
             val bgCls = bgView.javaClass
             val radiiField = hunBgCornerRadiiField
@@ -2929,7 +2928,7 @@ object AospPanelsBridge {
             if (curRadii != null && curRadii.size == 8) {
                 for (idx in 0 until 8) curRadii[idx] = radiusPx
             } else {
-                radiiField.set(bgView, targetRadii.clone())
+                radiiField.set(bgView, floatArrayOf(radiusPx, radiusPx, radiusPx, radiusPx, radiusPx, radiusPx, radiusPx, radiusPx))
             }
             val bottomRoundedF = hunBgBottomRoundedField
                 ?: bgCls.getDeclaredField("mBottomIsRounded").apply { isAccessible = true }.also { hunBgBottomRoundedField = it }
@@ -2939,9 +2938,11 @@ object AospPanelsBridge {
         fun applyOpaqueFallback() {
             baseGrad.clearColorFilter()
             baseGrad.setTintList(null)
-            baseGrad.cornerRadii = targetRadii
+            setSplitGradientRadiiIfChanged(baseGrad, radiusPx, radiusPx)
             baseGrad.setStroke(borderWidthPx, borderColor)
-            baseGrad.setColor(palette.hunOpaqueSurface)
+            if (baseGrad.color?.defaultColor != palette.hunOpaqueSurface) {
+                baseGrad.setColor(palette.hunOpaqueSurface)
+            }
             installGradientLayerZero(bgView, customBgField, rawDrawable, baseGrad, w, h)
             runCatching { tintColorField?.setInt(bgView, palette.hunOpaqueSurface) }
         }
@@ -3022,6 +3023,20 @@ object AospPanelsBridge {
         }
         val copy = prev ?: FloatArray(8).also { appliedGradientRadii[gd] = it }
         System.arraycopy(radii, 0, copy, 0, 8)
+        gd.cornerRadii = copy
+    }
+
+    private fun setSplitGradientRadiiIfChanged(gd: GradientDrawable, topR: Float, botR: Float) {
+        val prev = appliedGradientRadii[gd]
+        if (prev != null &&
+            prev[0] == topR && prev[1] == topR && prev[2] == topR && prev[3] == topR &&
+            prev[4] == botR && prev[5] == botR && prev[6] == botR && prev[7] == botR
+        ) {
+            return
+        }
+        val copy = prev ?: FloatArray(8).also { appliedGradientRadii[gd] = it }
+        copy[0] = topR; copy[1] = topR; copy[2] = topR; copy[3] = topR
+        copy[4] = botR; copy[5] = botR; copy[6] = botR; copy[7] = botR
         gd.cornerRadii = copy
     }
 
@@ -4276,12 +4291,6 @@ object AospPanelsBridge {
             isLockscreenCardTransparencyEnabled() &&
             isCrossWindowBlurActive(ctx) &&
             groupHeader.isAttachedToWindow
-        val radii = floatArrayOf(
-            topRadiusPx, topRadiusPx,
-            topRadiusPx, topRadiusPx,
-            innerRadiusPx, innerRadiusPx,
-            innerRadiusPx, innerRadiusPx,
-        )
         if (!wantBlur) {
             expandedHeaderBlurEntries.remove(groupHeader)?.let { old ->
                 runCatching { groupHeader.removeOnAttachStateChangeListener(old.attachListener) }
@@ -4293,7 +4302,7 @@ object AospPanelsBridge {
                 existingPair.second.get() as? GradientDrawable
             } else null
             if (existingGd != null && existingGd !is FrostedBlurGradientDrawable) {
-                setGradientRadiiIfChanged(existingGd, radii)
+                setSplitGradientRadiiIfChanged(existingGd, topRadiusPx, innerRadiusPx)
                 if (existingGd.color?.defaultColor != fillColor) {
                     existingGd.setColor(fillColor)
                 }
@@ -4301,7 +4310,7 @@ object AospPanelsBridge {
             }
             val gd = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
-                setGradientRadiiIfChanged(this, radii)
+                setSplitGradientRadiiIfChanged(this, topRadiusPx, innerRadiusPx)
                 setColor(fillColor)
             }
             activeExpandedGroupHeaders[summaryRow] = WeakReference(groupHeader) to WeakReference(gd)
@@ -4313,7 +4322,7 @@ object AospPanelsBridge {
         if (vri == null) {
             val gd = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
-                cornerRadii = radii
+                setSplitGradientRadiiIfChanged(this, topRadiusPx, innerRadiusPx)
                 setColor(resolveCardColorForSurface(ctx, onKg))
             }
             activeExpandedGroupHeaders[summaryRow] = WeakReference(groupHeader) to WeakReference(gd)
@@ -4342,7 +4351,7 @@ object AospPanelsBridge {
         }
         val active = entry ?: return GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
-            cornerRadii = radii
+            setSplitGradientRadiiIfChanged(this, topRadiusPx, innerRadiusPx)
             setColor(resolveCardColorForSurface(ctx, onKg))
         }
         active.hostViewRef = WeakReference(groupHeader)
@@ -4352,7 +4361,7 @@ object AospPanelsBridge {
             radiusPx = topRadiusPx,
             blurLayerOpacity = 1.0f,
         )
-        active.cornerRadii = radii
+        setSplitGradientRadiiIfChanged(active, topRadiusPx, innerRadiusPx)
         if (groupHeader.width > 2 && groupHeader.height > 2) {
             active.setBounds(0, 0, groupHeader.width, groupHeader.height)
         }
