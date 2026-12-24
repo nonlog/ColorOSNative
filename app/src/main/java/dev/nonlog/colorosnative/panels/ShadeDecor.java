@@ -568,17 +568,22 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
         } else {
             translationY = 0.0f;
         }
-        this.headerHost.setTranslationY(remainingTranslation(this.headerTranslation, translationY));
+        float targetTy = remainingTranslation(this.headerTranslation, translationY);
+        if (this.headerHost.getTranslationY() != targetTy) {
+            this.headerHost.setTranslationY(targetTy);
+        }
     }
 
     void positionHeader(float f, float f2) {
         float f3;
+        boolean isSplit = splitLayout();
         boolean zIsFinite = Float.isFinite(f);
         if (zIsFinite) {
             f3 = 1.0f;
         } else {
-            f3 = splitLayout() ? 0.0f : this.fraction;
+            f3 = isSplit ? 0.0f : this.fraction;
         }
+        float density = this.context.getResources().getDisplayMetrics().density;
         int hdrH = headerHeight();
         int iExpandedHeight = expandedHeight(hdrH) - hdrH;
         float fChromeAlpha = LockscreenQsMotion.chromeAlpha(f) * this.editExitAlpha;
@@ -602,11 +607,11 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
         // QQS (Y=0) and Full QS (Y=iExpandedHeight) while date + right-side status/battery icons are
         // faded out in the mid-band (0.16..0.90) so the Brightness Slider never overlaps them mid-drag.
         // Also fade & translate the expanded header out when Full QS scrolls vertically (e.g. with Media Card).
-        int qsScrollY = (!splitLayout() && f3 >= 0.90f && this.layout != null) ? this.layout.currentScrollValue() : 0;
-        float scrollFade = qsScrollY <= 0 ? 1.0f : Math.max(0.0f, 1.0f - (qsScrollY / (float) dp(28.0f)));
+        int qsScrollY = (!isSplit && f3 >= 0.90f && this.layout != null) ? this.layout.currentScrollValue() : 0;
+        float scrollFade = qsScrollY <= 0 ? 1.0f : Math.max(0.0f, 1.0f - (qsScrollY / (28.0f * density)));
         int clampedScroll = Math.min(qsScrollY, hdrH);
         float hdrShiftY = (f3 < 0.55f ? 0.0f : iExpandedHeight) - clampedScroll;
-        float hdrTy = hdrShiftY + (zIsFinite ? LockscreenQsMotion.offset(f, dp(72.0f), f2) : 0.0f);
+        float hdrTy = hdrShiftY + (zIsFinite ? LockscreenQsMotion.offset(f, Math.round(72.0f * density), f2) : 0.0f);
         if (this.header.getTranslationY() != hdrTy) this.header.setTranslationY(hdrTy);
         float smallClockAlpha = Math.max(0.0f, 1.0f - (f3 / 0.18f));
         if (this.clock.getAlpha() != smallClockAlpha) this.clock.setAlpha(smallClockAlpha);
@@ -628,7 +633,7 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
         clockTarget(this.date, z && dateAlpha > 0.20f);
         int dateA11y = dateAlpha > 0.20f ? 1 : 2;
         if (this.date.getImportantForAccessibility() != dateA11y) this.date.setImportantForAccessibility(dateA11y);
-        float dateTx = f3 < 0.55f ? 0.0f : ((this.header.getLayoutDirection() == 1 ? 1 : -1) * (this.clock.getWidth() + dp(10.0f)));
+        float dateTx = f3 < 0.55f ? 0.0f : ((this.header.getLayoutDirection() == 1 ? 1 : -1) * (this.clock.getWidth() + Math.round(10.0f * density)));
         if (this.date.getTranslationX() != dateTx) this.date.setTranslationX(dateTx);
         float bigClockProgress = Math.min(1.0f, Math.max(0.0f, (f3 - 0.78f) / 0.22f)) * scrollFade;
         int bigClockVis = bigClockProgress <= 0.005f ? 4 : 0;

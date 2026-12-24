@@ -267,7 +267,10 @@ final class CombinedStatusIcons implements View.OnAttachStateChangeListener {
         try {
             int i = Settings.System.getInt(contentResolver, "display_power_percent", -1);
             this.battery.showDigits(insidePercent(i));
-            this.percentFallback.setVisibility(i == 2 ? 0 : 8);
+            int fallbackVis = i == 2 ? 0 : 8;
+            if (this.percentFallback.getVisibility() != fallbackVis) {
+                this.percentFallback.setVisibility(fallbackVis);
+            }
         } catch (Throwable th) {
             this.r.combinedQs.layout.warn(th);
         }

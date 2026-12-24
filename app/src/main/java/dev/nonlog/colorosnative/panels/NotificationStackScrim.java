@@ -525,7 +525,7 @@ final class NotificationStackScrim {
                         this.paint.setColor(iResolveColor);
                         this.visible = true;
                         view2 = this.layer;
-                        if (view7 == view2) {
+                        if (view7 == view2 && view2.getVisibility() != 0) {
                             this.layer.setVisibility(0);
                         }
                         view7.invalidate();
