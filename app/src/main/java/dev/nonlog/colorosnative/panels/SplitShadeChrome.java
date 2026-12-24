@@ -599,7 +599,9 @@ final class SplitShadeChrome {
                 this.paint.setColor(i6);
                 invalidate();
             }
-            setVisibility(0);
+            if (getVisibility() != 0) {
+                setVisibility(0);
+            }
             return true;
         }
 
