@@ -3899,10 +3899,10 @@ internal object ColorOs17NotificationFixes {
                                 !isShelfOnKeyguard(shelf)
                             ) {
                                 if (AospPanelsBridge.isFullQsOrEditorCoveringNotifications() ||
-                                    (AospPanelsBridge.isMidQsExpansion() && AospPanelsBridge.currentQsExpansionFraction() > 0.18f)
+                                    (!AospPanelsBridge.isSplitShadeActive() && AospPanelsBridge.isMidQsExpansion() && AospPanelsBridge.currentQsExpansionFraction() > 0.18f)
                                 ) {
                                     if (AospPanelsBridge.isFullQsOrEditorCoveringNotifications() ||
-                                        AospPanelsBridge.currentQsExpansionFraction() >= 0.45f
+                                        (!AospPanelsBridge.isSplitShadeActive() && AospPanelsBridge.currentQsExpansionFraction() >= 0.45f)
                                     ) {
                                         if (shelf.visibility == View.VISIBLE) shelf.visibility = View.INVISIBLE
                                         if (shelf.alpha != 0f) shelf.alpha = 0f
@@ -4478,7 +4478,13 @@ internal object ColorOs17NotificationFixes {
                                                     }
                                                 }
                                             }
-                                            val pullAlpha = if (shadeExp >= 0.98f) 1f else ((shadeExp - 0.30f) / 0.58f).coerceIn(0f, 1f)
+                                            val pullAlpha = if (shadeExp >= 0.98f) {
+                                                1f
+                                            } else if (AospPanelsBridge.isSplitShadeActive()) {
+                                                ((shadeExp - 0.39f) / 0.27f).coerceIn(0f, 1f)
+                                            } else {
+                                                AospPanelsBridge.portraitQsPullAlpha(shadeExp)
+                                            }
                                             val baseDesired = if (latestLsAnimatingToExpand) {
                                                 ((latestLsCenterFraction - 0.60f) / 0.40f).coerceIn(0f, 1f)
                                             } else if (wasKgHidden) {
@@ -5642,16 +5648,13 @@ internal object ColorOs17NotificationFixes {
                         }
                     }
                 }
-                val density = groupHeader.resources.displayMetrics.density
-                val effectiveExpanded = expanded && (
-                    activeChildRows >= 2 ||
-                        (activeChildRows == 1 && singleActiveChildTopPx >= (36f * density).roundToInt())
-                    )
+                val effectiveExpanded = expanded && activeChildRows >= 2
                 if (effectiveExpanded || !expanded) {
                     if (groupHeader.visibility != View.VISIBLE) groupHeader.visibility = View.VISIBLE
                     if (groupHeader.alpha < 1f) groupHeader.alpha = 1f
                 } else if (expanded) {
                     if (groupHeader.alpha != 0f) groupHeader.alpha = 0f
+                    if (groupHeader.visibility == View.VISIBLE) groupHeader.visibility = View.INVISIBLE
                 }
                 if (groupHeader.translationY != 0f) groupHeader.translationY = 0f
                 if (sysIconResId != 0) {

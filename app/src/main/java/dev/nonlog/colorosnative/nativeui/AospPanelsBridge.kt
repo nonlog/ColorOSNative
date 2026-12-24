@@ -429,6 +429,7 @@ object AospPanelsBridge {
                 setTintList(null)
                 super.setCornerRadii(null)
                 super.setCornerRadius(radiusPx)
+                appliedGradientRadii.remove(this)
                 tlRadius = radiusPx.coerceAtLeast(0f)
                 trRadius = radiusPx.coerceAtLeast(0f)
                 blRadius = radiusPx.coerceAtLeast(0f)
