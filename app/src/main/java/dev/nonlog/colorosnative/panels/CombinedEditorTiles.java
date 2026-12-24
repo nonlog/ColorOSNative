@@ -213,7 +213,9 @@ final class CombinedEditorTiles {
                     Object r = chain.proceed();
                     Object self = chain.getThisObject();
                     if (self != null) {
-                        lastEditVmRef = new WeakReference<>(self);
+                        if (lastEditVmRef == null || lastEditVmRef.get() != self) {
+                            lastEditVmRef = new WeakReference<>(self);
+                        }
                         scheduleWarm(280L);
                     }
                     return r;
@@ -236,7 +238,9 @@ final class CombinedEditorTiles {
             return chain.proceed();
         }
         Object thisObject = chain.getThisObject();
-        this.lastEditVmRef = new WeakReference<>(thisObject);
+        if (this.lastEditVmRef == null || this.lastEditVmRef.get() != thisObject) {
+            this.lastEditVmRef = new WeakReference<>(thisObject);
+        }
         try {
             if (!Boolean.TRUE.equals(this.flowValue.invoke(this.editingState.invoke(thisObject, Reflect.EMPTY_ARGS), Reflect.EMPTY_ARGS))) {
                 if (this.session != null && this.session.owner.get() == thisObject && this.session.gate.pending() && this.session.current()) {
