@@ -885,45 +885,57 @@ internal object NativeStatusBarIconsHooker {
     private val iconGetResCache = ConcurrentHashMap<Class<*>, Method>()
     private val iconIntFieldCache = ConcurrentHashMap<Class<*>, java.lang.reflect.Field>()
 
+    private class BtPolicyHandles(
+        val connectedField: java.lang.reflect.Field?,
+        val btCtrlField: java.lang.reflect.Field?,
+        val iconCtrlField: java.lang.reflect.Field?,
+        val slotBtField: java.lang.reflect.Field?,
+    )
+
+    private val btPolicyHandlesCache = ConcurrentHashMap<Class<*>, BtPolicyHandles>()
+    private val btCtrlIsConnectedCache = ConcurrentHashMap<Class<*>, Method>()
+    private val btCtrlConnStateCache = ConcurrentHashMap<Class<*>, java.lang.reflect.Field>()
+
     private fun enforceBluetoothConnectedOnlyVisibility(policy: Any) {
         if (!iconsEnabled()) return
         runCatching {
             val cls = policy.javaClass
-            val connected = runCatching {
-                cls.getDeclaredField("bluetoothConnected").apply { isAccessible = true }.getBoolean(policy)
-            }.getOrElse {
-                runCatching {
-                    cls.getDeclaredField("mBluetoothConnected").apply { isAccessible = true }.getBoolean(policy)
-                }.getOrElse {
-                    val btCtrl = runCatching {
-                        cls.getDeclaredField("bluetoothController").apply { isAccessible = true }.get(policy)
-                    }.getOrNull() ?: runCatching {
-                        cls.getDeclaredField("mBluetooth").apply { isAccessible = true }.get(policy)
-                    }.getOrNull()
-                    if (btCtrl != null) {
-                        runCatching {
-                            (btCtrl.javaClass.getMethod("isBluetoothConnected").invoke(btCtrl) as? Boolean) ?: false
-                        }.getOrElse {
-                            runCatching {
-                                btCtrl.javaClass.getDeclaredField("mConnectionState").apply { isAccessible = true }.getInt(btCtrl) == 2
-                            }.getOrDefault(false)
-                        }
+            val h = btPolicyHandlesCache.getOrPut(cls) {
+                BtPolicyHandles(
+                    connectedField = runCatching { cls.getDeclaredField("bluetoothConnected").apply { isAccessible = true } }.getOrNull()
+                        ?: runCatching { cls.getDeclaredField("mBluetoothConnected").apply { isAccessible = true } }.getOrNull(),
+                    btCtrlField = runCatching { cls.getDeclaredField("bluetoothController").apply { isAccessible = true } }.getOrNull()
+                        ?: runCatching { cls.getDeclaredField("mBluetooth").apply { isAccessible = true } }.getOrNull(),
+                    iconCtrlField = runCatching { cls.getDeclaredField("statusBarIconController").apply { isAccessible = true } }.getOrNull()
+                        ?: runCatching { cls.getDeclaredField("mIconController").apply { isAccessible = true } }.getOrNull(),
+                    slotBtField = runCatching { cls.getDeclaredField("slotBluetooth").apply { isAccessible = true } }.getOrNull()
+                        ?: runCatching { cls.getDeclaredField("mSlotBluetooth").apply { isAccessible = true } }.getOrNull(),
+                )
+            }
+            val connected = if (h.connectedField != null) {
+                runCatching { h.connectedField.getBoolean(policy) }.getOrDefault(false)
+            } else {
+                val btCtrl = h.btCtrlField?.let { runCatching { it.get(policy) }.getOrNull() }
+                if (btCtrl != null) {
+                    val bCls = btCtrl.javaClass
+                    val isConnM = btCtrlIsConnectedCache[bCls] ?: runCatching {
+                        bCls.getMethod("isBluetoothConnected")
+                    }.getOrNull()?.also { btCtrlIsConnectedCache[bCls] = it }
+                    if (isConnM != null) {
+                        (runCatching { isConnM.invoke(btCtrl) as? Boolean }.getOrNull()) ?: false
                     } else {
-                        false
+                        val stateF = btCtrlConnStateCache[bCls] ?: runCatching {
+                            bCls.getDeclaredField("mConnectionState").apply { isAccessible = true }
+                        }.getOrNull()?.also { btCtrlConnStateCache[bCls] = it }
+                        stateF?.let { runCatching { it.getInt(btCtrl) == 2 }.getOrDefault(false) } ?: false
                     }
+                } else {
+                    false
                 }
             }
             if (!connected) {
-                val iconCtrl = runCatching {
-                    cls.getDeclaredField("statusBarIconController").apply { isAccessible = true }.get(policy)
-                }.getOrNull() ?: runCatching {
-                    cls.getDeclaredField("mIconController").apply { isAccessible = true }.get(policy)
-                }.getOrNull() ?: return@runCatching
-                val slotBt = (runCatching {
-                    cls.getDeclaredField("slotBluetooth").apply { isAccessible = true }.get(policy) as? String
-                }.getOrNull()) ?: (runCatching {
-                    cls.getDeclaredField("mSlotBluetooth").apply { isAccessible = true }.get(policy) as? String
-                }.getOrNull()) ?: "bluetooth"
+                val iconCtrl = h.iconCtrlField?.let { runCatching { it.get(policy) }.getOrNull() } ?: return@runCatching
+                val slotBt = (h.slotBtField?.let { runCatching { it.get(policy) as? String }.getOrNull() }) ?: "bluetooth"
                 val setVis = btSetIconVisCache[iconCtrl.javaClass]
                     ?: iconCtrl.javaClass.methods.firstOrNull {
                         it.name == "setIconVisibility" && it.parameterCount == 2

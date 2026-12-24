@@ -99,37 +99,44 @@ internal object NativeClipboardHooker {
         val ripple: Int,
     )
 
+    @Volatile private var paletteIdsResolved = false
+    @Volatile private var idSecDark = 0
+    @Volatile private var idSecLight = 0
+    @Volatile private var idOnSecDark = 0
+    @Volatile private var idOnSecLight = 0
+    @Volatile private var idSurfDark = 0
+    @Volatile private var idSurfLight = 0
+
     private fun resolvePalette(ctx: Context): M3ClipboardPalette {
-        val isDark = (ctx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+        val liveCtx = ctx.applicationContext ?: ctx
+        val res = liveCtx.resources
+        if (!paletteIdsResolved) {
+            idSecDark = res.getIdentifier("system_secondary_dark", "color", "android")
+            idSecLight = res.getIdentifier("system_secondary_light", "color", "android")
+            idOnSecDark = res.getIdentifier("system_on_secondary_dark", "color", "android")
+            idOnSecLight = res.getIdentifier("system_on_secondary_light", "color", "android")
+            idSurfDark = res.getIdentifier("system_surface_bright_dark", "color", "android")
+            idSurfLight = res.getIdentifier("system_surface_bright_light", "color", "android")
+            paletteIdsResolved = true
+        }
+        val isDark = (res.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
             Configuration.UI_MODE_NIGHT_YES
         val secondary = runCatching {
-            val id = ctx.resources.getIdentifier(
-                if (isDark) "system_secondary_dark" else "system_secondary_light",
-                "color",
-                "android"
-            )
-            if (id != 0) ctx.getColor(id)
-            else ctx.getColor(if (isDark) android.R.color.system_accent2_200 else android.R.color.system_accent2_600)
+            val id = if (isDark) idSecDark else idSecLight
+            if (id != 0) liveCtx.getColor(id)
+            else liveCtx.getColor(if (isDark) android.R.color.system_accent2_200 else android.R.color.system_accent2_600)
         }.getOrDefault(if (isDark) 0xFFB1CBD0.toInt() else 0xFF4A6267.toInt())
 
         val onSecondary = runCatching {
-            val id = ctx.resources.getIdentifier(
-                if (isDark) "system_on_secondary_dark" else "system_on_secondary_light",
-                "color",
-                "android"
-            )
-            if (id != 0) ctx.getColor(id)
-            else ctx.getColor(if (isDark) android.R.color.system_accent2_800 else android.R.color.white)
+            val id = if (isDark) idOnSecDark else idOnSecLight
+            if (id != 0) liveCtx.getColor(id)
+            else liveCtx.getColor(if (isDark) android.R.color.system_accent2_800 else android.R.color.white)
         }.getOrDefault(if (isDark) 0xFF1C3438.toInt() else Color.WHITE)
 
         val surfaceBright = runCatching {
-            val id = ctx.resources.getIdentifier(
-                if (isDark) "system_surface_bright_dark" else "system_surface_bright_light",
-                "color",
-                "android"
-            )
-            if (id != 0) ctx.getColor(id)
-            else ctx.getColor(if (isDark) android.R.color.system_neutral1_800 else android.R.color.system_neutral1_50)
+            val id = if (isDark) idSurfDark else idSurfLight
+            if (id != 0) liveCtx.getColor(id)
+            else liveCtx.getColor(if (isDark) android.R.color.system_neutral1_800 else android.R.color.system_neutral1_50)
         }.getOrDefault(if (isDark) 0xFF343A3B.toInt() else 0xFFF5FAFB.toInt())
 
         val ripple = if (isDark) 0x33000000 else 0x26FFFFFF
