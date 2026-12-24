@@ -513,15 +513,16 @@ final class NotificationStackScrim {
                 int iResolveColor = (resolveColor(context) & 16777215) | (iSurfaceAlpha << 24);
                 if (this.visible && i == this.bounds.left && i4 == this.bounds.top && width == this.bounds.right && height == this.bounds.bottom) {
                     float[] fArr = this.radii;
-                    if (fCornerAtTop != fArr[0] || fCornerAtTop2 != fArr[2] || iResolveColor != this.paint.getColor()) {
-                        this.bounds.set(i, i4, width, height);
-                        float[] fArr2 = this.radii;
-                        fArr2[1] = fCornerAtTop;
-                        fArr2[0] = fCornerAtTop;
-                        fArr2[3] = fCornerAtTop2;
-                        fArr2[2] = fCornerAtTop2;
-                        this.shape.rewind();
-                        this.shape.addRoundRect(i, i4, width, height, this.radii, Path.Direction.CW);
+                    boolean radiiChanged = fCornerAtTop != fArr[0] || fCornerAtTop2 != fArr[2];
+                    if (radiiChanged || iResolveColor != this.paint.getColor()) {
+                        if (radiiChanged) {
+                            fArr[1] = fCornerAtTop;
+                            fArr[0] = fCornerAtTop;
+                            fArr[3] = fCornerAtTop2;
+                            fArr[2] = fCornerAtTop2;
+                            this.shape.rewind();
+                            this.shape.addRoundRect(i, i4, width, height, fArr, Path.Direction.CW);
+                        }
                         this.paint.setColor(iResolveColor);
                         this.visible = true;
                         view2 = this.layer;
