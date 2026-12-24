@@ -106,6 +106,8 @@ internal object NativeClipboardHooker {
     @Volatile private var idOnSecLight = 0
     @Volatile private var idSurfDark = 0
     @Volatile private var idSurfLight = 0
+    @Volatile private var cachedChipIconId = -1
+    @Volatile private var cachedChipTextId = -1
 
     private fun resolvePalette(ctx: Context): M3ClipboardPalette {
         val liveCtx = ctx.applicationContext ?: ctx
@@ -871,8 +873,12 @@ internal object NativeClipboardHooker {
             val palette = resolvePalette(chip.context)
             val res = chip.resources
             val pkg = chip.context.packageName
-            val iconId = res.getIdentifier("overlay_action_chip_icon", "id", pkg)
-            val textId = res.getIdentifier("overlay_action_chip_text", "id", pkg)
+            if (cachedChipIconId < 0) {
+                cachedChipIconId = res.getIdentifier("overlay_action_chip_icon", "id", pkg)
+                cachedChipTextId = res.getIdentifier("overlay_action_chip_text", "id", pkg)
+            }
+            val iconId = cachedChipIconId
+            val textId = cachedChipTextId
 
             // Locate or neutralize inner LinearLayout inside OplusOverlayActionChip (FrameLayout)
             val innerLinear: LinearLayout? = when {
