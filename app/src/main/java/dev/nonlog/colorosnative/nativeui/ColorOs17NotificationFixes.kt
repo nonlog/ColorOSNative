@@ -13932,8 +13932,7 @@ internal object ColorOs17NotificationFixes {
                             if (nsslView != null) {
                                 runCatching {
                                     cachedPublicMethod(nsslView.javaClass, "setMaxDisplayedNotifications", 1)?.invoke(nsslView, -1)
-                                    cachedPublicMethod(nsslView.javaClass, "updateStackEndHeightAndStackHeight", 1)?.invoke(nsslView, 1.0f)
-                                    // Bypass mKeyguardBypassEnabled == true skipping generateTopPaddingEvent()!
+                                    // Bypass mKeyguardBypassEnabled == true skipping generateTopPaddingEvent() without forcing instant 1.0f snap!
                                     findFieldInHierarchy(nsslView.javaClass, "mAnimateNextTopPaddingChange")?.setBoolean(nsslView, true)
                                 }
                             }
@@ -14046,7 +14045,11 @@ internal object ColorOs17NotificationFixes {
                             val res = chain.proceed()
                             when (newState) {
                                 2 -> {
-                                    setLockscreenCenterState(active = true, expanding = false, collapsing = false, fraction = 1f)
+                                    if (latestLsAnimatingToExpand) {
+                                        setLockscreenCenterState(active = true, expanding = true, collapsing = false)
+                                    } else {
+                                        setLockscreenCenterState(active = true, expanding = false, collapsing = false, fraction = 1f)
+                                    }
                                     syncUdfpsForLockedShade(true)
                                     syncFooterForLockscreenTransition(latestFooterViewRef?.get())
                                 }

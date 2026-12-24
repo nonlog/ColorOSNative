@@ -2364,11 +2364,7 @@ object AospPanelsBridge {
                 if (entry != null) {
                     val maxTintAlpha = Color.alpha(resolveShadeBackdropColor(ctx, true)).coerceAtLeast(1)
                     val rawBlurAlpha = ((paintAlpha.toFloat() / maxTintAlpha.toFloat()) * 255f).roundToInt().coerceIn(0, 255)
-                    val blurAlpha = when {
-                        rawBlurAlpha >= 250 -> 255
-                        rawBlurAlpha <= 5 -> rawBlurAlpha
-                        else -> (rawBlurAlpha / 6) * 6
-                    }
+                    val blurAlpha = rawBlurAlpha
                     val maxRadiusPx = shadeBackdropBlurRadiusPx(ctx)
                     val rawScaledR = ((maxRadiusPx.toFloat() * (rawBlurAlpha.toFloat() / 255f))).roundToInt().coerceIn(0, maxRadiusPx)
                     val radiusPx = when {

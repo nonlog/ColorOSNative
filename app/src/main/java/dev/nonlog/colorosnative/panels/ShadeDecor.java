@@ -607,7 +607,9 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
         // QQS (Y=0) and Full QS (Y=iExpandedHeight) while date + right-side status/battery icons are
         // faded out in the mid-band (0.16..0.90) so the Brightness Slider never overlaps them mid-drag.
         // Also fade & translate the expanded header out when Full QS scrolls vertically (e.g. with Media Card).
-        int qsScrollY = (!isSplit && f3 >= 0.90f && this.layout != null) ? this.layout.currentScrollValue() : 0;
+        float scrollWeight = (!isSplit && f3 > 0.78f) ? Math.min(1.0f, (f3 - 0.78f) / 0.22f) : 0.0f;
+        int rawScrollY = (scrollWeight > 0.0f && this.layout != null) ? this.layout.currentScrollValue() : 0;
+        int qsScrollY = Math.round(rawScrollY * scrollWeight);
         float scrollFade = qsScrollY <= 0 ? 1.0f : Math.max(0.0f, 1.0f - (qsScrollY / (28.0f * density)));
         int clampedScroll = Math.min(qsScrollY, hdrH);
         float hdrShiftY = (f3 < 0.55f ? 0.0f : iExpandedHeight) - clampedScroll;
@@ -1515,8 +1517,9 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
                     this.headerHost.setAlpha(qsA);
                 }
                 if (needSharedAlpha) {
-                    if (Math.abs(this.header.getAlpha() - qsA) > 0.002f) {
-                        this.header.setAlpha(qsA);
+                    float sharedA = qsA * this.editExitAlpha;
+                    if (Math.abs(this.header.getAlpha() - sharedA) > 0.002f) {
+                        this.header.setAlpha(sharedA);
                     }
                     this.lastSharedWidth = this.header.getWidth();
                     this.lastSharedHeight = this.sharedHeader.height;
