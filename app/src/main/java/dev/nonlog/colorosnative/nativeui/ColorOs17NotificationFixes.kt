@@ -5472,12 +5472,14 @@ internal object ColorOs17NotificationFixes {
             }?.forEach { method ->
                 ModuleRuntime.hookFast("panels:cos17-hun-no-blur:${method.parameterCount}", method, XposedInterface.Hooker { chain ->
                     if (!AospPanelsBridge.isNotificationCardsEnabled()) return@Hooker chain.proceed()
-                    val args = chain.args.toTypedArray()
-                    if (args.size >= 2 && args[1] is Boolean) {
+                    val res = if (chain.args.size >= 2 && chain.args[1] == true) {
+                        val args = chain.args.toTypedArray()
                         args[1] = false
+                        chain.proceed(args)
+                    } else {
+                        chain.proceed()
                     }
-                    val res = chain.proceed(args)
-                    (args.getOrNull(0) as? View)?.let { styleHunRowAndBackground(it) }
+                    (chain.args.getOrNull(0) as? View)?.let { styleHunRowAndBackground(it) }
                     res
                 })
             }
@@ -5491,7 +5493,7 @@ internal object ColorOs17NotificationFixes {
             }?.let { method ->
                 ModuleRuntime.hookFast("panels:cos17-group-no-blur-radio", method, XposedInterface.Hooker { chain ->
                     val view = chain.args.getOrNull(1) as? View
-                    if (isNotificationBlurTarget(view)) {
+                    if (isNotificationBlurTarget(view) && chain.args[0] != 0f) {
                         chain.proceed(arrayOf(0f, view))
                     } else {
                         chain.proceed()
@@ -13394,6 +13396,7 @@ internal object ColorOs17NotificationFixes {
             //    force mMaxDisplayedNotifications = -1 on Frame 0 of Locked Shade expansion (so NotificationShelf
             //    does not hide row >= 2 until setState(2)), clamp updateViewWithShelf to the real bottom shelf
             //    when mStatusBarState == 1, and preserve the user's expanded group across animateLockscreenNotificationCenter(true)!
+            val negOneArg = arrayOf<Any?>(-1)
             Reflect.findClassIfExists(
                 "com.android.systemui.statusbar.notification.stack.NotificationStackScrollLayout",
                 loader
@@ -13404,9 +13407,7 @@ internal object ColorOs17NotificationFixes {
                     if (AospPanelsBridge.isNotificationCardsEnabled()) {
                         val cur = (chain.args.getOrNull(0) as? Number)?.toInt() ?: -1
                         if (cur != -1) {
-                            val args = chain.args.toTypedArray()
-                            args[0] = -1
-                            return@Hooker chain.proceed(args)
+                            return@Hooker chain.proceed(negOneArg)
                         }
                     }
                     chain.proceed()
@@ -13438,11 +13439,12 @@ internal object ColorOs17NotificationFixes {
                         }
                         val sbState = runCatching { hostSbStateField?.getInt(host) }.getOrNull()
                         val shelfStart = (chain.args.getOrNull(2) as? Number)?.toFloat() ?: Float.MAX_VALUE
-                        val minRealShelf = (host.height - dp(host, 96f)).coerceAtLeast(dp(host, 240f)).toFloat()
+                        val hd = host.resources.displayMetrics.density
+                        val minRealShelf = (host.height - (96f * hd).toInt()).coerceAtLeast((240f * hd).toInt()).toFloat()
                         if ((latestLsAnimatingToExpand || sbState == 1) && shelfStart < minRealShelf) {
-                            if (latestLsAnimatingToExpand && host.height > dp(host, 200f)) {
+                            if (latestLsAnimatingToExpand && host.height > (200f * hd).toInt()) {
                                 val args = chain.args.toTypedArray()
-                                args[2] = (host.height - dp(host, 64f)).toFloat()
+                                args[2] = (host.height - (64f * hd).toInt()).toFloat()
                                 return@Hooker chain.proceed(args)
                             }
                             return@Hooker null
