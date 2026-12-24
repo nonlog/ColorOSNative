@@ -301,6 +301,7 @@ object AospPanelsBridge {
 
         fun release() {
             blurActive = false
+            targetRadiusPx = 0
             lastScaledBlur = 0
             lastBlurAlpha = 0
             disableBlur(blurDrawable, isOplusPostEffect)
@@ -675,6 +676,7 @@ object AospPanelsBridge {
 
         fun release() {
             blurActive = false
+            targetBlurRadiusPx = 0
             lastScaledBlur = 0
             lastBlurAlpha = 0
             disableBlur(blurDrawable, isOplusPostEffect)
@@ -1043,8 +1045,6 @@ object AospPanelsBridge {
     ) {
         val cur = dr.cornerRadii
         if (cur == null || cur.size < 8 || abs(cur[0] - topR) > 0.25f || abs(cur[4] - innerR) > 0.25f) {
-            val desired = floatArrayOf(topR, topR, topR, topR, innerR, innerR, innerR, innerR)
-            dr.cornerRadii = desired
             if (dr is FrostedBlurGradientDrawable) {
                 dr.applyManagedStyle(
                     blurRadiusPx = cardBlurRadiusPx(hdr.context),
@@ -1052,8 +1052,8 @@ object AospPanelsBridge {
                     radiusPx = topR,
                     blurLayerOpacity = 1.0f,
                 )
-                dr.cornerRadii = desired
             }
+            setSplitGradientRadiiIfChanged(dr, topR, innerR)
             dr.invalidateSelf()
             hdr.invalidate()
         }
@@ -3814,6 +3814,7 @@ object AospPanelsBridge {
             shadeSplitLayoutActive = false
             currentQsExpansion = 0f
             fullQsExitActive = false
+            fullQsCollapseSuppressUntilMs = 0L
             setLockedQsUdfpsSuppress(false)
         } else {
             val now = SystemClock.uptimeMillis()

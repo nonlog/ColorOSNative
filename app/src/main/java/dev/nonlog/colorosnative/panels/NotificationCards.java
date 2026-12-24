@@ -575,6 +575,13 @@ final class NotificationCards {
             if (AospPanelsBridge.isRowOnKeyguard(row)) {
                 return false;
             }
+            if (this.childInGroup != null && Boolean.TRUE.equals(this.childInGroup.invoke(row, EMPTY_ARGS))
+                    && isDismissingGroupChild(row)) {
+                View groupParent = this.notificationParent == null ? null : (View) this.notificationParent.invoke(row, EMPTY_ARGS);
+                if (groupParent != null && AospPanelsBridge.isGroupCollapsingWithCards(groupParent)) {
+                    return false;
+                }
+            }
             int cb = ((Integer) this.clipBottom.invoke(row, EMPTY_ARGS)).intValue();
             if (cb <= 0) {
                 return false;
@@ -596,6 +603,7 @@ final class NotificationCards {
         Canvas canvas = (Canvas) chain.getArg(0);
         float localClipTop = canvas != null ? computeExpandedGroupChildLocalClipTop(view) : 0f;
         if (Float.isInfinite(localClipTop) || (canvas != null && shouldSuppressBottomShelfSliver(view))) {
+            AospPanelsBridge.releaseCardBlur(view);
             return null;
         }
         Card card = this.paintedRow;
