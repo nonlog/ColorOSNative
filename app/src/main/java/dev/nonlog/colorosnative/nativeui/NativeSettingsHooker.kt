@@ -62,6 +62,7 @@ internal object NativeSettingsHooker {
     private val boolIdCache = ConcurrentHashMap<Long, Int>() // 0 = ignore, 1 = force true
     private val dimenIdCache = ConcurrentHashMap<Long, Float>() // -1f = ignore, >0 = dp
     private val dividerIdCache = ConcurrentHashMap<Long, Boolean>()
+    private val SEARCH_BAR_FIELD_NAMES = arrayOf("mSearchBarBackgroundView", "mBackgroundView", "mSearchView", "mInputContainer")
 
     private fun resCacheKey(
         res: Resources,
@@ -801,10 +802,10 @@ internal object NativeSettingsHooker {
                 ?.invoke(v, ColorStateList.valueOf(searchPillBg))
         }
         var appliedToInner = false
-        for (fieldName in arrayOf("mSearchBarBackgroundView", "mBackgroundView", "mSearchView", "mInputContainer")) {
+        for (fieldName in SEARCH_BAR_FIELD_NAMES) {
             val sub = runCatching { findFieldInHierarchy(v.javaClass, fieldName)?.get(v) as? View }.getOrNull()
             if (sub != null) {
-                sub.minimumHeight = minH
+                if (sub.minimumHeight != minH) sub.minimumHeight = minH
                 sub.layoutParams?.let { slp ->
                     if (slp.height in 1 until minH) {
                         slp.height = minH

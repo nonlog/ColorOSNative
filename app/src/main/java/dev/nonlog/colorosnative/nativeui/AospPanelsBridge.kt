@@ -4647,13 +4647,15 @@ internal object AospPanelsHooker {
                     chain.proceed(newArgs)
                 })
             }
+            val rate120Arg = arrayOf<Any?>(120.0f)
+            val catZeroArg = arrayOf<Any?>(0)
             vriClass.declaredMethods.filter { it.name == "setPreferredFrameRate" && it.parameterCount == 1 }.forEach { m ->
                 ModuleRuntime.hookFast("panels:vri-set-rate", m, XposedInterface.Hooker { chain ->
                     if (!AospPanelsBridge.isShade120GuardActiveFor(chain.thisObject)) {
                         return@Hooker chain.proceed()
                     }
                     val rate = (chain.args.getOrNull(0) as? Float) ?: 0f
-                    if (rate >= 119.5f) chain.proceed() else chain.proceed(arrayOf(120.0f))
+                    if (rate >= 119.5f) chain.proceed() else chain.proceed(rate120Arg)
                 })
             }
             vriClass.declaredMethods.filter { it.name == "votePreferredFrameRateCategory" }.forEach { m ->
@@ -4671,7 +4673,7 @@ internal object AospPanelsHooker {
                         return@Hooker chain.proceed()
                     }
                     val cat = (chain.args.getOrNull(0) as? Int) ?: 0
-                    if (cat == 0) chain.proceed() else chain.proceed(arrayOf(0))
+                    if (cat == 0) chain.proceed() else chain.proceed(catZeroArg)
                 })
             }
         }.onFailure {
