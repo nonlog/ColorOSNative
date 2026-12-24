@@ -340,6 +340,8 @@ internal object ColorOs17NotificationFixes {
     private fun resIds(res: Resources): ResIds =
         cachedResIds ?: ResIds(res).also { cachedResIds = it }
 
+    @Volatile private var lastCloseAllLookupMs: Long = 0L
+
     private fun suppressOplusCloseAllView(anchor: View?) {
         if (anchor == null || !AospPanelsBridge.isNotificationCardsEnabled()) return
         runCatching {
@@ -347,6 +349,9 @@ internal object ColorOs17NotificationFixes {
             val target = if (existing != null && existing.isAttachedToWindow) {
                 existing
             } else {
+                val now = SystemClock.uptimeMillis()
+                if (now - lastCloseAllLookupMs < 500L) return
+                lastCloseAllLookupMs = now
                 val closeId = resIds(anchor.resources).closeAll
                 if (closeId != 0) {
                     anchor.rootView?.findViewById<View>(closeId)?.also {
@@ -3822,6 +3827,12 @@ internal object ColorOs17NotificationFixes {
                     shelfExClass.declaredMethods.firstOrNull {
                         it.name == "updateAppearanceJustClipChildren" && it.parameterCount == 6
                     }?.let { method ->
+                        var clipNsslAlgoField: Field? = null
+                        var clipAlgoExtField: Field? = null
+                        var clipDrawStartMethod: Method? = null
+                        var clipAlgoResolved = false
+                        var clipRowClass: Class<*>? = null
+                        var clipRowNeedsMethod: Method? = null
                         ModuleRuntime.hookFast("panels:cos17-shelf-aosp-appearance", method, XposedInterface.Hooker { chain ->
                             val shelf = chain.args.getOrNull(0) as? View
                             val nssl = chain.args.getOrNull(1) as? ViewGroup
@@ -3839,24 +3850,50 @@ internal object ColorOs17NotificationFixes {
                                         lastNsslRef = WeakReference(nssl)
                                     }
                                     ensureUnlockedShelfFlags(shelf)
-                                    runCatching {
-                                        val algo = getObjectFieldInHierarchy(nssl, "mStackScrollAlgorithm")
-                                        val algoExt = if (algo != null) getObjectFieldInHierarchy(algo, "mExt") else null
-                                        val drawStart = if (algoExt != null) {
-                                            (cachedPublicMethod(algoExt.javaClass, "calculateNotificationStackDrawStart", 2)
-                                                ?.invoke(algoExt, nssl, ambient) as? Number)?.toFloat() ?: 0f
-                                        } else {
-                                            0f
-                                        }
-                                        val self = chain.thisObject
-                                        if (self != null && topClipMethod != null) {
-                                            for (i in 0 until nssl.childCount) {
-                                                val child = nssl.getChildAt(i) ?: continue
-                                                if (child.visibility == View.GONE || child === shelf) continue
-                                                val needsClip = (cachedPublicMethod(child.javaClass, "needsClippingToShelf", 0)
-                                                    ?.invoke(child) as? Boolean) ?: false
-                                                if (needsClip) {
-                                                    topClipMethod.invoke(self, child, drawStart, false)
+                                    if (!(AospPanelsBridge.isMidQsExpansion() &&
+                                            AospPanelsBridge.currentQsExpansionFraction() >= 0.45f &&
+                                            !AospPanelsBridge.isSplitShadeActive())
+                                    ) {
+                                        runCatching {
+                                            if (!clipAlgoResolved) {
+                                                clipNsslAlgoField = findFieldInHierarchy(nssl.javaClass, "mStackScrollAlgorithm")
+                                                val algoSample = clipNsslAlgoField?.get(nssl)
+                                                if (algoSample != null) {
+                                                    clipAlgoExtField = findFieldInHierarchy(algoSample.javaClass, "mExt")
+                                                    val extSample = clipAlgoExtField?.get(algoSample)
+                                                    if (extSample != null) {
+                                                        clipDrawStartMethod = cachedPublicMethod(extSample.javaClass, "calculateNotificationStackDrawStart", 2)
+                                                    }
+                                                }
+                                                clipAlgoResolved = true
+                                            }
+                                            val algo = clipNsslAlgoField?.get(nssl)
+                                            val algoExt = if (algo != null) clipAlgoExtField?.get(algo) else null
+                                            val drawStart = if (algoExt != null) {
+                                                (clipDrawStartMethod?.invoke(algoExt, nssl, ambient) as? Number)?.toFloat() ?: 0f
+                                            } else {
+                                                0f
+                                            }
+                                            val self = chain.thisObject
+                                            if (self != null && topClipMethod != null) {
+                                                for (i in 0 until nssl.childCount) {
+                                                    val child = nssl.getChildAt(i) ?: continue
+                                                    if (child.visibility == View.GONE || child === shelf) continue
+                                                    val cCls = child.javaClass
+                                                    val needsM = if (cCls === clipRowClass) {
+                                                        clipRowNeedsMethod
+                                                    } else {
+                                                        cachedPublicMethod(cCls, "needsClippingToShelf", 0).also { found ->
+                                                            if (clipRowClass == null && found != null) {
+                                                                clipRowClass = cCls
+                                                                clipRowNeedsMethod = found
+                                                            }
+                                                        }
+                                                    }
+                                                    val needsClip = (needsM?.invoke(child) as? Boolean) ?: false
+                                                    if (needsClip) {
+                                                        topClipMethod.invoke(self, child, drawStart, false)
+                                                    }
                                                 }
                                             }
                                         }
@@ -4080,7 +4117,9 @@ internal object ColorOs17NotificationFixes {
                                     val qsExp = AospPanelsBridge.currentQsExpansionFraction()
                                     val shelfFade = computeUnlockedShelfFade(shadeExp)
                                     val qsCovering = isQsCoveringNotificationStack(nssl, ambient)
-                                    if (qsCovering && AospPanelsBridge.isFullQsOrEditorCoveringNotifications()) {
+                                    if (qsCovering && (AospPanelsBridge.isFullQsOrEditorCoveringNotifications() ||
+                                            (qsExp >= 0.55f && !isNsslInSplitShade(nssl, ambient)))
+                                    ) {
                                         for (i in 0 until nssl.childCount) {
                                             val child = nssl.getChildAt(i) ?: continue
                                             if (cachedSimpleName(child.javaClass).endsWith("NotificationShelf")) {
