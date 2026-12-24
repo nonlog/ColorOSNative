@@ -5655,7 +5655,7 @@ internal object ColorOs17NotificationFixes {
                 val density = groupHeader.resources.displayMetrics.density
                 val effectiveExpanded = expanded && (
                     activeChildRows >= 2 ||
-                    (rawExpanded && countNonDismissedGroupChildren(container) >= 2)
+                    countNonDismissedGroupChildren(container) >= 2
                 )
                 if (effectiveExpanded || !expanded) {
                     if (groupHeader.visibility != View.VISIBLE) groupHeader.visibility = View.VISIBLE

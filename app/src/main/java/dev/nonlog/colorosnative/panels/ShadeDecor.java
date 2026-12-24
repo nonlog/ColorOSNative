@@ -400,7 +400,13 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
     }
 
     int expandedGridHeaderHeight(boolean z) {
-        return expandedSpacer(z ? gridHeaderHeight() : expandedHeight(), this.panelVerticalPadding == 0 ? 0 : this.context.getResources().getDimensionPixelSize(this.panelVerticalPadding), dp(z ? 2.0f : 8.0f));
+        float offsetDp = 8.0f;
+        if (z) {
+            android.util.DisplayMetrics dm = this.context.getResources().getDisplayMetrics();
+            float heightDp = dm.heightPixels / Math.max(1.0f, dm.density);
+            offsetDp = heightDp <= 380.0f ? 12.0f : 2.0f;
+        }
+        return expandedSpacer(z ? gridHeaderHeight() : expandedHeight(), this.panelVerticalPadding == 0 ? 0 : this.context.getResources().getDimensionPixelSize(this.panelVerticalPadding), dp(offsetDp));
     }
 
     static int expandedSpacer(int i, int i2, int i3) {
