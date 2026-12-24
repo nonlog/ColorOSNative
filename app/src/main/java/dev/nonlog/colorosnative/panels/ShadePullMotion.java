@@ -448,8 +448,12 @@ final class ShadePullMotion {
                 if (((Boolean) method.invoke(obj, view)).booleanValue()) {
                     method2.invoke(obj, view, "Combined shade pull");
                 }
-                view.setScaleX(1.0f);
-                view.setScaleY(1.0f);
+                if (view.getScaleX() != 1.0f) {
+                    view.setScaleX(1.0f);
+                }
+                if (view.getScaleY() != 1.0f) {
+                    view.setScaleY(1.0f);
+                }
                 method3.invoke(field.get(view), Reflect.EMPTY_ARGS);
                 this.normalized = new WeakReference<>(view);
             }

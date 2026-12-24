@@ -2167,7 +2167,10 @@ final class NotificationCards {
                 this.ripple.setAlpha(iRound);
             }
             AospPanelsBridge.syncCardSurfaceAndRipple(this.ripple, this.row, this.art, this.base, this.radii);
-            this.ripple.setLayoutDirection(this.bg.getLayoutDirection());
+            int bgDir = this.bg.getLayoutDirection();
+            if (this.ripple.getLayoutDirection() != bgDir) {
+                this.ripple.setLayoutDirection(bgDir);
+            }
         }
 
         void captureNativeCorners(float f, float f2) {
