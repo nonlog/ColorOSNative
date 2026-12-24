@@ -105,17 +105,17 @@ internal object NativeSettingsHooker {
             "coui_color_card_background" to
                 sysSpec(
                     android.R.color.system_surface_container_lowest_light,
-                    android.R.color.system_surface_container_dark,
+                    android.R.color.system_surface_container_high_dark,
                 ),
             "coui_color_card" to
                 sysSpec(
                     android.R.color.system_surface_container_lowest_light,
-                    android.R.color.system_surface_container_dark,
+                    android.R.color.system_surface_container_high_dark,
                 ),
             "coui_color_background_elevated" to
                 sysSpec(
                     android.R.color.system_surface_container_lowest_light,
-                    android.R.color.system_surface_container_dark,
+                    android.R.color.system_surface_container_high_dark,
                 ),
             "coui_color_background_elevatedWithCard" to
                 sysSpec(
@@ -145,7 +145,7 @@ internal object NativeSettingsHooker {
             "coui_search_view_selector_color_normal" to
                 sysSpec(
                     android.R.color.system_surface_container_lowest_light,
-                    android.R.color.system_surface_container_high_dark,
+                    android.R.color.system_surface_container_highest_dark,
                 ),
             // COUI primary / accent / text tokens
             "coui_color_primary_blue" to sysSpec(android.R.color.system_primary_light, android.R.color.system_primary_dark),
@@ -680,7 +680,7 @@ internal object NativeSettingsHooker {
         return runCatching {
             context.getColor(
                 if (night) {
-                    android.R.color.system_surface_container_dark
+                    android.R.color.system_surface_container_high_dark
                 } else {
                     android.R.color.system_surface_container_lowest_light
                 },
@@ -1279,6 +1279,13 @@ internal object NativeSettingsHooker {
                                 if (isThemeEnabled()) {
                                     (chain.thisObject as? View)?.let { sv ->
                                         styleSearchViewPill(sv, resolveSearchPillColor(sv.context))
+                                        if (sm.name == "onAttachedToWindow") {
+                                            sv.post {
+                                                if (sv.isAttachedToWindow && isThemeEnabled()) {
+                                                    styleSearchViewPill(sv, resolveSearchPillColor(sv.context))
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                                 res

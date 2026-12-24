@@ -528,12 +528,12 @@ public final class ShadeBackdrop implements View.OnAttachStateChangeListener {
             if (AospPanelsBridge.isSplitShadeActive()) {
                 tintExp = ShadePullMotion.splitContentAlpha(this.activeExpansion);
             } else {
-                tintExp = Math.max(0.0f, Math.min(1.0f, (this.activeExpansion - 0.24f) / 0.40f));
+                tintExp = Math.max(0.0f, Math.min(1.0f, (this.activeExpansion - 0.28f) / 0.38f));
             }
         } else if ("KEYGUARD".equals(stateName) && lsCenterActive && qsExp < 0.02f) {
             tintExp = Math.max(0.0f, Math.min(1.0f, lsCenterFrac));
         } else if ("KEYGUARD".equals(stateName) && qsExp >= 0.02f) {
-            tintExp = Math.max(0.0f, Math.min(1.0f, (this.activeExpansion - 0.24f) / 0.40f));
+            tintExp = Math.max(0.0f, Math.min(1.0f, (this.activeExpansion - 0.28f) / 0.38f));
         } else if ("SHADE_LOCKED".equals(stateName) && lsCenterClosing && qsExp < 0.02f) {
             tintExp = lsCenterFrac;
         }
