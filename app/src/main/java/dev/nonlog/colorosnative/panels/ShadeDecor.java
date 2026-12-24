@@ -1471,20 +1471,22 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
                     this.top = iMax;
                     this.sideLeft = iMax2;
                     this.sideRight = iMax3;
-                    this.header.setPadding(dp(16.0f) + iMax2, 0, dp(16.0f) + iMax3, dp(8.0f));
+                    int pad16 = dp(16.0f);
+                    int hdrH = headerHeight();
+                    int expH = expandedHeight(hdrH);
+                    this.header.setPadding(pad16 + iMax2, 0, pad16 + iMax3, dp(8.0f));
                     FrameLayout.LayoutParams layoutParams = (FrameLayout.LayoutParams) this.header.getLayoutParams();
-                    layoutParams.height = headerHeight();
+                    layoutParams.height = hdrH;
                     this.header.setLayoutParams(layoutParams);
                     FrameLayout.LayoutParams layoutParams2 = (FrameLayout.LayoutParams) this.expandedClock.getLayoutParams();
-                    int iDp = dp(16.0f);
                     if (this.frame.getLayoutDirection() == 1) {
                         iMax2 = iMax3;
                     }
-                    layoutParams2.setMarginStart(iDp + iMax2);
-                    layoutParams2.height = (expandedHeight() - headerHeight()) - this.top;
+                    layoutParams2.setMarginStart(pad16 + iMax2);
+                    layoutParams2.height = (expH - hdrH) - this.top;
                     this.expandedClock.setLayoutParams(layoutParams2);
                     updateHostHeight();
-                    this.layout.measuredHeader(headerHeight(), expandedHeight());
+                    this.layout.measuredHeader(hdrH, expH);
                 }
             }
         }

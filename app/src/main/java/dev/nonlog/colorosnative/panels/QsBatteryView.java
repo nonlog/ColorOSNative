@@ -149,8 +149,12 @@ final class QsBatteryView extends FrameLayout {
         if (measuredHeight > 0 && View.MeasureSpec.getMode(i2) != 0) {
             fFitScale = Math.min(fFitScale, View.MeasureSpec.getSize(i2) / f);
         }
-        this.artwork.setScaleX(fFitScale);
-        this.artwork.setScaleY(fFitScale);
+        if (this.artwork.getScaleX() != fFitScale) {
+            this.artwork.setScaleX(fFitScale);
+        }
+        if (this.artwork.getScaleY() != fFitScale) {
+            this.artwork.setScaleY(fFitScale);
+        }
         setMeasuredDimension(resolveSize((int) Math.ceil(measuredWidth * fFitScale), i), resolveSize((int) Math.ceil(f * fFitScale), i2));
     }
 
