@@ -11597,9 +11597,9 @@ internal object ColorOs17NotificationFixes {
                     if (ctrl == null || !AospPanelsBridge.isNotificationCardsEnabled()) return
                     runCatching {
                         val btn = clearAllField?.get(ctrl) as? View ?: return@runCatching
-                        btn.alpha = 0f
-                        btn.visibility = View.GONE
-                        btn.isClickable = false
+                        if (btn.alpha != 0f) btn.alpha = 0f
+                        if (btn.visibility != View.GONE) btn.visibility = View.GONE
+                        if (btn.isClickable) btn.isClickable = false
                     }
                 }
 
@@ -11623,11 +11623,13 @@ internal object ColorOs17NotificationFixes {
                 }.forEach { method ->
                     ModuleRuntime.hookFast("panels:cos17-block-clearall:${method.name}:${method.parameterCount}", method, XposedInterface.Hooker { chain ->
                         if (!AospPanelsBridge.isNotificationCardsEnabled()) return@Hooker chain.proceed()
-                        val args = chain.args.toTypedArray()
-                        if (args.isNotEmpty() && args[0] is Boolean) {
+                        val res = if (chain.args.isNotEmpty() && chain.args[0] == true) {
+                            val args = chain.args.toTypedArray()
                             args[0] = false
+                            chain.proceed(args)
+                        } else {
+                            chain.proceed()
                         }
-                        val res = chain.proceed(args)
                         hideOplusClearAll(chain.thisObject)
                         res
                     })
