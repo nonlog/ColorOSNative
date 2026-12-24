@@ -423,8 +423,19 @@ final class NotificationOverlayCorners {
                 this.owned = true;
                 return false;
             }
-            float[] fArr = {f, f, f, f, f2, f2, f2, f2};
-            this.written = fArr;
+            float[] fArr = this.written;
+            if (fArr == null || fArr.length != 8 || fArr == this.original || fArr == cornerRadii) {
+                fArr = new float[8];
+                this.written = fArr;
+            }
+            fArr[0] = f;
+            fArr[1] = f;
+            fArr[2] = f;
+            fArr[3] = f;
+            fArr[4] = f2;
+            fArr[5] = f2;
+            fArr[6] = f2;
+            fArr[7] = f2;
             this.owned = true;
             gradientDrawable.setCornerRadii(fArr);
             return true;
