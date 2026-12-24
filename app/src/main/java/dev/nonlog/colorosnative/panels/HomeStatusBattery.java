@@ -25,6 +25,7 @@ import java.util.Objects;
 import java.util.function.UnaryOperator;
 
 final class HomeStatusBattery extends FrameLayout implements ViewTreeObserver.OnPreDrawListener {
+    private static final Rect EMPTY_CLIP_RECT = new Rect();
     private final BatteryAccessibility accessibility;
     private String adjacentSlot;
     private final Runnable applyGap;
@@ -444,7 +445,7 @@ final class HomeStatusBattery extends FrameLayout implements ViewTreeObserver.On
                         layoutParams3.leftMargin = 0;
                         layoutParams3.setMarginStart(0);
                         layoutParams3.setMarginEnd(0);
-                        this.view.setClipBounds(new Rect());
+                        this.view.setClipBounds(EMPTY_CLIP_RECT);
                         this.view.setLayoutParams(layoutParams3);
                     } else {
                         view.setClipBounds(this.savedClip);

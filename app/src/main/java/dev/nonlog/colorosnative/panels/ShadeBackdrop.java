@@ -179,11 +179,13 @@ final class ShadeBackdrop implements View.OnAttachStateChangeListener {
             });
         }
         Method onZoomOutChangedMethod = Reflect.optionalMethod(clsType, "onZoomOutChanged", Float.TYPE);
+        final Object[] argZeroF = new Object[]{Float.valueOf(0.0f)};
+        final Object[] argOneF = new Object[]{Float.valueOf(1.0f)};
         if (onZoomOutChangedMethod != null) {
             this.runtime.module.hook(onZoomOutChangedMethod).setId("native-panels:shade-no-keyguard-zoom").intercept(new XposedInterface.Hooker() {
                 public final Object intercept(XposedInterface.Chain chain) throws Throwable {
                     if (AospPanelsBridge.isCombinedQsEnabled() && ((Float) chain.getArg(0)).floatValue() != 0.0f) {
-                        return chain.proceed(new Object[]{Float.valueOf(0.0f)});
+                        return chain.proceed(argZeroF);
                     }
                     return chain.proceed();
                 }
@@ -243,8 +245,8 @@ final class ShadeBackdrop implements View.OnAttachStateChangeListener {
             if (updateMirrorValMethod != null) {
                 this.runtime.module.hook(updateMirrorValMethod).setId("native-panels:shade-no-qsres-mirror-scale").intercept(new XposedInterface.Hooker() {
                     public final Object intercept(XposedInterface.Chain chain) throws Throwable {
-                        if (AospPanelsBridge.isCombinedQsEnabled() && !isBouncerStateActive()) {
-                            return chain.proceed(new Object[]{Float.valueOf(1.0f)});
+                        if (AospPanelsBridge.isCombinedQsEnabled() && !isBouncerStateActive() && ((Float) chain.getArg(0)).floatValue() != 1.0f) {
+                            return chain.proceed(argOneF);
                         }
                         return chain.proceed();
                     }
