@@ -429,12 +429,18 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
         return expandedHeight(headerHeight());
     }
 
+    private int expandedClockHeight() {
+        float density = this.context.getResources().getDisplayMetrics().density;
+        return Math.max(Math.round(44.0f * density), this.expandedClock.getLineHeight() + Math.round(6.0f * density));
+    }
+
     private int expandedHeight(int hdrH) {
         if (splitLayout()) {
             return hdrH;
         }
         float density = this.context.getResources().getDisplayMetrics().density;
-        return hdrH + this.top + Math.max(Math.round(44.0f * density), this.expandedClock.getLineHeight() + Math.round(6.0f * density));
+        int dateRowH = Math.max(Math.round(28.0f * density), Math.max(this.clock.getLineHeight(), this.battery.getLineHeight()) + Math.round(12.0f * density));
+        return Math.max(hdrH, this.top + expandedClockHeight() + dateRowH);
     }
 
     void expansion(float f) {
@@ -668,7 +674,7 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
         this.top = identifier == 0 ? 0 : this.context.getResources().getDimensionPixelSize(identifier);
         this.header.setPadding(dp(16.0f), 0, dp(16.0f), dp(8.0f));
         this.header.setLayoutParams(new FrameLayout.LayoutParams(-1, headerHeight(), 48));
-        FrameLayout.LayoutParams layoutParams = new FrameLayout.LayoutParams(-2, (expandedHeight() - headerHeight()) - this.top, 8388659);
+        FrameLayout.LayoutParams layoutParams = new FrameLayout.LayoutParams(-2, expandedClockHeight(), 8388659);
         layoutParams.setMarginStart(dp(16.0f));
         this.expandedClock.setLayoutParams(layoutParams);
         this.frame.addOnAttachStateChangeListener(this);

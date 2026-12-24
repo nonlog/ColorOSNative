@@ -101,7 +101,12 @@ final class MediaCarouselCorners {
         final CardCount cardCount = new CardCount() {
             @Override // dev.nonlog.colorosnative.panels.MediaCarouselCorners.CardCount
             public final int get(Object obj) {
-                try { return ((List) method.invoke(obj, Reflect.EMPTY_ARGS)).size(); } catch (Throwable _t) { throw Reflect.sneaky(_t); }
+                try {
+                    List<?> cards = (List<?>) method.invoke(obj, Reflect.EMPTY_ARGS);
+                    return cards == null ? 0 : cards.size();
+                } catch (Throwable _t) {
+                    throw Reflect.sneaky(_t);
+                }
             }
         };
         Objects.requireNonNull(field3);

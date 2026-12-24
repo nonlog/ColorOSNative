@@ -243,6 +243,7 @@ final class SplitShadeChrome {
             this.reserve = 0;
             this.height = 0;
             view.setAlpha(1.0f);
+            view.setPadding(0, 0, 0, 0);
             view.setLayoutParams(new FrameLayout.LayoutParams(-1, -2, 48));
             if (frameLayout == null || view.getParent() != null) {
                 return;
@@ -581,7 +582,7 @@ final class SplitShadeChrome {
                 hideColumn();
                 return false;
             }
-            int i6 = (i & 16777215) | (i2 << 24);
+            int i6 = (i & 16777215) | (Math.max(0, Math.min(255, i2)) << 24);
             int iDimension2 = Math.max(dimension(this.radiusId, 32), Math.round(32.0f * getResources().getDisplayMetrics().density));
             int scrollX = (this.origin[0] - this.stackAt[0]) + this.list.getScrollX();
             int scrollY = (this.origin[1] - this.stackAt[1]) + this.list.getScrollY();

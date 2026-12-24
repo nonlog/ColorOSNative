@@ -587,6 +587,11 @@ internal object NativeNetworkTypeFontHooker {
                     val label = upgradeStandalone5gIfNeeded(tv.context, extractNetworkTypeLabel(modelArg) ?: rawText) ?: rawText
                     val bmp = buildBadgeBitmapForCurrentStyle(tv.context, label)
                     if (bmp != null) {
+                        val curSpanned = tv.text as? Spanned
+                        val curSpan = curSpanned?.getSpans(0, curSpanned.length, DynamicTintBitmapSpan::class.java)?.firstOrNull()
+                        if (curSpan != null && curSpan.bitmap === bmp && rawText == curSpanned.toString()) {
+                            return
+                        }
                         val span = DynamicTintBitmapSpan(bmp, (tv.resources.displayMetrics.density * 1.0f).roundToInt())
                         val ss = SpannableString(rawText)
                         ss.setSpan(span, 0, ss.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
@@ -619,7 +624,7 @@ internal object NativeNetworkTypeFontHooker {
     }
 
     private class DynamicTintBitmapSpan(
-        private val bitmap: Bitmap,
+        internal val bitmap: Bitmap,
         private val horizontalPadPx: Int,
     ) : ReplacementSpan() {
         private val drawPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
