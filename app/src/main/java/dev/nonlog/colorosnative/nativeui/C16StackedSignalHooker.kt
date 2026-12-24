@@ -278,7 +278,7 @@ internal object C16StackedSignalHooker {
                             val scope = renderer.end.invoke(composer)
                             if (scope != null) {
                                 val target = chain.thisObject
-                                val restart = Proxy.newProxyInstance(loader, arrayOf(renderer.function2)) { proxy, called, next ->
+                                val restart = Proxy.newProxyInstance(loader, renderer.function2Interfaces) { proxy, called, next ->
                                     when (called.name) {
                                         "invoke" -> {
                                             val replay = args.copyOf()
@@ -514,6 +514,7 @@ internal object C16StackedSignalHooker {
         val start = composerType.getMethod("startRestartGroup", Int::class.javaPrimitiveType)
         val end = composerType.getMethod("endRestartGroup")
         val function2 = type("kotlin.jvm.functions.Function2")
+        val function2Interfaces = arrayOf(function2)
         val unit = type("kotlin.Unit").getField("INSTANCE").get(null)
         val updateScope = type("androidx.compose.runtime.ScopeUpdateScope").getMethod("updateScope", function2)
         private val snapshots = type("androidx.compose.runtime.SnapshotStateKt")
@@ -669,6 +670,7 @@ internal object C16StackedSignalHooker {
         private val horizontalPadding = type("androidx.compose.foundation.layout.PaddingKt")
             .getMethod("padding-VpY3zN4", modifierType, Float::class.javaPrimitiveType, Float::class.javaPrimitiveType)
         private val function1Type = type("kotlin.jvm.functions.Function1")
+        private val function1Interfaces = arrayOf(function1Type)
         private val unitInstance = type("kotlin.Unit").getField("INSTANCE").get(null)
         private val canvas = type("androidx.compose.foundation.CanvasKt").getMethod(
             "Canvas",
@@ -904,7 +906,7 @@ internal object C16StackedSignalHooker {
         }
 
         private fun makeDrawCallback(spec: BarsSpec, bars: Int, dual: Any, activeColor: Long, showRoaming: Boolean): Any =
-            Proxy.newProxyInstance(loader, arrayOf(function1Type)) { proxy, method, args ->
+            Proxy.newProxyInstance(loader, function1Interfaces) { proxy, method, args ->
                 when (method.name) {
                     "invoke" -> {
                         drawStacked(args!![0]!!, spec, bars, dual, activeColor, showRoaming)
