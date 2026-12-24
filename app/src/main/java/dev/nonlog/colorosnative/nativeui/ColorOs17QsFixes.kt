@@ -748,9 +748,9 @@ internal object ColorOs17QsFixes {
                         it.parameterTypes[1] == Int::class.javaPrimitiveType
                 }.forEach { applyMethod ->
                     ModuleRuntime.hookFast("panels:cos17-dedupe-shade-window-blur:${applyMethod.parameterCount}", applyMethod, XposedInterface.Hooker { chain ->
-                        val radius = (chain.args.getOrNull(1) as? Number)?.toInt() ?: 0
+                        val radius = (chain.getArg(1) as? Number)?.toInt() ?: 0
                         if (radius > 0 && AospPanelsBridge.isCombinedQsEnabled()) {
-                            val vri = chain.args.getOrNull(0)
+                            val vri = chain.getArg(0)
                             val rootView = runCatching {
                                 if (vri != null) {
                                     val gm = vriGetViewMethod ?: vri.javaClass.getMethod("getView").apply {
@@ -787,7 +787,7 @@ internal object ColorOs17QsFixes {
                     if (wasScheduledField != null && lastEffectField != null) {
                         ModuleRuntime.hookFast("panels:cos17-coalesce-blur-choreographer", applyBlurMethod, XposedInterface.Hooker { chain ->
                             val self = chain.thisObject
-                            val effect = chain.args.getOrNull(0)
+                            val effect = chain.getArg(0)
                             if (self != null && effect != null && AospPanelsBridge.isCombinedQsEnabled()) {
                                 if (wasScheduledField.getBoolean(self)) {
                                     lastEffectField.set(self, effect)
@@ -824,7 +824,7 @@ internal object ColorOs17QsFixes {
                 }?.let { applyStateMethod ->
                     ModuleRuntime.hookFast("panels:cos17-shade-window-lp-120", applyStateMethod, XposedInterface.Hooker { chain ->
                         val ctrl = chain.thisObject
-                        val state = chain.args.getOrNull(0)
+                        val state = chain.getArg(0)
                         if (ctrl != null) {
                             runCatching {
                                 val dozing = if (state != null) {
@@ -967,7 +967,7 @@ internal object ColorOs17QsFixes {
                 if (updateFracMethod != null) {
                     ModuleRuntime.hookFast("panels:cos17-frac-1to1", updateFracMethod, XposedInterface.Hooker { chain ->
                         if (!AospPanelsBridge.isCombinedQsEnabled()) return@Hooker chain.proceed()
-                        if (chain.args[1] == false) return@Hooker chain.proceed()
+                        if (chain.getArg(1) == false) return@Hooker chain.proceed()
                         val modified = chain.args.toTypedArray()
                         modified[1] = false
                         chain.proceed(modified)
@@ -979,7 +979,7 @@ internal object ColorOs17QsFixes {
                 }?.let { method ->
                     ModuleRuntime.hookFast("panels:cos17-frac-no-120f-lag", method, XposedInterface.Hooker { chain ->
                         if (!AospPanelsBridge.isCombinedQsEnabled()) return@Hooker chain.proceed()
-                        val target = (chain.args.getOrNull(0) as? Number)?.toFloat() ?: return@Hooker null
+                        val target = (chain.getArg(0) as? Number)?.toFloat() ?: return@Hooker null
                         if (target <= 0f) {
                             val raw = runCatching {
                                 (getRawFracMethod?.invoke(chain.thisObject) as? Number)?.toFloat() ?: 1f
@@ -1064,7 +1064,7 @@ internal object ColorOs17QsFixes {
                     ModuleRuntime.hookFast("panels:cos17-kg-qs-no-spring-fight", method, XposedInterface.Hooker { chain ->
                         if (!AospPanelsBridge.isCombinedQsEnabled()) return@Hooker chain.proceed()
                         val self = chain.thisObject ?: return@Hooker null
-                        val isExpanded = (chain.args.getOrNull(0) as? Boolean) == true
+                        val isExpanded = (chain.getArg(0) as? Boolean) == true
                         runCatching { setElementShowingMethod?.invoke(self, isExpanded) }
                         neutralizeKeyguardSpring(runCatching { getTransYMethod?.invoke(self) }.getOrNull())
                         null
@@ -1077,7 +1077,7 @@ internal object ColorOs17QsFixes {
                     ModuleRuntime.hookFast("panels:cos17-kg-qs-imm-no-spring", method, XposedInterface.Hooker { chain ->
                         if (!AospPanelsBridge.isCombinedQsEnabled()) return@Hooker chain.proceed()
                         val self = chain.thisObject ?: return@Hooker null
-                        val h = (chain.args.getOrNull(0) as? Number)?.toFloat() ?: 0f
+                        val h = (chain.getArg(0) as? Number)?.toFloat() ?: 0f
                         runCatching { setElementShowingMethod?.invoke(self, h > 0f) }
                         neutralizeKeyguardSpring(runCatching { getTransYMethod?.invoke(self) }.getOrNull())
                         null
@@ -1105,8 +1105,8 @@ internal object ColorOs17QsFixes {
                     ModuleRuntime.hookFast("panels:cos17-kg-qs-direct-drag", method, XposedInterface.Hooker { chain ->
                         if (!AospPanelsBridge.isCombinedQsEnabled()) return@Hooker chain.proceed()
                         val self = chain.thisObject ?: return@Hooker chain.proceed()
-                        val targetH = (chain.args.getOrNull(0) as? Number)?.toFloat() ?: return@Hooker chain.proceed()
-                        val fn2 = chain.args.getOrNull(1) ?: return@Hooker chain.proceed()
+                        val targetH = (chain.getArg(0) as? Number)?.toFloat() ?: return@Hooker chain.proceed()
+                        val fn2 = chain.getArg(1) ?: return@Hooker chain.proceed()
                         neutralizeKeyguardSpring(runCatching { getTransYMethod?.invoke(self) }.getOrNull())
                         runCatching {
                             val inv = fn2InvokeMethod ?: fn2.javaClass.methods.firstOrNull {
@@ -1123,8 +1123,8 @@ internal object ColorOs17QsFixes {
                 }?.let { method ->
                     ModuleRuntime.hookFast("panels:cos17-1to1-drag-height", method, XposedInterface.Hooker { chain ->
                         if (!AospPanelsBridge.isCombinedQsEnabled()) return@Hooker chain.proceed()
-                        val rawHeight = (chain.args.getOrNull(0) as? Number)?.toFloat() ?: return@Hooker chain.proceed()
-                        val maxDist = (chain.args.getOrNull(1) as? Number)?.toInt() ?: return@Hooker chain.proceed()
+                        val rawHeight = (chain.getArg(0) as? Number)?.toFloat() ?: return@Hooker chain.proceed()
+                        val maxDist = (chain.getArg(1) as? Number)?.toInt() ?: return@Hooker chain.proceed()
                         if (maxDist <= 0) return@Hooker 0f
                         // rawHeight is dy (negative when swiping UP to collapse shade/QS); preserve negative delta
                         rawHeight.coerceIn(-maxDist.toFloat(), maxDist.toFloat())
@@ -1136,7 +1136,7 @@ internal object ColorOs17QsFixes {
                 }?.let { method ->
                     ModuleRuntime.hookFast("panels:cos17-no-fling-threshold", method, XposedInterface.Hooker { chain ->
                         if (!AospPanelsBridge.isCombinedQsEnabled()) return@Hooker chain.proceed()
-                        val fraction = (chain.args.getOrNull(0) as? Number)?.toFloat() ?: 0f
+                        val fraction = (chain.getArg(0) as? Number)?.toFloat() ?: 0f
                         fraction > 0.5f
                     })
                 }
@@ -1147,8 +1147,8 @@ internal object ColorOs17QsFixes {
                 }?.let { method ->
                     ModuleRuntime.hookFast("panels:cos17-aosp-height-animator", method, XposedInterface.Hooker { chain ->
                         if (!AospPanelsBridge.isCombinedQsEnabled()) return@Hooker chain.proceed()
-                        val current = (chain.args.getOrNull(0) as? Number)?.toFloat() ?: return@Hooker chain.proceed()
-                        val target = (chain.args.getOrNull(1) as? Number)?.toFloat() ?: return@Hooker chain.proceed()
+                        val current = (chain.getArg(0) as? Number)?.toFloat() ?: return@Hooker chain.proceed()
+                        val target = (chain.getArg(1) as? Number)?.toFloat() ?: return@Hooker chain.proceed()
                         chain.thisObject?.let { self ->
                             runCatching {
                                 if (resetHeightAnimMethod != null) {
@@ -1405,9 +1405,9 @@ internal object ColorOs17QsFixes {
                     ModuleRuntime.hookFast("panels:cos17-marble-fling-qs", method, XposedInterface.Hooker { chain ->
                         if (!AospPanelsBridge.isCombinedQsEnabled()) return@Hooker chain.proceed()
                         val self = chain.thisObject ?: return@Hooker chain.proceed()
-                        val rawVel = (chain.args.getOrNull(0) as? Number)?.toFloat() ?: 0f
-                        val flingType = (chain.args.getOrNull(1) as? Number)?.toInt() ?: 0
-                        val isClick = (chain.args.getOrNull(3) as? Boolean) == true
+                        val rawVel = (chain.getArg(0) as? Number)?.toFloat() ?: 0f
+                        val flingType = (chain.getArg(1) as? Number)?.toInt() ?: 0
+                        val isClick = (chain.getArg(3) as? Boolean) == true
 
                         val savedInitH = runCatching { initHeightOnTouchField?.getFloat(self) }.getOrNull()
                         val expanding = flingType == 0
@@ -1434,7 +1434,7 @@ internal object ColorOs17QsFixes {
                 }?.let { method ->
                     ModuleRuntime.hookFast("panels:cos17-qs-tail-settle", method, XposedInterface.Hooker { chain ->
                         val self = chain.thisObject
-                        val ev = chain.args.getOrNull(0) as? MotionEvent
+                        val ev = chain.getArg(0) as? MotionEvent
                         if (self != null && ev != null && AospPanelsBridge.isCombinedQsEnabled()) {
                             when (ev.actionMasked) {
                                 MotionEvent.ACTION_DOWN -> {
