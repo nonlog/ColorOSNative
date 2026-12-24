@@ -1438,30 +1438,47 @@ internal object ColorOs17NotificationFixes {
         return null
     }
 
+    private class ViewStateAlphaHandles(
+        val setAlpha2: Method?,
+        val setAlpha1: Method?,
+        val getAlpha: Method?,
+        val alphaField: Field?,
+    )
+
+    private val viewStateAlphaHandlesCache = ConcurrentHashMap<Class<*>, ViewStateAlphaHandles>()
+
+    private fun resolveViewStateAlphaHandles(cls: Class<*>): ViewStateAlphaHandles {
+        return viewStateAlphaHandlesCache[cls] ?: run {
+            val m2 = cachedPublicMethod(cls, "setAlpha", 2)
+                ?.takeIf { it.parameterTypes[0] == Float::class.javaPrimitiveType }
+            val m1 = if (m2 == null) {
+                cachedPublicMethod(cls, "setAlpha", 1)
+                    ?.takeIf { it.parameterTypes[0] == Float::class.javaPrimitiveType }
+            } else null
+            val getter = cachedPublicMethod(cls, "getAlpha", 0)
+            val field = findFieldInHierarchy(cls, "mAlpha") ?: findFieldInHierarchy(cls, "alpha")
+            ViewStateAlphaHandles(m2, m1, getter, field).also { viewStateAlphaHandlesCache[cls] = it }
+        }
+    }
+
     private fun setViewStateAlpha(viewState: Any, alpha: Float) {
         runCatching {
-            val m2 = cachedPublicMethod(viewState.javaClass, "setAlpha", 2)
-            if (m2 != null && m2.parameterTypes[0] == Float::class.javaPrimitiveType) {
-                m2.invoke(viewState, alpha, "ColorOSNative")
-                return
+            val h = resolveViewStateAlphaHandles(viewState.javaClass)
+            when {
+                h.setAlpha2 != null -> h.setAlpha2.invoke(viewState, alpha, "ColorOSNative")
+                h.setAlpha1 != null -> h.setAlpha1.invoke(viewState, alpha)
+                else -> h.alphaField?.setFloat(viewState, alpha)
             }
-            val m1 = cachedPublicMethod(viewState.javaClass, "setAlpha", 1)
-            if (m1 != null && m1.parameterTypes[0] == Float::class.javaPrimitiveType) {
-                m1.invoke(viewState, alpha)
-                return
-            }
-            findFieldInHierarchy(viewState.javaClass, "mAlpha")?.setFloat(viewState, alpha)
         }
     }
 
     private fun getViewStateAlpha(viewState: Any): Float? {
         return runCatching {
-            val getter = cachedPublicMethod(viewState.javaClass, "getAlpha", 0)
-            if (getter != null) {
-                (getter.invoke(viewState) as? Number)?.toFloat()
+            val h = resolveViewStateAlphaHandles(viewState.javaClass)
+            if (h.getAlpha != null) {
+                (h.getAlpha.invoke(viewState) as? Number)?.toFloat()
             } else {
-                findFieldInHierarchy(viewState.javaClass, "mAlpha")?.getFloat(viewState)
-                    ?: findFieldInHierarchy(viewState.javaClass, "alpha")?.getFloat(viewState)
+                h.alphaField?.getFloat(viewState)
             }
         }.getOrNull()
     }
