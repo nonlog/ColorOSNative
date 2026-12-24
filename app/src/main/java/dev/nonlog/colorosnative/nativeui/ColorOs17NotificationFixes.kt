@@ -5343,9 +5343,9 @@ internal object ColorOs17NotificationFixes {
                 ModuleRuntime.hookFast("panels:cos17-no-group-badge-shadow:${method.parameterCount}", method, XposedInterface.Hooker { chain ->
                     if (!AospPanelsBridge.isNotificationCardsEnabled()) return@Hooker chain.proceed()
                     (chain.args.getOrNull(0) as? View)?.let { pill ->
-                        pill.elevation = 0f
-                        pill.translationZ = 0f
-                        pill.outlineProvider = null
+                        if (pill.elevation != 0f) pill.elevation = 0f
+                        if (pill.translationZ != 0f) pill.translationZ = 0f
+                        if (pill.outlineProvider != null) pill.outlineProvider = null
                     }
                     null
                 })
@@ -10007,6 +10007,7 @@ internal object ColorOs17NotificationFixes {
                     }?.let { method ->
                         ModuleRuntime.hookFast("panels:cos17-no-bg-canvas-radius:${cls.simpleName}", method, XposedInterface.Hooker { chain ->
                             if (!AospPanelsBridge.isNotificationCardsEnabled()) return@Hooker chain.proceed()
+                            if (chain.args[0] == 0f && chain.args[3] == 0f) return@Hooker chain.proceed()
                             val modified = chain.args.toTypedArray()
                             modified[0] = 0f
                             modified[3] = 0f
@@ -10016,15 +10017,29 @@ internal object ColorOs17NotificationFixes {
                 }
             }
 
+            val expandableViewClass = Reflect.findClassIfExists(
+                "com.android.systemui.statusbar.notification.row.ExpandableView",
+                loader
+            )
+            val expClipTopMethod = expandableViewClass?.let { cachedPublicMethod(it, "getClipTopAmount", 0) }
+            val expClipBottomMethod = expandableViewClass?.let { cachedPublicMethod(it, "getClipBottomAmount", 0) }
+            val shelfClass = Reflect.findClassIfExists(
+                "com.android.systemui.statusbar.NotificationShelf",
+                loader
+            )
+
             Reflect.findClassIfExists(
                 "com.oplus.systemui.statusbar.notification.row.OplusExpandableOutlineViewExImpl",
                 loader
             )?.let { outlineExClass ->
+                val outlineGetViewMethod = cachedPublicMethod(outlineExClass, "getView", 0)
+
                 outlineExClass.declaredMethods.firstOrNull {
                     it.name == "getRoundedRectPath" && it.parameterCount == 7
                 }?.let { method ->
                     ModuleRuntime.hookFast("panels:cos17-std-roundrect-path", method, XposedInterface.Hooker { chain ->
                         if (!AospPanelsBridge.isNotificationCardsEnabled()) return@Hooker chain.proceed()
+                        if (chain.args[6] == false) return@Hooker chain.proceed()
                         val modified = chain.args.toTypedArray()
                         modified[6] = false
                         chain.proceed(modified)
@@ -10037,23 +10052,20 @@ internal object ColorOs17NotificationFixes {
                     ModuleRuntime.hookFast("panels:cos17-no-unclipped-bg-shave", method, XposedInterface.Hooker { chain ->
                         if (!AospPanelsBridge.isNotificationCardsEnabled()) return@Hooker chain.proceed()
                         val bgView = chain.args.getOrNull(0) as? View
-                        val self = chain.thisObject
-                        val host = runCatching {
-                            (if (self != null) cachedPublicMethod(self.javaClass, "getView", 0)?.invoke(self) as? View else null)
-                                ?: (bgView?.parent as? View)
-                        }.getOrNull()
+                        val host = (bgView?.parent as? View)
+                            ?: (chain.thisObject?.let { runCatching { outlineGetViewMethod?.invoke(it) as? View }.getOrNull() })
                         if (host != null) {
-                            if (cachedSimpleName(host.javaClass) == "NotificationShelf") {
+                            if (shelfClass?.isInstance(host) == true || cachedSimpleName(host.javaClass) == "NotificationShelf") {
                                 return@Hooker false
                             }
-                            val clipTop = (runCatching {
-                                cachedPublicMethod(host.javaClass, "getClipTopAmount", 0)?.invoke(host) as? Number
-                            }.getOrNull())?.toInt() ?: 0
-                            val clipBottom = (runCatching {
-                                cachedPublicMethod(host.javaClass, "getClipBottomAmount", 0)?.invoke(host) as? Number
-                            }.getOrNull())?.toInt() ?: 0
-                            if (clipTop <= 0 && clipBottom <= 0) {
-                                return@Hooker false
+                            if (expandableViewClass?.isInstance(host) == true) {
+                                val clipTop = (runCatching { expClipTopMethod?.invoke(host) as? Number }.getOrNull())?.toInt() ?: 0
+                                if (clipTop <= 0) {
+                                    val clipBottom = (runCatching { expClipBottomMethod?.invoke(host) as? Number }.getOrNull())?.toInt() ?: 0
+                                    if (clipBottom <= 0) {
+                                        return@Hooker false
+                                    }
+                                }
                             }
                         }
                         chain.proceed()
