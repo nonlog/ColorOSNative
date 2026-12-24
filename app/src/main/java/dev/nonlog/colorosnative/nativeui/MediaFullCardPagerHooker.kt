@@ -516,7 +516,7 @@ internal object MediaFullCardPagerHooker {
                         deoptimizeSafe(fgContentMethod)
                         ModuleRuntime.hookFast("panels:media-fg-multi-track", fgContentMethod, XposedInterface.Hooker { chain ->
                             if (!AospPanelsBridge.isPanelFeatureEnabled("media")) return@Hooker chain.proceed()
-                            val vm = chain.args.getOrNull(vmIdx)
+                            val vm = chain.getArg(vmIdx)
                             val multi = resolveCardCount(vm) > 1
                             val prev = multiCardInsetActive.get()
                             multiCardInsetActive.set(multi)
@@ -537,7 +537,7 @@ internal object MediaFullCardPagerHooker {
                         deoptimizeSafe(metaMethod)
                         ModuleRuntime.hookFast("panels:media-meta-multi-inset", metaMethod, XposedInterface.Hooker { chain ->
                             if (multiCardInsetActive.get() == true && AospPanelsBridge.isPanelFeatureEnabled("media")) {
-                                val origMod = chain.args.getOrNull(modIdx)
+                                val origMod = chain.getArg(modIdx)
                                 if (origMod != null) {
                                     val padded = runCatching {
                                         paddingDefaultMethod.invoke(null, origMod, 28.0f, 0.0f, 0.0f, 0.0f, 14, null)
@@ -566,7 +566,7 @@ internal object MediaFullCardPagerHooker {
                         deoptimizeSafe(ppMethod)
                         ModuleRuntime.hookFast("panels:media-playpause-multi-inset", ppMethod, XposedInterface.Hooker { chain ->
                             if (multiCardInsetActive.get() == true && AospPanelsBridge.isPanelFeatureEnabled("media")) {
-                                val origMod = chain.args.getOrNull(modIdx) ?: modifierCompanion
+                                val origMod = chain.getArg(modIdx) ?: modifierCompanion
                                 val padded = runCatching {
                                     paddingDefaultMethod.invoke(null, origMod, 0.0f, 0.0f, 28.0f, 0.0f, 11, null)
                                 }.getOrNull()

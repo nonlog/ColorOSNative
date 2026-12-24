@@ -368,7 +368,7 @@ internal object NativeClipboardHooker {
                 deoptimizeSafe(m)
                 ModuleRuntime.hookFast("clipboard:cos17-init-action-chips", m, XposedInterface.Hooker { chain ->
                     if (!enabled()) return@Hooker chain.proceed()
-                    runCatching { viewCtxField?.set(chain.thisObject, chain.args.getOrNull(0)) }
+                    runCatching { viewCtxField?.set(chain.thisObject, chain.getArg(0)) }
                     null
                 })
                 count++
@@ -385,7 +385,7 @@ internal object NativeClipboardHooker {
                 ModuleRuntime.hookFast("clipboard:cos17-style-remote-action-chip", m, XposedInterface.Hooker { chain ->
                     val chip = chain.proceed() as? View ?: return@Hooker null
                     if (enabled()) {
-                        val action = chain.args.getOrNull(1) as? RemoteAction
+                        val action = chain.getArg(1) as? RemoteAction
                         val actionIcon = runCatching { action?.icon?.loadDrawable(chip.context)?.mutate() }.getOrNull()
                         styleActionChip(chip, ChipKind.REMOTE_ACTION, actionIcon)
                     }
@@ -404,7 +404,7 @@ internal object NativeClipboardHooker {
             deoptimizeSafe(m)
             ModuleRuntime.hookFast("clipboard:cos17-outside-touch-track", m, XposedInterface.Hooker { chain ->
                 if (enabled()) {
-                    val ev = chain.args.getOrNull(0) as? MotionEvent
+                    val ev = chain.getArg(0) as? MotionEvent
                     if (ev != null && ev.actionMasked == MotionEvent.ACTION_DOWN) {
                         lastOutsideMonitorDownRawX = ev.rawX
                         lastOutsideMonitorDownRawY = ev.rawY
@@ -423,8 +423,8 @@ internal object NativeClipboardHooker {
                 deoptimizeSafe(m)
                 ModuleRuntime.hookFast("clipboard:cos17-remote-copy-quickshare", m, XposedInterface.Hooker { chain ->
                     if (!enabled()) return@Hooker chain.proceed()
-                    val clipData = chain.args.getOrNull(0) as? ClipData
-                    val ctx = chain.args.getOrNull(1) as? Context ?: return@Hooker chain.proceed()
+                    val clipData = chain.getArg(0) as? ClipData
+                    val ctx = chain.getArg(1) as? Context ?: return@Hooker chain.proceed()
                     val qsIntent = runCatching {
                         val comp = ComponentName(
                             "com.google.android.gms",
@@ -650,7 +650,7 @@ internal object NativeClipboardHooker {
                 ModuleRuntime.hookFast("clipboard:cos17-view-minimized", m, XposedInterface.Hooker { chain ->
                     val res = chain.proceed()
                     val v = chain.thisObject as? ViewGroup
-                    val min = chain.args.getOrNull(0) as? Boolean ?: false
+                    val min = chain.getArg(0) as? Boolean ?: false
                     if (v != null && enabled()) {
                         val actionContainer = runCatching { fActionContainer?.get(v) as? LinearLayout }.getOrNull()
                         val scrollHost = (actionContainer?.parent as? View)?.takeIf { it !== v }
@@ -797,8 +797,8 @@ internal object NativeClipboardHooker {
                     ModuleRuntime.hookFast("clipboard:cos17-ctrl-" + m.name, m, XposedInterface.Hooker { chain ->
                         if (enabled()) {
                             val ctrl = chain.thisObject
-                            val evName = (chain.args.getOrNull(0) as? Enum<*>)?.name
-                            val actionIntent = chain.args.getOrNull(1) as? Intent
+                            val evName = (chain.getArg(0) as? Enum<*>)?.name
+                            val actionIntent = chain.getArg(1) as? Intent
                             if (evName == "CLIPBOARD_OVERLAY_TAP_OUTSIDE") {
                                 val view = runCatching { fView?.get(ctrl) as? ViewGroup }.getOrNull()
                                 val ageMs = SystemClock.uptimeMillis() - lastOutsideMonitorDownUptimeMs
@@ -827,7 +827,7 @@ internal object NativeClipboardHooker {
                         val res = chain.proceed()
                         if (enabled()) {
                             val ctrl = chain.thisObject
-                            val insets = chain.args.getOrNull(0) as? WindowInsets
+                            val insets = chain.getArg(0) as? WindowInsets
                             val wasMin = runCatching { fIsMinimized?.getBoolean(ctrl) == true }.getOrDefault(false)
                             if (ctrl != null && insets != null && wasMin &&
                                 insets.getInsets(WindowInsets.Type.ime()).bottom <= 0
