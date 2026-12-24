@@ -8815,16 +8815,17 @@ internal object ColorOs17NotificationFixes {
             )?.declaredMethods?.firstOrNull {
                 it.name == "animateToFinalPosition" && it.parameterCount == 1
             }?.let { method ->
+                val oneFArg = arrayOf<Any?>(1.0f)
                 ModuleRuntime.hookFast("panels:cos17-clamp-touch-spring", method, XposedInterface.Hooker { chain ->
                     val self = chain.thisObject
-                    val target = (chain.args.getOrNull(0) as? Number)?.toFloat()
+                    val target = (chain.getArg(0) as? Number)?.toFloat()
                     if (self != null &&
                         target != null &&
                         target < 1.0f &&
                         AospPanelsBridge.isNotificationCardsEnabled() &&
                         touchScaleAnimators.containsKey(self)
                     ) {
-                        chain.proceed(arrayOf<Any?>(1.0f))
+                        chain.proceed(oneFArg)
                     } else {
                         chain.proceed()
                     }
@@ -8832,6 +8833,7 @@ internal object ColorOs17NotificationFixes {
             }
 
             // 3. Suppress ColorOS flat gray click alpha overlay
+            val zeroIntArg = arrayOf<Any?>(0)
             Reflect.findClassIfExists(
                 "com.oplus.systemui.statusbar.notification.row.NotificationBackgroundViewExtImp",
                 loader
@@ -8839,8 +8841,8 @@ internal object ColorOs17NotificationFixes {
                 it.name == "setClickEffectAlpha" && it.parameterCount == 1
             }?.forEach { method ->
                 ModuleRuntime.hookFast("panels:cos17-no-click-alpha", method, XposedInterface.Hooker { chain ->
-                    if (AospPanelsBridge.isNotificationCardsEnabled()) {
-                        chain.proceed(arrayOf<Any?>(0))
+                    if (AospPanelsBridge.isNotificationCardsEnabled() && chain.getArg(0) != 0) {
+                        chain.proceed(zeroIntArg)
                     } else {
                         chain.proceed()
                     }
@@ -8878,7 +8880,7 @@ internal object ColorOs17NotificationFixes {
             dispatchTouch?.let { method ->
                 ModuleRuntime.hookFast("panels:cos17-row-ripple-touch", method, XposedInterface.Hooker { chain ->
                     val view = chain.thisObject as? View
-                    val ev = chain.args.getOrNull(0) as? MotionEvent
+                    val ev = chain.getArg(0) as? MotionEvent
                     if (view != null && ev != null && rowClass.isInstance(view) && AospPanelsBridge.isNotificationCardsEnabled()) {
                         val hitControl = if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
                             hitsInteractiveChildControl(view, ev.x, ev.y)
@@ -8913,8 +8915,8 @@ internal object ColorOs17NotificationFixes {
                     ModuleRuntime.hookFast("panels:cos17-click-ripple-bridge:${method.declaringClass.simpleName}:${method.parameterCount}", method, XposedInterface.Hooker { chain ->
                         val res = chain.proceed()
                         if (AospPanelsBridge.isNotificationCardsEnabled()) {
-                            val target = chain.args.getOrNull(0) as? View
-                            val reverse = chain.args.getOrNull(1) as? Boolean
+                            val target = chain.getArg(0) as? View
+                            val reverse = chain.getArg(1) as? Boolean
                             if (target != null && reverse != null && rowClass.isInstance(target)) {
                                 AospPanelsBridge.onSystemClickAnimation(target, reverse)
                             }
@@ -9562,7 +9564,7 @@ internal object ColorOs17NotificationFixes {
                 ModuleRuntime.hookFast("panels:cos17-magnetic-state-corners", stateMethod, XposedInterface.Hooker { chain ->
                     val res = chain.proceed()
                     val mgr = chain.thisObject ?: return@Hooker res
-                    val stateName = chain.args.getOrNull(0)?.toString().orEmpty()
+                    val stateName = chain.getArg(0)?.toString().orEmpty()
                     AospPanelsBridge.setMagneticManagerActive(true)
                     if (stateName == "DETACHED") {
                         AospPanelsBridge.setMagneticDetachedRow(resolveSwipedRow(mgr))
@@ -9591,7 +9593,7 @@ internal object ColorOs17NotificationFixes {
                         if (!AospPanelsBridge.isNotificationCardsEnabled()) {
                             return@Hooker chain.proceed()
                         }
-                        val tokenName = chain.args.getOrNull(0)?.toString().orEmpty()
+                        val tokenName = chain.getArg(0)?.toString().orEmpty()
                         if (tokenName != "DRAG_INDICATOR_CONTINUOUS" && tokenName != "SWIPE_THRESHOLD_INDICATOR") {
                             return@Hooker chain.proceed()
                         }
@@ -9600,7 +9602,7 @@ internal object ColorOs17NotificationFixes {
                             ?: runCatching {
                                 AospPanelsBridge.hostApplicationContext()?.getSystemService(Vibrator::class.java)
                             }.getOrNull()
-                        if (playMagneticTokenHaptic(vib, tokenName, chain.args.getOrNull(1))) {
+                        if (playMagneticTokenHaptic(vib, tokenName, chain.getArg(1))) {
                             return@Hooker null
                         }
                         chain.proceed()
@@ -9707,7 +9709,7 @@ internal object ColorOs17NotificationFixes {
                         val realMag = activeMagneticRowManager ?: return@Hooker chain.proceed()
                         val dismissCheck = magneticIsDismissibleMethod ?: return@Hooker chain.proceed()
                         val helper = chain.thisObject ?: return@Hooker chain.proceed()
-                        val ev = chain.args.getOrNull(0) as? MotionEvent ?: return@Hooker false
+                        val ev = chain.getArg(0) as? MotionEvent ?: return@Hooker false
                         val touched = touchedViewField?.get(helper) as? View ?: return@Hooker false
                         if (!rowClass.isInstance(touched)) return@Hooker chain.proceed()
                         if (ev.actionMasked != MotionEvent.ACTION_UP) return@Hooker false
@@ -9862,7 +9864,7 @@ internal object ColorOs17NotificationFixes {
                     ) {
                         return@Hooker stockHit
                     }
-                    val y = (chain.args.getOrNull(0) as? Number)?.toFloat() ?: return@Hooker (stockHit ?: row)
+                    val y = (chain.getArg(0) as? Number)?.toFloat() ?: return@Hooker (stockHit ?: row)
                     val container = runCatching { rowChildrenContainerHitField?.get(row) as? ViewGroup }.getOrNull()
                         ?: return@Hooker (stockHit ?: row)
                     if (container.visibility != View.VISIBLE) {
@@ -9958,7 +9960,7 @@ internal object ColorOs17NotificationFixes {
                 }?.let { dirMethod ->
                     ModuleRuntime.hookFast("panels:cos17-swipe-both-directions", dirMethod, XposedInterface.Hooker { chain ->
                         if (AospPanelsBridge.isNotificationCardsEnabled() && canDismissMethod != null && chain.thisObject != null) {
-                            canDismissMethod.invoke(chain.thisObject, chain.args.getOrNull(0))
+                            canDismissMethod.invoke(chain.thisObject, chain.getArg(0))
                         } else {
                             chain.proceed()
                         }
@@ -9973,7 +9975,7 @@ internal object ColorOs17NotificationFixes {
                             return@Hooker chain.proceed()
                         }
                         val cb = chain.thisObject
-                        val ev = chain.args.getOrNull(0) as? MotionEvent
+                        val ev = chain.getArg(0) as? MotionEvent
                         // Clear stale mMenuExposedView before stock line 230 promotes childAtPosition -> notificationParent
                         if (cb != null && outerCtrlField != null) {
                             runCatching {
@@ -10040,7 +10042,7 @@ internal object ColorOs17NotificationFixes {
                         if (!AospPanelsBridge.isNotificationCardsEnabled()) {
                             return@Hooker chain.proceed()
                         }
-                        val rowArg = chain.args.getOrNull(0) as? View ?: return@Hooker chain.proceed()
+                        val rowArg = chain.getArg(0) as? View ?: return@Hooker chain.proceed()
                         val parent = if (rowClass.isInstance(rowArg)) {
                             runCatching { rowNotifParentHitField?.get(rowArg) as? View }.getOrNull()
                         } else null
@@ -10074,10 +10076,10 @@ internal object ColorOs17NotificationFixes {
                 }?.let { menuSwipeMethod ->
                     ModuleRuntime.hookFast("panels:cos17-magnetic-menu-swipe-fallback", menuSwipeMethod, XposedInterface.Hooker { chain ->
                         val helper = chain.thisObject
-                        val ev = chain.args.getOrNull(0) as? MotionEvent
-                        val view = chain.args.getOrNull(1) as? View
-                        val vel = (chain.args.getOrNull(2) as? Number)?.toFloat() ?: 0f
-                        val menuPlugin = chain.args.getOrNull(3)
+                        val ev = chain.getArg(0) as? MotionEvent
+                        val view = chain.getArg(1) as? View
+                        val vel = (chain.getArg(2) as? Number)?.toFloat() ?: 0f
+                        val menuPlugin = chain.getArg(3)
                         if (helper != null && ev != null && view != null &&
                             AospPanelsBridge.isNotificationCardsEnabled() &&
                             rowClass.isInstance(view)
