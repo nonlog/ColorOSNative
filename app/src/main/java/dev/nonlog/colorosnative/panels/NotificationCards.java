@@ -1572,6 +1572,9 @@ final class NotificationCards {
             card4.cornerTransition.target(card4.joined, jUptimeMillis, animateJoin);
             try {
                 card4.updateCorners(jUptimeMillis);
+                if (card4.cachedIsSummary) {
+                    AospPanelsBridge.syncExpandedGroupHeaderTopRadius(card4.row, card4.radii[0]);
+                }
                 if (card4.cornerTransition.isRunning(jUptimeMillis)
                         || card4.nativeCornerTransition.isRunning(jUptimeMillis)) {
                     anyRowMoving = true;

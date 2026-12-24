@@ -1016,23 +1016,46 @@ object AospPanelsBridge {
                 val outerR = 24f * density
                 val innerR = 4f * density
                 val topR = if (joinTop) innerR else outerR
-                val cur = dr.cornerRadii
-                if (cur == null || cur.size < 8 || cur[0] != topR || cur[4] != innerR) {
-                    val desired = floatArrayOf(topR, topR, topR, topR, innerR, innerR, innerR, innerR)
-                    dr.cornerRadii = desired
-                    if (dr is FrostedBlurGradientDrawable) {
-                        dr.applyManagedStyle(
-                            blurRadiusPx = cardBlurRadiusPx(hdr.context),
-                            fillColor = resolveFrostedCardTintColor(hdr.context, onKeyguard = isRowOnKeyguard(summaryRow)),
-                            radiusPx = topR,
-                            blurLayerOpacity = 1.0f,
-                        )
-                        dr.cornerRadii = desired
-                    }
-                    dr.invalidateSelf()
-                    hdr.invalidate()
-                }
+                applyExpandedGroupHeaderTopRadius(summaryRow, hdr, dr, topR, innerR)
             }
+        }
+    }
+
+    @JvmStatic
+    fun syncExpandedGroupHeaderTopRadius(summaryRow: View?, topRadiusPx: Float) {
+        if (summaryRow == null || !topRadiusPx.isFinite()) return
+        val active = activeExpandedGroupHeaders[summaryRow] ?: return
+        val hdr = active.first.get() ?: return
+        val dr = active.second.get() ?: return
+        if (!hdr.isAttachedToWindow) return
+        val density = hdr.resources.displayMetrics.density
+        val innerR = 4f * density
+        val clampedTop = topRadiusPx.coerceIn(innerR, 28f * density)
+        applyExpandedGroupHeaderTopRadius(summaryRow, hdr, dr, clampedTop, innerR)
+    }
+
+    private fun applyExpandedGroupHeaderTopRadius(
+        summaryRow: View,
+        hdr: View,
+        dr: GradientDrawable,
+        topR: Float,
+        innerR: Float,
+    ) {
+        val cur = dr.cornerRadii
+        if (cur == null || cur.size < 8 || abs(cur[0] - topR) > 0.25f || abs(cur[4] - innerR) > 0.25f) {
+            val desired = floatArrayOf(topR, topR, topR, topR, innerR, innerR, innerR, innerR)
+            dr.cornerRadii = desired
+            if (dr is FrostedBlurGradientDrawable) {
+                dr.applyManagedStyle(
+                    blurRadiusPx = cardBlurRadiusPx(hdr.context),
+                    fillColor = resolveFrostedCardTintColor(hdr.context, onKeyguard = isRowOnKeyguard(summaryRow)),
+                    radiusPx = topR,
+                    blurLayerOpacity = 1.0f,
+                )
+                dr.cornerRadii = desired
+            }
+            dr.invalidateSelf()
+            hdr.invalidate()
         }
     }
 

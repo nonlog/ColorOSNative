@@ -296,8 +296,11 @@ final class CombinedEditorTiles {
         Session session = this.session;
         boolean usingWarmFallback = false;
         if (session == null || session.catalog == null) {
-            session = this.warmFallbackSession;
-            usingWarmFallback = true;
+            Session fb = this.warmFallbackSession;
+            if (fb != null && fb.catalog != null && AospPanelsBridge.isCombinedQsEnabled() && fb.userId == this.warmUser && this.warmConfig != null && fb.context != null && fb.context.getResources().getConfiguration().diff(this.warmConfig) == 0) {
+                session = fb;
+                usingWarmFallback = true;
+            }
         }
         if (session == null || session.catalog == null || (!usingWarmFallback && !session.current())) {
             return chain.proceed();
