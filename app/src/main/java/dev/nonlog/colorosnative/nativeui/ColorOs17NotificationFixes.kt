@@ -1966,7 +1966,7 @@ internal object ColorOs17NotificationFixes {
                     lstcClass.declaredConstructors.forEachIndexed { idx, ctor ->
                         ModuleRuntime.hookFast("panels:cos17-lstc-ctor:$idx", ctor, XposedInterface.Hooker { chain ->
                             val res = chain.proceed()
-                            chain.thisObject?.let { latestLsShadeTransitionRef = WeakReference(it) }
+                            chain.thisObject?.let { if (latestLsShadeTransitionRef?.get() !== it) latestLsShadeTransitionRef = WeakReference(it) }
                             res
                         })
                     }
@@ -2362,7 +2362,7 @@ internal object ColorOs17NotificationFixes {
                     if (!AospPanelsBridge.isNotificationCardsEnabled()) return
                     (shelf.parent as? ViewGroup)?.let { parentGroup ->
                         if (lastNsslRef?.get() !== parentGroup) {
-                            lastNsslRef = WeakReference(parentGroup)
+                            if (lastNsslRef?.get() !== parentGroup) lastNsslRef = WeakReference(parentGroup)
                         }
                     }
                     val density = shelf.resources.displayMetrics.density
@@ -11478,7 +11478,7 @@ internal object ColorOs17NotificationFixes {
     private fun syncFooterForLockscreenTransition(footer: View?) {
         if (footer == null || !AospPanelsBridge.isNotificationCardsEnabled()) return
         if (latestFooterViewRef?.get() !== footer) {
-            latestFooterViewRef = WeakReference(footer)
+            if (latestFooterViewRef?.get() !== footer) latestFooterViewRef = WeakReference(footer)
         }
         val targetAlpha = when {
             latestLsAnimatingToCollapse -> 0f

@@ -716,16 +716,16 @@ internal object NativeClipboardHooker {
                 }
             }
 
+            val tmpHitLoc = IntArray(2)
             fun isTouchInsideOverlayInteractiveBounds(overlayView: ViewGroup, rawX: Float, rawY: Float): Boolean {
                 val pad = dp(overlayView, 14f)
                 val rx = rawX.roundToInt()
                 val ry = rawY.roundToInt()
-                val loc = IntArray(2)
                 fun hitView(v: View?): Boolean {
                     if (v == null || v.visibility != View.VISIBLE || v.width <= 0 || v.height <= 0) return false
-                    v.getLocationOnScreen(loc)
-                    val r = Rect(loc[0] - pad, loc[1] - pad, loc[0] + v.width + pad, loc[1] + v.height + pad)
-                    return r.contains(rx, ry)
+                    v.getLocationOnScreen(tmpHitLoc)
+                    return rx >= tmpHitLoc[0] - pad && rx < tmpHitLoc[0] + v.width + pad &&
+                        ry >= tmpHitLoc[1] - pad && ry < tmpHitLoc[1] + v.height + pad
                 }
                 val actionContainer = runCatching { fActionContainer?.get(overlayView) as? LinearLayout }.getOrNull()
                 val scrollHost = (actionContainer?.parent as? View)?.takeIf { it !== overlayView }
