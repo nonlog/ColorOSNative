@@ -2673,7 +2673,9 @@ internal object ColorOs17NotificationFixes {
                         if (abs(shelf.width - desiredW) > 2 || compactW > 0) {
                             runCatching { setActualWidthMethod?.invoke(shelf, desiredW.toFloat()) }
                         }
-                        runCatching { setActualHeightMethod?.invoke(shelf, targetH) }
+                        if (shelf.height != targetH) {
+                            runCatching { setActualHeightMethod?.invoke(shelf, targetH) }
+                        }
                     }
                     if (bgNormal != null) {
                         val desiredBgW = if (compactW > 0) compactW else ViewGroup.LayoutParams.MATCH_PARENT
@@ -2754,18 +2756,8 @@ internal object ColorOs17NotificationFixes {
                 val rowShelfIconCache = Collections.synchronizedMap(WeakHashMap<View, WeakReference<ImageView>>())
                 val keyguardShelfTargetY = Collections.synchronizedMap(WeakHashMap<View, Float>())
 
-                fun extractRowSbn(row: View): android.service.notification.StatusBarNotification? {
-                    val adapter = runCatching { cachedPublicMethod(row.javaClass, "getEntryAdapter", 0)?.invoke(row) }.getOrNull()
-                    val entry = runCatching {
-                        cachedPublicMethod(row.javaClass, "getEntry", 0)?.invoke(row)
-                            ?: getObjectFieldInHierarchy(row, "mEntry")
-                            ?: adapter?.let { getObjectFieldInHierarchy(it, "entry") ?: getObjectFieldInHierarchy(it, "mEntry") }
-                    }.getOrNull()
-                    return runCatching {
-                        (entry?.let { cachedPublicMethod(it.javaClass, "getSbn", 0)?.invoke(it) as? android.service.notification.StatusBarNotification })
-                            ?: (adapter?.let { cachedPublicMethod(it.javaClass, "getSbn", 0)?.invoke(it) as? android.service.notification.StatusBarNotification })
-                    }.getOrNull()
-                }
+                fun extractRowSbn(row: View): android.service.notification.StatusBarNotification? =
+                    extractNotificationSbn(row)
 
                 fun unpackAggregateOrRow(row: View): List<View> {
                     val sbn = extractRowSbn(row)
@@ -3000,27 +2992,57 @@ internal object ColorOs17NotificationFixes {
                     return if (themed != null && themed != 0) (themed or -0x1000000) else fallback
                 }
 
+                var ambRowCls: Class<*>? = null
+                var ambRowGetAdapter: Method? = null
+                var ambRowGetEntry: Method? = null
+                var ambRowEntryField: Field? = null
+                var ambAdapterCls: Class<*>? = null
+                var ambAdapterIsAmbient: Method? = null
+                var ambEntryCls: Class<*>? = null
+                var ambEntryIsAmbient: Method? = null
+                var ambEntryGetRanking: Method? = null
+                var ambEntryRankingField: Field? = null
+                var ambRankingCls: Class<*>? = null
+                var ambRankingIsAmbient: Method? = null
+
                 fun isRowAmbientMinimized(row: View): Boolean {
                     return runCatching {
-                        val adapter = cachedPublicMethod(row.javaClass, "getEntryAdapter", 0)?.invoke(row)
-                        if (adapter != null) {
-                            (cachedPublicMethod(adapter.javaClass, "isAmbient", 0)?.invoke(adapter) as? Boolean)?.let {
-                                return@runCatching it
-                            }
+                        val rCls = row.javaClass
+                        if (rCls !== ambRowCls) {
+                            ambRowGetAdapter = cachedPublicMethod(rCls, "getEntryAdapter", 0)
+                            ambRowGetEntry = cachedPublicMethod(rCls, "getEntry", 0)
+                            ambRowEntryField = findFieldInHierarchy(rCls, "mEntry")
+                            ambRowCls = rCls
                         }
-                        val entry = cachedPublicMethod(row.javaClass, "getEntry", 0)?.invoke(row)
-                            ?: getObjectFieldInHierarchy(row, "mEntry")
+                        val adapter = ambRowGetAdapter?.invoke(row)
+                        if (adapter != null) {
+                            val aCls = adapter.javaClass
+                            if (aCls !== ambAdapterCls) {
+                                ambAdapterIsAmbient = cachedPublicMethod(aCls, "isAmbient", 0)
+                                ambAdapterCls = aCls
+                            }
+                            (ambAdapterIsAmbient?.invoke(adapter) as? Boolean)?.let { return@runCatching it }
+                        }
+                        val entry = ambRowGetEntry?.invoke(row)
+                            ?: ambRowEntryField?.get(row)
                             ?: adapter?.let { getObjectFieldInHierarchy(it, "entry") ?: getObjectFieldInHierarchy(it, "mEntry") }
                         if (entry != null) {
-                            (cachedPublicMethod(entry.javaClass, "isAmbient", 0)?.invoke(entry) as? Boolean)?.let {
-                                return@runCatching it
+                            val eCls = entry.javaClass
+                            if (eCls !== ambEntryCls) {
+                                ambEntryIsAmbient = cachedPublicMethod(eCls, "isAmbient", 0)
+                                ambEntryGetRanking = cachedPublicMethod(eCls, "getRanking", 0)
+                                ambEntryRankingField = findFieldInHierarchy(eCls, "mRanking")
+                                ambEntryCls = eCls
                             }
-                            val ranking = cachedPublicMethod(entry.javaClass, "getRanking", 0)?.invoke(entry)
-                                ?: getObjectFieldInHierarchy(entry, "mRanking")
+                            (ambEntryIsAmbient?.invoke(entry) as? Boolean)?.let { return@runCatching it }
+                            val ranking = ambEntryGetRanking?.invoke(entry) ?: ambEntryRankingField?.get(entry)
                             if (ranking != null) {
-                                (cachedPublicMethod(ranking.javaClass, "isAmbient", 0)?.invoke(ranking) as? Boolean)?.let {
-                                    return@runCatching it
+                                val rkCls = ranking.javaClass
+                                if (rkCls !== ambRankingCls) {
+                                    ambRankingIsAmbient = cachedPublicMethod(rkCls, "isAmbient", 0)
+                                    ambRankingCls = rkCls
                                 }
+                                (ambRankingIsAmbient?.invoke(ranking) as? Boolean)?.let { return@runCatching it }
                             }
                         }
                         false
