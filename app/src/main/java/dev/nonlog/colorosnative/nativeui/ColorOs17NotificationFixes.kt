@@ -756,33 +756,64 @@ internal object ColorOs17NotificationFixes {
         return runCatching { f.get(target) }.getOrNull()
     }
 
+    private class GroupTransitionRowHandles(
+        val isGroupExpChanging: Method?,
+        val groupExpChangingField: Field?,
+        val rowExField: Field?,
+        val extField: Field?,
+        val userExpandingField: Field?,
+        val userSwipingField: Field?,
+    )
+
+    private val groupTransRowHandlesCache = ConcurrentHashMap<Class<*>, GroupTransitionRowHandles>()
+    private val rowExAnimMethodCache = ConcurrentHashMap<Class<*>, Method>()
+    private val containerSwipingFieldCache = ConcurrentHashMap<Class<*>, Field>()
+
     private fun isGroupTransitioning(summaryRow: View?, container: View?): Boolean {
         if (summaryRow != null) {
+            val rowCls = summaryRow.javaClass
+            val h = groupTransRowHandlesCache[rowCls] ?: GroupTransitionRowHandles(
+                isGroupExpChanging = cachedPublicMethod(rowCls, "isGroupExpansionChanging", 0),
+                groupExpChangingField = findFieldInHierarchy(rowCls, "mGroupExpansionChanging"),
+                rowExField = findFieldInHierarchy(rowCls, "mRowEx"),
+                extField = findFieldInHierarchy(rowCls, "mExt"),
+                userExpandingField = findFieldInHierarchy(rowCls, "mUserExpanding"),
+                userSwipingField = findFieldInHierarchy(rowCls, "mIsUserSwipingToExpandRow"),
+            ).also { groupTransRowHandlesCache[rowCls] = it }
+
             val expChanging = runCatching {
-                (cachedPublicMethod(summaryRow.javaClass, "isGroupExpansionChanging", 0)?.invoke(summaryRow) as? Boolean)
-                    ?: (findFieldInHierarchy(summaryRow.javaClass, "mGroupExpansionChanging")?.getBoolean(summaryRow))
+                (h.isGroupExpChanging?.invoke(summaryRow) as? Boolean)
+                    ?: h.groupExpChangingField?.getBoolean(summaryRow)
             }.getOrNull() ?: false
             if (expChanging) return true
             val animRunning = runCatching {
-                val rowEx = getObjectFieldInHierarchy(summaryRow, "mRowEx")
-                    ?: getObjectFieldInHierarchy(summaryRow, "mExt")
-                rowEx != null && (cachedPublicMethod(rowEx.javaClass, "isChildrenExpandedAnimating", 0)?.invoke(rowEx) as? Boolean) == true
+                val rowEx = h.rowExField?.get(summaryRow) ?: h.extField?.get(summaryRow)
+                if (rowEx != null) {
+                    val exCls = rowEx.javaClass
+                    val animM = rowExAnimMethodCache[exCls]
+                        ?: (cachedPublicMethod(exCls, "isChildrenExpandedAnimating", 0) ?: NO_METHOD_SENTINEL).also {
+                            rowExAnimMethodCache[exCls] = it
+                        }
+                    animM !== NO_METHOD_SENTINEL && (animM.invoke(rowEx) as? Boolean) == true
+                } else false
             }.getOrNull() ?: false
             if (animRunning) return true
-            val userExp = runCatching {
-                findFieldInHierarchy(summaryRow.javaClass, "mUserExpanding")?.getBoolean(summaryRow)
-            }.getOrNull() ?: false
-            if (userExp) return true
-            val userSwiping = runCatching {
-                findFieldInHierarchy(summaryRow.javaClass, "mIsUserSwipingToExpandRow")?.getBoolean(summaryRow)
-            }.getOrNull() ?: false
-            if (userSwiping) return true
+            if (h.userExpandingField != null && runCatching { h.userExpandingField.getBoolean(summaryRow) }.getOrDefault(false)) {
+                return true
+            }
+            if (h.userSwipingField != null && runCatching { h.userSwipingField.getBoolean(summaryRow) }.getOrDefault(false)) {
+                return true
+            }
         }
         if (container != null) {
-            val containerSwiping = runCatching {
-                findFieldInHierarchy(container.javaClass, "mIsUserSwipingToExpandRow")?.getBoolean(container)
-            }.getOrNull() ?: false
-            if (containerSwiping) return true
+            val cCls = container.javaClass
+            val f = containerSwipingFieldCache[cCls]
+                ?: (findFieldInHierarchy(cCls, "mIsUserSwipingToExpandRow") ?: NO_FIELD_SENTINEL).also {
+                    containerSwipingFieldCache[cCls] = it
+                }
+            if (f !== NO_FIELD_SENTINEL && runCatching { f.getBoolean(container) }.getOrDefault(false)) {
+                return true
+            }
         }
         return false
     }
