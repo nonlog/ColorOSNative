@@ -372,6 +372,10 @@ internal object ColorOs17NotificationFixes {
     private val EMPTY_INT_ARRAY = IntArray(0)
     private val SHELF_TINT_DARK = ColorStateList.valueOf(0xFFE1E3E3.toInt())
     private val SHELF_TINT_LIGHT = ColorStateList.valueOf(0xFF191C1C.toInt())
+    private val RIPPLE_CSL_DARK = ColorStateList.valueOf(0x33FFFFFF)
+    private val RIPPLE_CSL_LIGHT = ColorStateList.valueOf(0x22000000)
+    private val styledExpandIcons = Collections.synchronizedMap(WeakHashMap<ImageView, Int>())
+    private val styledFooterButtons = Collections.synchronizedMap(WeakHashMap<View, Long>())
     private val declaredFieldsMapCache = ConcurrentHashMap<Class<*>, Map<String, Field>>()
     private val hierarchyFieldCache = ConcurrentHashMap<Class<*>, ConcurrentHashMap<String, Field>>()
     private val classMethodCache0 = ConcurrentHashMap<Class<*>, ConcurrentHashMap<String, Method>>()
@@ -11019,9 +11023,10 @@ internal object ColorOs17NotificationFixes {
                     }
                     val hasNumberBadge = numTv != null && numTv.visibility == View.VISIBLE && !numTv.text.isNullOrBlank()
 
-                    val minWPx = dp(pillView, 26f)
-                    val hPx = dp(pillView, 18f)
-                    val padX = if (hasNumberBadge) dp(pillView, 6f) else 0
+                    val pillD = pillView.resources.displayMetrics.density
+                    val minWPx = (26f * pillD).toInt()
+                    val hPx = (18f * pillD).toInt()
+                    val padX = if (hasNumberBadge) (6f * pillD).toInt() else 0
                     if (pillView is LinearLayout && pillView.gravity != Gravity.CENTER) {
                         pillView.gravity = Gravity.CENTER
                     }
@@ -11032,7 +11037,7 @@ internal object ColorOs17NotificationFixes {
                     }
                     (pillView.layoutParams as? ViewGroup.MarginLayoutParams)?.let { lp ->
                         val targetW = if (hasNumberBadge) ViewGroup.LayoutParams.WRAP_CONTENT else minWPx
-                        val marginStart = dp(pillView, 2f)
+                        val marginStart = (2f * pillD).toInt()
                         if (lp.width != targetW || lp.height != hPx || lp.marginStart != marginStart) {
                             lp.width = targetW
                             lp.height = hPx
@@ -11048,8 +11053,7 @@ internal object ColorOs17NotificationFixes {
                         val mask = PillGradientDrawable().apply {
                             setColor(Color.WHITE)
                         }
-                        val rippleColor = ColorStateList.valueOf(if (isDark) 0x33FFFFFF else 0x22000000)
-                        pillView.background = RippleDrawable(rippleColor, bg, mask)
+                        pillView.background = RippleDrawable(if (isDark) RIPPLE_CSL_DARK else RIPPLE_CSL_LIGHT, bg, mask)
                         styledExpandPills[pillView] = pillColor
                     }
 
@@ -11057,8 +11061,8 @@ internal object ColorOs17NotificationFixes {
                     val iconIv = (if (iconId != 0) rootOrButton.findViewById<ImageView>(iconId) ?: pillView.findViewById(iconId) else null)
                         ?: (pillView as? ImageView)
                     if (iconIv != null) {
-                        val iconSize = dp(iconIv, 15f)
-                        val iconPad = dp(iconIv, 1.5f)
+                        val iconSize = (15f * pillD).toInt()
+                        val iconPad = (1.5f * pillD).toInt()
                         (iconIv.layoutParams as? LinearLayout.LayoutParams)?.let { ilp ->
                             if (ilp.width != iconSize || ilp.height != iconSize || ilp.gravity != Gravity.CENTER) {
                                 ilp.width = iconSize
@@ -11073,16 +11077,25 @@ internal object ColorOs17NotificationFixes {
                                 iconIv.layoutParams = lp
                             }
                         }
-                        iconIv.scaleType = ImageView.ScaleType.FIT_CENTER
-                        iconIv.setPadding(iconPad, iconPad, iconPad, iconPad)
-                        iconIv.minimumWidth = 0
-                        iconIv.minimumHeight = 0
-                        iconIv.drawable?.mutate()?.let { d ->
-                            d.setTint(fgColor)
-                            d.setColorFilter(fgColor, PorterDuff.Mode.SRC_IN)
+                        if (iconIv.scaleType != ImageView.ScaleType.FIT_CENTER) {
+                            iconIv.scaleType = ImageView.ScaleType.FIT_CENTER
                         }
-                        iconIv.imageTintList = ColorStateList.valueOf(fgColor)
-                        iconIv.setColorFilter(fgColor, PorterDuff.Mode.SRC_IN)
+                        if (iconIv.paddingLeft != iconPad || iconIv.paddingTop != iconPad ||
+                            iconIv.paddingRight != iconPad || iconIv.paddingBottom != iconPad
+                        ) {
+                            iconIv.setPadding(iconPad, iconPad, iconPad, iconPad)
+                        }
+                        if (iconIv.minimumWidth != 0) iconIv.minimumWidth = 0
+                        if (iconIv.minimumHeight != 0) iconIv.minimumHeight = 0
+                        if (styledExpandIcons[iconIv] != fgColor || iconIv.imageTintList?.defaultColor != fgColor) {
+                            iconIv.drawable?.mutate()?.let { d ->
+                                d.setTint(fgColor)
+                                d.setColorFilter(fgColor, PorterDuff.Mode.SRC_IN)
+                            }
+                            iconIv.imageTintList = ColorStateList.valueOf(fgColor)
+                            iconIv.setColorFilter(fgColor, PorterDuff.Mode.SRC_IN)
+                            styledExpandIcons[iconIv] = fgColor
+                        }
                     }
                     numTv?.setTextColor(fgColor)
                 }
@@ -11469,15 +11482,18 @@ internal object ColorOs17NotificationFixes {
                         if (isDark) android.R.color.system_neutral1_100 else android.R.color.system_neutral1_900
                     )
                     val ids = resIds(footer.resources)
-                    val minBtnH = dp(footer, 48f)
-                    val iconMinW = dp(footer, 68f)
-                    val iconPadH = dp(footer, 24f)
-                    val textPadH = dp(footer, 20f)
-                    val defaultPadV = dp(footer, 12f)
-                    val fgCsl = ColorStateList.valueOf(fgColor)
+                    val fd = footer.resources.displayMetrics.density
+                    val minBtnH = (48f * fd).toInt()
+                    val iconMinW = (68f * fd).toInt()
+                    val iconPadH = (24f * fd).toInt()
+                    val textPadH = (20f * fd).toInt()
+                    val defaultPadV = (12f * fd).toInt()
+                    val styleKey = (pillBg.toLong() shl 32) or (fgColor.toLong() and 0xFFFFFFFFL)
+                    var fgCsl: ColorStateList? = null
                     for (id in ids.footerIds) {
                         val btn = (if (id != 0) footer.findViewById<View>(id) else null) ?: continue
                         if (btn.clipToOutline) btn.clipToOutline = false
+                        if (styledFooterButtons[btn] == styleKey && btn.background is RippleDrawable) continue
                         val isIconPill = id == ids.historyButton || id == ids.settingsButton ||
                             (btn is TextView && btn.text.isNullOrEmpty())
                         val prePadStart = btn.paddingStart
@@ -11486,26 +11502,31 @@ internal object ColorOs17NotificationFixes {
                         val prePadBot = btn.paddingBottom
                         val fill = PillGradientDrawable().apply { setColor(pillBg) }
                         val mask = PillGradientDrawable().apply { setColor(Color.WHITE) }
-                        val ripple = ColorStateList.valueOf(if (isDark) 0x33FFFFFF else 0x22000000)
-                        btn.background = RippleDrawable(ripple, fill, mask)
+                        btn.background = RippleDrawable(if (isDark) RIPPLE_CSL_DARK else RIPPLE_CSL_LIGHT, fill, mask)
                         val targetPadH = if (isIconPill) iconPadH else textPadH
                         val padStart = maxOf(prePadStart, targetPadH)
                         val padEnd = maxOf(prePadEnd, targetPadH)
                         val padTop = if (prePadTop > 0) prePadTop else defaultPadV
                         val padBot = if (prePadBot > 0) prePadBot else defaultPadV
-                        btn.minimumHeight = minBtnH
-                        if (isIconPill) {
+                        if (btn.minimumHeight != minBtnH) btn.minimumHeight = minBtnH
+                        if (isIconPill && btn.minimumWidth != iconMinW) {
                             btn.minimumWidth = iconMinW
                         }
-                        btn.setPaddingRelative(padStart, padTop, padEnd, padBot)
+                        if (btn.paddingStart != padStart || btn.paddingTop != padTop ||
+                            btn.paddingEnd != padEnd || btn.paddingBottom != padBot
+                        ) {
+                            btn.setPaddingRelative(padStart, padTop, padEnd, padBot)
+                        }
+                        val csl = fgCsl ?: ColorStateList.valueOf(fgColor).also { fgCsl = it }
                         if (btn is TextView) {
-                            btn.setTextColor(fgColor)
-                            btn.compoundDrawableTintList = fgCsl
+                            if (btn.currentTextColor != fgColor) btn.setTextColor(fgColor)
+                            btn.compoundDrawableTintList = csl
                             btn.compoundDrawablesRelative.forEach { d -> d?.mutate()?.setTint(fgColor) }
                             btn.compoundDrawables.forEach { d -> d?.mutate()?.setTint(fgColor) }
                         } else if (btn is ImageView) {
-                            btn.imageTintList = fgCsl
+                            btn.imageTintList = csl
                         }
+                        styledFooterButtons[btn] = styleKey
                     }
                 }
 
