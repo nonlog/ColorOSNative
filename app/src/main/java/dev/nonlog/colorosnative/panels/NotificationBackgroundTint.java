@@ -12,6 +12,8 @@ final class NotificationBackgroundTint {
     private static final ThreadLocal<Boolean> DRAWING = new ThreadLocal<>();
     private final Paint paint = new Paint();
     private final RectF bounds = new RectF();
+    private boolean hasColor;
+    private int lastColor;
 
     interface Draw {
         Object run() throws Throwable;
@@ -21,6 +23,11 @@ final class NotificationBackgroundTint {
     }
 
     void setColor(int i) {
+        if (this.hasColor && this.lastColor == i) {
+            return;
+        }
+        this.hasColor = true;
+        this.lastColor = i;
         this.paint.setColorFilter(new PorterDuffColorFilter(i, PorterDuff.Mode.SRC_IN));
     }
 
