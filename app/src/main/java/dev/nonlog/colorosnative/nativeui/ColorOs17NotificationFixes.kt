@@ -11852,6 +11852,10 @@ internal object ColorOs17NotificationFixes {
                 notifContainerClass.declaredMethods.firstOrNull {
                     it.name == "getRightBound" && it.parameterCount == 0
                 }?.let { method ->
+                    val tmpLeftViewLoc = IntArray(2)
+                    val tmpLeftAncLoc = IntArray(2)
+                    var cachedStartScaledField: Field? = null
+                    var startScaledFieldSearched = false
                     ModuleRuntime.hookFast("panels:cos17-nic-fluid-cloud-bound", method, XposedInterface.Hooker { chain ->
                         val origRight = (chain.proceed() as? Number)?.toFloat() ?: return@Hooker 0f
                         val view = chain.thisObject as? View ?: return@Hooker origRight
@@ -11867,11 +11871,14 @@ internal object ColorOs17NotificationFixes {
                         val isRtl = view.layoutDirection == View.LAYOUT_DIRECTION_RTL
                         if (isRtl) return@Hooker origRight
 
-                        val minCapsuleLeft = rects.minOf { it.left }
-                        if (minCapsuleLeft <= 0) return@Hooker origRight
+                        var minCapsuleLeft = Int.MAX_VALUE
+                        for (i in 0 until rects.size) {
+                            val l = rects[i].left
+                            if (l < minCapsuleLeft) minCapsuleLeft = l
+                        }
+                        if (minCapsuleLeft <= 0 || minCapsuleLeft == Int.MAX_VALUE) return@Hooker origRight
 
-                        val viewLoc = IntArray(2)
-                        view.getLocationOnScreen(viewLoc)
+                        view.getLocationOnScreen(tmpLeftViewLoc)
 
                         var startAncestor: View? = null
                         var p = view.parent
@@ -11883,19 +11890,26 @@ internal object ColorOs17NotificationFixes {
                             p = p.parent
                         }
 
-                        val (targetScreenLeft, effScale) = if (startAncestor != null) {
-                            val ancLoc = IntArray(2)
-                            startAncestor.getLocationOnScreen(ancLoc)
+                        val targetScreenLeft: Float
+                        val effScale: Float
+                        if (startAncestor != null) {
+                            startAncestor.getLocationOnScreen(tmpLeftAncLoc)
                             val curScale = startAncestor.scaleX.coerceIn(0.5f, 1.5f)
+                            if (!startScaledFieldSearched) {
+                                cachedStartScaledField = findFieldInHierarchy(startAncestor.javaClass, "scaled")
+                                startScaledFieldSearched = true
+                            }
                             val wantScaled = runCatching {
-                                findFieldInHierarchy(startAncestor.javaClass, "scaled")?.getBoolean(startAncestor) == true
+                                cachedStartScaledField?.getBoolean(startAncestor) == true
                             }.getOrDefault(true)
                             val targetScale = if (wantScaled) 0.85f else 1.0f
-                            val ancLeft = ancLoc[0].toFloat()
-                            val unscaledOffset = (viewLoc[0].toFloat() - ancLeft) / curScale
-                            (ancLeft + unscaledOffset * targetScale) to targetScale
+                            val ancLeft = tmpLeftAncLoc[0].toFloat()
+                            val unscaledOffset = (tmpLeftViewLoc[0].toFloat() - ancLeft) / curScale
+                            targetScreenLeft = ancLeft + unscaledOffset * targetScale
+                            effScale = targetScale
                         } else {
-                            viewLoc[0].toFloat() to view.scaleX.coerceIn(0.5f, 1.5f)
+                            targetScreenLeft = tmpLeftViewLoc[0].toFloat()
+                            effScale = view.scaleX.coerceIn(0.5f, 1.5f)
                         }
 
                         val guardPx = dp(view, 16f).toFloat()
@@ -11949,6 +11963,11 @@ internal object ColorOs17NotificationFixes {
                 var stateAllowAlphaField: Field? = null
                 var stateGetXMethod: Method? = null
                 var stateSetAlphaMethod: Method? = null
+                var statesScratch = arrayOfNulls<Any>(16)
+                val tmpRightLoc = IntArray(2)
+                val tmpRightAncLoc = IntArray(2)
+                var cachedEndScaledField: Field? = null
+                var endScaledFieldSearched = false
 
                 seedCtrlClass.declaredMethods.firstOrNull {
                     it.name == "calculateIconTranslations" && it.parameterCount == 3
@@ -11976,11 +11995,15 @@ internal object ColorOs17NotificationFixes {
                         }
 
                         val childCount = container.childCount
-                        val states = arrayOfNulls<Any>(childCount)
+                        if (childCount > statesScratch.size) {
+                            statesScratch = arrayOfNulls(childCount)
+                        }
+                        val states = statesScratch
                         for (i in 0 until childCount) {
-                            val child = container.getChildAt(i) ?: continue
-                            val st = child.getTag(resolvedStateTagId) ?: continue
+                            val child = container.getChildAt(i)
+                            val st = child?.getTag(resolvedStateTagId)
                             states[i] = st
+                            if (st == null) continue
                             if (stateVisibleField == null) {
                                 stateVisibleField = findFieldInHierarchy(st.javaClass, "visibleState")
                                 stateAllowAlphaField = findFieldInHierarchy(st.javaClass, "allowIndependentAlphaAnimation")
@@ -11994,12 +12017,18 @@ internal object ColorOs17NotificationFixes {
                         val visField = stateVisibleField ?: return@Hooker chain.proceed()
                         val getX = stateGetXMethod ?: return@Hooker chain.proceed()
 
-                        val minCapsuleLeft = rects.minOf { it.left }.toFloat()
-                        val maxCapsuleRight = rects.maxOf { it.right }.toFloat()
+                        var minLeftInt = Int.MAX_VALUE
+                        var maxRightInt = Int.MIN_VALUE
+                        for (i in 0 until rects.size) {
+                            val rr = rects[i]
+                            if (rr.left < minLeftInt) minLeftInt = rr.left
+                            if (rr.right > maxRightInt) maxRightInt = rr.right
+                        }
+                        val minCapsuleLeft = minLeftInt.toFloat()
+                        val maxCapsuleRight = maxRightInt.toFloat()
                         val guardPx = dp(container, 4f).toFloat()
 
-                        val cLoc = IntArray(2)
-                        container.getLocationOnScreen(cLoc)
+                        container.getLocationOnScreen(tmpRightLoc)
                         var endAncestor: View? = null
                         var p = container.parent
                         while (p is View) {
@@ -12011,20 +12040,27 @@ internal object ColorOs17NotificationFixes {
                         }
 
                         val isRtl = container.layoutDirection == View.LAYOUT_DIRECTION_RTL
-                        val (targetContainerLeft, effScale) = if (endAncestor != null && !isRtl) {
-                            val ancLoc = IntArray(2)
-                            endAncestor.getLocationOnScreen(ancLoc)
+                        val targetContainerLeft: Float
+                        val effScale: Float
+                        if (endAncestor != null && !isRtl) {
+                            endAncestor.getLocationOnScreen(tmpRightAncLoc)
                             val curScale = endAncestor.scaleX.coerceIn(0.5f, 1.5f)
+                            if (!endScaledFieldSearched) {
+                                cachedEndScaledField = findFieldInHierarchy(endAncestor.javaClass, "scaled")
+                                endScaledFieldSearched = true
+                            }
                             val wantScaled = runCatching {
-                                findFieldInHierarchy(endAncestor.javaClass, "scaled")?.getBoolean(endAncestor) == true
+                                cachedEndScaledField?.getBoolean(endAncestor) == true
                             }.getOrDefault(true)
                             val targetScale = if (wantScaled) 0.85f else 1.0f
                             // EndSideContentLayout pivots at its right edge (width), so screenRight is invariant
-                            val screenRight = ancLoc[0].toFloat() + endAncestor.width * curScale
-                            val unscaledFromRight = (screenRight - cLoc[0].toFloat()) / curScale
-                            (screenRight - unscaledFromRight * targetScale) to targetScale
+                            val screenRight = tmpRightAncLoc[0].toFloat() + endAncestor.width * curScale
+                            val unscaledFromRight = (screenRight - tmpRightLoc[0].toFloat()) / curScale
+                            targetContainerLeft = screenRight - unscaledFromRight * targetScale
+                            effScale = targetScale
                         } else {
-                            cLoc[0].toFloat() to (endAncestor?.scaleX ?: container.scaleX).coerceIn(0.5f, 1.5f)
+                            targetContainerLeft = tmpRightLoc[0].toFloat()
+                            effScale = (endAncestor?.scaleX ?: container.scaleX).coerceIn(0.5f, 1.5f)
                         }
 
                         var lastCollidingLtrIdx = -1
