@@ -862,7 +862,7 @@ object AospPanelsBridge {
     @Volatile private var statusIconSlotResolved = false
     @Volatile private var transparencyPrefListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
 
-    @Volatile private var cachedPrefGen: Int = -1
+    @Volatile private var prefBoolCacheReady: Boolean = false
     @Volatile private var cachedCombinedQs: Boolean = false
     @Volatile private var cachedStatusBarBattery: Boolean = false
     @Volatile private var cachedNotificationCards: Boolean = false
@@ -870,57 +870,56 @@ object AospPanelsBridge {
     @Volatile private var cachedLockscreenTransparency: Boolean = true
     @Volatile private var cachedMediaWaveform: Boolean = true
 
-    private fun ensurePrefBoolCache() {
-        val gen = ModuleRuntime.prefGeneration
-        if (cachedPrefGen == gen) return
+    private fun refreshPrefBoolCache() {
+        ModuleRuntime.onPrefsChanged = { prefBoolCacheReady = false }
         cachedCombinedQs = ModuleRuntime.getBool(PrefKeys.AOSP_QS_PANEL, false)
         cachedStatusBarBattery = ModuleRuntime.getBool(PrefKeys.AOSP_STATUS_BAR_ICONS, false)
         cachedNotificationCards = ModuleRuntime.getBool(PrefKeys.AOSP_NOTIFICATION_CARDS, false)
         cachedShadeTransparency = ModuleRuntime.getBool(PrefKeys.AOSP_NOTIF_TRANSPARENCY_SHADE, true)
         cachedLockscreenTransparency = ModuleRuntime.getBool(PrefKeys.AOSP_NOTIF_TRANSPARENCY_LOCKSCREEN, true)
         cachedMediaWaveform = ModuleRuntime.getBool(PrefKeys.AOSP_MEDIA_WAVEFORM, true)
-        cachedPrefGen = gen
+        prefBoolCacheReady = true
     }
 
     @JvmStatic
     fun isCombinedQsEnabled(): Boolean {
-        ensurePrefBoolCache()
+        if (!prefBoolCacheReady) refreshPrefBoolCache()
         return cachedCombinedQs
     }
 
     @JvmStatic
     fun isStatusBarBatteryEnabled(): Boolean {
-        ensurePrefBoolCache()
+        if (!prefBoolCacheReady) refreshPrefBoolCache()
         return cachedStatusBarBattery
     }
 
     @JvmStatic
     fun isNotificationCardsEnabled(): Boolean {
-        ensurePrefBoolCache()
+        if (!prefBoolCacheReady) refreshPrefBoolCache()
         return cachedNotificationCards
     }
 
     @JvmStatic
     fun isLockscreenNotificationCardsEnabled(): Boolean {
-        ensurePrefBoolCache()
+        if (!prefBoolCacheReady) refreshPrefBoolCache()
         return cachedNotificationCards
     }
 
     @JvmStatic
     fun isShadeCardTransparencyEnabled(): Boolean {
-        ensurePrefBoolCache()
+        if (!prefBoolCacheReady) refreshPrefBoolCache()
         return cachedShadeTransparency
     }
 
     @JvmStatic
     fun isLockscreenCardTransparencyEnabled(): Boolean {
-        ensurePrefBoolCache()
+        if (!prefBoolCacheReady) refreshPrefBoolCache()
         return cachedLockscreenTransparency
     }
 
     @JvmStatic
     fun isMediaWaveformEnabled(): Boolean {
-        ensurePrefBoolCache()
+        if (!prefBoolCacheReady) refreshPrefBoolCache()
         return cachedMediaWaveform
     }
 
@@ -1467,7 +1466,7 @@ object AospPanelsBridge {
         val nightBits = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
         val now = SystemClock.uptimeMillis()
         val existing = cachedPalette
-        if (existing != null && nightBits == lastPaletteNightBits && now - lastPaletteSeedPollMs < 500L) {
+        if (existing != null && nightBits == lastPaletteNightBits && now - lastPaletteSeedPollMs < 1500L) {
             return existing
         }
         lastPaletteNightBits = nightBits
@@ -3485,29 +3484,36 @@ object AospPanelsBridge {
     internal fun computeInnerContentSwipeTx(row: View): Float {
         ensureRowHandles(row)
         val rowTx = row.translationX
-        val logical = try {
-            (getTranslationMethod?.invoke(row) as? Number)?.toFloat()
-        } catch (_: Throwable) {
-            null
+        if (abs(rowTx) < 0.05f) {
+            val logical = try {
+                (getTranslationMethod?.invoke(row) as? Number)?.toFloat()
+            } catch (_: Throwable) {
+                null
+            }
+            if (logical != null && abs(logical) > 0.05f) {
+                return logical
+            }
         }
-        if (logical != null && abs(logical) > 0.05f && abs(rowTx) < 0.05f) {
-            return logical
-        }
-        try {
-            val v1 = getShowingLayoutMethod?.invoke(row) as? View
-            if (v1 != null && v1.isShown && abs(v1.translationX) > 0.05f) return v1.translationX
-        } catch (_: Throwable) {}
         try {
             val v2 = privateLayoutField?.get(row) as? View
-            if (v2 != null && v2.isShown && abs(v2.translationX) > 0.05f) return v2.translationX
+            if (v2 != null) {
+                val tx = v2.translationX
+                if (abs(tx) > 0.05f && v2.isShown) return tx
+            }
         } catch (_: Throwable) {}
         try {
             val v3 = publicLayoutField?.get(row) as? View
-            if (v3 != null && v3.isShown && abs(v3.translationX) > 0.05f) return v3.translationX
+            if (v3 != null) {
+                val tx = v3.translationX
+                if (abs(tx) > 0.05f && v3.isShown) return tx
+            }
         } catch (_: Throwable) {}
         try {
             val v4 = childrenContainerField?.get(row) as? View
-            if (v4 != null && v4.isShown && abs(v4.translationX) > 0.05f) return v4.translationX
+            if (v4 != null) {
+                val tx = v4.translationX
+                if (abs(tx) > 0.05f && v4.isShown) return tx
+            }
         } catch (_: Throwable) {}
         return 0f
     }

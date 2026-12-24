@@ -45,6 +45,9 @@ object ModuleRuntime {
     @Volatile
     var prefGeneration: Int = 1
 
+    @Volatile
+    var onPrefsChanged: (() -> Unit)? = null
+
     private val nativePrefChangeListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key == null) {
             boolCache.clear()
@@ -56,6 +59,7 @@ object ModuleRuntime {
             stringCache.remove(key)
         }
         prefGeneration++
+        onPrefsChanged?.invoke()
     }
 
     @JvmStatic
@@ -65,6 +69,7 @@ object ModuleRuntime {
         intCache.clear()
         stringCache.clear()
         prefGeneration++
+        onPrefsChanged?.invoke()
         runCatching {
             val prefs = m.getRemotePreferences(PrefKeys.GROUP_NATIVE)
             nativePrefs = prefs
