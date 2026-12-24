@@ -1292,7 +1292,7 @@ internal object ColorOs17NotificationFixes {
                 it.name == "requestStackedScale" && it.parameterCount == 2
             }?.let { method ->
                 ModuleRuntime.hookFast("panels:cos17-flat-card-scale", method, XposedInterface.Hooker { chain ->
-                    if (!AospPanelsBridge.isNotificationCardsEnabled() || chain.args[1] == 1.0f) return@Hooker chain.proceed()
+                    if (!AospPanelsBridge.isNotificationCardsEnabled() || chain.getArg(1) == 1.0f) return@Hooker chain.proceed()
                     val modified = chain.args.toTypedArray()
                     modified[1] = 1.0f
                     chain.proceed(modified)
@@ -6680,7 +6680,7 @@ internal object ColorOs17NotificationFixes {
                             val owner = findOwningRow(bgView)
                             if (owner != null && bgView != null && AospPanelsBridge.isNotificationCardsEnabled() && isHeadsUpRow(owner)) {
                                 val hunR = dp(owner, 24f).toFloat()
-                                if (chain.args[0] == hunR && chain.args[1] == hunR) {
+                                if (chain.getArg(0) == hunR && chain.getArg(1) == hunR) {
                                     return@Hooker chain.proceed()
                                 }
                                 val modified = chain.args.toTypedArray()
@@ -7534,10 +7534,10 @@ internal object ColorOs17NotificationFixes {
                         if (!AospPanelsBridge.isNotificationCardsEnabled() || rawGap > 0.5f) {
                             return@Hooker rawGap
                         }
-                        val visibleIdx = (chain.args.getOrNull(1) as? Number)?.toInt() ?: 0
+                        val visibleIdx = (chain.getArg(1) as? Number)?.toInt() ?: 0
                         if (visibleIdx <= 0) return@Hooker rawGap
-                        val curr = chain.args.getOrNull(2) as? View ?: return@Hooker rawGap
-                        val prev = chain.args.getOrNull(3) as? View ?: return@Hooker rawGap
+                        val curr = chain.getArg(2) as? View ?: return@Hooker rawGap
+                        val prev = chain.getArg(3) as? View ?: return@Hooker rawGap
                         val prevName = cachedSimpleName(prev.javaClass)
                         val currName = cachedSimpleName(curr.javaClass)
                         if (prevName.contains("SectionHeader") || currName.contains("FooterView")) {
@@ -7545,8 +7545,8 @@ internal object ColorOs17NotificationFixes {
                         }
                         if (currName.contains("SectionHeader")) {
                             val density = curr.resources.displayMetrics.density
-                            val fractionToShade = ((chain.args.getOrNull(4) as? Number)?.toFloat() ?: 0f).coerceIn(0f, 1f)
-                            val onKeyguard = (chain.args.getOrNull(5) as? Boolean) ?: false
+                            val fractionToShade = ((chain.getArg(4) as? Number)?.toFloat() ?: 0f).coerceIn(0f, 1f)
+                            val onKeyguard = (chain.getArg(5) as? Boolean) ?: false
                             // ColorOS SectionHeaderView (54dp) already embeds 17.25dp top & bottom padding;
                             // 4dp divider gap yields total visual section spacing matching marble AOSP 48dp header.
                             return@Hooker if (onKeyguard) (4f * density * fractionToShade) else (4f * density)
@@ -7581,7 +7581,7 @@ internal object ColorOs17NotificationFixes {
                             }
                         }.getOrDefault(false)
                         if (prevIsCall) {
-                            val onKeyguard = (chain.args.getOrNull(5) as? Boolean) ?: false
+                            val onKeyguard = (chain.getArg(5) as? Boolean) ?: false
                             val density = curr.resources.displayMetrics.density
                             return@Hooker if (onKeyguard) (10f * density) else (14f * density)
                         }
@@ -12725,7 +12725,7 @@ internal object ColorOs17NotificationFixes {
             }?.let { method ->
                 val falseArg = arrayOf<Any?>(false)
                 ModuleRuntime.hookFast("panels:cos17-media-squiggly-toggle", method, XposedInterface.Hooker { chain ->
-                    if (!AospPanelsBridge.isMediaWaveformEnabled() && chain.args[0] != false) {
+                    if (!AospPanelsBridge.isMediaWaveformEnabled() && chain.getArg(0) != false) {
                         chain.proceed(falseArg)
                     } else {
                         chain.proceed()

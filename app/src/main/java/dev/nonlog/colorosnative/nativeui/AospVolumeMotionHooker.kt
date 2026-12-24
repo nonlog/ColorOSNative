@@ -61,9 +61,9 @@ internal object AospVolumeMotionHooker {
                 Boolean::class.javaPrimitiveType,
             )
             ModuleRuntime.hookFast("aosp-volume:motion-surface", bindMethod, XposedInterface.Hooker { chain ->
-                if (AospVolumeSettings.enabledXposed() && chain.args.getOrNull(2) == true) {
+                if (AospVolumeSettings.enabledXposed() && chain.getArg(2) == true) {
                     runCatching {
-                        val dialog = chain.args.getOrNull(1) as? Dialog ?: return@runCatching
+                        val dialog = chain.getArg(1) as? Dialog ?: return@runCatching
                         val res = dialog.context.resources
                         var rootId = cachedRootId
                         var bgId = cachedBgId
@@ -111,15 +111,15 @@ internal object AospVolumeMotionHooker {
                 )
 
             ModuleRuntime.hookFast("aosp-volume:expressive-spring", startMethod, XposedInterface.Hooker { chain ->
-                val continuation = chain.args.getOrNull(3)
+                val continuation = chain.getArg(3)
                 if (AospVolumeSettings.enabledXposed() && continuation != null && transition.isInstance(continuation)) {
                     val root = transitionView.get(continuation) as? View
                     val surface = if (root != null) synchronized(surfaces) { surfaces[root] } else null
                     if (root != null && surface != null) {
-                        val nativeSpring = getSpring.invoke(chain.args[0])
+                        val nativeSpring = getSpring.invoke(chain.getArg(0))
                         setStiffness.invoke(nativeSpring, specStiffness)
                         setDamping.invoke(nativeSpring, specDamping)
-                        surface.entering = ((chain.args.getOrNull(1) as? Float) ?: 0f) > 0f
+                        surface.entering = ((chain.getArg(1) as? Float) ?: 0f) > 0f
                         surface.alpha = root.alpha.coerceIn(0f, 1f)
                     }
                 }
@@ -142,7 +142,7 @@ internal object AospVolumeMotionHooker {
                 val root = cbView.get(chain.thisObject) as? View ?: return@Hooker chain.proceed()
                 val surface = synchronized(surfaces) { surfaces[root] } ?: return@Hooker chain.proceed()
                 val background = surface.background.get() ?: return@Hooker chain.proceed()
-                val progress = (chain.args.getOrNull(1) as? Float) ?: return@Hooker chain.proceed()
+                val progress = (chain.getArg(1) as? Float) ?: return@Hooker chain.proceed()
                 if (!progress.isFinite()) return@Hooker chain.proceed()
 
                 val bgWidth = (if (background.width > 0) background.width else background.layoutParams?.width ?: 0)
