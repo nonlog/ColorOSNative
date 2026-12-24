@@ -67,6 +67,8 @@ internal object NativeStatusBarClockFontHooker {
         runCatching { ModuleRuntime.requireModule().deoptimize(executable) }
     }
 
+    @Volatile private var prefListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
+
     private fun ensurePrefListener() {
         if (prefListenerRegistered) return
         val prefs = ModuleRuntime.nativePrefs() ?: return
@@ -80,6 +82,7 @@ internal object NativeStatusBarClockFontHooker {
                 }
             }
         }
+        prefListener = listener
         prefs.registerOnSharedPreferenceChangeListener(listener)
     }
 

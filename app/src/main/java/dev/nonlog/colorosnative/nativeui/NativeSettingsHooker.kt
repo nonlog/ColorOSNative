@@ -795,7 +795,6 @@ internal object NativeSettingsHooker {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = rad
                 setColor(searchPillBg)
-                setStroke(strokeW, strokeColor)
             }
         runCatching {
             findMethodInHierarchy(v.javaClass, "setSearchBackgroundColor", 1)

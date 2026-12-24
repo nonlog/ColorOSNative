@@ -82,6 +82,8 @@ internal object NativeNetworkTypeFontHooker {
         hookSingleSimOs17NetworkType(loader)
     }
 
+    @Volatile private var prefListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
+
     private fun ensurePrefListener() {
         if (prefListenerRegistered) return
         val prefs = ModuleRuntime.nativePrefs() ?: return
@@ -98,6 +100,7 @@ internal object NativeNetworkTypeFontHooker {
                 }
             }
         }
+        prefListener = listener
         prefs.registerOnSharedPreferenceChangeListener(listener)
     }
 
