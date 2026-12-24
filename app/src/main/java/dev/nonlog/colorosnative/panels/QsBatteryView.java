@@ -34,8 +34,33 @@ final class QsBatteryView extends FrameLayout {
         return view;
     }
 
+    private static volatile int cachedRemainingId = -1;
+    private static volatile int cachedIconViewId = -1;
+    private static volatile int cachedContentViewId = -1;
+
     private static View namedChild(View view, String str) {
-        int identifier = view.getResources().getIdentifier(str, "id", "com.android.systemui");
+        int identifier;
+        if ("batteryRemainingIcon".equals(str)) {
+            identifier = cachedRemainingId;
+            if (identifier < 0) {
+                identifier = view.getResources().getIdentifier(str, "id", "com.android.systemui");
+                cachedRemainingId = identifier;
+            }
+        } else if ("battery_icon_view".equals(str)) {
+            identifier = cachedIconViewId;
+            if (identifier < 0) {
+                identifier = view.getResources().getIdentifier(str, "id", "com.android.systemui");
+                cachedIconViewId = identifier;
+            }
+        } else if ("battery_content".equals(str)) {
+            identifier = cachedContentViewId;
+            if (identifier < 0) {
+                identifier = view.getResources().getIdentifier(str, "id", "com.android.systemui");
+                cachedContentViewId = identifier;
+            }
+        } else {
+            identifier = view.getResources().getIdentifier(str, "id", "com.android.systemui");
+        }
         if (identifier == 0) {
             return null;
         }

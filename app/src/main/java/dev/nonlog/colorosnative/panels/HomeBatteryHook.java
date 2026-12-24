@@ -109,8 +109,15 @@ final class HomeBatteryHook {
         return objProceed;
     }
 
+    private volatile int cachedStatusIconsId = -1;
+    private volatile int cachedBatteryId = -1;
+
     private ViewGroup findIcons(View view, View view2) {
-        int identifier = view2.getResources().getIdentifier("statusIcons", "id", "com.android.systemui");
+        int identifier = this.cachedStatusIconsId;
+        if (identifier < 0) {
+            identifier = view2.getResources().getIdentifier("statusIcons", "id", "com.android.systemui");
+            this.cachedStatusIconsId = identifier;
+        }
         View view3 = view;
         while (view3 != view2) {
             ViewParent parent = view3.getParent();
@@ -244,7 +251,12 @@ final class HomeBatteryHook {
                 return;
             }
             try {
-                View viewFindViewById = this.bar.findViewById(this.bar.getResources().getIdentifier("battery", "id", "com.android.systemui"));
+                int batId = HomeBatteryHook.this.cachedBatteryId;
+                if (batId < 0) {
+                    batId = this.bar.getResources().getIdentifier("battery", "id", "com.android.systemui");
+                    HomeBatteryHook.this.cachedBatteryId = batId;
+                }
+                View viewFindViewById = batId == 0 ? null : this.bar.findViewById(batId);
                 if (!(viewFindViewById instanceof LinearLayout)) {
                     state("no meter");
                     stop();
