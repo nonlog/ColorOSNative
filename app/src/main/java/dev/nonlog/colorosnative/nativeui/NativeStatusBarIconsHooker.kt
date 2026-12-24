@@ -851,17 +851,21 @@ internal object NativeStatusBarIconsHooker {
             }
         }
         synchronized(trackedStatusIcons) {
+            var cachedGetSbIcon: Method? = null
+            var cachedClone: Method? = null
+            var cachedMIconField: Field? = null
+            var cachedSetSbIcon: Method? = null
             trackedStatusIcons.forEach { view ->
                 runCatching {
-                    val getStatusBarIcon = view.javaClass.getMethod("getStatusBarIcon")
+                    val getStatusBarIcon = cachedGetSbIcon ?: view.javaClass.getMethod("getStatusBarIcon").also { cachedGetSbIcon = it }
                     val current = getStatusBarIcon.invoke(view)
                     if (current != null) {
-                        val cloneMethod = current.javaClass.getMethod("clone")
+                        val cloneMethod = cachedClone ?: current.javaClass.getMethod("clone").also { cachedClone = it }
                         val cloned = cloneMethod.invoke(current)
                         // Force StatusBarIconView.set(StatusBarIcon) to reload getIcon() by clearing mIcon equality
-                        val mIconField = view.javaClass.getDeclaredField("mIcon").apply { isAccessible = true }
+                        val mIconField = cachedMIconField ?: view.javaClass.getDeclaredField("mIcon").apply { isAccessible = true }.also { cachedMIconField = it }
                         mIconField.set(view, null)
-                        val setMethod = view.javaClass.getMethod("set", current.javaClass)
+                        val setMethod = cachedSetSbIcon ?: view.javaClass.getMethod("set", current.javaClass).also { cachedSetSbIcon = it }
                         setMethod.invoke(view, cloned)
                     }
                 }

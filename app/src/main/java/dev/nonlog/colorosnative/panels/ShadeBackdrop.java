@@ -469,7 +469,7 @@ final class ShadeBackdrop implements View.OnAttachStateChangeListener {
                         try {
                             Method mGet = extVal.getClass().getMethod("get");
                             if (mGet.getParameterCount() == 0) {
-                                extVal = mGet.invoke(extVal);
+                                extVal = mGet.invoke(extVal, Reflect.EMPTY_ARGS);
                             }
                         } catch (NoSuchMethodException ignored) {}
                     }
