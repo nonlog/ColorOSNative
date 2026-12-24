@@ -370,6 +370,9 @@ internal object ColorOs17NotificationFixes {
     private val NO_FIELD_SENTINEL: Field = ClipSnapshot::class.java.declaredFields.first()
     private val NO_METHOD_SENTINEL: Method = Any::class.java.declaredMethods.first()
     private val EMPTY_INT_ARRAY = IntArray(0)
+    private val LAYOUT_FIELD_NAMES = arrayOf("mPrivateLayout", "mPublicLayout")
+    private val CHILD_VIEW_FIELD_NAMES = arrayOf("mContractedChild", "mExpandedChild", "mHeadsUpChild")
+    private val ROW_EXT_FIELD_NAMES = arrayOf("mRowEx", "mExt")
     private val SHELF_TINT_DARK = ColorStateList.valueOf(0xFFE1E3E3.toInt())
     private val SHELF_TINT_LIGHT = ColorStateList.valueOf(0xFF191C1C.toInt())
     private val RIPPLE_CSL_DARK = ColorStateList.valueOf(0x33FFFFFF)
@@ -5716,7 +5719,7 @@ internal object ColorOs17NotificationFixes {
                     val fallbackLineH = dp(container, 22f).toFloat()
                     attached?.forEachIndexed { idx, c ->
                         val childRow = c as? View ?: return@forEachIndexed
-                        for (lf in arrayOf("mPrivateLayout", "mPublicLayout")) {
+                        for (lf in LAYOUT_FIELD_NAMES) {
                             val layout = getObjectFieldInHierarchy(childRow, lf)
                             if (layout != null) {
                                 runCatching { cachedPublicMethod(layout.javaClass, "selectLayout", 2)?.invoke(layout, false, true) }
@@ -5812,7 +5815,7 @@ internal object ColorOs17NotificationFixes {
                                 val cvs = cachedPublicMethod(childRow.javaClass, "getViewState", 0)?.invoke(childRow)
                                 if (cvs != null && vsCancelAnimsForGroup != null) vsCancelAnimsForGroup.invoke(cvs, childRow)
                             }
-                            for (lf in arrayOf("mPrivateLayout", "mPublicLayout")) {
+                            for (lf in LAYOUT_FIELD_NAMES) {
                                 val layout = getObjectFieldInHierarchy(childRow, lf)
                                 if (layout != null) {
                                     runCatching { cachedPublicMethod(layout.javaClass, "selectLayout", 2)?.invoke(layout, false, true) }
@@ -5969,7 +5972,7 @@ internal object ColorOs17NotificationFixes {
                                 val childRow = c as? View ?: return@forEachIndexed
                                 childRow.translationZ = (totalChildren - idx).coerceAtLeast(1) * 0.01f
                                 if (ungroupingSingleSurvivor && childRow === loneSurvivorRow) {
-                                    for (lf in arrayOf("mPrivateLayout", "mPublicLayout")) {
+                                    for (lf in LAYOUT_FIELD_NAMES) {
                                         val layout = getObjectFieldInHierarchy(childRow, lf)
                                         if (layout != null) {
                                             runCatching { cachedPublicMethod(layout.javaClass, "selectLayout", 2)?.invoke(layout, false, true) }
@@ -7756,7 +7759,7 @@ internal object ColorOs17NotificationFixes {
                         val coloredDrawable = resolveGeminiColoredHeaderDrawable(row.context, sbn, sbn)
                         for (layout in arrayOf(privObj, pubObj)) {
                             if (layout == null) continue
-                            for (cf in arrayOf("mContractedChild", "mExpandedChild", "mHeadsUpChild")) {
+                            for (cf in CHILD_VIEW_FIELD_NAMES) {
                                 val rootV = getObjectFieldInHierarchy(layout, cf) as? View ?: continue
                                 applyLockedColorfulGeminiHeader(rootV, appNameId, coloredDrawable, row.resources)
                             }
@@ -7888,9 +7891,9 @@ internal object ColorOs17NotificationFixes {
                                 if (cachedSimpleName(c.javaClass).contains("Header")) headers.add(c)
                             }
                         }
-                        for (lf in arrayOf("mPrivateLayout", "mPublicLayout")) {
+                        for (lf in LAYOUT_FIELD_NAMES) {
                             val layout = getObjectFieldInHierarchy(summaryRow, lf) ?: continue
-                            for (cf in arrayOf("mContractedChild", "mExpandedChild", "mHeadsUpChild")) {
+                            for (cf in CHILD_VIEW_FIELD_NAMES) {
                                 (getObjectFieldInHierarchy(layout, cf) as? View)?.let { headers.add(it) }
                             }
                         }
@@ -7945,7 +7948,7 @@ internal object ColorOs17NotificationFixes {
                 fun clearRowExpandAnimFlags(rowView: View?) {
                     if (rowView == null) return
                     runCatching { findFieldInHierarchy(rowView.javaClass, "mExpandAnimationRunning")?.setBoolean(rowView, false) }
-                    for (fieldName in arrayOf("mRowEx", "mExt")) {
+                    for (fieldName in ROW_EXT_FIELD_NAMES) {
                         runCatching {
                             val ext = getObjectFieldInHierarchy(rowView, fieldName)
                             if (ext != null) {
@@ -8000,7 +8003,7 @@ internal object ColorOs17NotificationFixes {
                                 }
                             }
                             val survivor = loneSurvivor!!
-                            for (lf in arrayOf("mPrivateLayout", "mPublicLayout")) {
+                            for (lf in LAYOUT_FIELD_NAMES) {
                                 val layout = getObjectFieldInHierarchy(survivor, lf)
                                 if (layout != null) {
                                     runCatching { cachedPublicMethod(layout.javaClass, "selectLayout", 2)?.invoke(layout, false, true) }
@@ -8157,7 +8160,7 @@ internal object ColorOs17NotificationFixes {
                                         if (row.translationZ != 0f) row.translationZ = 0f
                                         findFieldInHierarchy(row.javaClass, "mShowNoBackground")?.setBoolean(row, false)
                                         cachedPublicMethod(row.javaClass, "setClipBottomAmount", 1)?.invoke(row, 0)
-                                        for (lf in arrayOf("mPrivateLayout", "mPublicLayout")) {
+                                        for (lf in LAYOUT_FIELD_NAMES) {
                                             val layout = getObjectFieldInHierarchy(row, lf)
                                             if (layout != null) {
                                                 cachedPublicMethod(layout.javaClass, "selectLayout", 2)?.invoke(layout, false, true)
