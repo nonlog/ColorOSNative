@@ -912,6 +912,10 @@ object AospPanelsBridge {
         lockscreenMediaRefreshCallback = cb
     }
 
+    private val mainHandler = Handler(Looper.getMainLooper())
+    @Volatile
+    private var cachedCompleteDeferredDetachMethod: Method? = null
+
     @JvmStatic
     fun onBridgedMediaUpdated(hasActive: Boolean) {
         val changed = bridgedMediaActive != hasActive
@@ -921,7 +925,7 @@ object AospPanelsBridge {
             if (Looper.myLooper() == Looper.getMainLooper()) {
                 runCatching { cb() }
             } else {
-                Handler(Looper.getMainLooper()).post { runCatching { cb() } }
+                mainHandler.post { runCatching { cb() } }
             }
         }
     }
@@ -3509,13 +3513,13 @@ object AospPanelsBridge {
     @JvmStatic
     fun scheduleDeferredStatusIconsDetach(statusIcons: Any?, handler: Handler?, iconsView: View?) {
         if (statusIcons == null) return
-        val targetHandler = handler ?: Handler(Looper.getMainLooper())
+        val targetHandler = handler ?: mainHandler
         targetHandler.post {
             runCatching {
                 if (iconsView == null || !iconsView.isAttachedToWindow) {
-                    val m = statusIcons.javaClass.getDeclaredMethod("completeDeferredDetach").apply {
+                    val m = cachedCompleteDeferredDetachMethod ?: statusIcons.javaClass.getDeclaredMethod("completeDeferredDetach").apply {
                         isAccessible = true
-                    }
+                    }.also { cachedCompleteDeferredDetachMethod = it }
                     m.invoke(statusIcons)
                 }
             }.onFailure {
@@ -3605,7 +3609,7 @@ object AospPanelsBridge {
                         ) {
                             lastStandaloneDriveUptimeMs = 0L
                             lastSyncedCardsEnabled = null
-                            Handler(Looper.getMainLooper()).post {
+                            mainHandler.post {
                                 val activeRows = synchronized(trackedCardRows) { trackedCardRows.toList() }
                                 activeRows.forEach { r ->
                                     r.invalidate()
@@ -3883,7 +3887,7 @@ object AospPanelsBridge {
             if (Looper.myLooper() == Looper.getMainLooper()) {
                 clearAllShadeWindowFrameRateVotes()
             } else {
-                Handler(Looper.getMainLooper()).post { clearAllShadeWindowFrameRateVotes() }
+                mainHandler.post { clearAllShadeWindowFrameRateVotes() }
             }
         } else if (changed && cachedInteractiveState) {
             val applyWake = Runnable {
@@ -3891,7 +3895,7 @@ object AospPanelsBridge {
                 windows.forEach { w -> if (w.isAttachedToWindow) syncShadeWindowFrameRate(w) }
             }
             if (Looper.myLooper() == Looper.getMainLooper()) applyWake.run()
-            else Handler(Looper.getMainLooper()).post(applyWake)
+            else mainHandler.post(applyWake)
         }
     }
 

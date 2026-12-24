@@ -138,6 +138,8 @@ final class CombinedTileClicks {
         }
     }
 
+    private static final java.util.concurrent.ConcurrentHashMap<String, Integer> rotationDrawableIdCache = new java.util.concurrent.ConcurrentHashMap<>();
+
     static /* synthetic */ Object lambda$installRotation$0(Field field, PanelRuntime panelRuntime, Field field2, Method method, Method method2, Field field3, XposedInterface.Chain chain) throws Throwable {
         Object arg = chain.getArg(0);
         if (!"rotation".equals(field.get(arg))) {
@@ -148,7 +150,15 @@ final class CombinedTileClicks {
             return chain.proceed();
         }
         Context context = shadeDecorHapticOwner.frame.getContext();
-        int identifier = context.getResources().getIdentifier(rotationDrawable(field2.getInt(arg)), "drawable", "com.android.systemui");
+        String drawableName = rotationDrawable(field2.getInt(arg));
+        Integer cachedId = rotationDrawableIdCache.get(drawableName);
+        int identifier;
+        if (cachedId != null) {
+            identifier = cachedId.intValue();
+        } else {
+            identifier = context.getResources().getIdentifier(drawableName, "drawable", "com.android.systemui");
+            rotationDrawableIdCache.put(drawableName, Integer.valueOf(identifier));
+        }
         if (identifier == 0) {
             return chain.proceed();
         }

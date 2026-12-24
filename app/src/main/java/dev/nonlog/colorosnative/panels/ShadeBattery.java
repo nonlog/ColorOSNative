@@ -268,10 +268,21 @@ final class ShadeBattery {
         return charSequence;
     }
 
+    private static volatile int cachedChargeFullId = -1;
+    private static volatile int cachedBatteryLevelId = -1;
+
     static String completedDescription(Context context, Integer num, String str) {
         Resources resources = context.getResources();
-        int identifier = resources.getIdentifier("keyguard_charge_full", "string", "com.android.systemui");
-        int identifier2 = resources.getIdentifier("accessibility_battery_level", "string", "com.android.systemui");
+        int identifier = cachedChargeFullId;
+        if (identifier < 0) {
+            identifier = resources.getIdentifier("keyguard_charge_full", "string", "com.android.systemui");
+            cachedChargeFullId = identifier;
+        }
+        int identifier2 = cachedBatteryLevelId;
+        if (identifier2 < 0) {
+            identifier2 = resources.getIdentifier("accessibility_battery_level", "string", "com.android.systemui");
+            cachedBatteryLevelId = identifier2;
+        }
         String string = "";
         String string2 = identifier == 0 ? "" : resources.getString(identifier);
         if (identifier2 != 0 && num != null) {
