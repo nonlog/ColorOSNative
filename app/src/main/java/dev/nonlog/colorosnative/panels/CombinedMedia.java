@@ -541,12 +541,15 @@ final class CombinedMedia {
         if (!this.installed || this.runtime.ensureGraph() == null) {
             return;
         }
-        if (this.listening) {
-            refresh();
-            return;
-        }
         try {
             if (Settings.Global.getInt(context.getContentResolver(), "qs_media_controls", 1) <= 0) {
+                if (this.listening) {
+                    stop();
+                }
+                return;
+            }
+            if (this.listening) {
+                refresh();
                 return;
             }
             this.repository = this.runtime.provider("providesMediaRepositoryProvider");

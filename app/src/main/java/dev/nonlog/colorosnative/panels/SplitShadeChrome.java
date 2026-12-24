@@ -215,7 +215,7 @@ final class SplitShadeChrome {
             int iMax = Math.max(0, (view.getRootView().getWidth() - iLayoutCoordinate) - this.panel.getWidth());
             int iMax2 = Math.max(0, (insetsSafeInsets.left - iLayoutCoordinate) - this.panel.getPaddingLeft()) + i;
             int iMax3 = Math.max(0, (insetsSafeInsets.right - iMax) - this.panel.getPaddingRight()) + i;
-            if (view2.getPaddingLeft() != iMax2 || view2.getPaddingRight() != iMax3 || view2.getPaddingTop() != 0) {
+            if (view2.getPaddingLeft() != iMax2 || view2.getPaddingRight() != iMax3 || view2.getPaddingTop() != 0 || view2.getPaddingBottom() != 0) {
                 view2.setPadding(iMax2, 0, iMax3, 0);
             }
             FrameLayout.LayoutParams layoutParams = (FrameLayout.LayoutParams) view2.getLayoutParams();

@@ -579,9 +579,11 @@ public final class ShadeBackdrop implements View.OnAttachStateChangeListener {
             this.scrim = obj;
             this.depth = obj2;
             view.addOnAttachStateChangeListener(this);
+            this.lastTintExpansion = tintExp;
             this.updateSpring.invoke(this.depth, 0, Float.valueOf(tintExp), Float.valueOf(0.0f), false);
             this.schedule.invoke(this.depth, Reflect.EMPTY_ARGS);
         } else if ((lsCenterActive || lsCenterClosing) && Math.abs(this.activeExpansion - prevExp) > 0.002f) {
+            this.lastTintExpansion = tintExp;
             this.updateSpring.invoke(this.depth, 0, Float.valueOf(tintExp), Float.valueOf(0.0f), false);
             this.schedule.invoke(this.depth, Reflect.EMPTY_ARGS);
         }
