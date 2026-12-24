@@ -11,11 +11,19 @@ import io.github.libxposed.api.XposedInterface;
 import java.lang.reflect.Method;
 
 final class CombinedFooter {
+    private static volatile int cachedDialogThemeId = -1;
+    private static final int[] FOOTER_TEXT_ATTRS = new int[]{android.R.attr.textColorPrimary, android.R.attr.textColorLink};
+
     CombinedFooter() {
     }
 
     static int dialogTheme(Context context) {
-        return context.getResources().getIdentifier("Theme.SystemUI.Dialog", "style", "com.android.systemui");
+        int id = cachedDialogThemeId;
+        if (id < 0) {
+            id = context.getResources().getIdentifier("Theme.SystemUI.Dialog", "style", "com.android.systemui");
+            cachedDialogThemeId = id;
+        }
+        return id;
     }
 
     static void applyTextColors(View view, ColorStateList colorStateList, ColorStateList colorStateList2) {
@@ -73,7 +81,7 @@ final class CombinedFooter {
         if (panelRuntime.combinedQs.layout.hasCombinedGrid() && (iDialogTheme = dialogTheme(context)) != 0) {
             ContextThemeWrapper contextThemeWrapper = new ContextThemeWrapper(context, iDialogTheme);
             View view = (View) chain.proceed(new Object[]{contextThemeWrapper});
-            TypedArray typedArrayObtainStyledAttributes = contextThemeWrapper.obtainStyledAttributes(new int[]{android.R.attr.textColorPrimary, android.R.attr.textColorLink});
+            TypedArray typedArrayObtainStyledAttributes = contextThemeWrapper.obtainStyledAttributes(FOOTER_TEXT_ATTRS);
             try {
                 applyTextColors(view, typedArrayObtainStyledAttributes.getColorStateList(0), typedArrayObtainStyledAttributes.getColorStateList(1));
                 return view;

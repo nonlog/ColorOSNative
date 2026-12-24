@@ -112,12 +112,18 @@ final class BluetoothDialogIcons {
         return objProceed;
     }
 
+    private static volatile int cachedWatchIconId = -1;
+
     static Pair<?, ?> icon(Context context, BluetoothDevice bluetoothDevice, Pair<?, ?> pair, Method method) throws ReflectiveOperationException {
         if (bluetoothDevice != null && (pair.first instanceof Drawable) && !(pair.first instanceof BitmapDrawable) && isWatch(bluetoothDevice, method)) {
-            Resources resources = context.getResources();
-            int identifier = resources.getIdentifier("ic_media_smartwatch", "drawable", "com.android.systemui");
-            if (identifier == 0) {
-                identifier = resources.getIdentifier("status_bar_qs_bt_watch_ic", "drawable", "com.android.systemui");
+            int identifier = cachedWatchIconId;
+            if (identifier < 0) {
+                Resources resources = context.getResources();
+                identifier = resources.getIdentifier("ic_media_smartwatch", "drawable", "com.android.systemui");
+                if (identifier == 0) {
+                    identifier = resources.getIdentifier("status_bar_qs_bt_watch_ic", "drawable", "com.android.systemui");
+                }
+                cachedWatchIconId = identifier;
             }
             Drawable drawable = identifier == 0 ? null : context.getDrawable(identifier);
             if (drawable != null) {
