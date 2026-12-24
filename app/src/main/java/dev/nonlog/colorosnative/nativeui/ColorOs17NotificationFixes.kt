@@ -13609,7 +13609,7 @@ internal object ColorOs17NotificationFixes {
                         }
                         val reqVis = (chain.getArg(0) as? Number)?.toInt() ?: View.VISIBLE
                         val suppressInLockedShade = AospPanelsBridge.isNotificationCardsEnabled() &&
-                            (latestLsAnimatingToExpand || (latestLsCenterActive && !latestLsAnimatingToCollapse))
+                            (AospPanelsBridge.isLockedQsUdfpsSuppressed() || latestLsAnimatingToExpand || (latestLsCenterActive && !latestLsAnimatingToCollapse))
                         if (suppressInLockedShade && reqVis == View.VISIBLE) {
                             chain.proceed(invisibleArg)
                         } else {
@@ -13632,7 +13632,7 @@ internal object ColorOs17NotificationFixes {
                         }
                         listOfNotNull(latestUdfpsIconViewRef?.get(), latestUdfpsPressedIconViewRef?.get()).forEach { iconView ->
                             iconView.post {
-                                if (latestLsAnimatingToExpand || (latestLsCenterActive && !latestLsAnimatingToCollapse)) {
+                                if (AospPanelsBridge.isLockedQsUdfpsSuppressed() || latestLsAnimatingToExpand || (latestLsCenterActive && !latestLsAnimatingToCollapse)) {
                                     if (iconView.visibility == View.VISIBLE) {
                                         iconView.visibility = View.INVISIBLE
                                     }
@@ -13649,9 +13649,30 @@ internal object ColorOs17NotificationFixes {
                         }
                         latestUdfpsIconViewRef?.get()?.let { iconView ->
                             iconView.post {
-                                if (!latestLsAnimatingToExpand && !latestLsCenterActive && fp != null) {
+                                if (!AospPanelsBridge.isLockedQsUdfpsSuppressed() && !latestLsAnimatingToExpand && !latestLsCenterActive && fp != null) {
                                     runCatching { fpNotifyShowMethod?.invoke(fp) }
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+
+            AospPanelsBridge.onLockedQsUdfpsSuppressChanged = { suppressed ->
+                if (suppressed) {
+                    listOfNotNull(latestUdfpsIconViewRef?.get(), latestUdfpsPressedIconViewRef?.get()).forEach { iconView ->
+                        iconView.post {
+                            if (AospPanelsBridge.isLockedQsUdfpsSuppressed() && iconView.visibility == View.VISIBLE) {
+                                iconView.visibility = View.INVISIBLE
+                            }
+                        }
+                    }
+                } else if (AospPanelsBridge.isInteractiveNow() && !latestLsAnimatingToExpand && !latestLsCenterActive) {
+                    val fp = latestFpUnlockHelperRef?.get()
+                    latestUdfpsIconViewRef?.get()?.let { iconView ->
+                        iconView.post {
+                            if (!AospPanelsBridge.isLockedQsUdfpsSuppressed() && !latestLsAnimatingToExpand && !latestLsCenterActive && fp != null) {
+                                runCatching { fpNotifyShowMethod?.invoke(fp) }
                             }
                         }
                     }

@@ -1141,6 +1141,13 @@ internal object NativeSettingsHooker {
                                                 )
                                             }
 
+                                            attrName.contains("OnPrimaryContainer", ignoreCase = true) -> {
+                                                sysSpec(
+                                                    android.R.color.system_on_primary_container_light,
+                                                    android.R.color.system_on_primary_container_dark,
+                                                )
+                                            }
+
                                             attrName.contains("PrimaryContainer", ignoreCase = true) ||
                                                 attrName.contains("ContainerTheme", ignoreCase = true) -> {
                                                 sysSpec(
@@ -1159,6 +1166,10 @@ internal object NativeSettingsHooker {
                                                     android.R.color.system_on_surface_variant_light,
                                                     android.R.color.system_on_surface_variant_dark,
                                                 )
+                                            }
+
+                                            attrName.contains("OnPrimary", ignoreCase = true) -> {
+                                                sysSpec(android.R.color.system_on_primary_light, android.R.color.system_on_primary_dark)
                                             }
 
                                             attrName.contains("Primary", ignoreCase = true) -> {
@@ -1258,7 +1269,7 @@ internal object NativeSettingsHooker {
                     .findClassIfExists(fqcn, loader)
                     ?.declaredMethods
                     ?.filter {
-                        it.name == "onFinishInflate" || it.name == "onAttachedToWindow" || it.name == "onLayout"
+                        it.name == "onFinishInflate" || it.name == "onAttachedToWindow"
                     }?.forEach { sm ->
                         ModuleRuntime.hookFast(
                             "settings:searchbar-${sm.declaringClass.simpleName}:${sm.name}",

@@ -3743,6 +3743,7 @@ object AospPanelsBridge {
                                         lastInteractiveCheckMs = SystemClock.uptimeMillis()
                                         active120ShadeVriRef = null
                                         clearAllShadeWindowFrameRateVotes()
+                                        setLockedQsUdfpsSuppress(false)
                                         dev.nonlog.colorosnative.panels.ShadeBackdrop.releaseActiveForScreenOff()
                                     }
                                     Intent.ACTION_SCREEN_ON -> {
@@ -3789,6 +3790,7 @@ object AospPanelsBridge {
             shadeSplitLayoutActive = false
             currentQsExpansion = 0f
             fullQsExitActive = false
+            setLockedQsUdfpsSuppress(false)
         } else {
             val now = SystemClock.uptimeMillis()
             lastShadeDecorDriveUptimeMs = now
@@ -3811,16 +3813,39 @@ object AospPanelsBridge {
         currentShadeExpansionFraction = 0f
         lsNotificationCenterActive = false
         lsNotificationCenterClosing = false
+        setLockedQsUdfpsSuppress(false)
         dev.nonlog.colorosnative.panels.ShadeBackdrop.releaseActiveForScreenOff()
         if (wasOpen) {
             ColorOs17QsFixes.onShadeDecorOpenChanged(false)
         }
     }
 
+    @Volatile
+    private var lockedQsUdfpsSuppress: Boolean = false
+
+    @Volatile
+    var onLockedQsUdfpsSuppressChanged: ((Boolean) -> Unit)? = null
+
+    @JvmStatic
+    fun isLockedQsUdfpsSuppressed(): Boolean = lockedQsUdfpsSuppress
+
+    private fun setLockedQsUdfpsSuppress(suppress: Boolean) {
+        if (lockedQsUdfpsSuppress != suppress) {
+            lockedQsUdfpsSuppress = suppress
+            onLockedQsUdfpsSuppressChanged?.invoke(suppress)
+        }
+    }
+
     @JvmStatic
     fun updateCurrentQsExpansion(fraction: Float) {
+        updateCurrentQsExpansion(fraction, false)
+    }
+
+    @JvmStatic
+    fun updateCurrentQsExpansion(fraction: Float, lockedShade: Boolean) {
         val clamped = if (fraction.isFinite()) fraction.coerceIn(0f, 1f) else 0f
         currentQsExpansion = clamped
+        setLockedQsUdfpsSuppress(lockedShade && isInteractiveNow() && clamped > 0.02f)
         if (clamped > 0.005f && clamped < 0.995f) {
             reassertActiveShadeVri120IfNeeded()
         }
