@@ -337,7 +337,7 @@ final class NotificationStackScrim {
             this.stack = null;
             try {
                 Object obj = Reflect.field(this.controller.getClass(), "mNotificationStackScrollLayoutController").get(this.controller);
-                Object objInvoke = obj == null ? null : Reflect.method(obj.getClass(), "getView", new Class[0]).invoke(obj, new Object[0]);
+                Object objInvoke = obj == null ? null : Reflect.method(obj.getClass(), "getView").invoke(obj, Reflect.EMPTY_ARGS);
                 if (objInvoke instanceof View) {
                     View view3 = (View) objInvoke;
                     if (view3.getRootView() == view.getRootView()) {
