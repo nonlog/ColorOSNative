@@ -6094,6 +6094,14 @@ internal object ColorOs17NotificationFixes {
                                             // Pre-seed children layout before animation starts; do NOT abort animations inside startAnimationToState!
                                             syncGroupSurfacesImmediateOnToggle(ncc, true)
                                         } else {
+                                            // Ensure expanding children are visible (no transparent hole) without aborting Y/height animations
+                                            val attached = getObjectFieldInHierarchy(ncc, "mAttachedChildren") as? List<*>
+                                            attached?.forEach { c ->
+                                                val childRow = c as? View ?: return@forEach
+                                                if (childRow.visibility == View.VISIBLE && childRow.alpha < 1f) {
+                                                    childRow.alpha = 1f
+                                                }
+                                            }
                                             runCatching { cachedPublicMethod(ncc.javaClass, "updateChildrenClipping", 0)?.invoke(ncc) }
                                             syncExpandedGroupHeaderCardSurface(ncc)
                                             if (sumRow != null) {
@@ -13498,16 +13506,8 @@ internal object ColorOs17NotificationFixes {
                 })
             }
 
-            Reflect.findClassIfExists(
-                "com.oplus.systemui.notification.lockscreen.stack.algorithm.StackAlgorithmManager",
-                loader
-            )?.declaredMethods?.filter {
-                it.name == "canStayInPlaceOnExpand" && it.parameterCount == 1
-            }?.forEach { method ->
-                ModuleRuntime.hookFast("panels:cos17-no-inplace-clock-overlap", method, XposedInterface.Hooker { chain ->
-                    if (AospPanelsBridge.isNotificationCardsEnabled()) false else chain.proceed()
-                })
-            }
+            // Allow native StackAlgorithmManager.canStayInPlaceOnExpand() so Lockscreen group expand
+            // unfolds smoothly in-place below the clock (like AOSP Android 17) instead of snapping 337px into SHADE_LOCKED.
 
             listOf(
                 "com.android.systemui.statusbar.notification.collection.render.GroupExpansionManagerImpl",

@@ -692,18 +692,20 @@ internal object NativeClipboardHooker {
                         val actionContainer = runCatching { fActionContainer?.get(v) as? LinearLayout }.getOrNull()
                         val scrollHost = (actionContainer?.parent as? View)?.takeIf { it !== v }
                         if (scrollHost != null && actionContainer != null) {
+                            fun syncHostBgAlpha() {
+                                val a = (actionContainer.alpha * 255f).roundToInt().coerceIn(0, 255)
+                                scrollHost.background?.alpha = a
+                            }
                             if (animMethodName == "getEnterAnimation") {
-                                scrollHost.alpha = 0f
+                                scrollHost.background?.alpha = 0
                             }
                             val syncer = ValueAnimator.ofFloat(0f, 1f).apply {
-                                duration = anim.totalDuration.coerceIn(250L, 600L)
-                                addUpdateListener {
-                                    scrollHost.alpha = actionContainer.alpha
-                                }
+                                duration = anim.totalDuration.coerceIn(150L, 600L)
+                                addUpdateListener { syncHostBgAlpha() }
                             }
                             anim.addListener(object : AnimatorListenerAdapter() {
                                 override fun onAnimationEnd(animation: Animator) {
-                                    scrollHost.alpha = actionContainer.alpha
+                                    syncHostBgAlpha()
                                 }
                             })
                             return@Hooker AnimatorSet().apply {
