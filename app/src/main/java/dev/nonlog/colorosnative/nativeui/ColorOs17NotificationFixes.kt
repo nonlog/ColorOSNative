@@ -6038,7 +6038,7 @@ internal object ColorOs17NotificationFixes {
                         if (AospPanelsBridge.isNotificationCardsEnabled()) {
                             (chain.thisObject as? View)?.let { ncc ->
                                 if (isSetExpanded) {
-                                    val expArg = (chain.args.getOrNull(0) as? Boolean) ?: false
+                                    val expArg = (chain.getArg(0) as? Boolean) ?: false
                                     syncGroupSurfacesImmediateOnToggle(ncc, expArg)
                                 } else if (isPrepareExp || isStartAnim) {
                                     val curExp = runCatching { nccExpandedField?.getBoolean(ncc) == true }.getOrDefault(false)
@@ -7417,7 +7417,7 @@ internal object ColorOs17NotificationFixes {
             }?.let { method ->
                 ModuleRuntime.hookFast("panels:cos17-smart-reply-btn-colors", method, XposedInterface.Hooker { chain ->
                     val res = chain.proceed()
-                    (chain.args.getOrNull(0) as? Button)?.let { styleSmartChip(it) }
+                    (chain.getArg(0) as? Button)?.let { styleSmartChip(it) }
                     res
                 })
             }
@@ -7515,7 +7515,7 @@ internal object ColorOs17NotificationFixes {
                     ModuleRuntime.hookFast("panels:cos17-algo-init:${method.parameterCount}", method, XposedInterface.Hooker { chain ->
                         val res = chain.proceed()
                         if (AospPanelsBridge.isNotificationCardsEnabled()) {
-                            val ctx = chain.args.getOrNull(0) as? Context
+                            val ctx = chain.getArg(0) as? Context
                             val self = chain.thisObject
                             if (ctx != null && self != null) {
                                 applyAlgorithmDimens(self, ctx.resources.displayMetrics.density)
@@ -9190,14 +9190,14 @@ internal object ColorOs17NotificationFixes {
             }.getOrNull()
 
             if (setDismissRowTxMethod != null) {
+                val trueFalseArg = arrayOf<Any?>(true, false)
+                val trueTrueArg = arrayOf<Any?>(true, true)
                 ModuleRuntime.hookFast(
                     "panels:cos17-force-row-tx-dismiss",
                     setDismissRowTxMethod,
                     XposedInterface.Hooker { chain ->
-                        if (AospPanelsBridge.isNotificationCardsEnabled() && (chain.args.getOrNull(0) as? Boolean) == false) {
-                            val args = chain.args.toTypedArray()
-                            args[0] = true
-                            return@Hooker chain.proceed(args)
+                        if (AospPanelsBridge.isNotificationCardsEnabled() && (chain.getArg(0) as? Boolean) == false) {
+                            return@Hooker chain.proceed(if (chain.getArg(1) == true) trueTrueArg else trueFalseArg)
                         }
                         chain.proceed()
                     }
@@ -11885,7 +11885,7 @@ internal object ColorOs17NotificationFixes {
                 }?.let { method ->
                     ModuleRuntime.hookFast("panels:cos17-fluid-cloud-scale-dispatch", method, XposedInterface.Hooker { chain ->
                         val self = chain.thisObject ?: return@Hooker chain.proceed()
-                        val location = chain.args.getOrNull(0) ?: return@Hooker chain.proceed()
+                        val location = chain.getArg(0) ?: return@Hooker chain.proceed()
                         if (hiddenAreasMapField == null || shouldScaleMapField == null || receiversMapField == null || onHiddenChangedMethod == null) {
                             return@Hooker chain.proceed()
                         }
