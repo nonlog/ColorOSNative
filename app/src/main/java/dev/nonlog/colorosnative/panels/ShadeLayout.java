@@ -73,7 +73,9 @@ final class ShadeLayout {
     }
 
     void select(Fragment fragment) {
-        this.selected = new WeakReference<>(fragment);
+        if (this.selected.get() != fragment) {
+            this.selected = new WeakReference<>(fragment);
+        }
     }
 
     void clear() {

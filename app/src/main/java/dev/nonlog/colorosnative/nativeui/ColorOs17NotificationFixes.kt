@@ -2785,7 +2785,7 @@ internal object ColorOs17NotificationFixes {
                 fun extractRowSbn(row: View): android.service.notification.StatusBarNotification? =
                     extractNotificationSbn(row)
 
-                fun unpackAggregateOrRow(row: View): List<View> {
+                fun forEachUnpackedRow(row: View, action: (View) -> Unit) {
                     val sbn = extractRowSbn(row)
                     val isOplusSyntheticAggregate = sbn != null &&
                         sbn.packageName == "com.android.systemui" &&
@@ -2793,14 +2793,20 @@ internal object ColorOs17NotificationFixes {
                     if (isOplusSyntheticAggregate) {
                         val container = getObjectFieldInHierarchy(row, "mChildrenContainer") as? View
                         val attached = container?.let { getObjectFieldInHierarchy(it, "mAttachedChildren") as? List<*> }
-                        val children = attached?.mapNotNull { it as? View }?.filter { c ->
-                            c.visibility != View.GONE &&
-                                !(runCatching { findFieldInHierarchy(c.javaClass, "mDismissed")?.getBoolean(c) ?: false }.getOrDefault(false)) &&
-                                !(runCatching { findFieldInHierarchy(c.javaClass, "mRemoved")?.getBoolean(c) ?: false }.getOrDefault(false))
+                        if (attached != null && attached.isNotEmpty()) {
+                            var emitted = false
+                            for (i in attached.indices) {
+                                val c = attached[i] as? View ?: continue
+                                if (c.visibility == View.GONE) continue
+                                if (runCatching { findFieldInHierarchy(c.javaClass, "mDismissed")?.getBoolean(c) ?: false }.getOrDefault(false)) continue
+                                if (runCatching { findFieldInHierarchy(c.javaClass, "mRemoved")?.getBoolean(c) ?: false }.getOrDefault(false)) continue
+                                emitted = true
+                                action(c)
+                            }
+                            if (emitted) return
                         }
-                        if (!children.isNullOrEmpty()) return children
                     }
-                    return listOf(row)
+                    action(row)
                 }
 
                 fun resolveRowShelfIcon(row: View): View? {
@@ -3464,8 +3470,7 @@ internal object ColorOs17NotificationFixes {
                                 }
                                 if (child.alpha != 0f) child.alpha = 0f
                                 AospPanelsBridge.releaseCardBlur(child)
-                                val unpacked = unpackAggregateOrRow(child)
-                                for (uRow in unpacked) {
+                                forEachUnpackedRow(child) { uRow ->
                                     totalOverflowCount++
                                     if (overflowIcons.size < 8) {
                                         resolvePackedShelfCloneIcon(uRow, shelf.context)?.let { ic ->
@@ -3692,9 +3697,8 @@ internal object ColorOs17NotificationFixes {
                         val ambientOverflowIcons = ArrayList<View>(overflowCandidates.size)
                         for ((_, child) in overflowCandidates) {
                             if (firstOverflowRow == null) firstOverflowRow = child
-                            val unpacked = unpackAggregateOrRow(child)
-                            for (uRow in unpacked) {
-                                val shelfIcon = resolvePackedShelfCloneIcon(uRow, shelf.context) ?: continue
+                            forEachUnpackedRow(child) { uRow ->
+                                val shelfIcon = resolvePackedShelfCloneIcon(uRow, shelf.context) ?: return@forEachUnpackedRow
                                 if (!overflowIcons.contains(shelfIcon)) {
                                     overflowIcons.add(shelfIcon)
                                     if (isRowAmbientMinimized(uRow)) {
