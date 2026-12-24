@@ -2231,8 +2231,19 @@ final class NotificationCards {
             float fBottom2 = fBottom + ((this.innerRadius - fBottom) * this.cornerTransition.bottom(j));
             int iShelfClipBottom = ((Integer) NotificationCards.this.clipBottom.invoke(this.row, EMPTY_ARGS)).intValue();
             if (iShelfClipBottom > 0) {
-                float fShelfRound = Math.min(1.0f, iShelfClipBottom / (float) Math.max(1, this.innerRadius));
-                fBottom2 += (fBottom - fBottom2) * fShelfRound;
+                boolean isGroupClip = false;
+                if (this.cachedIsChild && NotificationCards.this.notificationParent != null) {
+                    try {
+                        View pRow = (View) NotificationCards.this.notificationParent.invoke(this.row, EMPTY_ARGS);
+                        if (pRow != null && NotificationCards.this.isGroupTransitionActive(pRow)) {
+                            isGroupClip = true;
+                        }
+                    } catch (Exception ignored) {}
+                }
+                if (!isGroupClip) {
+                    float fShelfRound = Math.min(1.0f, iShelfClipBottom / (float) Math.max(1, this.innerRadius));
+                    fBottom2 += (fBottom - fBottom2) * fShelfRound;
+                }
             }
             boolean z2 = !this.shapePrepared;
             int i = 0;

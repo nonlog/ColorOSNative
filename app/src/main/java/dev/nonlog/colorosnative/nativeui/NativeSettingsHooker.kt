@@ -693,12 +693,12 @@ internal object NativeSettingsHooker {
         return runCatching {
             context.getColor(
                 if (night) {
-                    android.R.color.system_surface_container_lowest_dark
+                    android.R.color.system_surface_container_high_dark
                 } else {
                     android.R.color.system_surface_container_lowest_light
                 },
             )
-        }.getOrDefault(if (night) 0xFF0A0E0F.toInt() else Color.WHITE)
+        }.getOrDefault(if (night) 0xFF242E2E.toInt() else Color.WHITE)
     }
 
     private fun resolveSearchPillStrokeColor(context: Context): Int {
