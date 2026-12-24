@@ -4866,6 +4866,9 @@ internal object ColorOs17NotificationFixes {
             )
             val bgNormalFieldLocal = findFieldInHierarchy(rowClass, "mBackgroundNormal")
             val bgDimmedFieldLocal = findFieldInHierarchy(rowClass, "mBackgroundDimmed")
+            val fakeShadowFieldLocal = findFieldInHierarchy(rowClass, "mFakeShadow")
+            val rowGetActualHeightMethod = cachedPublicMethod(rowClass, "getActualHeight", 0)
+            val rowGetClipBottomMethod = cachedPublicMethod(rowClass, "getClipBottomAmount", 0)
             val privLayoutFieldLocal = findFieldInHierarchy(rowClass, "mPrivateLayout")
             val pubLayoutFieldLocal = findFieldInHierarchy(rowClass, "mPublicLayout")
             val singleLineFieldLocal = findFieldInHierarchy(rowClass, "mSingleLineView")
@@ -5256,7 +5259,7 @@ internal object ColorOs17NotificationFixes {
                     }
                     hunAncestor = hunAncestor.parent
                 }
-                val targetBg = bgView ?: (getObjectFieldInHierarchy(row, "mBackgroundNormal") as? View)
+                val targetBg = bgView ?: (runCatching { bgNormalFieldLocal?.get(row) as? View }.getOrNull())
                 if (targetBg != null) {
                     extractDealiasedGradient(targetBg)
                     AospPanelsBridge.syncHunSurface(row, targetBg, customBgField, tintColorField, radiusPx)
@@ -5271,7 +5274,7 @@ internal object ColorOs17NotificationFixes {
                 // On ColorOS 17, GradientDrawable.draw inside NotificationBackgroundView uses Oplus SmoothCorner (~1.25x
                 // optical radius expansion: 24dp -> ~30dp), so we draw an explicit standard Canvas roundRect in onDraw
                 // for HUN and keep outline crisp without double-clipping.
-                (getObjectFieldInHierarchy(row, "mFakeShadow") as? View)?.let { fakeShadow ->
+                (runCatching { fakeShadowFieldLocal?.get(row) as? View }.getOrNull())?.let { fakeShadow ->
                     if (fakeShadow.visibility != View.GONE) fakeShadow.visibility = View.GONE
                 }
                 val isDark = (ctx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
@@ -5291,12 +5294,12 @@ internal object ColorOs17NotificationFixes {
                                 }
                                 return
                             }
-                            val bgNow = getObjectFieldInHierarchy(view, "mBackgroundNormal") as? View
+                            val bgNow = runCatching { bgNormalFieldLocal?.get(view) as? View }.getOrNull()
                             val rawActualH = (runCatching {
-                                (cachedPublicMethod(view.javaClass, "getActualHeight", 0)?.invoke(view) as? Number)?.toInt()
+                                (rowGetActualHeightMethod?.invoke(view) as? Number)?.toInt()
                             }.getOrNull() ?: bgNow?.height?.takeIf { it > 0 } ?: view.height).coerceAtLeast(1)
                             val clipBot = (runCatching {
-                                (cachedPublicMethod(view.javaClass, "getClipBottomAmount", 0)?.invoke(view) as? Number)?.toInt()
+                                (rowGetClipBottomMethod?.invoke(view) as? Number)?.toInt()
                             }.getOrNull() ?: 0).coerceAtLeast(0)
                             val bottom = (rawActualH - clipBot).coerceIn(1, view.height.coerceAtLeast(1))
                             val effectiveR = radiusPx.coerceAtMost(bottom / 2f)
