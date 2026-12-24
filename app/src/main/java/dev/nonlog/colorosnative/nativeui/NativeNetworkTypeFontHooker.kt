@@ -356,13 +356,22 @@ internal object NativeNetworkTypeFontHooker {
         }.getOrDefault(false)
     }
 
+    @Volatile
+    private var cachedActiveNrSaSubId: Int = SubscriptionManager.INVALID_SUBSCRIPTION_ID
+
     private fun upgradeStandalone5gIfNeeded(hostContext: Context, rawLabel: String?): String? {
         if (rawLabel.isNullOrBlank()) return rawLabel
         val norm = rawLabel.trim().uppercase().replace(" ", "").replace("_", "")
         if (norm == "5GSA") return "5GSA"
         if (norm != "5G") return rawLabel
+        val activeSub = runCatching {
+            SubscriptionManager.getActiveDataSubscriptionId()
+                .takeIf { it != SubscriptionManager.INVALID_SUBSCRIPTION_ID }
+                ?: SubscriptionManager.getDefaultDataSubscriptionId()
+        }.getOrDefault(SubscriptionManager.INVALID_SUBSCRIPTION_ID)
         val now = SystemClock.uptimeMillis()
-        if (now - lastNrSaCheckUptimeMs >= 2000L) {
+        if (activeSub != cachedActiveNrSaSubId || now - lastNrSaCheckUptimeMs >= 2000L) {
+            cachedActiveNrSaSubId = activeSub
             lastNrSaCheckUptimeMs = now
             cachedActiveSubIsNrSa = queryIsActiveDataNrStandalone(hostContext)
         }

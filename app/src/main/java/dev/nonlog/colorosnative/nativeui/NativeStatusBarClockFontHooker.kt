@@ -190,18 +190,37 @@ internal object NativeStatusBarClockFontHooker {
     }
 
     private fun applyClockTypography(tv: TextView, tf: Typeface, targetLetterSpacing: Float = 0f) {
+        if (!originalClockStyles.containsKey(tv)) {
+            originalClockStyles[tv] = OrigClockStyle(
+                typeface = tv.typeface,
+                fontFeatures = tv.fontFeatureSettings,
+                letterSpacing = tv.letterSpacing,
+            )
+        }
         internalApplying.set(true)
         try {
-            if (tv.typeface !== tf) {
-                tv.typeface = tf
-            }
             if (isEnabled()) {
+                if (tv.typeface !== tf) {
+                    tv.typeface = tf
+                }
                 // Proportional kerning (no "tnum" monospaced digit box) matches marble 1:1
                 if (!tv.fontFeatureSettings.isNullOrEmpty()) {
                     tv.fontFeatureSettings = ""
                 }
                 if (tv.letterSpacing != targetLetterSpacing) {
                     tv.letterSpacing = targetLetterSpacing
+                }
+            } else {
+                val orig = originalClockStyles[tv]
+                val targetTf = orig?.typeface ?: tf
+                if (tv.typeface !== targetTf) {
+                    tv.typeface = targetTf
+                }
+                if (tv.fontFeatureSettings != orig?.fontFeatures) {
+                    tv.fontFeatureSettings = orig?.fontFeatures
+                }
+                if (orig != null && tv.letterSpacing != orig.letterSpacing) {
+                    tv.letterSpacing = orig.letterSpacing
                 }
             }
         } finally {
