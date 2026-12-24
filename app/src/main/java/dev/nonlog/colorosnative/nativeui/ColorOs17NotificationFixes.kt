@@ -1319,9 +1319,11 @@ internal object ColorOs17NotificationFixes {
                 keyguardHiddenHeaders[headerView] = hideOnKeyguard
                 val contents = getObjectFieldInHierarchy(headerView, "mContents") as? View
                 if (hideOnKeyguard) {
-                    contents?.visibility = View.INVISIBLE
-                    contents?.alpha = 0f
-                    headerView.alpha = 0f
+                    if (contents != null) {
+                        if (contents.visibility != View.INVISIBLE) contents.visibility = View.INVISIBLE
+                        if (contents.alpha != 0f) contents.alpha = 0f
+                    }
+                    if (headerView.alpha != 0f) headerView.alpha = 0f
                 } else {
                     if (contents?.visibility == View.INVISIBLE) {
                         contents.visibility = View.VISIBLE
@@ -1366,7 +1368,7 @@ internal object ColorOs17NotificationFixes {
                                     if (hideHdr) {
                                         if (vs != null) setViewStateAlpha(vs, 0f)
                                     } else if (latestLsAnimatingToExpand) {
-                                        v.alpha = hdrFade
+                                        if (v.alpha != hdrFade) v.alpha = hdrFade
                                         if (vs != null) setViewStateAlpha(vs, hdrFade)
                                     }
                                 }
@@ -3362,17 +3364,18 @@ internal object ColorOs17NotificationFixes {
                         keyguardShelfTargetY.remove(shelf)
                         clearPackedShelfIcons(shelf, iconsGroup, vs)
                         runCatching { cachedPublicMethod(shelf.javaClass, "setCanInteract", 1)?.invoke(shelf, false) }
-                        shelf.visibility = View.INVISIBLE
-                        shelf.alpha = 0f
+                        if (shelf.visibility != View.INVISIBLE) shelf.visibility = View.INVISIBLE
+                        if (shelf.alpha != 0f) shelf.alpha = 0f
                         AospPanelsBridge.releaseShelfBlur(shelf)
                         return
                     }
                     runCatching {
-                        val minVisH = dp(shelf, 20f)
+                        val d = shelf.resources.displayMetrics.density
+                        val minVisH = (20f * d + 0.5f).toInt()
                         val cutoffBottom = latestKeyguardBottomBorder
-                        val borderSlack = dp(shelf, 2f).toFloat()
+                        val borderSlack = (2f * d + 0.5f).toInt().toFloat()
                         val screenH = (if (nssl.height > 400) nssl.height else shelf.resources.displayMetrics.heightPixels).toFloat()
-                        val bottomShortcutTop = screenH - dp(shelf, 132f).toFloat()
+                        val bottomShortcutTop = screenH - (132f * d + 0.5f).toInt().toFloat()
                         var visibleCount = 0
                         var lastVisibleBottom = 0f
                         var lastLiveVisibleBottom = 0f
@@ -3458,7 +3461,7 @@ internal object ColorOs17NotificationFixes {
                                 if (rH > 0) {
                                     runCatching { setClipBottomMethod?.invoke(child, rH) }
                                 }
-                                child.alpha = 0f
+                                if (child.alpha != 0f) child.alpha = 0f
                                 AospPanelsBridge.releaseCardBlur(child)
                                 val unpacked = unpackAggregateOrRow(child)
                                 for (uRow in unpacked) {
@@ -3485,22 +3488,22 @@ internal object ColorOs17NotificationFixes {
                             keyguardShelfTargetY.remove(shelf)
                             clearPackedShelfIcons(shelf, iconsGroup, vs)
                             runCatching { cachedPublicMethod(shelf.javaClass, "setCanInteract", 1)?.invoke(shelf, false) }
-                            shelf.visibility = View.INVISIBLE
-                            shelf.alpha = 0f
+                            if (shelf.visibility != View.INVISIBLE) shelf.visibility = View.INVISIBLE
+                            if (shelf.alpha != 0f) shelf.alpha = 0f
                             AospPanelsBridge.releaseShelfBlur(shelf)
                             return
                         }
-                        val targetShelfH = dp(shelf, 48f)
-                        val iconSize = dp(shelf, 22f)
+                        val targetShelfH = (48f * d + 0.5f).toInt()
+                        val iconSize = (22f * d + 0.5f).toInt()
                         val iconGap = 0
-                        val padH = dp(shelf, 13f)
+                        val padH = (13f * d + 0.5f).toInt()
                         // marble NotificationShelf.java:660 -> mMaxIconsOnLockscreen = 3, max physical slots = 3 + 1 = 4 (114dp max width)
                         val (shownIcons, showDot) = selectAospShelfIconsAndDot(
                             nonAmbientIcons = nonAmbientOverflowIcons,
                             ambientIcons = ambientOverflowIcons,
                             maxSlots = 4,
                         )
-                        val dotSize = dp(shelf, 4f)
+                        val dotSize = (4f * d + 0.5f).toInt()
                         val slotCount = shownIcons.size + (if (showDot) 1 else 0)
                         val compactW = (padH * 2 + slotCount * iconSize).coerceAtLeast(targetShelfH)
                         keyguardShelfCompactWidth[shelf] = compactW
@@ -3519,9 +3522,9 @@ internal object ColorOs17NotificationFixes {
                         }
                         ordered.forEach { childV ->
                             if (childV.visibility != View.VISIBLE) childV.visibility = View.VISIBLE
-                            childV.alpha = 1f
-                            childV.translationX = 0f
-                            childV.translationY = 0f
+                            if (childV.alpha != 1f) childV.alpha = 1f
+                            if (childV.translationX != 0f) childV.translationX = 0f
+                            if (childV.translationY != 0f) childV.translationY = 0f
                             val curP = childV.parent
                             val sz = if (childV === dotView) dotSize else iconSize
                             if (curP !== iconsGroup) {
@@ -3531,12 +3534,12 @@ internal object ColorOs17NotificationFixes {
                         }
                         shelfPackedPlans[iconsGroup] = PackedShelfPlan(ordered, dotView, padH, iconSize, iconGap, dotSize, targetShelfH)
                         applyPackedShelfLayout(iconsGroup)
-                        val gapPx = dp(shelf, 4f).toFloat()
+                        val gapPx = (4f * d + 0.5f).toInt().toFloat()
                         val targetPillY = lastVisibleBottom + gapPx
                         val livePillY = if (lastLiveVisibleBottom > 0f) lastLiveVisibleBottom + gapPx else targetPillY
                         val effPillY = if (latestLsAnimatingToCollapse) livePillY else targetPillY
-                        if ((cutoffBottom > 200f && effPillY > cutoffBottom + dp(shelf, 28f)) ||
-                            (screenH > 400f && effPillY + targetShelfH > screenH - dp(shelf, 88f))
+                        if ((cutoffBottom > 200f && effPillY > cutoffBottom + (28f * d + 0.5f).toInt()) ||
+                            (screenH > 400f && effPillY + targetShelfH > screenH - (88f * d + 0.5f).toInt())
                         ) {
                             lastKgShelfCompactW = 0
                             lastKgShelfTargetY = 0f
@@ -3544,8 +3547,8 @@ internal object ColorOs17NotificationFixes {
                             keyguardShelfTargetY.remove(shelf)
                             clearPackedShelfIcons(shelf, iconsGroup, vs)
                             runCatching { cachedPublicMethod(shelf.javaClass, "setCanInteract", 1)?.invoke(shelf, false) }
-                            shelf.visibility = View.INVISIBLE
-                            shelf.alpha = 0f
+                            if (shelf.visibility != View.INVISIBLE) shelf.visibility = View.INVISIBLE
+                            if (shelf.alpha != 0f) shelf.alpha = 0f
                             AospPanelsBridge.releaseShelfBlur(shelf)
                             return
                         }
@@ -3554,7 +3557,7 @@ internal object ColorOs17NotificationFixes {
                         keyguardShelfTargetY[shelf] = effPillY
                         vsHeightField?.setInt(vs, targetShelfH)
                         vsYField?.setFloat(vs, targetPillY)
-                        shelf.translationY = if (latestLsAnimatingToCollapse) livePillY else targetPillY
+                        if (shelf.translationY != effPillY) shelf.translationY = effPillY
                         val collapseShelfAlpha = if (latestLsAnimatingToCollapse) {
                             ((0.22f - latestLsCenterFraction) / 0.22f).coerceIn(0f, 1f)
                         } else {
