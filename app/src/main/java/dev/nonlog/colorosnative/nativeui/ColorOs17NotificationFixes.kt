@@ -8681,7 +8681,8 @@ internal object ColorOs17NotificationFixes {
                     ModuleRuntime.hookFast("panels:cos17-no-row-touch-scale:${method.parameterCount}", method, XposedInterface.Hooker { chain ->
                         val tag = chain.args.getOrNull(0)
                         if ((AospPanelsBridge.isNotificationCardsEnabled() || AospPanelsBridge.isCombinedQsEnabled()) &&
-                            (tag == "scale_for_touch" || tag == "tag_for_show_animation" || tag == "key_grouped_notification_expanding")
+                            (tag == "scale_for_touch" || tag == "tag_for_show_animation" || tag == "key_grouped_notification_expanding") &&
+                            chain.args[1] !== identityScaleState
                         ) {
                             val args = chain.args.toTypedArray()
                             args[1] = identityScaleState
@@ -8700,7 +8701,8 @@ internal object ColorOs17NotificationFixes {
                     ModuleRuntime.hookFast("panels:cos17-no-stuck-show-alpha:${method.parameterCount}", method, XposedInterface.Hooker { chain ->
                         val tag = chain.args.getOrNull(0)
                         if ((AospPanelsBridge.isNotificationCardsEnabled() || AospPanelsBridge.isCombinedQsEnabled()) &&
-                            tag == "tag_for_show_animation"
+                            tag == "tag_for_show_animation" &&
+                            chain.args[1] !== identityAlphaState
                         ) {
                             val args = chain.args.toTypedArray()
                             args[1] = identityAlphaState
