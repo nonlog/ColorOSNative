@@ -169,7 +169,10 @@ final class CombinedSettingsLaunch {
         if (z) {
             if (!z2 || z3) {
                 if (!z2 && !z3 && !Float.isNaN(this.exitScene)) {
-                    this.hidden = new WeakReference<>(this.frame.get());
+                    View f = this.frame.get();
+                    if (this.hidden.get() != f) {
+                        this.hidden = new WeakReference<>(f);
+                    }
                 }
                 this.pending = null;
                 stopWatching();
@@ -196,7 +199,9 @@ final class CombinedSettingsLaunch {
         }
         stopWatching();
         shadeDecor.frame.getLocationInWindow(this.position);
-        this.frame = new WeakReference<>(shadeDecor.frame);
+        if (this.frame.get() != shadeDecor.frame) {
+            this.frame = new WeakReference<>(shadeDecor.frame);
+        }
         this.startY = this.position[1];
         this.lastHeight = fFloatValue;
         this.startHeight = fFloatValue;
@@ -427,7 +432,10 @@ final class CombinedSettingsLaunch {
         boolean z = ((Float) this.height.invoke(obj, Reflect.EMPTY_ARGS)).floatValue() <= 0.0f;
         Object obj2 = this.exitController;
         if (z) {
-            this.hidden = new WeakReference<>(this.frame.get());
+            View f = this.frame.get();
+            if (this.hidden.get() != f) {
+                this.hidden = new WeakReference<>(f);
+            }
         }
         stopWatching();
         if (z) {
