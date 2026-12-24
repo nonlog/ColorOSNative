@@ -569,9 +569,13 @@ final class NotificationStackScrim {
                     this.nsslTopPaddingField = Reflect.optionalField(stackGroup.getClass(), "mTopPadding");
                 }
                 if (this.nsslTopPaddingField != null) {
-                    Object pv = this.nsslTopPaddingField.get(stackGroup);
-                    if (pv instanceof Number) {
-                        nsslTopPad = Math.max(0, ((Number) pv).intValue());
+                    if (this.nsslTopPaddingField.getType() == Integer.TYPE) {
+                        nsslTopPad = Math.max(0, this.nsslTopPaddingField.getInt(stackGroup));
+                    } else {
+                        Object pv = this.nsslTopPaddingField.get(stackGroup);
+                        if (pv instanceof Number) {
+                            nsslTopPad = Math.max(0, ((Number) pv).intValue());
+                        }
                     }
                 }
             } catch (Throwable ignoredPad) {
@@ -626,7 +630,7 @@ final class NotificationStackScrim {
                         this.clipTopAmountResolved = true;
                     }
                     if (this.clipTopAmountMethod != null) {
-                        Object cv = this.clipTopAmountMethod.invoke(child);
+                        Object cv = this.clipTopAmountMethod.invoke(child, Reflect.EMPTY_ARGS);
                         if (cv instanceof Number) {
                             clipTop = Math.max(0, ((Number) cv).intValue());
                         }
