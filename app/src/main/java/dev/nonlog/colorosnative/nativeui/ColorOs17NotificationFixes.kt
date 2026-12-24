@@ -5358,8 +5358,7 @@ internal object ColorOs17NotificationFixes {
                         cornerRadius = radiusPx
                         setColor(Color.WHITE)
                     }
-                    val rippleColor = ColorStateList.valueOf(if (isDark) 0x33FFFFFF else 0x22000000)
-                    row.foreground = RippleDrawable(rippleColor, null, mask)
+                    row.foreground = RippleDrawable(if (isDark) RIPPLE_CSL_DARK else RIPPLE_CSL_LIGHT, null, mask)
                     hunStyledRows[row] = true
                     hunStyledDark[row] = isDark
                 } else {

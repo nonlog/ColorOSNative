@@ -108,6 +108,7 @@ internal object NativeClipboardHooker {
     @Volatile private var idSurfLight = 0
     @Volatile private var cachedChipIconId = -1
     @Volatile private var cachedChipTextId = -1
+    private val SANS_MEDIUM: Typeface by lazy { Typeface.create("sans-serif-medium", Typeface.NORMAL) }
 
     private fun resolvePalette(ctx: Context): M3ClipboardPalette {
         val liveCtx = ctx.applicationContext ?: ctx
@@ -544,13 +545,14 @@ internal object NativeClipboardHooker {
                         }
                     }
 
-                    val mediumSans = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                    val mediumSans = SANS_MEDIUM
                     val pad8 = dp(overlayView, 8f)
-                    listOfNotNull(textPreview, hiddenPreview).forEach { tv ->
+                    fun stylePreviewTv(tv: TextView?) {
+                        if (tv == null) return
                         tv.setBackgroundColor(palette.secondary)
                         tv.setTextColor(palette.onSecondary)
                         tv.setLinkTextColor(palette.onSecondary)
-                        tv.typeface = mediumSans
+                        if (tv.typeface !== mediumSans) tv.typeface = mediumSans
                         tv.setPadding(pad8, pad8, pad8, pad8)
                         (tv.layoutParams as? FrameLayout.LayoutParams)?.let { flp ->
                             flp.width = ViewGroup.LayoutParams.MATCH_PARENT
@@ -559,6 +561,8 @@ internal object NativeClipboardHooker {
                             tv.layoutParams = flp
                         }
                     }
+                    stylePreviewTv(textPreview)
+                    stylePreviewTv(hiddenPreview)
                     imagePreview?.setBackgroundColor(palette.secondary)
 
                     // 3) Style actionsScrollHost directly as marble's surfaceBright stadium container pill (4dp elevation,
@@ -1043,7 +1047,7 @@ internal object NativeClipboardHooker {
                     it.visibility = View.VISIBLE
                     it.maxLines = 1
                     it.setTextColor(palette.onSecondary)
-                    it.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                    if (it.typeface !== SANS_MEDIUM) it.typeface = SANS_MEDIUM
                     (it.layoutParams as? ViewGroup.MarginLayoutParams)?.let { tlp ->
                         tlp.setMargins(0, 0, 0, 0)
                         tlp.marginStart = 0
