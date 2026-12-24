@@ -4653,8 +4653,8 @@ internal object ColorOs17NotificationFixes {
                             if (!AospPanelsBridge.isNotificationCardsEnabled() || algoOnKeyguard.get() == true) {
                                 return@Hooker chain.proceed()
                             }
-                            val relStackEnd = (chain.args.getOrNull(0) as? Number)?.toFloat() ?: return@Hooker chain.proceed()
-                            val shelfIntrinsicH = (chain.args.getOrNull(2) as? Number)?.toInt() ?: 0
+                            val relStackEnd = (chain.getArg(0) as? Number)?.toFloat() ?: return@Hooker chain.proceed()
+                            val shelfIntrinsicH = (chain.getArg(2) as? Number)?.toInt() ?: 0
                             val nssl = lastNsslRef?.get()
                             val ambient = lastAmbientRef?.get()
                             val tol = 4f * cachedDensity
@@ -4766,7 +4766,7 @@ internal object ColorOs17NotificationFixes {
                         }?.let { m ->
                             ModuleRuntime.hookFast("panels:cos17-expandhelper-swipe-collapse:$mName", m, XposedInterface.Hooker { chain ->
                                 val self = chain.thisObject
-                                val ev = chain.args.getOrNull(0) as? android.view.MotionEvent
+                                val ev = chain.getArg(0) as? android.view.MotionEvent
                                 if (self != null && ev != null && AospPanelsBridge.isNotificationCardsEnabled()) {
                                     val action = ev.actionMasked
                                     if (action == android.view.MotionEvent.ACTION_DOWN) {
@@ -6590,7 +6590,7 @@ internal object ColorOs17NotificationFixes {
                         val owner = findOwningRow(bgView)
                         val isHun = owner != null && styleHunRowAndBackground(owner, bgView)
                         if (isHun && owner != null) {
-                            val canvas = chain.args.getOrNull(0) as? Canvas
+                            val canvas = chain.getArg(0) as? Canvas
                             if (canvas != null) {
                                 val actualW = (runCatching {
                                     (bgGetActualW?.invoke(bgView) as? Number)?.toInt()
@@ -7149,16 +7149,17 @@ internal object ColorOs17NotificationFixes {
                 ModuleRuntime.hookFast("panels:cos17-nssl-occlusion-clip", nsslDrawChild, XposedInterface.Hooker { chain ->
                     if (!AospPanelsBridge.isNotificationCardsEnabled()) return@Hooker chain.proceed()
                     val nssl = chain.thisObject as? ViewGroup ?: return@Hooker chain.proceed()
-                    val canvas = chain.args.getOrNull(0) as? Canvas ?: return@Hooker chain.proceed()
-                    val child = chain.args.getOrNull(1) as? View ?: return@Hooker chain.proceed()
+                    val canvas = chain.getArg(0) as? Canvas ?: return@Hooker chain.proceed()
+                    val child = chain.getArg(1) as? View ?: return@Hooker chain.proceed()
                     if (!rowClass.isInstance(child) || child.visibility != View.VISIBLE || child.alpha < 0.01f) {
                         return@Hooker chain.proceed()
                     }
-                    val drawTime = (chain.args.getOrNull(2) as? Long) ?: Long.MIN_VALUE
-                    val maxSwipe = dp(nssl, 3f).toFloat()
-                    val gapPx = dp(nssl, 2f).toFloat()
-                    val minOrderDelta = dp(nssl, 8f).toFloat()
-                    val minVisH = dp(nssl, 12f)
+                    val drawTime = (chain.getArg(2) as? Long) ?: Long.MIN_VALUE
+                    val d = nssl.resources.displayMetrics.density
+                    val maxSwipe = (3f * d + 0.5f).toInt().toFloat()
+                    val gapPx = (2f * d + 0.5f).toInt().toFloat()
+                    val minOrderDelta = (8f * d + 0.5f).toInt().toFloat()
+                    val minVisH = (12f * d + 0.5f).toInt()
 
                     if (drawTime == Long.MIN_VALUE || drawTime != cachedFrameDrawTime || cachedFrameNsslRef?.get() !== nssl) {
                         cachedFrameDrawTime = drawTime
@@ -7634,10 +7635,10 @@ internal object ColorOs17NotificationFixes {
                                 geminiLockedHeaderIcons[iv]
                             } else null
                             if (iv != null && locked != null) {
-                                iv.imageTintList = null
-                                iv.colorFilter = null
+                                if (iv.imageTintList != null) iv.imageTintList = null
+                                if (iv.colorFilter != null) iv.colorFilter = null
                                 runCatching { cachedPublicMethod(iv.javaClass, "setOriginalIconColor", 1)?.invoke(iv, 1) }
-                                if (chain.args.getOrNull(0) !== locked) {
+                                if (chain.getArg(0) !== locked) {
                                     return@Hooker chain.proceed(arrayOf<Any?>(locked))
                                 }
                             }
