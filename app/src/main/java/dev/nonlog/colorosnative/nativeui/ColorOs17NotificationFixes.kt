@@ -11599,7 +11599,7 @@ internal object ColorOs17NotificationFixes {
                 }?.forEach { stateMethod ->
                     ModuleRuntime.hookFast("panels:cos17-footer-ls-alpha:${stateMethod.name}", stateMethod, XposedInterface.Hooker { chain ->
                         val res = chain.proceed()
-                        (chain.args.getOrNull(0) as? View)?.let { syncFooterForLockscreenTransition(it) }
+                        (chain.getArg(0) as? View)?.let { syncFooterForLockscreenTransition(it) }
                         res
                     })
                 }
@@ -11631,9 +11631,10 @@ internal object ColorOs17NotificationFixes {
                         it.name == "updatePlatformBlurDrawable\$default" ||
                         it.name == "updateClearAllBackgroundTint"
                 }.forEach { method ->
+                    val hasArgs = method.parameterCount >= 1
                     ModuleRuntime.hookFast("panels:cos17-hide-clearall:${method.name}:${method.parameterCount}", method, XposedInterface.Hooker { chain ->
                         val res = chain.proceed()
-                        val ctrl = chain.thisObject ?: chain.args.firstOrNull()
+                        val ctrl = chain.thisObject ?: (if (hasArgs) chain.getArg(0) else null)
                         hideOplusClearAll(ctrl)
                         res
                     })
@@ -11642,9 +11643,10 @@ internal object ColorOs17NotificationFixes {
                 clearClass.declaredMethods.filter {
                     it.name == "setShowDismiss" || it.name == "setVisible"
                 }.forEach { method ->
+                    val hasArgs = method.parameterCount >= 1
                     ModuleRuntime.hookFast("panels:cos17-block-clearall:${method.name}:${method.parameterCount}", method, XposedInterface.Hooker { chain ->
                         if (!AospPanelsBridge.isNotificationCardsEnabled()) return@Hooker chain.proceed()
-                        val res = if (chain.args.isNotEmpty() && chain.args[0] == true) {
+                        val res = if (hasArgs && chain.getArg(0) == true) {
                             val args = chain.args.toTypedArray()
                             args[0] = false
                             chain.proceed(args)
@@ -11670,10 +11672,11 @@ internal object ColorOs17NotificationFixes {
                             it.name.contains("show", ignoreCase = true) ||
                             it.name.contains("init", ignoreCase = true)
                     }.forEach { method ->
+                        val hasArgs = method.parameterCount >= 1
                         ModuleRuntime.hookFast("panels:cos17-hide-closeall:${closeClass.simpleName}:${method.name}:${method.parameterCount}", method, XposedInterface.Hooker { chain ->
                             val res = chain.proceed()
                             if (AospPanelsBridge.isNotificationCardsEnabled()) {
-                                val self = chain.thisObject ?: chain.args.firstOrNull() ?: return@Hooker res
+                                val self = chain.thisObject ?: (if (hasArgs) chain.getArg(0) else null) ?: return@Hooker res
                                 allFields.forEach { f ->
                                     runCatching {
                                         val raw = f.get(self)
@@ -12061,9 +12064,9 @@ internal object ColorOs17NotificationFixes {
                 }?.let { method ->
                     ModuleRuntime.hookFast("panels:cos17-seedling-right-icons", method, XposedInterface.Hooker { chain ->
                         val self = chain.thisObject ?: return@Hooker chain.proceed()
-                        val location = chain.args.getOrNull(0) ?: return@Hooker chain.proceed()
-                        val container = chain.args.getOrNull(1) as? ViewGroup ?: return@Hooker chain.proceed()
-                        val animate = chain.args.getOrNull(2) as? Boolean ?: false
+                        val location = chain.getArg(0) ?: return@Hooker chain.proceed()
+                        val container = chain.getArg(1) as? ViewGroup ?: return@Hooker chain.proceed()
+                        val animate = chain.getArg(2) as? Boolean ?: false
                         trackedStatusContainers.add(container)
 
                         if (resolvedStateTagId == 0) {
@@ -12716,8 +12719,8 @@ internal object ColorOs17NotificationFixes {
                         if (!container.isAttachedToWindow || container.visibility != View.VISIBLE || container.width <= 0 || container.height <= 0) {
                             return@Hooker false
                         }
-                        val x = (chain.args.getOrNull(0) as? Number)?.toInt() ?: return@Hooker false
-                        val y = (chain.args.getOrNull(1) as? Number)?.toInt() ?: return@Hooker false
+                        val x = (chain.getArg(0) as? Number)?.toInt() ?: return@Hooker false
+                        val y = (chain.getArg(1) as? Number)?.toInt() ?: return@Hooker false
                         container.getLocationOnScreen(tmpMediaLoc)
                         x >= tmpMediaLoc[0] && x <= tmpMediaLoc[0] + container.width && y >= tmpMediaLoc[1] && y <= tmpMediaLoc[1] + container.height
                     })
