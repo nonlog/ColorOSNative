@@ -6794,37 +6794,44 @@ internal object ColorOs17NotificationFixes {
                 }
                 if (btn.text.isNullOrBlank()) return
                 val ctx = btn.context
-                val isDark = (ctx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+                val liveCtx = ctx.applicationContext ?: ctx
+                val isDark = (liveCtx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
                     Configuration.UI_MODE_NIGHT_YES
-                val accent = resolvePrimaryAccentColor(ctx)
-                btn.isForceDarkAllowed = false
-                btn.setTextColor(accent)
-                btn.setShadowLayer(0f, 0f, 0f, Color.TRANSPARENT)
-                btn.backgroundTintList = null
-                btn.minimumHeight = 0
-                btn.minHeight = 0
-                btn.includeFontPadding = false
-                if (styledActionButtons[btn] != accent || btn.background !is RippleDrawable) {
-                    val content = PillGradientDrawable().apply {
-                        setColor(Color.TRANSPARENT)
-                    }
-                    val mask = PillGradientDrawable().apply {
-                        setColor(Color.WHITE)
-                    }
-                    val rippleTint = ColorStateList.valueOf(
-                        Color.argb(if (isDark) 42 else 30, Color.red(accent), Color.green(accent), Color.blue(accent))
-                    )
-                    btn.background = RippleDrawable(rippleTint, content, mask)
-                    val padH = dp(btn, 12f)
-                    val padV = dp(btn, 4f)
-                    btn.setPaddingRelative(
-                        maxOf(btn.paddingStart, padH),
-                        minOf(btn.paddingTop, padV),
-                        maxOf(btn.paddingEnd, padH),
-                        minOf(btn.paddingBottom, padV)
-                    )
-                    styledActionButtons[btn] = accent
+                val accent = resolvePrimaryAccentColor(liveCtx)
+                if (styledActionButtons[btn] == accent && btn.background is RippleDrawable) {
+                    if (btn.currentTextColor != accent) btn.setTextColor(accent)
+                    return
                 }
+                if (btn.isForceDarkAllowed) btn.isForceDarkAllowed = false
+                if (btn.currentTextColor != accent) btn.setTextColor(accent)
+                if (btn.shadowRadius != 0f) btn.setShadowLayer(0f, 0f, 0f, Color.TRANSPARENT)
+                if (btn.backgroundTintList != null) btn.backgroundTintList = null
+                if (btn.minimumHeight != 0) btn.minimumHeight = 0
+                if (btn.minHeight != 0) btn.minHeight = 0
+                if (btn.includeFontPadding) btn.includeFontPadding = false
+                val content = PillGradientDrawable().apply {
+                    setColor(Color.TRANSPARENT)
+                }
+                val mask = PillGradientDrawable().apply {
+                    setColor(Color.WHITE)
+                }
+                val rippleTint = ColorStateList.valueOf(
+                    Color.argb(if (isDark) 42 else 30, Color.red(accent), Color.green(accent), Color.blue(accent))
+                )
+                btn.background = RippleDrawable(rippleTint, content, mask)
+                val d = btn.resources.displayMetrics.density
+                val padH = (12f * d).toInt()
+                val padV = (4f * d).toInt()
+                val newStart = maxOf(btn.paddingStart, padH)
+                val newTop = minOf(btn.paddingTop, padV)
+                val newEnd = maxOf(btn.paddingEnd, padH)
+                val newBot = minOf(btn.paddingBottom, padV)
+                if (btn.paddingStart != newStart || btn.paddingTop != newTop ||
+                    btn.paddingEnd != newEnd || btn.paddingBottom != newBot
+                ) {
+                    btn.setPaddingRelative(newStart, newTop, newEnd, newBot)
+                }
+                styledActionButtons[btn] = accent
             }
 
             fun styleActionsInTree(root: View?) {
