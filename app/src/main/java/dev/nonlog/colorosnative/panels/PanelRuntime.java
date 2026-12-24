@@ -188,12 +188,18 @@ final class PanelRuntime {
         return (this.combinedQs.layout.hasCombinedGrid() && Protocol.oosPanel(str)) ? !this.failedInGrid.contains(str) : saved(str);
     }
 
+    private volatile KeyguardManager cachedKeyguardManager;
+
     boolean locked() {
         Application application = this.app;
         if (application == null) {
             return true;
         }
-        KeyguardManager keyguardManager = (KeyguardManager) application.getSystemService(KeyguardManager.class);
+        KeyguardManager keyguardManager = this.cachedKeyguardManager;
+        if (keyguardManager == null) {
+            keyguardManager = (KeyguardManager) application.getSystemService(KeyguardManager.class);
+            this.cachedKeyguardManager = keyguardManager;
+        }
         return keyguardManager != null && keyguardManager.isKeyguardLocked();
     }
 
