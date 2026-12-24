@@ -558,6 +558,9 @@ final class CombinedMedia {
                     this.filter = obj;
                 }
             }
+            if (this.filter == null) {
+                return;
+            }
             this.listening = true;
             Object obj2 = this.filter;
             if (obj2 != null) {

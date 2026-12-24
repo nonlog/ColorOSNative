@@ -612,7 +612,7 @@ internal object NativeStatusBarIconsHooker {
                         if (iconsEnabled()) {
                             view.layoutParams?.let { lp ->
                                 if (view.getTag(TAG_ORIG_LP) == null) {
-                                    view.setTag(TAG_ORIG_LP, intArrayOf(lp.width, lp.height))
+                                    view.setTag(TAG_ORIG_LP, intArrayOf(lp.width, lp.height, view.visibility))
                                 }
                                 if (lp.width != 0 || lp.height != 0) {
                                     lp.width = 0
