@@ -226,8 +226,9 @@ internal object NativeFrameworkHooker {
                 chain.proceed()
             }
         }
+        val trueOneArg = arrayOf<Any?>(true)
         hookExact(recordCls, "setAllowBubble", arrayOf(Boolean::class.javaPrimitiveType!!)) { chain ->
-            if (shouldForceBubbleRecord(chain.thisObject)) chain.proceed(arrayOf(true)) else chain.proceed()
+            if (shouldForceBubbleRecord(chain.thisObject) && chain.getArg(0) != true) chain.proceed(trueOneArg) else chain.proceed()
         }
         hookExact(recordCls, "canBubble", emptyArray()) { chain ->
             if (shouldForceBubbleRecord(chain.thisObject)) true else chain.proceed()

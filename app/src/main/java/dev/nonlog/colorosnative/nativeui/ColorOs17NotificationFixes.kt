@@ -7678,13 +7678,13 @@ internal object ColorOs17NotificationFixes {
                                 geminiLockedHeaderIcons[iv]
                             } else null
                             if (iv != null && locked != null) {
-                                iv.imageTintList = null
-                                iv.colorFilter = null
+                                if (iv.imageTintList != null) iv.imageTintList = null
+                                if (iv.colorFilter != null) iv.colorFilter = null
                                 if (m.name == "setGrayIcon") {
-                                    return@Hooker chain.proceed(arrayOf<Any?>(false))
+                                    return@Hooker if (chain.getArg(0) == false) chain.proceed() else chain.proceed(FALSE_ONE_ARG)
                                 }
                                 if (m.name == "setOriginalIconColor") {
-                                    return@Hooker chain.proceed(arrayOf<Any?>(1))
+                                    return@Hooker if (chain.getArg(0) == 1) chain.proceed() else chain.proceed(ONE_INT_ONE_ARG)
                                 }
                                 if (m.name == "setImageIcon") {
                                     if (iv.drawable !== locked) iv.setImageDrawable(locked)
@@ -8131,7 +8131,7 @@ internal object ColorOs17NotificationFixes {
                             val isChild = row != null && (runCatching {
                                 cachedPublicMethod(row.javaClass, "isChildInGroup", 0)?.invoke(row) as? Boolean
                             }.getOrNull() == true)
-                            if (isChild) chain.proceed(arrayOf<Any?>(0)) else chain.proceed()
+                            if (isChild && chain.getArg(0) != 0) chain.proceed(ZERO_INT_ONE_ARG) else chain.proceed()
                         })
                     }
                     enrClass.declaredMethods.firstOrNull {
@@ -9787,7 +9787,7 @@ internal object ColorOs17NotificationFixes {
                     it.name == "setMenuAlpha" && it.parameterCount == 1
                 }?.let { m ->
                     ModuleRuntime.hookFast("panels:cos17-menu-alpha-zero:${menuCls.simpleName}", m, XposedInterface.Hooker { chain ->
-                        if (AospPanelsBridge.isNotificationCardsEnabled()) chain.proceed(arrayOf<Any?>(0f)) else chain.proceed()
+                        if (AospPanelsBridge.isNotificationCardsEnabled() && chain.getArg(0) != 0f) chain.proceed(ZERO_FLOAT_ONE_ARG) else chain.proceed()
                     })
                 }
 
@@ -11727,7 +11727,7 @@ internal object ColorOs17NotificationFixes {
                         ModuleRuntime.hookFast("panels:cos17-closeall-btn-vis", setVisMethod, XposedInterface.Hooker { chain ->
                             val self = chain.thisObject
                             if (self != null && closeBtnClass.isInstance(self) && AospPanelsBridge.isNotificationCardsEnabled()) {
-                                return@Hooker chain.proceed(arrayOf<Any?>(View.GONE))
+                                return@Hooker if (chain.getArg(0) == View.GONE) chain.proceed() else chain.proceed(GONE_ONE_ARG)
                             }
                             chain.proceed()
                         })
