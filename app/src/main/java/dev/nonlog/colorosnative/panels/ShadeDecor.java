@@ -569,7 +569,8 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
         } else {
             f3 = splitLayout() ? 0.0f : this.fraction;
         }
-        int iExpandedHeight = expandedHeight() - headerHeight();
+        int hdrH = headerHeight();
+        int iExpandedHeight = expandedHeight() - hdrH;
         float fChromeAlpha = LockscreenQsMotion.chromeAlpha(f) * this.editExitAlpha;
         if (fChromeAlpha <= 0.005f) {
             if (this.header.getVisibility() != 4) this.header.setVisibility(4);
@@ -584,7 +585,7 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
         boolean z = this.open && fChromeAlpha > 0.0f && !this.preview.visible();
         clockTarget(this.clock, z && f3 < 0.20f);
         clockTarget(this.expandedClock, z && f3 >= 0.20f);
-        if (!this.sharedHeader.placed()) {
+        if (!this.sharedHeader.placed() && this.header.getAlpha() != fChromeAlpha) {
             this.header.setAlpha(fChromeAlpha);
         }
         // Match AOSP Android 17 (marble) QQS <-> QS header cross-fade: snap header row cleanly between
@@ -593,17 +594,19 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
         // Also fade & translate the expanded header out when Full QS scrolls vertically (e.g. with Media Card).
         int qsScrollY = (!splitLayout() && f3 >= 0.90f && this.layout != null) ? this.layout.currentScrollValue() : 0;
         float scrollFade = qsScrollY <= 0 ? 1.0f : Math.max(0.0f, 1.0f - (qsScrollY / (float) dp(28.0f)));
-        float hdrShiftY = (f3 < 0.55f ? 0.0f : iExpandedHeight) - Math.min(qsScrollY, headerHeight());
-        this.header.setTranslationY(hdrShiftY + (zIsFinite ? LockscreenQsMotion.offset(f, dp(72.0f), f2) : 0.0f));
+        int clampedScroll = Math.min(qsScrollY, hdrH);
+        float hdrShiftY = (f3 < 0.55f ? 0.0f : iExpandedHeight) - clampedScroll;
+        float hdrTy = hdrShiftY + (zIsFinite ? LockscreenQsMotion.offset(f, dp(72.0f), f2) : 0.0f);
+        if (this.header.getTranslationY() != hdrTy) this.header.setTranslationY(hdrTy);
         float smallClockAlpha = Math.max(0.0f, 1.0f - (f3 / 0.18f));
-        this.clock.setAlpha(smallClockAlpha);
+        if (this.clock.getAlpha() != smallClockAlpha) this.clock.setAlpha(smallClockAlpha);
         int smallClockVis = smallClockAlpha <= 0.005f ? 4 : 0;
         if (this.clock.getVisibility() != smallClockVis) this.clock.setVisibility(smallClockVis);
-        this.clock.setTranslationY(-hdrShiftY);
+        if (this.clock.getTranslationY() != -hdrShiftY) this.clock.setTranslationY(-hdrShiftY);
         int clockA11y = f3 < 0.20f ? 1 : 2;
         if (this.clock.getImportantForAccessibility() != clockA11y) this.clock.setImportantForAccessibility(clockA11y);
         float dateAlpha = (f3 < 0.16f ? (1.0f - (f3 / 0.16f)) : Math.max(0.0f, (f3 - 0.90f) / 0.10f)) * scrollFade;
-        this.date.setAlpha(dateAlpha);
+        if (this.date.getAlpha() != dateAlpha) this.date.setAlpha(dateAlpha);
         int dateVis = dateAlpha <= 0.005f ? 4 : 0;
         if (this.date.getVisibility() != dateVis) this.date.setVisibility(dateVis);
         for (int ci = 0; ci < this.header.getChildCount(); ci++) {
@@ -615,22 +618,25 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
         clockTarget(this.date, z && dateAlpha > 0.20f);
         int dateA11y = dateAlpha > 0.20f ? 1 : 2;
         if (this.date.getImportantForAccessibility() != dateA11y) this.date.setImportantForAccessibility(dateA11y);
-        float dateSlideT = f3 < 0.55f ? 0.0f : 1.0f;
-        this.date.setTranslationX((this.header.getLayoutDirection() == 1 ? 1 : -1) * (this.clock.getWidth() + dp(10.0f)) * dateSlideT);
+        float dateTx = f3 < 0.55f ? 0.0f : ((this.header.getLayoutDirection() == 1 ? 1 : -1) * (this.clock.getWidth() + dp(10.0f)));
+        if (this.date.getTranslationX() != dateTx) this.date.setTranslationX(dateTx);
         float bigClockProgress = Math.min(1.0f, Math.max(0.0f, (f3 - 0.78f) / 0.22f)) * scrollFade;
         int bigClockVis = bigClockProgress <= 0.005f ? 4 : 0;
         if (this.expandedClock.getVisibility() != bigClockVis) this.expandedClock.setVisibility(bigClockVis);
         int bigClockA11y = bigClockProgress > 0.20f ? 1 : 2;
         if (this.expandedClock.getImportantForAccessibility() != bigClockA11y) this.expandedClock.setImportantForAccessibility(bigClockA11y);
-        this.expandedClock.setAlpha(fChromeAlpha * bigClockProgress);
+        float bigClockAlpha = fChromeAlpha * bigClockProgress;
+        if (this.expandedClock.getAlpha() != bigClockAlpha) this.expandedClock.setAlpha(bigClockAlpha);
         float f4 = this.clockScale;
         float f5 = (((f4 - 1.0f) * (0.35f + 0.65f * bigClockProgress)) + 1.0f) / f4;
-        this.expandedClock.setPivotX(this.frame.getLayoutDirection() == 1 ? this.expandedClock.getWidth() : 0.0f);
-        TextClock textClock = this.expandedClock;
-        textClock.setPivotY(textClock.getHeight() / 2.0f);
-        this.expandedClock.setScaleX(f5);
-        this.expandedClock.setScaleY(f5);
-        this.expandedClock.setTranslationY(this.top - Math.min(qsScrollY, headerHeight()) + (zIsFinite ? LockscreenQsMotion.offset(f, dp(48.0f), f2) : 0.0f));
+        float pivotX = this.frame.getLayoutDirection() == 1 ? this.expandedClock.getWidth() : 0.0f;
+        if (this.expandedClock.getPivotX() != pivotX) this.expandedClock.setPivotX(pivotX);
+        float pivotY = this.expandedClock.getHeight() / 2.0f;
+        if (this.expandedClock.getPivotY() != pivotY) this.expandedClock.setPivotY(pivotY);
+        if (this.expandedClock.getScaleX() != f5) this.expandedClock.setScaleX(f5);
+        if (this.expandedClock.getScaleY() != f5) this.expandedClock.setScaleY(f5);
+        float bigClockTy = this.top - clampedScroll + (zIsFinite ? LockscreenQsMotion.offset(f, dp(48.0f), f2) : 0.0f);
+        if (this.expandedClock.getTranslationY() != bigClockTy) this.expandedClock.setTranslationY(bigClockTy);
     }
 
     void install() {
