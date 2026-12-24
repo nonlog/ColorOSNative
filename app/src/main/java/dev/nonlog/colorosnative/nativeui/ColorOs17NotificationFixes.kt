@@ -12741,28 +12741,27 @@ internal object ColorOs17NotificationFixes {
                 val modIdx = if (composeModifierClass != null) method.parameterTypes.indexOfFirst { it == composeModifierClass } else -1
                 if (boolIdx >= 0) {
                     ModuleRuntime.hookFast("panels:cos17-media-compose-wave:${method.name}", method, XposedInterface.Hooker { chain ->
+                        val rawArgs = chain.args
                         if (!AospPanelsBridge.isMediaWaveformEnabled()) {
-                            val args = chain.args.toTypedArray()
+                            if (rawArgs.getOrNull(boolIdx) == false) return@Hooker chain.proceed()
+                            val args = rawArgs.toTypedArray()
                             args[boolIdx] = false
                             chain.proceed(args)
                         } else {
-                            val args = chain.args.toTypedArray()
-                            var mutated = false
-                            if ((args.getOrNull(boolIdx) as? Boolean) != true && AospPanelsBridge.isAnyMediaCurrentlyPlaying()) {
-                                args[boolIdx] = true
-                                mutated = true
-                            }
-                            if (modIdx >= 0 && composeRequiredHeightMethod != null) {
-                                val origMod = args.getOrNull(modIdx)
-                                if (origMod != null) {
-                                    val tallerMod = runCatching { composeRequiredHeightMethod.invoke(null, origMod, 36.0f) }.getOrNull()
-                                    if (tallerMod != null) {
-                                        args[modIdx] = tallerMod
-                                        mutated = true
-                                    }
+                            val needForceWave = (rawArgs.getOrNull(boolIdx) as? Boolean) != true && AospPanelsBridge.isAnyMediaCurrentlyPlaying()
+                            val tallerMod = if (modIdx >= 0 && composeRequiredHeightMethod != null) {
+                                rawArgs.getOrNull(modIdx)?.let { origMod ->
+                                    runCatching { composeRequiredHeightMethod.invoke(null, origMod, 36.0f) }.getOrNull()
                                 }
+                            } else null
+                            if (needForceWave || tallerMod != null) {
+                                val args = rawArgs.toTypedArray()
+                                if (needForceWave) args[boolIdx] = true
+                                if (tallerMod != null) args[modIdx] = tallerMod
+                                chain.proceed(args)
+                            } else {
+                                chain.proceed()
                             }
-                            if (mutated) chain.proceed(args) else chain.proceed()
                         }
                     })
                 }
