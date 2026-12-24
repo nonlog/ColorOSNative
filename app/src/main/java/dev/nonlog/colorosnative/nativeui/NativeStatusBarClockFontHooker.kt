@@ -304,13 +304,14 @@ internal object NativeStatusBarClockFontHooker {
             clockClass.declaredMethods.filter {
                 it.name == "setTypeface" || it.name == "setFontTypeface"
             }.forEach { method ->
+                val hasArgs = method.parameterCount >= 1
                 ModuleRuntime.hookFast("clock-font:guard:${method.name}:${method.parameterCount}", method, XposedInterface.Hooker { chain ->
                     if (internalApplying.get() == true) {
                         return@Hooker chain.proceed()
                     }
                     val tv = chain.thisObject as? TextView ?: return@Hooker chain.proceed()
                     trackedStatusBarClocks.add(tv)
-                    val incoming = chain.args.firstOrNull() as? Typeface
+                    val incoming = if (hasArgs) chain.getArg(0) as? Typeface else null
                     if (incoming != null && !originalClockStyles.containsKey(tv)) {
                         originalClockStyles[tv] = OrigClockStyle(incoming, tv.fontFeatureSettings, tv.letterSpacing)
                     }

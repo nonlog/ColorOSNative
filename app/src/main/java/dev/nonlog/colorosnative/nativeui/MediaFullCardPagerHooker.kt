@@ -393,14 +393,14 @@ internal object MediaFullCardPagerHooker {
 
             ModuleRuntime.hookFast("panels:media-full-pager-ctx", pagerContentMethod, XposedInterface.Hooker { chain ->
                 if (!AospPanelsBridge.isPanelFeatureEnabled("media")) return@Hooker chain.proceed()
-                val cs = chain.args.getOrNull(0) ?: return@Hooker chain.proceed()
-                val scrollEnabled = (chain.args.getOrNull(1) as? Boolean) ?: true
-                val behavior = chain.args.getOrNull(2) ?: return@Hooker chain.proceed()
-                val vm = chain.args.getOrNull(3) ?: return@Hooker chain.proceed()
-                val style = chain.args.getOrNull(4) ?: return@Hooker chain.proceed()
-                val shape = chain.args.getOrNull(5) ?: rounded28
-                val f0 = chain.args.getOrNull(6)
-                val f1 = chain.args.getOrNull(7)
+                val cs = chain.getArg(0) ?: return@Hooker chain.proceed()
+                val scrollEnabled = (chain.getArg(1) as? Boolean) ?: true
+                val behavior = chain.getArg(2) ?: return@Hooker chain.proceed()
+                val vm = chain.getArg(3) ?: return@Hooker chain.proceed()
+                val style = chain.getArg(4) ?: return@Hooker chain.proceed()
+                val shape = chain.getArg(5) ?: rounded28
+                val f0 = chain.getArg(6)
+                val f1 = chain.getArg(7)
                 val prev = activePagerCtx.get()
                 activePagerCtx.set(PagerContext(cs, scrollEnabled, behavior, vm, style, shape, f0, f1))
                 try {
@@ -415,7 +415,7 @@ internal object MediaFullCardPagerHooker {
                 if (pCtx == null || !AospPanelsBridge.isPanelFeatureEnabled("media")) {
                     return@Hooker chain.proceed()
                 }
-                val composer = chain.args.getOrNull(10) ?: return@Hooker chain.proceed()
+                val composer = chain.getArg(10) ?: return@Hooker chain.proceed()
                 val pagerState = getPagerStateMethod.invoke(pCtx.carouselState) ?: return@Hooker chain.proceed()
                 val cardCount = resolveCardCount(pCtx.viewModel)
                 val curPage = ((getCurrentPageMethod.invoke(pagerState) as? Number)?.toInt() ?: 0)

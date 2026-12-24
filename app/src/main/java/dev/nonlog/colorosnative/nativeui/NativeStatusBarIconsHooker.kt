@@ -301,11 +301,14 @@ internal object NativeStatusBarIconsHooker {
             ModuleRuntime.hookFast("sb-icons:status-bar-icon-view", getIconMethod, XposedInterface.Hooker { chain ->
                 val view = chain.thisObject as? ImageView ?: return@Hooker chain.proceed()
                 val sbnObj = notifField.get(view)
-                val sbIconArg = chain.args.getOrNull(0)
-                if (iconsEnabled() && sbIconArg != null) {
-                    val slotEarly = (slotField.get(view) as? String)?.lowercase().orEmpty()
-                    val entryEarly = resolveIconEntryName(view.context, iconField.get(sbIconArg) as? Icon)
-                    if (isScreenRecorderStatusIcon(slotEarly, entryEarly, sbIconArg, sbnObj)) {
+                val sbIconArg = chain.getArg(0)
+                val enabled = iconsEnabled()
+                var slotCached: String? = null
+                var entryCached: String? = null
+                if (enabled && sbIconArg != null) {
+                    slotCached = (slotField.get(view) as? String)?.lowercase().orEmpty()
+                    entryCached = resolveIconEntryName(view.context, iconField.get(sbIconArg) as? Icon)
+                    if (isScreenRecorderStatusIcon(slotCached, entryCached, sbIconArg, sbnObj)) {
                         trackedStatusIcons.add(view)
                         return@Hooker ScreenRecordDotDrawable(view.resources.displayMetrics.density)
                     }
@@ -314,13 +317,11 @@ internal object NativeStatusBarIconsHooker {
                     return@Hooker chain.proceed()
                 }
                 trackedStatusIcons.add(view)
-                if (!iconsEnabled()) {
+                if (!enabled || sbIconArg == null) {
                     return@Hooker chain.proceed()
                 }
-                val sbIcon = chain.args.getOrNull(0) ?: return@Hooker chain.proceed()
-                val slot = (slotField.get(view) as? String)?.lowercase().orEmpty()
-                val platformIcon = iconField.get(sbIcon) as? Icon
-                val entryName = resolveIconEntryName(view.context, platformIcon)
+                val slot = slotCached ?: (slotField.get(view) as? String)?.lowercase().orEmpty()
+                val entryName = entryCached ?: resolveIconEntryName(view.context, iconField.get(sbIconArg) as? Icon)
                 val key = mapSystemStatusSlot(slot, entryName) ?: return@Hooker chain.proceed()
                 val replacement = loadPackDrawable(view.context, key) ?: return@Hooker chain.proceed()
                 replacement
@@ -342,7 +343,7 @@ internal object NativeStatusBarIconsHooker {
             }?.let { method ->
                 ModuleRuntime.hookFast("sb-icons:oplus-wifi-bind-ex", method, XposedInterface.Hooker { chain ->
                     val res = chain.proceed()
-                    val container = chain.args.getOrNull(0) as? ViewGroup
+                    val container = chain.getArg(0) as? ViewGroup
                     if (container != null) {
                         trackedWifiContainers.add(container)
                         syncWifiExtras(container, iconsEnabled())
@@ -357,7 +358,7 @@ internal object NativeStatusBarIconsHooker {
                 runCatching { ModuleRuntime.requireModule().deoptimize(method) }
                 ModuleRuntime.hookFast("sb-icons:oplus-wifi-signal-resid", method, XposedInterface.Hooker { chain ->
                     val resId = (chain.proceed() as? Number)?.toInt() ?: 0
-                    val activeModel = chain.args.getOrNull(0)
+                    val activeModel = chain.getArg(0)
                     if (resId != 0 && activeModel != null) {
                         runCatching {
                             val getLevel = getLevelCache[activeModel.javaClass] ?: activeModel.javaClass.methods.firstOrNull {
