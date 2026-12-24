@@ -1280,17 +1280,34 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
         paintButton(imageButton);
     }
 
+    private static final ColorStateList AUTO_BTN_RIPPLE_CSL = ColorStateList.valueOf(814254216);
+
     public void paintButton(ImageButton imageButton) {
-        GradientDrawable gradientDrawable = new GradientDrawable();
-        gradientDrawable.setCornerRadius(this.automatic ? this.selectedRadius : this.unselectedRadius);
         ButtonColors buttonColors = this.buttons.get(imageButton);
         if (buttonColors == null) {
             buttonColors = this.fallbackColors;
         }
-        gradientDrawable.setColor(this.automatic ? buttonColors.activeBackground() : buttonColors.inactiveBackground());
-        imageButton.setBackground(new RippleDrawable(ColorStateList.valueOf(814254216), gradientDrawable, null));
-        imageButton.setSelected(this.automatic);
-        imageButton.setImageTintList(ColorStateList.valueOf(this.automatic ? buttonColors.activeIcon() : buttonColors.inactiveIcon()));
+        float radius = this.automatic ? this.selectedRadius : this.unselectedRadius;
+        int bgColor = this.automatic ? buttonColors.activeBackground() : buttonColors.inactiveBackground();
+        int iconColor = this.automatic ? buttonColors.activeIcon() : buttonColors.inactiveIcon();
+        Drawable bg = imageButton.getBackground();
+        if (bg instanceof RippleDrawable && ((RippleDrawable) bg).getNumberOfLayers() > 0 && ((RippleDrawable) bg).getDrawable(0) instanceof GradientDrawable) {
+            GradientDrawable existing = (GradientDrawable) ((RippleDrawable) bg).getDrawable(0);
+            existing.setCornerRadius(radius);
+            existing.setColor(bgColor);
+        } else {
+            GradientDrawable gradientDrawable = new GradientDrawable();
+            gradientDrawable.setCornerRadius(radius);
+            gradientDrawable.setColor(bgColor);
+            imageButton.setBackground(new RippleDrawable(AUTO_BTN_RIPPLE_CSL, gradientDrawable, null));
+        }
+        if (imageButton.isSelected() != this.automatic) {
+            imageButton.setSelected(this.automatic);
+        }
+        ColorStateList curTint = imageButton.getImageTintList();
+        if (curTint == null || curTint.getDefaultColor() != iconColor) {
+            imageButton.setImageTintList(ColorStateList.valueOf(iconColor));
+        }
     }
 
     public void toggleMode(View view) {

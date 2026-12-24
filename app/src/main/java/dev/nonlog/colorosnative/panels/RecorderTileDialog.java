@@ -343,8 +343,12 @@ final class RecorderTileDialog {
         alertDialog.setTitle(charSequence);
     }
 
+    private static final int[] DIALOG_SURFACE_ATTRS = new int[]{android.R.attr.colorBackground, android.R.attr.dialogCornerRadius};
+    private static volatile int cachedSideMarginId = -1;
+    private static volatile int cachedDetailWidthId = -1;
+
     static void setWindowSurface(AlertDialog alertDialog) {
-        TypedArray typedArrayObtainStyledAttributes = alertDialog.getContext().obtainStyledAttributes(new int[]{android.R.attr.colorBackground, android.R.attr.dialogCornerRadius});
+        TypedArray typedArrayObtainStyledAttributes = alertDialog.getContext().obtainStyledAttributes(DIALOG_SURFACE_ATTRS);
         try {
             ColorStateList colorStateList = typedArrayObtainStyledAttributes.getColorStateList(0);
             if (colorStateList != null && typedArrayObtainStyledAttributes.hasValue(1)) {
@@ -364,8 +368,16 @@ final class RecorderTileDialog {
         Insets insetsIgnoringVisibility = currentWindowMetrics.getWindowInsets().getInsetsIgnoringVisibility(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
         int iWidth = (currentWindowMetrics.getBounds().width() - insetsIgnoringVisibility.left) - insetsIgnoringVisibility.right;
         Resources resources = alertDialog.getContext().getResources();
-        int identifier = resources.getIdentifier("qs_detail_background_side_margin", "dimen", "com.android.systemui");
-        int identifier2 = resources.getIdentifier("qs_detail_width", "dimen", "com.android.systemui");
+        int identifier = cachedSideMarginId;
+        if (identifier < 0) {
+            identifier = resources.getIdentifier("qs_detail_background_side_margin", "dimen", "com.android.systemui");
+            cachedSideMarginId = identifier;
+        }
+        int identifier2 = cachedDetailWidthId;
+        if (identifier2 < 0) {
+            identifier2 = resources.getIdentifier("qs_detail_width", "dimen", "com.android.systemui");
+            cachedDetailWidthId = identifier2;
+        }
         float f = resources.getDisplayMetrics().density;
         int iRound = identifier == 0 ? Math.round(24.0f * f) : resources.getDimensionPixelSize(identifier);
         int iRound2 = identifier2 == 0 ? Math.round(f * 312.0f) : resources.getDimensionPixelSize(identifier2);
