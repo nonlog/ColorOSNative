@@ -12680,22 +12680,28 @@ internal object ColorOs17NotificationFixes {
                     it.name == "isWithinMediaViewBounds" && it.parameterCount == 2
                 }?.let { method ->
                     deoptimizeSafe(method)
+                    val tmpMediaLoc = IntArray(2)
+                    val getVisMethod = cachedPublicMethod(kgMediaClass, "getVisible", 0)
+                    val useSplitField = findFieldInHierarchy(kgMediaClass, "useSplitShade")
+                    val splitContainerField = findFieldInHierarchy(kgMediaClass, "splitShadeContainer")
+                    val singleContainerField = findFieldInHierarchy(kgMediaClass, "singlePaneContainer")
                     ModuleRuntime.hookFast("panels:cos17-kg-media-bounds", method, XposedInterface.Hooker { chain ->
                         val ctrl = chain.thisObject ?: return@Hooker chain.proceed()
                         if (!AospPanelsBridge.isPanelFeatureEnabled("media")) return@Hooker chain.proceed()
-                        val vis = (cachedPublicMethod(ctrl.javaClass, "getVisible", 0)?.invoke(ctrl) as? Boolean) ?: false
+                        val vis = (runCatching { getVisMethod?.invoke(ctrl) as? Boolean }.getOrNull()) ?: false
                         if (!vis) return@Hooker false
-                        val useSplit = (findFieldInHierarchy(ctrl.javaClass, "useSplitShade")?.getBoolean(ctrl)) ?: false
-                        val container = (if (useSplit) getObjectFieldInHierarchy(ctrl, "splitShadeContainer") else getObjectFieldInHierarchy(ctrl, "singlePaneContainer")) as? View
+                        val useSplit = (runCatching { useSplitField?.getBoolean(ctrl) }.getOrNull()) ?: false
+                        val container = (runCatching {
+                            if (useSplit) splitContainerField?.get(ctrl) else singleContainerField?.get(ctrl)
+                        }.getOrNull()) as? View
                             ?: return@Hooker chain.proceed()
                         if (!container.isAttachedToWindow || container.visibility != View.VISIBLE || container.width <= 0 || container.height <= 0) {
                             return@Hooker false
                         }
                         val x = (chain.args.getOrNull(0) as? Number)?.toInt() ?: return@Hooker false
                         val y = (chain.args.getOrNull(1) as? Number)?.toInt() ?: return@Hooker false
-                        val loc = IntArray(2)
-                        container.getLocationOnScreen(loc)
-                        x >= loc[0] && x <= loc[0] + container.width && y >= loc[1] && y <= loc[1] + container.height
+                        container.getLocationOnScreen(tmpMediaLoc)
+                        x >= tmpMediaLoc[0] && x <= tmpMediaLoc[0] + container.width && y >= tmpMediaLoc[1] && y <= tmpMediaLoc[1] + container.height
                     })
                 }
             }
@@ -12706,9 +12712,10 @@ internal object ColorOs17NotificationFixes {
             )?.declaredMethods?.firstOrNull {
                 it.name == "setAnimate" && it.parameterCount == 1
             }?.let { method ->
+                val falseArg = arrayOf<Any?>(false)
                 ModuleRuntime.hookFast("panels:cos17-media-squiggly-toggle", method, XposedInterface.Hooker { chain ->
-                    if (!AospPanelsBridge.isMediaWaveformEnabled()) {
-                        chain.proceed(arrayOf<Any?>(false))
+                    if (!AospPanelsBridge.isMediaWaveformEnabled() && chain.args[0] != false) {
+                        chain.proceed(falseArg)
                     } else {
                         chain.proceed()
                     }
