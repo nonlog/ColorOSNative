@@ -370,6 +370,12 @@ internal object ColorOs17NotificationFixes {
     private val NO_FIELD_SENTINEL: Field = ClipSnapshot::class.java.declaredFields.first()
     private val NO_METHOD_SENTINEL: Method = Any::class.java.declaredMethods.first()
     private val EMPTY_INT_ARRAY = IntArray(0)
+    private val FALSE_ONE_ARG = arrayOf<Any?>(false)
+    private val ZERO_INT_ONE_ARG = arrayOf<Any?>(0)
+    private val ONE_INT_ONE_ARG = arrayOf<Any?>(1)
+    private val ZERO_FLOAT_ONE_ARG = arrayOf<Any?>(0f)
+    private val ONE_FLOAT_ONE_ARG = arrayOf<Any?>(1.0f)
+    private val GONE_ONE_ARG = arrayOf<Any?>(View.GONE)
     private val LAYOUT_FIELD_NAMES = arrayOf("mPrivateLayout", "mPublicLayout")
     private val CHILD_VIEW_FIELD_NAMES = arrayOf("mContractedChild", "mExpandedChild", "mHeadsUpChild")
     private val ROW_EXT_FIELD_NAMES = arrayOf("mRowEx", "mExt")
@@ -1229,8 +1235,8 @@ internal object ColorOs17NotificationFixes {
                     it.name == "setCurrentIsStackedNotification" && it.parameterCount == 1
                 }?.let { method ->
                     ModuleRuntime.hookFast("panels:cos17-ruler-set:$tagSlug", method, XposedInterface.Hooker { chain ->
-                        if (AospPanelsBridge.isNotificationCardsEnabled()) {
-                            chain.proceed(arrayOf<Any?>(false))
+                        if (AospPanelsBridge.isNotificationCardsEnabled() && chain.getArg(0) != false) {
+                            chain.proceed(FALSE_ONE_ARG)
                         } else {
                             chain.proceed()
                         }
@@ -5405,8 +5411,8 @@ internal object ColorOs17NotificationFixes {
                 setBlurEnabledMethod?.let { method ->
                     ModuleRuntime.hookFast("panels:cos17-no-local-blur", method, XposedInterface.Hooker { chain ->
                         val view = runCatching { getViewMethod?.invoke(chain.thisObject) as? View }.getOrNull()
-                        if (isNotificationBlurTarget(view)) {
-                            chain.proceed(arrayOf<Any?>(false))
+                        if (isNotificationBlurTarget(view) && chain.getArg(0) != false) {
+                            chain.proceed(FALSE_ONE_ARG)
                         } else {
                             chain.proceed()
                         }
@@ -6512,7 +6518,7 @@ internal object ColorOs17NotificationFixes {
                     it.name == "setChildrenExpandedAnimating" && it.parameterCount == 1
                 }?.let { m ->
                     ModuleRuntime.hookFast("panels:cos17-no-stuck-group-anim-set", m, XposedInterface.Hooker { chain ->
-                        if (AospPanelsBridge.isNotificationCardsEnabled()) chain.proceed(arrayOf<Any?>(false)) else chain.proceed()
+                        if (AospPanelsBridge.isNotificationCardsEnabled() && chain.getArg(0) != false) chain.proceed(FALSE_ONE_ARG) else chain.proceed()
                     })
                 }
                 rowExClass.declaredMethods.firstOrNull {
@@ -6526,7 +6532,7 @@ internal object ColorOs17NotificationFixes {
                     it.name == "setGroupExpandContentAlpha" && it.parameterCount == 1
                 }?.let { m ->
                     ModuleRuntime.hookFast("panels:cos17-keep-group-content-alpha-rowex", m, XposedInterface.Hooker { chain ->
-                        if (AospPanelsBridge.isNotificationCardsEnabled()) chain.proceed(arrayOf<Any?>(1.0f)) else chain.proceed()
+                        if (AospPanelsBridge.isNotificationCardsEnabled() && chain.getArg(0) != 1.0f) chain.proceed(ONE_FLOAT_ONE_ARG) else chain.proceed()
                     })
                 }
                 rowExClass.declaredMethods.firstOrNull {
@@ -6540,7 +6546,7 @@ internal object ColorOs17NotificationFixes {
                     it.name == "setGroupExpandHeaderAlpha" && it.parameterCount == 1
                 }?.let { m ->
                     ModuleRuntime.hookFast("panels:cos17-keep-group-header-alpha-rowex", m, XposedInterface.Hooker { chain ->
-                        if (AospPanelsBridge.isNotificationCardsEnabled()) chain.proceed(arrayOf<Any?>(1.0f)) else chain.proceed()
+                        if (AospPanelsBridge.isNotificationCardsEnabled() && chain.getArg(0) != 1.0f) chain.proceed(ONE_FLOAT_ONE_ARG) else chain.proceed()
                     })
                 }
                 rowExClass.declaredMethods.firstOrNull {
@@ -6560,7 +6566,7 @@ internal object ColorOs17NotificationFixes {
                     it.name == "setGroupExpandContentAlpha" && it.parameterCount == 1
                 }?.let { m ->
                     ModuleRuntime.hookFast("panels:cos17-keep-group-content-alpha-vsex", m, XposedInterface.Hooker { chain ->
-                        if (AospPanelsBridge.isNotificationCardsEnabled()) chain.proceed(arrayOf<Any?>(1.0f)) else chain.proceed()
+                        if (AospPanelsBridge.isNotificationCardsEnabled() && chain.getArg(0) != 1.0f) chain.proceed(ONE_FLOAT_ONE_ARG) else chain.proceed()
                     })
                 }
                 vsExClass.declaredMethods.firstOrNull {
@@ -6574,7 +6580,7 @@ internal object ColorOs17NotificationFixes {
                     it.name == "setGroupExpandHeaderAlpha" && it.parameterCount == 1
                 }?.let { m ->
                     ModuleRuntime.hookFast("panels:cos17-keep-group-header-alpha-vsex", m, XposedInterface.Hooker { chain ->
-                        if (AospPanelsBridge.isNotificationCardsEnabled()) chain.proceed(arrayOf<Any?>(1.0f)) else chain.proceed()
+                        if (AospPanelsBridge.isNotificationCardsEnabled() && chain.getArg(0) != 1.0f) chain.proceed(ONE_FLOAT_ONE_ARG) else chain.proceed()
                     })
                 }
                 vsExClass.declaredMethods.firstOrNull {
@@ -12212,8 +12218,8 @@ internal object ColorOs17NotificationFixes {
                 it.name == "setForceShowStyle" && it.parameterCount == 1
             }?.let { method ->
                 ModuleRuntime.hookFast("panels:cos17-battery-keep-icon-style", method, XposedInterface.Hooker { chain ->
-                    if (AospPanelsBridge.isStatusBarBatteryEnabled()) {
-                        chain.proceed(arrayOf<Any?>(0))
+                    if (AospPanelsBridge.isStatusBarBatteryEnabled() && chain.getArg(0) != 0) {
+                        chain.proceed(ZERO_INT_ONE_ARG)
                     } else {
                         chain.proceed()
                     }
@@ -12254,8 +12260,8 @@ internal object ColorOs17NotificationFixes {
                     }?.let { method ->
                         deoptimizeSafe(method)
                         ModuleRuntime.hookFast("panels:cos17-suppress-media-seedling-vis", method, XposedInterface.Hooker { chain ->
-                            if (AospPanelsBridge.isPanelFeatureEnabled("media")) {
-                                chain.proceed(arrayOf<Any?>(false))
+                            if (AospPanelsBridge.isPanelFeatureEnabled("media") && chain.getArg(0) != false) {
+                                chain.proceed(FALSE_ONE_ARG)
                             } else {
                                 chain.proceed()
                             }
@@ -12272,8 +12278,8 @@ internal object ColorOs17NotificationFixes {
             }?.let { method ->
                 deoptimizeSafe(method)
                 ModuleRuntime.hookFast("panels:cos17-suppress-custom-media-row", method, XposedInterface.Hooker { chain ->
-                    if (AospPanelsBridge.isPanelFeatureEnabled("media")) {
-                        chain.proceed(arrayOf<Any?>(false))
+                    if (AospPanelsBridge.isPanelFeatureEnabled("media") && chain.getArg(0) != false) {
+                        chain.proceed(FALSE_ONE_ARG)
                     } else {
                         chain.proceed()
                     }
@@ -12288,8 +12294,8 @@ internal object ColorOs17NotificationFixes {
             }?.let { method ->
                 deoptimizeSafe(method)
                 ModuleRuntime.hookFast("panels:cos17-suppress-ums-ls-media", method, XposedInterface.Hooker { chain ->
-                    if (AospPanelsBridge.isPanelFeatureEnabled("media")) {
-                        chain.proceed(arrayOf<Any?>(false))
+                    if (AospPanelsBridge.isPanelFeatureEnabled("media") && chain.getArg(0) != false) {
+                        chain.proceed(FALSE_ONE_ARG)
                     } else {
                         chain.proceed()
                     }
