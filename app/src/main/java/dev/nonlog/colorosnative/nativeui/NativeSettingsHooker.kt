@@ -61,6 +61,7 @@ internal object NativeSettingsHooker {
     private val colorIdCache = ConcurrentHashMap<Long, ColorSpec>()
     private val boolIdCache = ConcurrentHashMap<Long, Int>() // 0 = ignore, 1 = force true
     private val dimenIdCache = ConcurrentHashMap<Long, Float>() // -1f = ignore, >0 = dp
+    private val dividerIdCache = ConcurrentHashMap<Long, Boolean>()
 
     private fun resCacheKey(
         res: Resources,
@@ -1454,22 +1455,13 @@ internal object NativeSettingsHooker {
                                                     badgeFill = if (night) 0xFFC7C7C7.toInt() else 0xFFE3E3E3.toInt()
                                                     glyphTint = 0xFF1F1F1F.toInt()
                                                 } else {
-                                                    badgeFill =
-                                                        Color.HSVToColor(
-                                                            floatArrayOf(
-                                                                hue,
-                                                                if (night) rawSat.coerceIn(0.42f, 0.60f) else rawSat.coerceIn(0.24f, 0.42f),
-                                                                if (night) 0.96f else 0.99f,
-                                                            ),
-                                                        )
-                                                    glyphTint =
-                                                        Color.HSVToColor(
-                                                            floatArrayOf(
-                                                                hue,
-                                                                0.88f,
-                                                                if (night) 0.24f else 0.28f,
-                                                            ),
-                                                        )
+                                                    hsv[0] = hue
+                                                    hsv[1] = if (night) rawSat.coerceIn(0.42f, 0.60f) else rawSat.coerceIn(0.24f, 0.42f)
+                                                    hsv[2] = if (night) 0.96f else 0.99f
+                                                    badgeFill = Color.HSVToColor(hsv)
+                                                    hsv[1] = 0.88f
+                                                    hsv[2] = if (night) 0.24f else 0.28f
+                                                    glyphTint = Color.HSVToColor(hsv)
                                                 }
                                                 iconIv.layoutParams?.let { ilp ->
                                                     if (ilp.width != badgeSz || ilp.height != badgeSz) {
@@ -1495,16 +1487,19 @@ internal object NativeSettingsHooker {
 
                                 // Remove internal COUI preference dividers
                                 if (view is ViewGroup) {
+                                    val viewRes = view.resources
                                     for (i in 0 until view.childCount) {
                                         val c = view.getChildAt(i) ?: continue
-                                        val cIdName =
-                                            if (c.id != View.NO_ID) {
-                                                runCatching { view.resources.getResourceEntryName(c.id) }.getOrNull() ?: ""
-                                            } else {
-                                                ""
+                                        val cid = c.id
+                                        if (cid != View.NO_ID) {
+                                            val isDivider =
+                                                dividerIdCache.getOrPut(resCacheKey(viewRes, cid)) {
+                                                    (runCatching { viewRes.getResourceEntryName(cid) }.getOrNull() ?: "")
+                                                        .contains("divider", ignoreCase = true)
+                                                }
+                                            if (isDivider && c.visibility != View.GONE) {
+                                                c.visibility = View.GONE
                                             }
-                                        if (cIdName.contains("divider", ignoreCase = true)) {
-                                            c.visibility = View.GONE
                                         }
                                     }
                                 }

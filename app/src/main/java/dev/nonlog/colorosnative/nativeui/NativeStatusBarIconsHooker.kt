@@ -246,6 +246,7 @@ internal object NativeStatusBarIconsHooker {
     private var cachedSbIconPkgField: Field? = null
     private val resEntryNameCache = java.util.concurrent.ConcurrentHashMap<Int, String>()
     private val wifiContainerClassCache = java.util.concurrent.ConcurrentHashMap<Class<*>, Boolean>()
+    private val REGEX_DIGITS = Regex("(\\d+)")
 
     private fun cachedEntryName(res: Resources, resId: Int): String {
         resEntryNameCache[resId]?.let { return it }
@@ -778,7 +779,7 @@ internal object NativeStatusBarIconsHooker {
                 val child = group.getChildAt(i) ?: continue
                 if (child === signalView) continue
                 if (isValidResId(child.id)) {
-                    val name = runCatching { res.getResourceEntryName(child.id).lowercase() }.getOrNull().orEmpty()
+                    val name = cachedEntryName(res, child.id)
                     if (name.contains("mobile_type") || name.contains("network_type")) {
                         return child
                     }
@@ -832,7 +833,7 @@ internal object NativeStatusBarIconsHooker {
                 val resId = (iv.getTag(TAG_LAST_RES_ID) as? Int) ?: 0
                 if (isValidResId(resId)) {
                     if (enabled) {
-                        val entry = runCatching { iv.resources.getResourceEntryName(resId).lowercase() }.getOrNull().orEmpty()
+                        val entry = cachedEntryName(iv.resources, resId)
                         val key = mapNetworkTypeEntry(entry)
                         val d = key?.let { loadPackDrawable(iv.context, it) }
                         if (d != null) iv.setImageDrawable(d)
@@ -1032,7 +1033,7 @@ internal object NativeStatusBarIconsHooker {
             }
             slot == "bluetooth" || entry.contains("bluetooth") -> {
                 if (entry.contains("battery") || entry.contains("bat") || entry.contains("level")) {
-                    val digits = Regex("(\\d+)").findAll(entry).lastOrNull()?.groupValues?.getOrNull(1)?.toIntOrNull()
+                    val digits = REGEX_DIGITS.findAll(entry).lastOrNull()?.groupValues?.getOrNull(1)?.toIntOrNull()
                     if (digits != null) {
                         val level = if (digits <= 9) digits else (digits / 11).coerceIn(0, 9)
                         return "bt_bat_$level"
@@ -1048,7 +1049,7 @@ internal object NativeStatusBarIconsHooker {
         if (!isValidResId(resId)) return null
         val levels = oplusWifiLevels ?: buildOplusWifiLevelMap(loader).also { oplusWifiLevels = it }
         val knownLevel = dynamicWifiLevels[resId] ?: levels[resId]
-        val entry = runCatching { res.getResourceEntryName(resId).lowercase() }.getOrNull().orEmpty()
+        val entry = cachedEntryName(res, resId)
         val isError = entry.contains("error") || entry.contains("no_internet") || entry.contains("bad") || entry.contains("alert")
         if (entry.contains("off") || entry.contains("disabled") || entry.contains("null")) {
             return "wifi_off"
