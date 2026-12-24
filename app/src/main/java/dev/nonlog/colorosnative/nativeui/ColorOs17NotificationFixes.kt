@@ -6889,7 +6889,7 @@ internal object ColorOs17NotificationFixes {
                 }.forEach { method ->
                     ModuleRuntime.hookFast("panels:cos17-btn-wrapper:${method.name}:${method.parameterCount}", method, XposedInterface.Hooker { chain ->
                         val res = chain.proceed()
-                        (chain.args.getOrNull(1) as? TextView)?.let { styleActionButton(it) }
+                        (chain.getArg(1) as? TextView)?.let { styleActionButton(it) }
                         res
                     })
                 }
@@ -6905,7 +6905,7 @@ internal object ColorOs17NotificationFixes {
                 }.forEach { method ->
                     ModuleRuntime.hookFast("panels:cos17-content-actions:${method.name}", method, XposedInterface.Hooker { chain ->
                         val res = chain.proceed()
-                        val child = chain.args.getOrNull(0) as? View
+                        val child = chain.getArg(0) as? View
                         styleActionsInTree(child)
                         if (child != null) {
                             smartReplyStylist?.invoke(child)
@@ -6931,6 +6931,8 @@ internal object ColorOs17NotificationFixes {
                         it.parameterTypes[0] == Boolean::class.javaPrimitiveType &&
                         it.parameterTypes[1] == Boolean::class.javaPrimitiveType
                 }?.let { selectMethod ->
+                    val selectFalseFalse = arrayOf<Any?>(false, false)
+                    val selectFalseTrue = arrayOf<Any?>(false, true)
                     ModuleRuntime.hookFast("panels:cos17-ncv-no-singleline-crossfade", selectMethod, XposedInterface.Hooker { chain ->
                         val cv = chain.thisObject
                         val row = runCatching { ncvContainingField?.get(cv) as? View }.getOrNull()
@@ -6940,11 +6942,11 @@ internal object ColorOs17NotificationFixes {
                             }
                             return result
                         }
-                        val animate = (chain.args.getOrNull(0) as? Boolean) ?: false
+                        val animate = (chain.getArg(0) as? Boolean) ?: false
                         if (animate && AospPanelsBridge.isNotificationCardsEnabled()) {
                             if (latestLsAnimatingToExpand || latestLsAnimatingToCollapse) {
-                                val force = (chain.args.getOrNull(1) as? Boolean) ?: false
-                                return@Hooker finishSelect(chain.proceed(arrayOf<Any?>(false, force)))
+                                val force = (chain.getArg(1) as? Boolean) ?: false
+                                return@Hooker finishSelect(chain.proceed(if (force) selectFalseTrue else selectFalseFalse))
                             }
                             if (row != null) {
                                 val isChild = runCatching {
@@ -6964,8 +6966,8 @@ internal object ColorOs17NotificationFixes {
                                         (cachedPublicMethod(parentRow.javaClass, "areChildrenExpanded", 0)?.invoke(parentRow) as? Boolean) == true
                                     }.getOrDefault(false))
                                     if (visType == 3 || !parentExp || isGroupTransitioning(parentRow, null)) {
-                                        val force = (chain.args.getOrNull(1) as? Boolean) ?: false
-                                        return@Hooker finishSelect(chain.proceed(arrayOf<Any?>(false, force)))
+                                        val force = (chain.getArg(1) as? Boolean) ?: false
+                                        return@Hooker finishSelect(chain.proceed(if (force) selectFalseTrue else selectFalseFalse))
                                     }
                                 }
                             }
@@ -7075,7 +7077,7 @@ internal object ColorOs17NotificationFixes {
                             if (container != null) {
                                 val isExp = runCatching { nccExpandedField?.getBoolean(container) == true }.getOrDefault(false)
                                 val isCollapsingCards = AospPanelsBridge.isGroupCollapsingWithCards(row)
-                                val h = (chain.args.getOrNull(0) as? Number)?.toInt()
+                                val h = (chain.getArg(0) as? Number)?.toInt()
                                 if (isExp || isCollapsingCards) {
                                     if (h != null) {
                                         runCatching { nccActualHeightField?.setInt(container, h) }
@@ -7112,7 +7114,7 @@ internal object ColorOs17NotificationFixes {
                         if (container != null) {
                             val sumRow = runCatching { nccContainingField?.get(container) as? View }.getOrNull()
                             if (AospPanelsBridge.isGroupCollapsingWithCards(sumRow) || runCatching { nccExpandedField?.getBoolean(container) == true }.getOrDefault(false)) {
-                                val h = (chain.args.getOrNull(0) as? Number)?.toInt()
+                                val h = (chain.getArg(0) as? Number)?.toInt()
                                 if (h != null) {
                                     runCatching { nccActualHeightField?.setInt(container, h) }
                                 }
@@ -8538,7 +8540,7 @@ internal object ColorOs17NotificationFixes {
                                                 }
                                             }
                                             if (ungroupingSingle && singleTargetH > 0) {
-                                                val parentVs = chain.args.getOrNull(0)
+                                                val parentVs = chain.getArg(0)
                                                 if (parentVs != null) {
                                                     runCatching { findFieldInHierarchy(parentVs.javaClass, "height")?.setInt(parentVs, singleTargetH) }
                                                 }
@@ -8576,7 +8578,7 @@ internal object ColorOs17NotificationFixes {
                         val res = chain.proceed()
                         val row = chain.thisObject as? View
                         if (row != null && AospPanelsBridge.isNotificationCardsEnabled()) {
-                            val expanded = (chain.args.getOrNull(0) as? Boolean) ?: false
+                            val expanded = (chain.getArg(0) as? Boolean) ?: false
                             runCatching {
                                 if (!expanded) {
                                     cachedPublicMethod(row.javaClass, "notifyHeightChanged", 1)?.invoke(row, true)
@@ -8605,7 +8607,7 @@ internal object ColorOs17NotificationFixes {
                         val res = chain.proceed()
                         val row = chain.thisObject as? View
                         if (row != null && AospPanelsBridge.isNotificationCardsEnabled()) {
-                            val actualH = (chain.args.getOrNull(0) as? Number)?.toInt() ?: 0
+                            val actualH = (chain.getArg(0) as? Number)?.toInt() ?: 0
                             if (actualH > 0) {
                                 runCatching {
                                     (getObjectFieldInHierarchy(row, "mBackgroundNormal") as? View)?.let { bg ->
