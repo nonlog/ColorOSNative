@@ -201,6 +201,7 @@ internal object ColorOs17NotificationFixes {
         val clipToOutline: Boolean,
         val clipChildren: Boolean?,
         val clipToPadding: Boolean?,
+        val clipBounds: Rect?,
     )
 
     private class PillGradientDrawable : GradientDrawable() {
@@ -5402,12 +5403,15 @@ internal object ColorOs17NotificationFixes {
                             val rawActualH = (runCatching {
                                 (rowGetActualHeightMethod?.invoke(view) as? Number)?.toInt()
                             }.getOrNull() ?: bgNow?.height?.takeIf { it > 0 } ?: view.height).coerceAtLeast(1)
+                            val clipTop = (runCatching {
+                                (cachedPublicMethod(view.javaClass, "getClipTopAmount", 0)?.invoke(view) as? Number)?.toInt()
+                            }.getOrNull() ?: 0).coerceAtLeast(0)
                             val clipBot = (runCatching {
                                 (rowGetClipBottomMethod?.invoke(view) as? Number)?.toInt()
                             }.getOrNull() ?: 0).coerceAtLeast(0)
-                            val bottom = (rawActualH - clipBot).coerceIn(1, view.height.coerceAtLeast(1))
-                            val effectiveR = radiusPx.coerceAtMost(bottom / 2f)
-                            outline.setRoundRect(0, 0, view.width.coerceAtLeast(1), bottom, effectiveR)
+                            val bottom = (rawActualH - clipBot).coerceIn(clipTop + 1, view.height.coerceAtLeast(clipTop + 1))
+                            val effectiveR = radiusPx.coerceAtMost((bottom - clipTop) / 2f)
+                            outline.setRoundRect(0, clipTop, view.width.coerceAtLeast(1), bottom, effectiveR)
                         }
                     }
                     row.clipToOutline = true
@@ -9047,6 +9051,7 @@ internal object ColorOs17NotificationFixes {
                             clipToOutline = target.clipToOutline,
                             clipChildren = vg?.clipChildren,
                             clipToPadding = vg?.clipToPadding,
+                            clipBounds = target.clipBounds?.let { Rect(it) },
                         )
                     }
                 }
@@ -9055,6 +9060,9 @@ internal object ColorOs17NotificationFixes {
                 }
                 if (target.clipBounds != null) {
                     target.clipBounds = null
+                }
+                if (target.clipBounds == null && prev.clipBounds != null) {
+                    target.clipBounds = Rect(prev.clipBounds)
                 }
                 if (target is ViewGroup) {
                     if (target.clipChildren) target.clipChildren = false
@@ -9066,6 +9074,9 @@ internal object ColorOs17NotificationFixes {
                 val prev = synchronized(savedClipState) { savedClipState.remove(target) } ?: return
                 if (target.clipToOutline != prev.clipToOutline) {
                     target.clipToOutline = prev.clipToOutline
+                }
+                if (target.clipBounds == null && prev.clipBounds != null) {
+                    target.clipBounds = Rect(prev.clipBounds)
                 }
                 if (target is ViewGroup) {
                     prev.clipChildren?.let { if (target.clipChildren != it) target.clipChildren = it }

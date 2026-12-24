@@ -59,6 +59,7 @@ internal object MediaFullCardPagerHooker {
             strokeCap = Paint.Cap.ROUND
             strokeJoin = Paint.Join.ROUND
             color = Color.WHITE
+            setShadowLayer(2.5f * density, 0f, 1.0f * density, 0x77000000)
         }
         private val path = Path()
         var targetPage: Int = 0
@@ -96,7 +97,8 @@ internal object MediaFullCardPagerHooker {
             val halfW = 3.2f * density
             val halfH = 6.0f * density
             path.rewind()
-            if (isRight) {
+            val drawRight = if (layoutDirection == LAYOUT_DIRECTION_RTL) !isRight else isRight
+            if (drawRight) {
                 path.moveTo(cx - halfW, cy - halfH)
                 path.lineTo(cx + halfW, cy)
                 path.lineTo(cx - halfW, cy + halfH)
@@ -114,10 +116,12 @@ internal object MediaFullCardPagerHooker {
         private val activePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.FILL
             color = Color.WHITE
+            setShadowLayer(2.0f * density, 0f, 0.75f * density, 0x77000000)
         }
         private val inactivePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.FILL
-            color = 0x66FFFFFF
+            color = 0x80FFFFFF.toInt()
+            setShadowLayer(1.5f * density, 0f, 0.5f * density, 0x55000000)
         }
         private var count: Int = 0
         private var current: Int = 0
@@ -130,10 +134,14 @@ internal object MediaFullCardPagerHooker {
 
         fun bind(total: Int, activeIdx: Int) {
             val clampedTotal = total.coerceAtMost(10)
-            val clampedIdx = activeIdx.coerceIn(0, (clampedTotal - 1).coerceAtLeast(0))
-            if (count != clampedTotal || current != clampedIdx) {
+            val mappedIdx = if (total > clampedTotal && total > 1) {
+                ((activeIdx.coerceIn(0, total - 1).toFloat() / (total - 1).toFloat()) * (clampedTotal - 1)).toInt()
+            } else {
+                activeIdx.coerceIn(0, (clampedTotal - 1).coerceAtLeast(0))
+            }
+            if (count != clampedTotal || current != mappedIdx) {
                 count = clampedTotal
-                current = clampedIdx
+                current = mappedIdx
                 invalidate()
             }
         }
@@ -146,9 +154,11 @@ internal object MediaFullCardPagerHooker {
             val totalW = (count - 1) * step
             val startX = (width * 0.5f) - (totalW * 0.5f)
             val cy = height - (6.5f * density)
+            val isRtl = layoutDirection == LAYOUT_DIRECTION_RTL
+            val drawActive = if (isRtl) (count - 1 - current) else current
             for (i in 0 until count) {
                 val cx = startX + i * step
-                canvas.drawCircle(cx, cy, radius, if (i == current) activePaint else inactivePaint)
+                canvas.drawCircle(cx, cy, radius, if (i == drawActive) activePaint else inactivePaint)
             }
         }
     }

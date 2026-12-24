@@ -1781,9 +1781,12 @@ internal object NativeSettingsHooker {
 
                             val alphaMul = if (v.isEnabled) 1f else 0.45f
                             val density = ctx.resources.displayMetrics.density
-                            val trackW = 52f * density
-                            val trackH = 32f * density
-                            val strokeW = 2f * density
+                            val availW = (v.width - v.paddingLeft - v.paddingRight).coerceAtLeast(1).toFloat()
+                            val availH = (v.height - v.paddingTop - v.paddingBottom).coerceAtLeast(1).toFloat()
+                            val fitScale = minOf(1f, availW / (52f * density), availH / (32f * density)).coerceAtLeast(0.5f)
+                            val trackW = 52f * density * fitScale
+                            val trackH = 32f * density * fitScale
+                            val strokeW = 2f * density * fitScale
                             val cxCenter = v.width * 0.5f
                             val cyCenter = v.height * 0.5f
                             val left = cxCenter - trackW * 0.5f
