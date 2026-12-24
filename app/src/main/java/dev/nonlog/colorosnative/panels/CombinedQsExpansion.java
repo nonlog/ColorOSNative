@@ -154,9 +154,13 @@ final class CombinedQsExpansion {
                 throw th3;
             }
         }
-        Object objProceed = chain.proceed();
-        this.closingUpdate = z5;
-        this.keyguardDrag = f;
+        Object objProceed;
+        try {
+            objProceed = chain.proceed();
+        } finally {
+            this.closingUpdate = z5;
+            this.keyguardDrag = f;
+        }
         if (panelRuntime.combinedQs.status == PanelIds.string.combined_selected) {
             try {
                 Object thisObject2 = chain.getThisObject();
@@ -356,7 +360,7 @@ final class CombinedQsExpansion {
     }
 
     static float lockedClipProgress(float f, float f2, float f3) {
-        return (f3 <= 0.0f || f3 > 1.0f) ? lockedProgress(f, f2) : f;
+        return (!Float.isFinite(f3) || f3 <= 0.0f || f3 > 1.0f) ? lockedProgress(f, f2) : f;
     }
 
     private void installScrollCallback(final PanelRuntime panelRuntime, Class<?> cls, final Field field, final Field field2, final Field field3, final Field field4, final Method method) throws ReflectiveOperationException {

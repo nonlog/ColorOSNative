@@ -24,6 +24,7 @@ internal object AospVolumeMotionHooker {
         val background = WeakReference(background)
         var entering = true
         var alpha = 0f
+        var activeAnim: WeakReference<Any>? = null
     }
 
     private val surfaces = WeakHashMap<View, Surface>()
@@ -121,6 +122,7 @@ internal object AospVolumeMotionHooker {
                         setDamping.invoke(nativeSpring, specDamping)
                         surface.entering = ((chain.getArg(1) as? Float) ?: 0f) > 0f
                         surface.alpha = root.alpha.coerceIn(0f, 1f)
+                        surface.activeAnim = WeakReference(chain.getArg(0))
                     }
                 }
                 chain.proceed()
@@ -141,6 +143,8 @@ internal object AospVolumeMotionHooker {
                 if (!AospVolumeSettings.enabledXposed()) return@Hooker chain.proceed()
                 val root = cbView.get(chain.thisObject) as? View ?: return@Hooker chain.proceed()
                 val surface = synchronized(surfaces) { surfaces[root] } ?: return@Hooker chain.proceed()
+                val active = surface.activeAnim?.get()
+                if (active != null && active !== chain.getArg(0)) return@Hooker null
                 val background = surface.background.get() ?: return@Hooker chain.proceed()
                 val progress = (chain.getArg(1) as? Float) ?: return@Hooker chain.proceed()
                 if (!progress.isFinite()) return@Hooker chain.proceed()
