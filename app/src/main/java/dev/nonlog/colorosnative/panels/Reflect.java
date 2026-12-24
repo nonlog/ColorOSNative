@@ -7,6 +7,7 @@ import java.util.concurrent.ConcurrentHashMap;
 
 final class Reflect {
     static final Object[] EMPTY_ARGS = new Object[0];
+    static final Object[] NULL_ONE_ARG = new Object[]{null};
     static final Class<?>[] EMPTY_TYPES = new Class<?>[0];
     private static final Field MISSING_FIELD;
     private static final Method MISSING_METHOD;

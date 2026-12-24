@@ -1027,7 +1027,7 @@ final class CombinedEditorTiles {
                 return;
             }
             try {
-                CombinedEditorTiles.this.listen.invoke(obj, new Object[]{null});
+                CombinedEditorTiles.this.listen.invoke(obj, Reflect.NULL_ONE_ARG);
             } catch (Exception e6) {
                 CombinedEditorTiles.this.runtime.module.log(5, "ColorOSNative-Panels", "Detach editor query listener", e6);
             } finally {

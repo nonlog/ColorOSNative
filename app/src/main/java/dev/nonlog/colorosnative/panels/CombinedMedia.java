@@ -169,7 +169,7 @@ final class CombinedMedia {
         final Method declaredMethod = clsType5.getDeclaredMethod("Media", clsType6, clsType7, clsType8, clsType4, clsType3, clsType4, clsType4, clsType9, clsType4, cls, Integer.TYPE, Integer.TYPE);
         Method declaredMethod2 = clsType2.getDeclaredMethod("MediaObject", this.runtime.type("com.android.compose.animation.scene.ContentScope"), this.runtime.type("com.android.systemui.media.controls.ui.view.MediaHost"), clsType3, clsType6, clsType7, clsType4, clsType8, clsType4, clsType9, clsType4, cls, Integer.TYPE, Integer.TYPE);
         final Object obj = clsType3.getField("Companion").get(null);
-        this.published = this.runtime.type("androidx.compose.runtime.SnapshotStateKt").getMethod("mutableStateOf$default", Object.class).invoke(null, new Object[]{null});
+        this.published = this.runtime.type("androidx.compose.runtime.SnapshotStateKt").getMethod("mutableStateOf$default", Object.class).invoke(null, Reflect.NULL_ONE_ARG);
         this.getState = this.runtime.type("androidx.compose.runtime.State").getMethod("getValue", new Class[0]);
         this.setState = this.runtime.type("androidx.compose.runtime.MutableState").getMethod("setValue", Object.class);
         this.getValue = this.runtime.type("kotlinx.coroutines.flow.StateFlow").getMethod("getValue", new Class[0]);
@@ -692,7 +692,7 @@ final class CombinedMedia {
         Object obj3 = this.published;
         if (obj3 != null) {
             try {
-                this.setState.invoke(obj3, new Object[]{null});
+                this.setState.invoke(obj3, Reflect.NULL_ONE_ARG);
             } catch (Exception e2) {
                 this.layout.warn(e2);
             }
