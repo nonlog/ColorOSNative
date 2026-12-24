@@ -7040,9 +7040,10 @@ internal object ColorOs17NotificationFixes {
             fun styleSmartChip(btn: Button) {
                 if (!AospPanelsBridge.isNotificationCardsEnabled()) return
                 val ctx = btn.context
-                val isDark = (ctx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+                val liveCtx = ctx.applicationContext ?: ctx
+                val isDark = (liveCtx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
                     Configuration.UI_MODE_NIGHT_YES
-                val textColor = ctx.getColor(
+                val textColor = liveCtx.getColor(
                     if (isDark) android.R.color.system_neutral1_50 else android.R.color.system_neutral1_900
                 )
                 val strokeColor = if (isDark) 0x42FFFFFF else 0x2E000000
