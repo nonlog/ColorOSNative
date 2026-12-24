@@ -251,8 +251,17 @@ final class SplitShadeChrome {
         }
     }
 
+    private static final java.util.concurrent.ConcurrentHashMap<String, Integer> namedIdCache = new java.util.concurrent.ConcurrentHashMap<>();
+
     private static View named(View view, String str) {
-        int identifier = view.getResources().getIdentifier(str, "id", "com.android.systemui");
+        Integer cached = namedIdCache.get(str);
+        int identifier;
+        if (cached != null) {
+            identifier = cached.intValue();
+        } else {
+            identifier = view.getResources().getIdentifier(str, "id", "com.android.systemui");
+            namedIdCache.put(str, Integer.valueOf(identifier));
+        }
         if (identifier == 0) {
             return null;
         }

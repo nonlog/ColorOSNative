@@ -19,6 +19,10 @@ final class BrightnessPreview {
     private Method writeState;
     private final Map<View, Float> faded = new IdentityHashMap();
     private long down = -1;
+    private int cachedLegacyRootId = -1;
+    private int[] cachedFadeIds;
+    private Method cachedGetMirrorVisible;
+    private Method cachedSetMirrorVisible;
 
     BrightnessPreview(ShadeDecor shadeDecor, ShadeLayout shadeLayout, PanelRuntime panelRuntime) {
         this.owner = shadeDecor;
@@ -56,22 +60,40 @@ final class BrightnessPreview {
         }
         try {
             View rootView = this.owner.frame.getRootView();
-            int identifier = rootView.getResources().getIdentifier("legacy_window_root", "id", rootView.getContext().getPackageName());
-            if (identifier != 0) {
-                View viewFindViewById = rootView.findViewById(identifier);
+            if (this.cachedLegacyRootId < 0) {
+                String pkg = rootView.getContext().getPackageName();
+                this.cachedLegacyRootId = rootView.getResources().getIdentifier("legacy_window_root", "id", pkg);
+                String[] strArr = {"panel_view_pager", "scrim_behind", "scrim_notifications", "oplus_background_mask"};
+                this.cachedFadeIds = new int[4];
+                for (int i = 0; i < 4; i++) {
+                    this.cachedFadeIds[i] = rootView.getResources().getIdentifier(strArr[i], "id", pkg);
+                }
+            }
+            if (this.cachedLegacyRootId != 0) {
+                View viewFindViewById = rootView.findViewById(this.cachedLegacyRootId);
                 if (viewFindViewById instanceof ViewGroup) {
                     ViewGroup viewGroup = (ViewGroup) viewFindViewById;
                     this.writeState.invoke(this.mirrorState, true);
                     this.visible = true;
-                    String[] strArr = {"panel_view_pager", "scrim_behind", "scrim_notifications", "oplus_background_mask"};
                     for (int i = 0; i < 4; i++) {
-                        fade(viewGroup.findViewById(viewGroup.getResources().getIdentifier(strArr[i], "id", viewGroup.getContext().getPackageName())));
+                        int fid = this.cachedFadeIds[i];
+                        if (fid != 0) {
+                            fade(viewGroup.findViewById(fid));
+                        }
                     }
                     try {
                         Object objProvider = this.runtime.provider("notificationShadeDepthControllerProvider");
-                        if (Boolean.FALSE.equals(Reflect.call(objProvider, "getBrightnessMirrorVisible"))) {
-                            this.depth = objProvider;
-                            Reflect.method(objProvider.getClass(), "setBrightnessMirrorVisible", Boolean.TYPE).invoke(objProvider, true);
+                        if (objProvider != null) {
+                            if (this.cachedGetMirrorVisible == null) {
+                                this.cachedGetMirrorVisible = Reflect.method(objProvider.getClass(), "getBrightnessMirrorVisible");
+                            }
+                            if (this.cachedSetMirrorVisible == null) {
+                                this.cachedSetMirrorVisible = Reflect.method(objProvider.getClass(), "setBrightnessMirrorVisible", Boolean.TYPE);
+                            }
+                            if (Boolean.FALSE.equals(this.cachedGetMirrorVisible.invoke(objProvider, Reflect.EMPTY_ARGS))) {
+                                this.depth = objProvider;
+                                this.cachedSetMirrorVisible.invoke(objProvider, true);
+                            }
                         }
                     } catch (Throwable th) {
                         this.layout.warn(th);
@@ -112,7 +134,10 @@ final class BrightnessPreview {
         Object obj = this.depth;
         if (obj != null) {
             try {
-                Reflect.method(obj.getClass(), "setBrightnessMirrorVisible", Boolean.TYPE).invoke(this.depth, false);
+                if (this.cachedSetMirrorVisible == null) {
+                    this.cachedSetMirrorVisible = Reflect.method(obj.getClass(), "setBrightnessMirrorVisible", Boolean.TYPE);
+                }
+                this.cachedSetMirrorVisible.invoke(this.depth, false);
             } catch (Exception e2) {
                 this.layout.warn(e2);
             }
