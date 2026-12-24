@@ -3117,11 +3117,20 @@ internal object ColorOs17NotificationFixes {
                     }
                 }
 
+                val shelfOverflowScratch = ArrayList<View>(16)
+                val shelfNonAmbientScratch = ArrayList<View>(16)
+                val shelfAmbientScratch = ArrayList<View>(8)
+                val shelfCandidatesScratch = ArrayList<Pair<Float, View>>(16)
+                val shelfDotLastColor = Collections.synchronizedMap(WeakHashMap<View, Int>())
+
                 fun getOrCreateOverflowDot(iconsGroup: ViewGroup, shelf: View): View {
                     val dotColor = resolveShelfPrimaryTint(iconsGroup)
                     val existing = shelfOverflowDots[iconsGroup]?.get()
                     if (existing != null) {
-                        (existing.background as? GradientDrawable)?.setColor(dotColor)
+                        if (shelfDotLastColor[existing] != dotColor) {
+                            (existing.background as? GradientDrawable)?.setColor(dotColor)
+                            shelfDotLastColor[existing] = dotColor
+                        }
                         return existing
                     }
                     val dot = View(shelf.context).apply {
@@ -3131,6 +3140,7 @@ internal object ColorOs17NotificationFixes {
                         }
                         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
                     }
+                    shelfDotLastColor[dot] = dotColor
                     shelfOverflowDots[iconsGroup] = WeakReference(dot)
                     return dot
                 }
@@ -3389,9 +3399,9 @@ internal object ColorOs17NotificationFixes {
                         var firstOverflowRow: View? = null
                         var totalOverflowCount = 0
                         var hitBorderOverflow = false
-                        val overflowIcons = ArrayList<View>(8)
-                        val nonAmbientOverflowIcons = ArrayList<View>(8)
-                        val ambientOverflowIcons = ArrayList<View>(4)
+                        val overflowIcons = shelfOverflowScratch.apply { clear() }
+                        val nonAmbientOverflowIcons = shelfNonAmbientScratch.apply { clear() }
+                        val ambientOverflowIcons = shelfAmbientScratch.apply { clear() }
                         for (i in 0 until nssl.childCount) {
                             val child = nssl.getChildAt(i) ?: continue
                             if (child === shelf) continue
@@ -3637,7 +3647,7 @@ internal object ColorOs17NotificationFixes {
                         val enter46 = (46f * density).roundToInt()
                         val enter24 = (24f * density).roundToInt()
                         val enter160 = (160f * density).roundToInt()
-                        var overflowCandidates: ArrayList<Pair<Float, View>>? = null
+                        val overflowCandidates = shelfCandidatesScratch.apply { clear() }
                         for (i in 0 until nssl.childCount) {
                             val child = nssl.getChildAt(i) ?: continue
                             if (child === shelf) continue
@@ -3680,10 +3690,9 @@ internal object ColorOs17NotificationFixes {
                             val entersShelf = (rH > 0 && rY + iconEnterOffset >= shelfTop - tol) ||
                                 (rHidden && rY >= shelfTop - enter160)
                             if (!entersShelf) continue
-                            if (overflowCandidates == null) overflowCandidates = ArrayList(8)
                             overflowCandidates.add(rY to child)
                         }
-                        if (overflowCandidates == null || overflowCandidates.isEmpty()) {
+                        if (overflowCandidates.isEmpty()) {
                             clearPackedShelfIcons(shelf, iconsGroup, shelfVs)
                             return@runCatching 0
                         }
@@ -3691,9 +3700,9 @@ internal object ColorOs17NotificationFixes {
                             overflowCandidates.sortWith(PAIR_FIRST_FLOAT_COMPARATOR)
                         }
                         var firstOverflowRow: View? = null
-                        val overflowIcons = ArrayList<View>(overflowCandidates.size * 2)
-                        val nonAmbientOverflowIcons = ArrayList<View>(overflowCandidates.size * 2)
-                        val ambientOverflowIcons = ArrayList<View>(overflowCandidates.size)
+                        val overflowIcons = shelfOverflowScratch.apply { clear() }
+                        val nonAmbientOverflowIcons = shelfNonAmbientScratch.apply { clear() }
+                        val ambientOverflowIcons = shelfAmbientScratch.apply { clear() }
                         for ((_, child) in overflowCandidates) {
                             if (firstOverflowRow == null) firstOverflowRow = child
                             forEachUnpackedRow(child) { uRow ->
