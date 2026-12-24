@@ -14,7 +14,8 @@ final class NotificationNativeBlurSnapshot {
     private boolean owned;
     private final WeakReference<Object> proxy;
     private final WeakReference<Object> stroke;
-    private static final Map<Class<?>, Map<String, Method>> METHODS = new HashMap();
+    private static final Map<Class<?>, Map<String, Method>> METHODS_0 = new HashMap<>();
+    private static final Map<Class<?>, Map<String, Method>> METHODS_FLOAT = new HashMap<>();
     private static final String[] CORNERS = {"LeftTopCornerRadius", "RightTopCornerRadius", "LeftBottomCornerRadius", "RightBottomCornerRadius", "Radius"};
     private final Method[] getters = new Method[5];
     private final Method[] setters = new Method[5];
@@ -170,27 +171,23 @@ final class NotificationNativeBlurSnapshot {
         }
     }
 
-    static /* synthetic */ Map lambda$method$0(Class cls) throws Throwable {
-        return new HashMap();
-    }
-
     private static Method method(Object obj, String str, boolean z) throws ReflectiveOperationException {
         if (obj == null) {
             throw new IllegalStateException("missing " + str);
         }
-        Map<String, Method> mapComputeIfAbsent = METHODS.computeIfAbsent(obj.getClass(), new Function() {
-            @Override // java.util.function.Function
-            public final Object apply(Object obj2) {
-                try { return NotificationNativeBlurSnapshot.lambda$method$0((Class) obj2); } catch (Throwable _t) { throw Reflect.sneaky(_t); }
-            }
-        });
-        String str2 = z ? str + "(float)" : str;
-        Method method = mapComputeIfAbsent.get(str2);
+        Class<?> cls = obj.getClass();
+        Map<Class<?>, Map<String, Method>> table = z ? METHODS_FLOAT : METHODS_0;
+        Map<String, Method> bucket = table.get(cls);
+        if (bucket == null) {
+            bucket = new HashMap<>();
+            table.put(cls, bucket);
+        }
+        Method method = bucket.get(str);
         if (method != null) {
             return method;
         }
-        Method method2 = obj.getClass().getMethod(str, z ? new Class[]{Float.TYPE} : new Class[0]);
-        mapComputeIfAbsent.put(str2, method2);
+        Method method2 = cls.getMethod(str, z ? new Class[]{Float.TYPE} : new Class[0]);
+        bucket.put(str, method2);
         return method2;
     }
 

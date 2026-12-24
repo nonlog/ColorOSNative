@@ -14,12 +14,15 @@ final class RecorderPanelMotion {
     }
 
     Object origin(Object obj, String str, final boolean z, PanelRuntime.Work work, PanelRuntime.Work work2) throws Throwable {
-        if (!CombinedTileClicks.recorderSpec(str) || !this.combinedAtOpen.computeIfAbsent(obj, new Function() {
-            @Override // java.util.function.Function
-            public final Object apply(Object obj2) {
-                return Boolean.valueOf(z);
-            }
-        }).booleanValue()) {
+        if (!CombinedTileClicks.recorderSpec(str)) {
+            return work2.run();
+        }
+        Boolean cached = this.combinedAtOpen.get(obj);
+        if (cached == null) {
+            cached = Boolean.valueOf(z);
+            this.combinedAtOpen.put(obj, cached);
+        }
+        if (!cached.booleanValue()) {
             return work2.run();
         }
         return work.run();
