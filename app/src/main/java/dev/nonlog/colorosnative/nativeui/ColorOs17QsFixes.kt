@@ -961,9 +961,13 @@ internal object ColorOs17QsFixes {
                 val updateFracMethod = fracClass.declaredMethods.firstOrNull {
                     it.name == "updateFraction" && it.parameterCount == 2
                 }
+                val getRawFracMethod = runCatching {
+                    fracClass.getMethod("getRawFraction").apply { isAccessible = true }
+                }.getOrNull()
                 if (updateFracMethod != null) {
                     ModuleRuntime.hookFast("panels:cos17-frac-1to1", updateFracMethod, XposedInterface.Hooker { chain ->
                         if (!AospPanelsBridge.isCombinedQsEnabled()) return@Hooker chain.proceed()
+                        if (chain.args[1] == false) return@Hooker chain.proceed()
                         val modified = chain.args.toTypedArray()
                         modified[1] = false
                         chain.proceed(modified)
@@ -978,7 +982,7 @@ internal object ColorOs17QsFixes {
                         val target = (chain.args.getOrNull(0) as? Number)?.toFloat() ?: return@Hooker null
                         if (target <= 0f) {
                             val raw = runCatching {
-                                (fracClass.getMethod("getRawFraction").invoke(chain.thisObject) as? Number)?.toFloat() ?: 1f
+                                (getRawFracMethod?.invoke(chain.thisObject) as? Number)?.toFloat() ?: 1f
                             }.getOrDefault(1f)
                             if (raw <= 0.001f && updateFracMethod != null) {
                                 runCatching { updateFracMethod.invoke(chain.thisObject, 0f, false) }
@@ -1673,6 +1677,8 @@ internal object ColorOs17QsFixes {
             }
 
             val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+            var cachedSbGetStateMethod: Method? = null
+            var cachedSbCtrlClass: Class<*>? = null
 
             fun collapseUnlockedShadeSafely() {
                 if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) {
@@ -1685,9 +1691,15 @@ internal object ColorOs17QsFixes {
                     val ctrl = resolveShadeControllerInstance()
                     if (ctrl != null && sbCtrlField != null && shadeCtrlClass != null && shadeCtrlClass.isInstance(ctrl)) {
                         val sbCtrl = sbCtrlField.get(ctrl)
-                        val getState = sbCtrl?.javaClass?.methods?.firstOrNull { it.name == "getState" && it.parameterCount == 0 }
-                        val state = (getState?.invoke(sbCtrl) as? Number)?.toInt() ?: 0
-                        if (state != 0) return
+                        if (sbCtrl != null) {
+                            val sCls = sbCtrl.javaClass
+                            if (sCls !== cachedSbCtrlClass) {
+                                cachedSbGetStateMethod = sCls.methods.firstOrNull { it.name == "getState" && it.parameterCount == 0 }
+                                cachedSbCtrlClass = sCls
+                            }
+                            val state = (cachedSbGetStateMethod?.invoke(sbCtrl) as? Number)?.toInt() ?: 0
+                            if (state != 0) return
+                        }
                     }
                     val npvc = latestNpvcRef?.get() ?: runCatching {
                         val lazyObj = if (ctrl != null && npvcLazyField != null && shadeCtrlClass?.isInstance(ctrl) == true) {
