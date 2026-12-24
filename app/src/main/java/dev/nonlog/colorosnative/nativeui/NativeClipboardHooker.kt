@@ -700,7 +700,7 @@ internal object NativeClipboardHooker {
                                 scrollHost.background?.alpha = 0
                             }
                             val syncer = ValueAnimator.ofFloat(0f, 1f).apply {
-                                duration = anim.totalDuration.coerceIn(150L, 600L)
+                                duration = anim.totalDuration.takeIf { it > 0L }?.coerceAtLeast(150L) ?: 350L
                                 addUpdateListener { syncHostBgAlpha() }
                             }
                             anim.addListener(object : AnimatorListenerAdapter() {
@@ -761,7 +761,7 @@ internal object NativeClipboardHooker {
                     ModuleRuntime.hookFast("clipboard:cos17-ctrl-expanded-view", m, XposedInterface.Hooker { chain ->
                         val ctrl = chain.thisObject
                         val view = runCatching { fView?.get(ctrl) as? ViewGroup }.getOrNull()
-                        fun ensureShareVisibleAndStyled() {
+                        fun ensureShareVisibleAndStyled(applyLayoutAndAlpha: Boolean) {
                             if (view == null || !enabled()) return
                             val model = runCatching { fModel?.get(ctrl) }.getOrNull()
                             val typeEnum = runCatching {
@@ -777,16 +777,21 @@ internal object NativeClipboardHooker {
                             if (typeEnum == null || typeEnum.name != "OTHER") {
                                 (runCatching { fShareChip?.get(view) as? View }.getOrNull())?.let { sc ->
                                     sc.visibility = View.VISIBLE
-                                    sc.alpha = 1f
+                                    if (applyLayoutAndAlpha) {
+                                        sc.alpha = 1f
+                                    }
                                     sc.isClickable = true
                                 }
                             }
-                            applyMarbleOverlayLayoutAndTheme(view)
+                            if (applyLayoutAndAlpha) {
+                                applyMarbleOverlayLayoutAndTheme(view)
+                            }
                         }
-                        // Ensure mShareChip becomes visible BEFORE runnable.run() starts animateIn()!
-                        ensureShareVisibleAndStyled()
+                        // Ensure mShareChip becomes visible & styled BEFORE runnable.run() starts animateIn(),
+                        // and avoid clobbering animateIn() initial alpha=0 or background drawable after proceed().
+                        ensureShareVisibleAndStyled(applyLayoutAndAlpha = true)
                         val res = chain.proceed()
-                        ensureShareVisibleAndStyled()
+                        ensureShareVisibleAndStyled(applyLayoutAndAlpha = false)
                         res
                     })
                     count++

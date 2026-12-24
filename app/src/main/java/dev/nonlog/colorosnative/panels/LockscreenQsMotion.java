@@ -102,8 +102,8 @@ final class LockscreenQsMotion {
     float progress(Object obj) throws ReflectiveOperationException {
         if (obj != null && ((Boolean) this.forceQs.invoke(obj, Reflect.EMPTY_ARGS)).booleanValue() && !((Boolean) this.split.invoke(obj, Reflect.EMPTY_ARGS)).booleanValue() && !((Boolean) this.stackOverscroll.invoke(obj, Reflect.EMPTY_ARGS)).booleanValue() && ((Integer) this.overscroll.invoke(obj, Reflect.EMPTY_ARGS)).intValue() == 0) {
             float fFloatValue = ((Float) this.panel.invoke(obj, Reflect.EMPTY_ARGS)).floatValue();
-            if (fFloatValue >= 0.0f && fFloatValue <= 1.0f) {
-                return fFloatValue;
+            if (Float.isFinite(fFloatValue)) {
+                return Math.max(0.0f, Math.min(1.0f, fFloatValue));
             }
         }
         return Float.NaN;
@@ -143,12 +143,14 @@ final class LockscreenQsMotion {
             return chain.proceed();
         }
         Object objInvoke2 = method3.invoke(thisObject, Reflect.EMPTY_ARGS);
-        if (((Boolean) method4.invoke(objInvoke2, Reflect.EMPTY_ARGS)).booleanValue()) {
+        if (objInvoke2 != null && ((Boolean) method4.invoke(objInvoke2, Reflect.EMPTY_ARGS)).booleanValue()) {
             method5.invoke(objInvoke2, Reflect.EMPTY_ARGS);
         }
         method6.invoke(thisObject, Reflect.NULL_ONE_ARG);
         method7.invoke(obj, Float.valueOf(fFloatValue));
-        method8.invoke(objInvoke2, method9.invoke(obj, Reflect.EMPTY_ARGS));
+        if (objInvoke2 != null) {
+            method8.invoke(objInvoke2, method9.invoke(obj, Reflect.EMPTY_ARGS));
+        }
         return null;
     }
 

@@ -127,7 +127,7 @@ internal object NativeBackGestureHooker {
                     val owner = chain.thisObject
                     if (owner != null) {
                         synchronized(lock) {
-                            panels[owner]?.let {
+                            panels.remove(owner)?.let {
                                 it.destroyed = true
                                 it.lastEvent = SystemClock.uptimeMillis()
                             }
