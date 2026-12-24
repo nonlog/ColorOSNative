@@ -8178,8 +8178,8 @@ internal object ColorOs17NotificationFixes {
                             val row = chain.thisObject as? View
                             syncGeminiConversationChildIconVisibility(row)
                             if (isSetChildFlag && row != null && AospPanelsBridge.isNotificationCardsEnabled()) {
-                                val isChildNow = (chain.args.getOrNull(0) as? Boolean)
-                                    ?: (chain.args.getOrNull(1) as? Boolean)
+                                val isChildNow = (chain.getArg(0) as? Boolean)
+                                    ?: (chain.getArg(1) as? Boolean)
                                     ?: true
                                 if (!isChildNow) {
                                     runCatching {
@@ -8217,7 +8217,7 @@ internal object ColorOs17NotificationFixes {
                         ModuleRuntime.hookFast("panels:cos17-row-group-change-finish", setChangingMethod, XposedInterface.Hooker { chain ->
                             val res = chain.proceed()
                             val row = chain.thisObject as? View
-                            val changing = (chain.args.getOrNull(0) as? Boolean) ?: true
+                            val changing = (chain.getArg(0) as? Boolean) ?: true
                             if (!changing && row != null && AospPanelsBridge.isNotificationCardsEnabled()) {
                                 val isSummary = (runCatching { cachedPublicMethod(row.javaClass, "isSummaryWithChildren", 0)?.invoke(row) as? Boolean }.getOrNull()) == true
                                 if (isSummary) {
@@ -8275,6 +8275,7 @@ internal object ColorOs17NotificationFixes {
                             it.name == "setChildrenExpanded"
                     }.forEach { method ->
                         val isSetExpanded = method.name == "setChildrenExpanded"
+                        val isSetExpandedHasArg = isSetExpanded && method.parameterCount >= 1
                         val isRemoveChild = method.name == "removeNotification"
                         val isHdrApp = method.name == "updateChildrenHeaderAppearance"
                         ModuleRuntime.hookFast(
@@ -8312,7 +8313,7 @@ internal object ColorOs17NotificationFixes {
                                         }
                                     }
                                     if (isSetExpanded && AospPanelsBridge.isNotificationCardsEnabled()) {
-                                        val expanded = (chain.args.getOrNull(0) as? Boolean) ?: false
+                                        val expanded = if (isSetExpandedHasArg) (chain.getArg(0) as? Boolean) ?: false else false
                                         val summaryRow = summaryRowForCheck
                                         fun clearSingleRowPress(v: View?) {
                                             if (v == null) return
@@ -10532,9 +10533,10 @@ internal object ColorOs17NotificationFixes {
                 sectionHeaderClass.declaredMethods.firstOrNull {
                     it.name == "setAlpha" && it.parameterCount == 1 && it.parameterTypes[0] == Float::class.javaPrimitiveType
                 }?.let { method ->
+                    val zeroFArg = arrayOf<Any?>(0f)
                     ModuleRuntime.hookFast("panels:cos17-section-hdr-alpha", method, XposedInterface.Hooker { chain ->
                         val hdr = chain.thisObject as? View ?: return@Hooker chain.proceed()
-                        val reqAlpha = (chain.args.getOrNull(0) as? Number)?.toFloat() ?: 1f
+                        val reqAlpha = (chain.getArg(0) as? Number)?.toFloat() ?: 1f
                         if (!AospPanelsBridge.isNotificationCardsEnabled()) return@Hooker chain.proceed()
                         val onKg = AospPanelsBridge.isRowOnKeyguard(hdr)
                         if (!onKg && keyguardHiddenHeaders[hdr] == true) {
@@ -10543,14 +10545,16 @@ internal object ColorOs17NotificationFixes {
                         val hide = onKg && (keyguardHiddenHeaders[hdr] == true || reqAlpha <= 0.05f)
                         val contents = runCatching { contentsField?.get(hdr) as? View }.getOrNull()
                         if (hide) {
-                            contents?.visibility = View.INVISIBLE
-                            contents?.alpha = 0f
-                            return@Hooker chain.proceed(arrayOf<Any?>(0f))
-                        } else {
-                            if (contents?.visibility == View.INVISIBLE) {
-                                contents.visibility = View.VISIBLE
+                            if (contents != null) {
+                                if (contents.visibility != View.INVISIBLE) contents.visibility = View.INVISIBLE
+                                if (contents.alpha != 0f) contents.alpha = 0f
                             }
-                            contents?.alpha = 1f
+                            return@Hooker if (reqAlpha == 0f) chain.proceed() else chain.proceed(zeroFArg)
+                        } else {
+                            if (contents != null) {
+                                if (contents.visibility == View.INVISIBLE) contents.visibility = View.VISIBLE
+                                if (contents.alpha != 1f) contents.alpha = 1f
+                            }
                         }
                         chain.proceed()
                     })
@@ -10607,7 +10611,7 @@ internal object ColorOs17NotificationFixes {
                 }?.let { setTimeMethod ->
                     ModuleRuntime.hookFast("panels:cos17-datetime-record", setTimeMethod, XposedInterface.Hooker { chain ->
                         val tv = chain.thisObject as? TextView
-                        val ms = (chain.args.getOrNull(0) as? Number)?.toLong() ?: 0L
+                        val ms = (chain.getArg(0) as? Number)?.toLong() ?: 0L
                         if (tv != null && ms > 0L) {
                             recordedDateTimeMillis[tv] = ms
                         }
@@ -11247,7 +11251,7 @@ internal object ColorOs17NotificationFixes {
                     ModuleRuntime.hookFast("panels:cos17-hdr-wrapper-set-expanded", method, XposedInterface.Hooker { chain ->
                         val res = chain.proceed()
                         if (AospPanelsBridge.isNotificationCardsEnabled()) {
-                            val expanded = (chain.args.getOrNull(0) as? Boolean) ?: false
+                            val expanded = (chain.getArg(0) as? Boolean) ?: false
                             val wrapper = chain.thisObject
                             val expBtn = runCatching { expBtnField?.get(wrapper) as? View }.getOrNull()
                             if (expBtn != null) {
@@ -11267,9 +11271,10 @@ internal object ColorOs17NotificationFixes {
                 wrapperClass.declaredMethods.filter {
                     it.name == "applyMaterial" || it.name == "applyNormal"
                 }.forEach { method ->
+                    val hasSecondArg = method.parameterCount >= 2
                     ModuleRuntime.hookFast("panels:cos17-expand-wrapper:${method.name}:${method.parameterCount}", method, XposedInterface.Hooker { chain ->
                         val res = chain.proceed()
-                        (chain.args.getOrNull(1) as? View)?.let { styleExpandButtonTarget(it) }
+                        if (hasSecondArg) (chain.getArg(1) as? View)?.let { styleExpandButtonTarget(it) }
                         res
                     })
                 }
@@ -12534,7 +12539,7 @@ internal object ColorOs17NotificationFixes {
                     ModuleRuntime.hookFast("panels:cos17-kg-media-fullshade-prog", method, XposedInterface.Hooker { chain ->
                         if (AospPanelsBridge.isPanelFeatureEnabled("media")) {
                             val ctrl = chain.thisObject
-                            val reqProg = (chain.args.getOrNull(0) as? Number)?.toFloat() ?: 0f
+                            val reqProg = (chain.getArg(0) as? Number)?.toFloat() ?: 0f
                             if (ctrl != null && reqProg > 0.001f && AospPanelsBridge.currentQsExpansionFraction() <= 0.01f) {
                                 val sbCtrl = getObjectFieldInHierarchy(ctrl, "statusBarStateController")
                                 val sbState = (sbCtrl?.let { cachedPublicMethod(it.javaClass, "getState", 0)?.invoke(it) as? Number })?.toInt() ?: 0
