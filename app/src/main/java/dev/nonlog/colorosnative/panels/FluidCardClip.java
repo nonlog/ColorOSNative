@@ -17,6 +17,11 @@ import java.util.function.Predicate;
 final class FluidCardClip {
     private Class<?> rowType;
     private final Path mask = new Path();
+    private int lastLeft = Integer.MIN_VALUE;
+    private int lastTop;
+    private int lastRight;
+    private int lastBottom;
+    private float lastRadius = Float.NaN;
     private final Outline outline = new Outline();
     private final Rect bounds = new Rect();
     private final Set<View> clipped = Collections.newSetFromMap(new WeakHashMap());
@@ -90,8 +95,15 @@ final class FluidCardClip {
             }
         }
         float fMin = Math.min(fMax, Math.min(right - left, iMin - top) / 2.0f);
-        this.mask.rewind();
-        this.mask.addRoundRect(left, top, right, iMin, fMin, fMin, Path.Direction.CW);
+        if (left != this.lastLeft || top != this.lastTop || right != this.lastRight || iMin != this.lastBottom || fMin != this.lastRadius) {
+            this.lastLeft = left;
+            this.lastTop = top;
+            this.lastRight = right;
+            this.lastBottom = iMin;
+            this.lastRadius = fMin;
+            this.mask.rewind();
+            this.mask.addRoundRect(left, top, right, iMin, fMin, fMin, Path.Direction.CW);
+        }
         return this.mask;
     }
 
