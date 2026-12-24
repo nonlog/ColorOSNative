@@ -12847,7 +12847,7 @@ internal object ColorOs17NotificationFixes {
                 }?.let { m ->
                     ModuleRuntime.hookFast("panels:cos17-custom-row-clip-draw", m, XposedInterface.Hooker { chain ->
                         val row = chain.thisObject as? View ?: return@Hooker chain.proceed()
-                        val canvas = chain.args.getOrNull(0) as? Canvas ?: return@Hooker chain.proceed()
+                        val canvas = chain.getArg(0) as? Canvas ?: return@Hooker chain.proceed()
                         if (!AospPanelsBridge.isNotificationCardsEnabled()) return@Hooker chain.proceed()
                         val clipTop = (runCatching { cachedPublicMethod(row.javaClass, "getClipTopAmount", 0)?.invoke(row) as? Number }.getOrNull())?.toInt() ?: 0
                         val clipBot = (runCatching { cachedPublicMethod(row.javaClass, "getClipBottomAmount", 0)?.invoke(row) as? Number }.getOrNull())?.toInt() ?: 0
@@ -12949,7 +12949,7 @@ internal object ColorOs17NotificationFixes {
                         if (!AospPanelsBridge.isMediaWaveformEnabled() || colorsIdx < 0 || thumbColorField == null) {
                             return@Hooker chain.proceed()
                         }
-                        val origColors = chain.args.getOrNull(colorsIdx) ?: return@Hooker chain.proceed()
+                        val origColors = chain.getArg(colorsIdx) ?: return@Hooker chain.proceed()
                         val clonedColors = transparentThumbCache.getOrPut(origColors) {
                             runCatching {
                                 val unsafeCls = Class.forName("sun.misc.Unsafe")
@@ -13022,7 +13022,7 @@ internal object ColorOs17NotificationFixes {
                         ModuleRuntime.hookFast("panels:cos17-evox-waveform-draw:$idx", invokeM, XposedInterface.Hooker { chain ->
                             if (!AospPanelsBridge.isMediaWaveformEnabled()) return@Hooker chain.proceed()
                             val self = chain.thisObject ?: return@Hooker chain.proceed()
-                            val drawScope = chain.args.getOrNull(0) ?: return@Hooker chain.proceed()
+                            val drawScope = chain.getArg(0) ?: return@Hooker chain.proceed()
                             val drew = runCatching {
                                 // Read captured Animatable & State<Dp> values so Compose registers snapshot reads while playing
                                 var ampDp = -1f
@@ -13306,7 +13306,7 @@ internal object ColorOs17NotificationFixes {
                     ModuleRuntime.hookFast("panels:cos17-cohesive-stack-interp", method, XposedInterface.Hooker { chain ->
                         val res = chain.proceed()
                         if (AospPanelsBridge.isNotificationCardsEnabled()) {
-                            val props = chain.args.getOrNull(1)
+                            val props = chain.getArg(1)
                             val interp = newCohesiveInterpolator()
                             if (props != null && interp != null && setCustomInterpMethod != null) {
                                 runCatching { animDelayField?.setLong(props, 0L) }
@@ -13376,7 +13376,7 @@ internal object ColorOs17NotificationFixes {
                 }.forEach { method ->
                     ModuleRuntime.hookFast("panels:cos17-collapsed-group-body-expand", method, XposedInterface.Hooker { chain ->
                         if (!AospPanelsBridge.isNotificationCardsEnabled()) return@Hooker chain.proceed()
-                        val view = chain.args.getOrNull(0) as? View ?: return@Hooker chain.proceed()
+                        val view = chain.getArg(0) as? View ?: return@Hooker chain.proceed()
                         if (rowClass == null || !rowClass.isInstance(view)) return@Hooker chain.proceed()
                         val isSummary = runCatching { isSummaryField?.getBoolean(view) == true }.getOrDefault(false)
                         val isBundle = runCatching { isBundleField?.getBoolean(view) == true }.getOrDefault(false)
@@ -13429,7 +13429,7 @@ internal object ColorOs17NotificationFixes {
             }?.forEach { method ->
                 ModuleRuntime.hookFast("panels:cos17-ls-expand-unlimited-notifs", method, XposedInterface.Hooker { chain ->
                     if (AospPanelsBridge.isNotificationCardsEnabled()) {
-                        val cur = (chain.args.getOrNull(0) as? Number)?.toInt() ?: -1
+                        val cur = (chain.getArg(0) as? Number)?.toInt() ?: -1
                         if (cur != -1) {
                             return@Hooker chain.proceed(negOneArg)
                         }
@@ -13462,7 +13462,7 @@ internal object ColorOs17NotificationFixes {
                             hostSbStateField = runCatching { findFieldInHierarchy(host.javaClass, "mStatusBarState") }.getOrNull()
                         }
                         val sbState = runCatching { hostSbStateField?.getInt(host) }.getOrNull()
-                        val shelfStart = (chain.args.getOrNull(2) as? Number)?.toFloat() ?: Float.MAX_VALUE
+                        val shelfStart = (chain.getArg(2) as? Number)?.toFloat() ?: Float.MAX_VALUE
                         val hd = host.resources.displayMetrics.density
                         val minRealShelf = (host.height - (96f * hd).toInt()).coerceAtLeast((240f * hd).toInt()).toFloat()
                         if ((latestLsAnimatingToExpand || sbState == 1) && shelfStart < minRealShelf) {
@@ -13513,14 +13513,17 @@ internal object ColorOs17NotificationFixes {
                 capCtrlClass.declaredMethods.filter {
                     it.name == "setCapsuleState" || it.name == "updateCapsuleVisibility" || it.name == "isCapsuleState"
                 }.forEach { m ->
+                    val isCapsuleStateM = m.name == "isCapsuleState"
+                    val isSetCapsuleM = m.name == "setCapsuleState" && m.parameterCount >= 1
+                    val isUpdateVisM = m.name == "updateCapsuleVisibility"
                     ModuleRuntime.hookFast("panels:cos17-track-ls-capsule:${m.name}:${m.parameterCount}", m, XposedInterface.Hooker { chain ->
                         val res = chain.proceed()
-                        if (m.name == "isCapsuleState") {
+                        if (isCapsuleStateM) {
                             latestLsCapsuleActive = (res as? Boolean) == true
-                        } else if (m.name == "setCapsuleState" && chain.args.isNotEmpty()) {
-                            latestLsCapsuleActive = (chain.args[0] as? Boolean) == true
+                        } else if (isSetCapsuleM) {
+                            latestLsCapsuleActive = (chain.getArg(0) as? Boolean) == true
                         }
-                        if (latestLsCapsuleActive || m.name == "updateCapsuleVisibility") {
+                        if (latestLsCapsuleActive || isUpdateVisM) {
                             AospPanelsBridge.pruneHiddenSurfaceBlurs()
                         }
                         res
@@ -13574,6 +13577,7 @@ internal object ColorOs17NotificationFixes {
                 iconCls.declaredMethods.filter {
                     it.name == "setVisibility" && it.parameterCount == 1
                 }.forEach { m ->
+                    val invisibleArg = arrayOf<Any?>(View.INVISIBLE)
                     ModuleRuntime.hookFast("panels:cos17-udfps-icon-vis:$isPrimary", m, XposedInterface.Hooker { chain ->
                         val v = chain.thisObject as? View
                         if (v != null) {
@@ -13583,11 +13587,11 @@ internal object ColorOs17NotificationFixes {
                                 if (latestUdfpsPressedIconViewRef?.get() !== v) latestUdfpsPressedIconViewRef = WeakReference(v)
                             }
                         }
-                        val reqVis = (chain.args.getOrNull(0) as? Number)?.toInt() ?: View.VISIBLE
+                        val reqVis = (chain.getArg(0) as? Number)?.toInt() ?: View.VISIBLE
                         val suppressInLockedShade = AospPanelsBridge.isNotificationCardsEnabled() &&
                             (latestLsAnimatingToExpand || (latestLsCenterActive && !latestLsAnimatingToCollapse))
                         if (suppressInLockedShade && reqVis == View.VISIBLE) {
-                            chain.proceed(arrayOf<Any?>(View.INVISIBLE))
+                            chain.proceed(invisibleArg)
                         } else {
                             chain.proceed()
                         }
@@ -13876,8 +13880,8 @@ internal object ColorOs17NotificationFixes {
                 }.forEach { method ->
                     ModuleRuntime.hookFast("panels:cos17-ls-raw-fraction", method, XposedInterface.Hooker { chain ->
                         val self = chain.thisObject
-                        if (self != null) latestOplusLsShadeCtrlRef = WeakReference(self)
-                        val frac = ((chain.args.getOrNull(0) as? Number)?.toFloat() ?: 0f).coerceIn(0f, 1f)
+                        if (self != null && latestOplusLsShadeCtrlRef?.get() !== self) latestOplusLsShadeCtrlRef = WeakReference(self)
+                        val frac = ((chain.getArg(0) as? Number)?.toFloat() ?: 0f).coerceIn(0f, 1f)
                         latestLsCenterFraction = frac
                         val res = chain.proceed()
                         AospPanelsBridge.updateLockscreenCenterFraction(frac)
@@ -13891,8 +13895,8 @@ internal object ColorOs17NotificationFixes {
                 }.forEach { method ->
                     ModuleRuntime.hookFast("panels:cos17-ls-animate-ntf-center", method, XposedInterface.Hooker { chain ->
                         val self = chain.thisObject
-                        if (self != null) latestOplusLsShadeCtrlRef = WeakReference(self)
-                        val expand = (chain.args.getOrNull(0) as? Boolean) == true
+                        if (self != null && latestOplusLsShadeCtrlRef?.get() !== self) latestOplusLsShadeCtrlRef = WeakReference(self)
+                        val expand = (chain.getArg(0) as? Boolean) == true
                         if (!AospPanelsBridge.isNotificationCardsEnabled()) {
                             return@Hooker chain.proceed()
                         }
@@ -13983,8 +13987,9 @@ internal object ColorOs17NotificationFixes {
                 )?.declaredMethods?.filter {
                     it.name == "onAnimationEnd"
                 }?.forEach { method ->
+                    val hasValArg = method.parameterCount >= 3
                     ModuleRuntime.hookFast("panels:cos17-ls-raw-anim-end", method, XposedInterface.Hooker { chain ->
-                        val endVal = (chain.args.getOrNull(2) as? Number)?.toFloat()
+                        val endVal = if (hasValArg) (chain.getArg(2) as? Number)?.toFloat() else null
                         val res = chain.proceed()
                         if (endVal != null) {
                             if (endVal >= 0.99f) {
@@ -14013,7 +14018,7 @@ internal object ColorOs17NotificationFixes {
                     it.name == "onStateChanged" && it.parameterCount == 1
                 }?.forEach { method ->
                     ModuleRuntime.hookFast("panels:cos17-ls-sb-state-sync", method, XposedInterface.Hooker { chain ->
-                        val newState = (chain.args.getOrNull(0) as? Number)?.toInt() ?: 0
+                        val newState = (chain.getArg(0) as? Number)?.toInt() ?: 0
                         if (newState == 2) {
                             preservingExpandOnLsEnter.set(true)
                         }
