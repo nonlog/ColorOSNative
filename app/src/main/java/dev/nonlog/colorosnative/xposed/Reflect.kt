@@ -3,8 +3,12 @@ package dev.nonlog.colorosnative.xposed
 import java.lang.reflect.Constructor
 import java.lang.reflect.Field
 import java.lang.reflect.Method
+import java.util.concurrent.ConcurrentHashMap
 
 object Reflect {
+    private val MISSING_FIELD: Field = Reflect::class.java.getDeclaredField("INSTANCE")
+    private val fieldCache = ConcurrentHashMap<Class<*>, ConcurrentHashMap<String, Field>>()
+
     @JvmStatic
     fun findClass(name: String, loader: ClassLoader?): Class<*> =
         Class.forName(name, false, loader ?: ClassLoader.getSystemClassLoader())
@@ -15,14 +19,22 @@ object Reflect {
 
     @JvmStatic
     fun findField(clazz: Class<*>, name: String): Field {
+        val byName = fieldCache.getOrPut(clazz) { ConcurrentHashMap() }
+        byName[name]?.let { cached ->
+            if (cached === MISSING_FIELD) throw NoSuchFieldException("${clazz.name}#$name")
+            return cached
+        }
         var c: Class<*>? = clazz
         while (c != null) {
             try {
-                return c.getDeclaredField(name).apply { isAccessible = true }
+                val f = c.getDeclaredField(name).apply { isAccessible = true }
+                byName[name] = f
+                return f
             } catch (_: NoSuchFieldException) {
                 c = c.superclass
             }
         }
+        byName[name] = MISSING_FIELD
         throw NoSuchFieldException("${clazz.name}#$name")
     }
 
