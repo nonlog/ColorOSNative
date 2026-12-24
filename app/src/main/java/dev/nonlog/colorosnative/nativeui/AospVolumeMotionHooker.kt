@@ -27,6 +27,8 @@ internal object AospVolumeMotionHooker {
     }
 
     private val surfaces = WeakHashMap<View, Surface>()
+    @Volatile private var cachedRootId = -1
+    @Volatile private var cachedBgId = -1
 
     private fun bind(root: View, background: View) {
         synchronized(surfaces) { surfaces[root] = Surface(background) }
@@ -63,8 +65,14 @@ internal object AospVolumeMotionHooker {
                     runCatching {
                         val dialog = chain.args.getOrNull(1) as? Dialog ?: return@runCatching
                         val res = dialog.context.resources
-                        val rootId = res.getIdentifier("volume_dialog", "id", "com.android.systemui")
-                        val bgId = res.getIdentifier("volume_dialog_background", "id", "com.android.systemui")
+                        var rootId = cachedRootId
+                        var bgId = cachedBgId
+                        if (rootId < 0 || bgId < 0) {
+                            rootId = res.getIdentifier("volume_dialog", "id", "com.android.systemui")
+                            bgId = res.getIdentifier("volume_dialog_background", "id", "com.android.systemui")
+                            cachedRootId = rootId
+                            cachedBgId = bgId
+                        }
                         val root = if (rootId != 0) dialog.findViewById<View>(rootId) else null
                         val bg = if (bgId != 0) dialog.findViewById<View>(bgId) else null
                         if (root != null && bg != null) {

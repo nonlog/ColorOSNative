@@ -2397,6 +2397,11 @@ internal object ColorOs17NotificationFixes {
                     }
                 }
 
+                var overflowRowDismissedField: Field? = null
+                var overflowRowRemovedField: Field? = null
+                var overflowRowIntrinsicHeightMethod: Method? = null
+                var overflowRowClass: Class<*>? = null
+
                 fun doesUnlockedStackOverflow(
                     nssl: ViewGroup?,
                     ambient: Any?,
@@ -2434,18 +2439,33 @@ internal object ColorOs17NotificationFixes {
                         val child = nssl.getChildAt(i) ?: continue
                         if (child.visibility == View.GONE) continue
                         if (isCustomOrExpandableRowFast(child)) {
-                            val dismissed = runCatching {
-                                (findFieldInHierarchy(child.javaClass, "mDismissed")?.getBoolean(child)) ?: false
-                            }.getOrDefault(false)
-                            val removed = runCatching {
-                                (findFieldInHierarchy(child.javaClass, "mRemoved")?.getBoolean(child)) ?: false
-                            }.getOrDefault(false)
+                            val childCls = child.javaClass
+                            val dismissedF: Field?
+                            val removedF: Field?
+                            val intrinsicM: Method?
+                            if (childCls === overflowRowClass) {
+                                dismissedF = overflowRowDismissedField
+                                removedF = overflowRowRemovedField
+                                intrinsicM = overflowRowIntrinsicHeightMethod
+                            } else {
+                                dismissedF = findFieldInHierarchy(childCls, "mDismissed")
+                                removedF = findFieldInHierarchy(childCls, "mRemoved")
+                                intrinsicM = cachedPublicMethod(childCls, "getIntrinsicHeight", 0)
+                                if (overflowRowClass == null) {
+                                    overflowRowClass = childCls
+                                    overflowRowDismissedField = dismissedF
+                                    overflowRowRemovedField = removedF
+                                    overflowRowIntrinsicHeightMethod = intrinsicM
+                                }
+                            }
+                            val dismissed = runCatching { dismissedF?.getBoolean(child) ?: false }.getOrDefault(false)
+                            val removed = runCatching { removedF?.getBoolean(child) ?: false }.getOrDefault(false)
                             if (dismissed || removed) continue
                             val vs = runCatching { getViewStateMethod?.invoke(child) }.getOrNull()
                             val isGone = (vs?.let { runCatching { vsGoneField?.getBoolean(it) }.getOrNull() }) ?: false
                             if (isGone) continue
                             val intrinsicH = (runCatching {
-                                (cachedPublicMethod(child.javaClass, "getIntrinsicHeight", 0)?.invoke(child) as? Number)?.toInt()
+                                (intrinsicM?.invoke(child) as? Number)?.toInt()
                             }.getOrNull()
                                 ?: (vs?.let { runCatching { vsHeightField?.getInt(it) }.getOrNull() })
                                 ?: child.height).coerceAtLeast(0)
@@ -4625,6 +4645,16 @@ internal object ColorOs17NotificationFixes {
             val rowExField = runCatching {
                 rowClass.getDeclaredField("mRowEx").apply { isAccessible = true }
             }.getOrNull()
+            val nsslClassForHun = Reflect.findClassIfExists(
+                "com.android.systemui.statusbar.notification.stack.NotificationStackScrollLayout",
+                loader
+            )
+            val bgNormalFieldLocal = findFieldInHierarchy(rowClass, "mBackgroundNormal")
+            val bgDimmedFieldLocal = findFieldInHierarchy(rowClass, "mBackgroundDimmed")
+            val privLayoutFieldLocal = findFieldInHierarchy(rowClass, "mPrivateLayout")
+            val pubLayoutFieldLocal = findFieldInHierarchy(rowClass, "mPublicLayout")
+            val singleLineFieldLocal = findFieldInHierarchy(rowClass, "mSingleLineView")
+            val childrenContainerFieldLocal = findFieldInHierarchy(rowClass, "mChildrenContainer")
             var rowExIsHeadsUpMethod: Method? = null
             var rowExMethodResolved = false
 
@@ -4644,10 +4674,14 @@ internal object ColorOs17NotificationFixes {
                     }
                 }
                 var p = row.parent
+                if (p != null && nsslClassForHun?.isInstance(p) == true) return false
                 while (p is View) {
-                    if (headsUpLayoutClass?.isInstance(p) == true || p.javaClass.name.endsWith("HeadsUpLayout")) {
+                    if (headsUpLayoutClass != null) {
+                        if (headsUpLayoutClass.isInstance(p)) return true
+                    } else if (p.javaClass.name.endsWith("HeadsUpLayout")) {
                         return true
                     }
+                    if (nsslClassForHun?.isInstance(p) == true) return false
                     p = p.parent
                 }
                 return false
@@ -4680,30 +4714,35 @@ internal object ColorOs17NotificationFixes {
                 return fill
             }
 
+            fun applyFallbackSurfaceToTarget(t: View, surfaceColor: Int) {
+                t.isForceDarkAllowed = false
+                val fill = extractDealiasedGradient(t)
+                if (fill != null) {
+                    fill.clearColorFilter()
+                    fill.setTintList(null)
+                    if (fill.color?.defaultColor != surfaceColor) {
+                        fill.setColor(surfaceColor)
+                    }
+                }
+                runCatching { tintColorField?.setInt(t, surfaceColor) }
+            }
+
             fun ensureFallbackRowSurfaceFill(row: View, bgView: View? = null) {
                 if (!AospPanelsBridge.isNotificationCardsEnabled() || isHeadsUpRow(row)) return
                 val surfaceColor = AospPanelsBridge.resolveCardColorForRow(row)
-                val targets = if (bgView != null) {
-                    listOf(bgView)
+                if (bgView != null) {
+                    applyFallbackSurfaceToTarget(bgView, surfaceColor)
                 } else {
-                    listOfNotNull(
-                        getObjectFieldInHierarchy(row, "mBackgroundNormal") as? View,
-                        getObjectFieldInHierarchy(row, "mBackgroundDimmed") as? View,
-                    )
+                    val bgN = (runCatching { bgNormalFieldLocal?.get(row) as? View }.getOrNull())
+                        ?: (getObjectFieldInHierarchy(row, "mBackgroundNormal") as? View)
+                    if (bgN != null) applyFallbackSurfaceToTarget(bgN, surfaceColor)
+                    val bgD = (runCatching { bgDimmedFieldLocal?.get(row) as? View }.getOrNull())
+                        ?: (getObjectFieldInHierarchy(row, "mBackgroundDimmed") as? View)
+                    if (bgD != null) applyFallbackSurfaceToTarget(bgD, surfaceColor)
                 }
-                for (t in targets) {
-                    t.isForceDarkAllowed = false
-                    val fill = extractDealiasedGradient(t)
-                    if (fill != null) {
-                        fill.clearColorFilter()
-                        fill.setTintList(null)
-                        if (fill.color?.defaultColor != surfaceColor) {
-                            fill.setColor(surfaceColor)
-                        }
-                    }
-                    runCatching { tintColorField?.setInt(t, surfaceColor) }
+                if (!AospPanelsBridge.isMidQsExpansion()) {
+                    hunContrastSyncer?.invoke(row, false)
                 }
-                hunContrastSyncer?.invoke(row, false)
             }
 
             fun hasOpaqueCustomContentBackground(v: View, rootStop: View): Boolean {
@@ -4856,50 +4895,92 @@ internal object ColorOs17NotificationFixes {
                 syncRowTimestampDividers(hunRoot)
             }
 
+            var contentFieldsResolved = false
+            var contentHeadsUpField: Field? = null
+            var contentContractedField: Field? = null
+            var contentExpandedField: Field? = null
+            var contentSingleLineField: Field? = null
+            var ccFieldsResolved = false
+            var ccGroupHeaderField: Field? = null
+            var ccNotifHeaderField: Field? = null
+            var ccMinHeaderField: Field? = null
+            var ccLowPrioHeaderField: Field? = null
+            var ccAttachedChildrenField: Field? = null
+
+            fun mixStamp(s: Long, v: View?): Long =
+                s * 31L + (if (v != null) (System.identityHashCode(v).toLong() * 7L + v.visibility) else 0L)
+
             fun syncHunContentContrast(row: View, force: Boolean = false) {
                 if (!AospPanelsBridge.isNotificationCardsEnabled()) return
+                if (!force && AospPanelsBridge.isMidQsExpansion() && rowContrastStamps.containsKey(row)) return
                 runCatching {
                     if (isNotificationColorized(row)) return
                     val isDark = (row.context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
                         Configuration.UI_MODE_NIGHT_YES
                     val currentlyHun = isHeadsUpRow(row)
-                    val priv = getObjectFieldInHierarchy(row, "mPrivateLayout")
-                    val pub = getObjectFieldInHierarchy(row, "mPublicLayout")
-                    val privHun = priv?.let { getObjectFieldInHierarchy(it, "mHeadsUpChild") as? View }
-                    val privCon = priv?.let { getObjectFieldInHierarchy(it, "mContractedChild") as? View }
-                    val privExp = priv?.let { getObjectFieldInHierarchy(it, "mExpandedChild") as? View }
-                    val privSl = (getObjectFieldInHierarchy(row, "mSingleLineView") as? View)
-                        ?: priv?.let { getObjectFieldInHierarchy(it, "mSingleLineView") as? View }
-                    val pubHun = pub?.let { getObjectFieldInHierarchy(it, "mHeadsUpChild") as? View }
-                    val pubCon = pub?.let { getObjectFieldInHierarchy(it, "mContractedChild") as? View }
-                    val pubExp = pub?.let { getObjectFieldInHierarchy(it, "mExpandedChild") as? View }
-                    val cc = getObjectFieldInHierarchy(row, "mChildrenContainer") as? ViewGroup
+                    val priv = privLayoutFieldLocal?.get(row)
+                    val pub = pubLayoutFieldLocal?.get(row)
+                    val contentSample = priv ?: pub
+                    if (contentSample != null && !contentFieldsResolved) {
+                        val cCls = contentSample.javaClass
+                        contentHeadsUpField = findFieldInHierarchy(cCls, "mHeadsUpChild")
+                        contentContractedField = findFieldInHierarchy(cCls, "mContractedChild")
+                        contentExpandedField = findFieldInHierarchy(cCls, "mExpandedChild")
+                        contentSingleLineField = findFieldInHierarchy(cCls, "mSingleLineView")
+                        contentFieldsResolved = true
+                    }
+                    val privHun = priv?.let { contentHeadsUpField?.get(it) as? View }
+                    val privCon = priv?.let { contentContractedField?.get(it) as? View }
+                    val privExp = priv?.let { contentExpandedField?.get(it) as? View }
+                    val privSl = (singleLineFieldLocal?.get(row) as? View)
+                        ?: priv?.let { contentSingleLineField?.get(it) as? View }
+                    val pubHun = pub?.let { contentHeadsUpField?.get(it) as? View }
+                    val pubCon = pub?.let { contentContractedField?.get(it) as? View }
+                    val pubExp = pub?.let { contentExpandedField?.get(it) as? View }
+                    val cc = childrenContainerFieldLocal?.get(row) as? ViewGroup
+                    if (cc != null && !ccFieldsResolved) {
+                        val ccCls = cc.javaClass
+                        ccGroupHeaderField = findFieldInHierarchy(ccCls, "mGroupHeader")
+                        ccNotifHeaderField = findFieldInHierarchy(ccCls, "mNotificationHeader")
+                        ccMinHeaderField = findFieldInHierarchy(ccCls, "mMinimizedGroupHeader")
+                        ccLowPrioHeaderField = findFieldInHierarchy(ccCls, "mNotificationHeaderLowPriority")
+                        ccAttachedChildrenField = findFieldInHierarchy(ccCls, "mAttachedChildren")
+                        ccFieldsResolved = true
+                    }
                     val grpHdr = cc?.let {
-                        (getObjectFieldInHierarchy(it, "mGroupHeader") as? View)
-                            ?: (getObjectFieldInHierarchy(it, "mNotificationHeader") as? View)
+                        (ccGroupHeaderField?.get(it) as? View) ?: (ccNotifHeaderField?.get(it) as? View)
                     }
                     val minHdr = cc?.let {
-                        (getObjectFieldInHierarchy(it, "mMinimizedGroupHeader") as? View)
-                            ?: (getObjectFieldInHierarchy(it, "mNotificationHeaderLowPriority") as? View)
+                        (ccMinHeaderField?.get(it) as? View) ?: (ccLowPrioHeaderField?.get(it) as? View)
                     }
                     var stamp = if (isDark) 0x5A17_0001L else 0x5A17_0002L
                     if (currentlyHun) stamp = stamp xor 0x1000_0000L
-                    for (v in arrayOf(privHun, privCon, privExp, privSl, pubHun, pubCon, pubExp, grpHdr, minHdr)) {
-                        stamp = stamp * 31L + (if (v != null) (System.identityHashCode(v).toLong() * 7L + v.visibility) else 0L)
-                    }
+                    stamp = mixStamp(stamp, privHun)
+                    stamp = mixStamp(stamp, privCon)
+                    stamp = mixStamp(stamp, privExp)
+                    stamp = mixStamp(stamp, privSl)
+                    stamp = mixStamp(stamp, pubHun)
+                    stamp = mixStamp(stamp, pubCon)
+                    stamp = mixStamp(stamp, pubExp)
+                    stamp = mixStamp(stamp, grpHdr)
+                    stamp = mixStamp(stamp, minHdr)
                     if (cc != null) {
                         stamp = stamp * 31L + cc.childCount
                     }
                     if (!force && rowContrastStamps[row] == stamp) return
                     rowContrastStamps[row] = stamp
 
-                    for (root in arrayOf(privHun, privCon, privExp, privSl, pubHun, pubCon, pubExp, grpHdr, minHdr)) {
-                        if (root != null) {
-                            normalizeHunSubtreeTextContrast(root, row, isDark)
-                        }
-                    }
+                    if (privHun != null) normalizeHunSubtreeTextContrast(privHun, row, isDark)
+                    if (privCon != null) normalizeHunSubtreeTextContrast(privCon, row, isDark)
+                    if (privExp != null) normalizeHunSubtreeTextContrast(privExp, row, isDark)
+                    if (privSl != null) normalizeHunSubtreeTextContrast(privSl, row, isDark)
+                    if (pubHun != null) normalizeHunSubtreeTextContrast(pubHun, row, isDark)
+                    if (pubCon != null) normalizeHunSubtreeTextContrast(pubCon, row, isDark)
+                    if (pubExp != null) normalizeHunSubtreeTextContrast(pubExp, row, isDark)
+                    if (grpHdr != null) normalizeHunSubtreeTextContrast(grpHdr, row, isDark)
+                    if (minHdr != null) normalizeHunSubtreeTextContrast(minHdr, row, isDark)
                     if (cc != null) {
-                        val attached = getObjectFieldInHierarchy(cc, "mAttachedChildren") as? List<*>
+                        val attached = ccAttachedChildrenField?.get(cc) as? List<*>
                         if (attached != null) {
                             for (item in attached) {
                                 val childRow = item as? View ?: continue

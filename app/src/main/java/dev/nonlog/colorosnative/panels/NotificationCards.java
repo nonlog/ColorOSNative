@@ -142,6 +142,8 @@ final class NotificationCards {
     private Method showingLayout;
     private Field showingPublic;
     private int smartReplyId;
+    private int materialBgId = -1;
+    private int rippleUntintedColorId = -1;
     private Field stateHeight;
     private Method stateTranslationY;
     private int templateId;
@@ -1193,6 +1195,9 @@ final class NotificationCards {
                     this.darkToken = resources.getIdentifier("system_surface_container_dark", "color", "android");
                     this.lightToken = resources.getIdentifier("system_surface_container_light", "color", "android");
                     this.outerMargin = resources.getIdentifier("notification_2025_margin", "dimen", "android");
+                    String pkg = view.getContext().getPackageName();
+                    this.materialBgId = resources.getIdentifier("notification_material_bg", "drawable", pkg);
+                    this.rippleUntintedColorId = resources.getIdentifier("notification_ripple_untinted_color", "color", pkg);
                 } else if (AospPanelsBridge.isMidQsExpansion() && !this.rows.isEmpty()) {
                     float qsFrac = AospPanelsBridge.currentQsExpansionFraction();
                     if (qsFrac >= 0.35f) {
@@ -1851,7 +1856,9 @@ final class NotificationCards {
             this.row = view;
             this.bg = view2;
             Resources resources = view.getResources();
-            int identifier = resources.getIdentifier("notification_material_bg", "drawable", view.getContext().getPackageName());
+            int identifier = NotificationCards.this.materialBgId >= 0
+                    ? NotificationCards.this.materialBgId
+                    : resources.getIdentifier("notification_material_bg", "drawable", view.getContext().getPackageName());
             Drawable drawable = identifier == 0 ? null : view.getContext().getDrawable(identifier);
             if (drawable != null) {
                 Drawable drawableMutate = drawable.mutate();
@@ -1882,7 +1889,9 @@ final class NotificationCards {
                 this.base = gradientDrawable4;
                 this.art = new LayerDrawable(new Drawable[]{gradientDrawable4});
             }
-            int identifier2 = resources.getIdentifier("notification_ripple_untinted_color", "color", view.getContext().getPackageName());
+            int identifier2 = NotificationCards.this.rippleUntintedColorId >= 0
+                    ? NotificationCards.this.rippleUntintedColorId
+                    : resources.getIdentifier("notification_ripple_untinted_color", "color", view.getContext().getPackageName());
             int color = identifier2 != 0 ? view.getContext().getColor(identifier2) : 536870912;
             GradientDrawable gradientDrawable5 = new GradientDrawable();
             gradientDrawable5.setColor(-1);
@@ -1911,7 +1920,6 @@ final class NotificationCards {
             }
             this.callback = callback;
             rippleDrawable.setCallback(callback);
-            resources.getIdentifier("notification_corner_radius_small", "dimen", view.getContext().getPackageName());
             this.innerRadius = dp(4);
             this.joinGap = dp(6);
             this.alignmentTolerance = Math.max(NotificationCards.JOIN_TOP, dp(NotificationCards.JOIN_TOP));
