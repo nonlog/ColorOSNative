@@ -4764,7 +4764,8 @@ internal object AospPanelsHooker {
             ).forEach { fqcn ->
                 val cls = Reflect.findClassIfExists(fqcn, loader) ?: return@forEach
                 cls.declaredMethods.filter {
-                    (it.name == "setIsDozing" || it.name == "setDozing") && it.parameterCount == 1
+                    !java.lang.reflect.Modifier.isAbstract(it.modifiers) &&
+                        (it.name == "setIsDozing" || it.name == "setDozing") && it.parameterCount == 1
                 }.forEach { m ->
                     ModuleRuntime.hookFast("panels:doze-120-guard:${cls.simpleName}:${m.name}", m, XposedInterface.Hooker { chain ->
                         val dozing = (chain.getArg(0) as? Boolean) ?: false
