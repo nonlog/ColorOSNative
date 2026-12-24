@@ -376,6 +376,7 @@ internal object ColorOs17NotificationFixes {
     private val ZERO_FLOAT_ONE_ARG = arrayOf<Any?>(0f)
     private val ONE_FLOAT_ONE_ARG = arrayOf<Any?>(1.0f)
     private val GONE_ONE_ARG = arrayOf<Any?>(View.GONE)
+    private val PAIR_FIRST_FLOAT_COMPARATOR = Comparator<Pair<Float, View>> { a, b -> a.first.compareTo(b.first) }
     private val LAYOUT_FIELD_NAMES = arrayOf("mPrivateLayout", "mPublicLayout")
     private val CHILD_VIEW_FIELD_NAMES = arrayOf("mContractedChild", "mExpandedChild", "mHeadsUpChild")
     private val ROW_EXT_FIELD_NAMES = arrayOf("mRowEx", "mExt")
@@ -3588,7 +3589,7 @@ internal object ColorOs17NotificationFixes {
                                                 if (m2 != null) {
                                                     m2.invoke(lstc, null, true)
                                                 } else if (m1 != null) {
-                                                    m1.invoke(lstc, *arrayOf<Any?>(null))
+                                                    m1.invoke(lstc, *NULL_ONE_ARG)
                                                 }
                                             }
                                         }
@@ -3597,11 +3598,11 @@ internal object ColorOs17NotificationFixes {
                             }
                         }
                         runCatching { findFieldInHierarchy(shelf.javaClass, "mHideBackground")?.setBoolean(shelf, false) }
-                        shelf.visibility = View.VISIBLE
-                        shelf.alpha = collapseShelfAlpha
+                        if (shelf.visibility != View.VISIBLE) shelf.visibility = View.VISIBLE
+                        if (shelf.alpha != collapseShelfAlpha) shelf.alpha = collapseShelfAlpha
                         (bgNormalField?.get(shelf) as? View)?.let { if (it.alpha != 1f) it.alpha = 1f }
-                        iconsGroup.visibility = View.VISIBLE
-                        iconsGroup.alpha = 1f
+                        if (iconsGroup.visibility != View.VISIBLE) iconsGroup.visibility = View.VISIBLE
+                        if (iconsGroup.alpha != 1f) iconsGroup.alpha = 1f
                         syncShelfHorizontalAlignment(shelf)
                         styleShelfSurface(shelf)
                     }
@@ -3683,7 +3684,7 @@ internal object ColorOs17NotificationFixes {
                             return@runCatching 0
                         }
                         if (overflowCandidates.size > 1) {
-                            overflowCandidates.sortBy { it.first }
+                            overflowCandidates.sortWith(PAIR_FIRST_FLOAT_COMPARATOR)
                         }
                         var firstOverflowRow: View? = null
                         val overflowIcons = ArrayList<View>(overflowCandidates.size * 2)
@@ -3734,9 +3735,9 @@ internal object ColorOs17NotificationFixes {
                             if (!activeSet.contains(existing)) {
                                 activePackedShelfIcons.remove(existing)
                                 clearContinuousClippingOnIcon(existing)
-                                existing.alpha = 1f
-                                existing.translationX = 0f
-                                existing.translationY = 0f
+                                if (existing.alpha != 1f) existing.alpha = 1f
+                                if (existing.translationX != 0f) existing.translationX = 0f
+                                if (existing.translationY != 0f) existing.translationY = 0f
                                 iconsGroup.removeViewAt(idx)
                             }
                         }
