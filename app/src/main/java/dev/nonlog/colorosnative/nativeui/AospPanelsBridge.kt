@@ -862,33 +862,67 @@ object AospPanelsBridge {
     @Volatile private var statusIconSlotResolved = false
     @Volatile private var transparencyPrefListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
 
-    @JvmStatic
-    fun isCombinedQsEnabled(): Boolean =
-        ModuleRuntime.getBool(PrefKeys.AOSP_QS_PANEL, false)
+    @Volatile private var cachedPrefGen: Int = -1
+    @Volatile private var cachedCombinedQs: Boolean = false
+    @Volatile private var cachedStatusBarBattery: Boolean = false
+    @Volatile private var cachedNotificationCards: Boolean = false
+    @Volatile private var cachedShadeTransparency: Boolean = true
+    @Volatile private var cachedLockscreenTransparency: Boolean = true
+    @Volatile private var cachedMediaWaveform: Boolean = true
+
+    private fun ensurePrefBoolCache() {
+        val gen = ModuleRuntime.prefGeneration
+        if (cachedPrefGen == gen) return
+        cachedCombinedQs = ModuleRuntime.getBool(PrefKeys.AOSP_QS_PANEL, false)
+        cachedStatusBarBattery = ModuleRuntime.getBool(PrefKeys.AOSP_STATUS_BAR_ICONS, false)
+        cachedNotificationCards = ModuleRuntime.getBool(PrefKeys.AOSP_NOTIFICATION_CARDS, false)
+        cachedShadeTransparency = ModuleRuntime.getBool(PrefKeys.AOSP_NOTIF_TRANSPARENCY_SHADE, true)
+        cachedLockscreenTransparency = ModuleRuntime.getBool(PrefKeys.AOSP_NOTIF_TRANSPARENCY_LOCKSCREEN, true)
+        cachedMediaWaveform = ModuleRuntime.getBool(PrefKeys.AOSP_MEDIA_WAVEFORM, true)
+        cachedPrefGen = gen
+    }
 
     @JvmStatic
-    fun isStatusBarBatteryEnabled(): Boolean =
-        ModuleRuntime.getBool(PrefKeys.AOSP_STATUS_BAR_ICONS, false)
+    fun isCombinedQsEnabled(): Boolean {
+        ensurePrefBoolCache()
+        return cachedCombinedQs
+    }
 
     @JvmStatic
-    fun isNotificationCardsEnabled(): Boolean =
-        ModuleRuntime.getBool(PrefKeys.AOSP_NOTIFICATION_CARDS, false)
+    fun isStatusBarBatteryEnabled(): Boolean {
+        ensurePrefBoolCache()
+        return cachedStatusBarBattery
+    }
 
     @JvmStatic
-    fun isLockscreenNotificationCardsEnabled(): Boolean =
-        isNotificationCardsEnabled()
+    fun isNotificationCardsEnabled(): Boolean {
+        ensurePrefBoolCache()
+        return cachedNotificationCards
+    }
 
     @JvmStatic
-    fun isShadeCardTransparencyEnabled(): Boolean =
-        ModuleRuntime.getBool(PrefKeys.AOSP_NOTIF_TRANSPARENCY_SHADE, true)
+    fun isLockscreenNotificationCardsEnabled(): Boolean {
+        ensurePrefBoolCache()
+        return cachedNotificationCards
+    }
 
     @JvmStatic
-    fun isLockscreenCardTransparencyEnabled(): Boolean =
-        ModuleRuntime.getBool(PrefKeys.AOSP_NOTIF_TRANSPARENCY_LOCKSCREEN, true)
+    fun isShadeCardTransparencyEnabled(): Boolean {
+        ensurePrefBoolCache()
+        return cachedShadeTransparency
+    }
 
     @JvmStatic
-    fun isMediaWaveformEnabled(): Boolean =
-        ModuleRuntime.getBool(PrefKeys.AOSP_MEDIA_WAVEFORM, true)
+    fun isLockscreenCardTransparencyEnabled(): Boolean {
+        ensurePrefBoolCache()
+        return cachedLockscreenTransparency
+    }
+
+    @JvmStatic
+    fun isMediaWaveformEnabled(): Boolean {
+        ensurePrefBoolCache()
+        return cachedMediaWaveform
+    }
 
     @Volatile private var bridgedMediaActive: Boolean = false
     @Volatile private var lockscreenMediaRefreshCallback: (() -> Unit)? = null
@@ -4095,8 +4129,11 @@ object AospPanelsBridge {
             windowView.visibility == View.VISIBLE &&
             windowView.windowVisibility == View.VISIBLE
 
-        val vri = runCatching { getViewRootImplMethod?.invoke(windowView) }.getOrNull()
         val prev = shadeWindow120State[windowView]
+        if (want120 && prev == true && now - lastVri120AssertMs < 150L) {
+            return
+        }
+        val vri = runCatching { getViewRootImplMethod?.invoke(windowView) }.getOrNull()
         if (want120) {
             if (vri != null && active120ShadeVriRef?.get() !== vri) {
                 active120ShadeVriRef = WeakReference(vri)

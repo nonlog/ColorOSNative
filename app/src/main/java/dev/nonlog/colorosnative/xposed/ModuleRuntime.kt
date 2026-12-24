@@ -41,6 +41,10 @@ object ModuleRuntime {
     private val stringCache = ConcurrentHashMap<String, String>()
     private const val NULL_SENTINEL = "\u0000__NULL__"
 
+    @JvmField
+    @Volatile
+    var prefGeneration: Int = 1
+
     private val nativePrefChangeListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key == null) {
             boolCache.clear()
@@ -51,6 +55,7 @@ object ModuleRuntime {
             intCache.remove(key)
             stringCache.remove(key)
         }
+        prefGeneration++
     }
 
     @JvmStatic
@@ -59,6 +64,7 @@ object ModuleRuntime {
         boolCache.clear()
         intCache.clear()
         stringCache.clear()
+        prefGeneration++
         runCatching {
             val prefs = m.getRemotePreferences(PrefKeys.GROUP_NATIVE)
             nativePrefs = prefs

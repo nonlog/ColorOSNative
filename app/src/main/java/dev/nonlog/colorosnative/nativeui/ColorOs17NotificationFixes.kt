@@ -10482,6 +10482,26 @@ internal object ColorOs17NotificationFixes {
             }
 
             val isUpdatingExpandBtn = ThreadLocal<Boolean>()
+            var expandBtnCachedClass: Class<*>? = null
+            var expandBtnNumberField: Field? = null
+            var expandBtnExpandedField: Field? = null
+            var expandBtnSetExpandedMethod: Method? = null
+            var expandGroupCachedClass: Class<*>? = null
+            var expandGroupChildrenExpandedField: Field? = null
+            var expandGroupUntruncatedField: Field? = null
+            var expandGroupAttachedChildrenField: Field? = null
+            var expandAncRowCachedClass: Class<*>? = null
+            var expandAncRowChildrenExpandedMethod: Method? = null
+
+            fun stripExpandPillElevation(v: View?) {
+                if (v == null) return
+                if (v.elevation != 0f) v.elevation = 0f
+                if (v.translationZ != 0f) v.translationZ = 0f
+                if (v.stateListAnimator != null) v.stateListAnimator = null
+                if (v.clipToOutline) v.clipToOutline = false
+                if (v.outlineProvider != null) v.outlineProvider = null
+            }
+
             fun styleExpandButtonTarget(rootOrButton: View) {
                 if (!AospPanelsBridge.isNotificationCardsEnabled()) return
                 syncInlineTimestampInContainer(rootOrButton)
@@ -10547,13 +10567,8 @@ internal object ColorOs17NotificationFixes {
                     }
 
                     // Strip ColorOS expand pill drop-shadow / outline elevation halo
-                    listOfNotNull(pillView, expandBtnHost).forEach { v ->
-                        if (v.elevation != 0f) v.elevation = 0f
-                        if (v.translationZ != 0f) v.translationZ = 0f
-                        if (v.stateListAnimator != null) v.stateListAnimator = null
-                        if (v.clipToOutline) v.clipToOutline = false
-                        if (v.outlineProvider != null) v.outlineProvider = null
-                    }
+                    stripExpandPillElevation(pillView)
+                    if (expandBtnHost !== pillView) stripExpandPillElevation(expandBtnHost)
 
                     val numId = ids.expandNum
                     val numTv = if (numId != 0) (rootOrButton.findViewById<TextView>(numId) ?: pillView.findViewById(numId)) else null
@@ -10561,20 +10576,67 @@ internal object ColorOs17NotificationFixes {
                     // mNumberView starts android:visibility="gone", ColorOS omitted mNumberView.setVisibility(VISIBLE),
                     // and Oplus group headers may bypass expandBtn.setNumber(count) entirely.
                     if (numTv != null && expandBtnHost != null) {
-                        val numberField = findFieldInHierarchy(expandBtnHost.javaClass, "mNumber")
-                        val expandedField = findFieldInHierarchy(expandBtnHost.javaClass, "mExpanded")
+                        val btnCls = expandBtnHost.javaClass
+                        val numberField: Field?
+                        val expandedField: Field?
+                        val setExpandedM: Method?
+                        if (btnCls === expandBtnCachedClass) {
+                            numberField = expandBtnNumberField
+                            expandedField = expandBtnExpandedField
+                            setExpandedM = expandBtnSetExpandedMethod
+                        } else {
+                            numberField = findFieldInHierarchy(btnCls, "mNumber")
+                            expandedField = findFieldInHierarchy(btnCls, "mExpanded")
+                            setExpandedM = cachedPublicMethod(btnCls, "setExpanded", 1)
+                            if (expandBtnCachedClass == null) {
+                                expandBtnCachedClass = btnCls
+                                expandBtnNumberField = numberField
+                                expandBtnExpandedField = expandedField
+                                expandBtnSetExpandedMethod = setExpandedM
+                            }
+                        }
                         val rawNumberVal = runCatching { numberField?.getInt(expandBtnHost) }.getOrNull() ?: 0
                         val groupContainer = containerAnc
                         val effectiveNumberVal = if (groupContainer != null) {
+                            val gcCls = groupContainer.javaClass
+                            val gcExpF: Field?
+                            val gcUntruncF: Field?
+                            val gcAttachedF: Field?
+                            if (gcCls === expandGroupCachedClass) {
+                                gcExpF = expandGroupChildrenExpandedField
+                                gcUntruncF = expandGroupUntruncatedField
+                                gcAttachedF = expandGroupAttachedChildrenField
+                            } else {
+                                gcExpF = findFieldInHierarchy(gcCls, "mChildrenExpanded")
+                                gcUntruncF = findFieldInHierarchy(gcCls, "mUntruncatedChildCount")
+                                gcAttachedF = findFieldInHierarchy(gcCls, "mAttachedChildren")
+                                if (expandGroupCachedClass == null) {
+                                    expandGroupCachedClass = gcCls
+                                    expandGroupChildrenExpandedField = gcExpF
+                                    expandGroupUntruncatedField = gcUntruncF
+                                    expandGroupAttachedChildrenField = gcAttachedF
+                                }
+                            }
                             val isGroupExpanded = (ancRow?.let { r ->
-                                (runCatching { cachedPublicMethod(r.javaClass, "areChildrenExpanded", 0)?.invoke(r) as? Boolean }.getOrNull()) == true
+                                val rCls = r.javaClass
+                                val m = if (rCls === expandAncRowCachedClass) {
+                                    expandAncRowChildrenExpandedMethod
+                                } else {
+                                    cachedPublicMethod(rCls, "areChildrenExpanded", 0).also { found ->
+                                        if (expandAncRowCachedClass == null) {
+                                            expandAncRowCachedClass = rCls
+                                            expandAncRowChildrenExpandedMethod = found
+                                        }
+                                    }
+                                }
+                                (runCatching { m?.invoke(r) as? Boolean }.getOrNull()) == true
                             } ?: false) ||
-                                (runCatching { findFieldInHierarchy(groupContainer.javaClass, "mChildrenExpanded")?.getBoolean(groupContainer) }.getOrNull() == true)
+                                (runCatching { gcExpF?.getBoolean(groupContainer) }.getOrNull() == true)
                             val curBtnExp = runCatching { expandedField?.getBoolean(expandBtnHost) }.getOrNull()
                             if (curBtnExp != null && curBtnExp != isGroupExpanded && isUpdatingExpandBtn.get() != true) {
                                 isUpdatingExpandBtn.set(true)
                                 try {
-                                    runCatching { cachedPublicMethod(expandBtnHost.javaClass, "setExpanded", 1)?.invoke(expandBtnHost, isGroupExpanded) }
+                                    runCatching { setExpandedM?.invoke(expandBtnHost, isGroupExpanded) }
                                 } finally {
                                     isUpdatingExpandBtn.remove()
                                 }
@@ -10582,10 +10644,8 @@ internal object ColorOs17NotificationFixes {
                             if (isGroupExpanded) {
                                 0
                             } else {
-                                val untruncated = runCatching {
-                                    findFieldInHierarchy(groupContainer.javaClass, "mUntruncatedChildCount")?.getInt(groupContainer)
-                                }.getOrNull() ?: 0
-                                val attachedSize = (getObjectFieldInHierarchy(groupContainer, "mAttachedChildren") as? Collection<*>)?.size ?: 0
+                                val untruncated = runCatching { gcUntruncF?.getInt(groupContainer) }.getOrNull() ?: 0
+                                val attachedSize = (runCatching { gcAttachedF?.get(groupContainer) as? Collection<*> }.getOrNull())?.size ?: 0
                                 maxOf(rawNumberVal, untruncated, attachedSize)
                             }
                         } else {
