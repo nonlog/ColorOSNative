@@ -2181,7 +2181,9 @@ object AospPanelsBridge {
                 if (tl <= 0.25f && tr <= 0.25f && bl <= 0.25f && br <= 0.25f) {
                     oplusBlurSetCornerFloatMethod?.invoke(drawable, 0f)
                 } else {
-                    val radii8 = floatArrayOf(tl, tl, tr, tr, br, br, bl, bl)
+                    val radii8 = blurRadiiScratch
+                    radii8[0] = tl; radii8[1] = tl; radii8[2] = tr; radii8[3] = tr
+                    radii8[4] = br; radii8[5] = br; radii8[6] = bl; radii8[7] = bl
                     oplusBlurSetCornerRadiiMethod?.invoke(drawable, radii8)
                 }
                 oplusBlurSetAlphaMethod?.invoke(drawable, blurAlpha.coerceIn(0, 255))
@@ -2209,6 +2211,8 @@ object AospPanelsBridge {
             drawable.setVisible(true, false)
         }
     }
+
+    private val blurRadiiScratch = FloatArray(8)
 
     private fun disableBlur(drawable: Drawable, isOplusPostEffect: Boolean) {
         if (isOplusPostEffect) {
@@ -2758,7 +2762,6 @@ object AospPanelsBridge {
         val h = targetH
         val w = (if (bgNormal.width > 0) bgNormal.width else shelf.width).coerceAtLeast(2)
         val pillR = minOf(w, h) / 2f
-        val targetRadii = floatArrayOf(pillR, pillR, pillR, pillR, pillR, pillR, pillR, pillR)
         val targetSurface = resolveCardColorForSurface(ctx, onKg)
 
         val wantKgBlur = onKg &&
@@ -2806,23 +2809,23 @@ object AospPanelsBridge {
                     radiusPx = pillR,
                     blurLayerOpacity = 1.0f,
                 )
-                entry.cornerRadii = targetRadii
+                setSplitGradientRadiiIfChanged(entry, pillR, pillR)
                 entry
             } else {
                 val cap = extractExistingCapsuleDrawable(rawDrawable) ?: TrueCapsuleGradientDrawable(baseGrad)
-                cap.cornerRadii = targetRadii
-                cap.setColor(targetSurface)
+                setSplitGradientRadiiIfChanged(cap, pillR, pillR)
+                if (cap.color?.defaultColor != targetSurface) cap.setColor(targetSurface)
                 cap
             }
         } else {
             releaseShelfBlur(shelf)
             val cap = extractExistingCapsuleDrawable(rawDrawable) ?: TrueCapsuleGradientDrawable(baseGrad)
-            cap.cornerRadii = targetRadii
-            cap.setColor(targetSurface)
+            setSplitGradientRadiiIfChanged(cap, pillR, pillR)
+            if (cap.color?.defaultColor != targetSurface) cap.setColor(targetSurface)
             cap
         }
 
-        setGradientRadiiIfChanged(baseGrad, targetRadii)
+        setSplitGradientRadiiIfChanged(baseGrad, pillR, pillR)
         if (baseGrad.color?.defaultColor != targetSurface) {
             baseGrad.setColor(targetSurface)
         }
@@ -2841,7 +2844,7 @@ object AospPanelsBridge {
                 if (curRadii != null && curRadii.size == 8) {
                     for (idx in 0 until 8) curRadii[idx] = pillR
                 } else {
-                    radiiField.set(bgNormal, targetRadii)
+                    radiiField.set(bgNormal, floatArrayOf(pillR, pillR, pillR, pillR, pillR, pillR, pillR, pillR))
                 }
             }
             hCache.extField?.get(bgNormal)?.let { ext ->
