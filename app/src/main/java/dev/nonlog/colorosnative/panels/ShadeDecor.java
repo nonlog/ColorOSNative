@@ -387,9 +387,10 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
     }
 
     int headerHeight() {
-        int iMax = Math.max(this.top, dp(36.0f));
+        float density = this.context.getResources().getDisplayMetrics().density;
+        int iMax = Math.max(this.top, Math.round(36.0f * density));
         int iMax2 = Math.max(this.clock.getLineHeight(), this.battery.getLineHeight());
-        int iDp = dp(8.0f);
+        int iDp = Math.round(8.0f * density);
         return Math.max(iMax, iMax2 + iDp) + iDp;
     }
 
@@ -419,7 +420,15 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
     }
 
     int expandedHeight() {
-        return splitLayout() ? headerHeight() : headerHeight() + this.top + Math.max(dp(44.0f), this.expandedClock.getLineHeight() + dp(6.0f));
+        return expandedHeight(headerHeight());
+    }
+
+    private int expandedHeight(int hdrH) {
+        if (splitLayout()) {
+            return hdrH;
+        }
+        float density = this.context.getResources().getDisplayMetrics().density;
+        return hdrH + this.top + Math.max(Math.round(44.0f * density), this.expandedClock.getLineHeight() + Math.round(6.0f * density));
     }
 
     void expansion(float f) {
@@ -571,7 +580,7 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
             f3 = splitLayout() ? 0.0f : this.fraction;
         }
         int hdrH = headerHeight();
-        int iExpandedHeight = expandedHeight() - hdrH;
+        int iExpandedHeight = expandedHeight(hdrH) - hdrH;
         float fChromeAlpha = LockscreenQsMotion.chromeAlpha(f) * this.editExitAlpha;
         if (fChromeAlpha <= 0.005f) {
             if (this.header.getVisibility() != 4) this.header.setVisibility(4);
