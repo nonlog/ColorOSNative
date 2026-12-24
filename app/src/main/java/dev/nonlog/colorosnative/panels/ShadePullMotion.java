@@ -214,7 +214,7 @@ final class ShadePullMotion {
         float fFloatValue = ((Float) chain.proceed()).floatValue();
         if (fFloatValue < 0.0f && field.getFloat(chain.getThisObject()) > 0.0f) {
             Pane pane = pane(chain.getThisObject());
-            if (pane == Pane.SPLIT || (pane == Pane.PORTRAIT && currentStackScrollY(chain.getThisObject()) > 0)) {
+            if (pane != Pane.STOCK) {
                 fFloatValue = 0.0f;
             }
         }

@@ -1179,10 +1179,13 @@ object AospPanelsBridge {
     @JvmStatic
     fun portraitQsPullAlpha(progress: Float): Float {
         if (!progress.isFinite()) return 1f
-        // Align 1:1 with AOSP ShadeInterpolation.getContentAlpha(progress) ([0.30..1.0] ramp, 0f below 0.30f)
-        // so QQS, ShadeHeader, and NotificationStackScrollLayout fade cleanly together without ghosting over Launcher.
-        return ((progress - 0.30f) / 0.58f).coerceIn(0f, 1f)
+        // Keep exact 0.12..0.70 start/end lockstep with ShadeBackdrop smoothstep so neither
+        // early blur scrim nor lingering blur mask ever appears without QS content.
+        return ((progress - 0.12f) / 0.58f).coerceIn(0f, 1f)
     }
+
+    @JvmStatic
+    fun isInteractiveNow(): Boolean = cachedInteractiveState && !cachedDozingState
 
     @JvmStatic
     fun resolveStockPaneQsPullAlpha(stockAlpha: Float, progress: Float): Float {
@@ -3744,6 +3747,7 @@ object AospPanelsBridge {
                                         lastInteractiveCheckMs = SystemClock.uptimeMillis()
                                         active120ShadeVriRef = null
                                         clearAllShadeWindowFrameRateVotes()
+                                        dev.nonlog.colorosnative.panels.ShadeBackdrop.releaseActiveForScreenOff()
                                     }
                                     Intent.ACTION_SCREEN_ON -> {
                                         cachedInteractiveState = true
@@ -3811,6 +3815,7 @@ object AospPanelsBridge {
         currentShadeExpansionFraction = 0f
         lsNotificationCenterActive = false
         lsNotificationCenterClosing = false
+        dev.nonlog.colorosnative.panels.ShadeBackdrop.releaseActiveForScreenOff()
         if (wasOpen) {
             ColorOs17QsFixes.onShadeDecorOpenChanged(false)
         }

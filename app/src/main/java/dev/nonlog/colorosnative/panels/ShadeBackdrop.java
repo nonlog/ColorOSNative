@@ -12,7 +12,9 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.WeakHashMap;
 
-final class ShadeBackdrop implements View.OnAttachStateChangeListener {
+public final class ShadeBackdrop implements View.OnAttachStateChangeListener {
+    private static volatile ShadeBackdrop activeInstance;
+    private float lastTintExpansion;
     private Field affectsAlpha;
     private View behind;
     private Field behindAlpha;
@@ -482,6 +484,15 @@ final class ShadeBackdrop implements View.OnAttachStateChangeListener {
     }
 
     private void update(Object obj) throws ReflectiveOperationException {
+        activeInstance = this;
+        if (!AospPanelsBridge.isInteractiveNow() && !isBouncerStateActive()) {
+            this.activeExpansion = 0.0f;
+            this.lastTintExpansion = 0.0f;
+            if (obj == this.scrim) {
+                release();
+            }
+            return;
+        }
         View view = (View) this.layer.get(obj);
         WeakReference<Object> weakReference = view == null ? null : this.controllers.get(view.getRootView());
         Object obj2 = weakReference == null ? null : weakReference.get();
@@ -504,19 +515,26 @@ final class ShadeBackdrop implements View.OnAttachStateChangeListener {
         } else {
             this.activeExpansion = panelExp;
         }
-        if ("UNLOCKED".equals(stateName) && prevExp > 0.002f && this.activeExpansion <= 0.002f) {
-            if (this.releasedScrimRef == null || this.releasedScrimRef.get() != obj) {
-                this.releasedScrimRef = new WeakReference<>(obj);
+        if ("UNLOCKED".equals(stateName) && this.activeExpansion <= 0.002f) {
+            if (prevExp > 0.002f) {
+                if (this.releasedScrimRef == null || this.releasedScrimRef.get() != obj) {
+                    this.releasedScrimRef = new WeakReference<>(obj);
+                }
+                if (view != null && (this.releasedBehindViewRef == null || this.releasedBehindViewRef.get() != view)) {
+                    this.releasedBehindViewRef = new WeakReference<>(view);
+                }
+                if (obj2 != null && (this.releasedDepthRef == null || this.releasedDepthRef.get() != obj2)) {
+                    this.releasedDepthRef = new WeakReference<>(obj2);
+                }
+                if (this.viewExtension != null && (this.releasedViewExtRef == null || this.releasedViewExtRef.get() != this.viewExtension)) {
+                    this.releasedViewExtRef = new WeakReference<>(this.viewExtension);
+                }
             }
-            if (view != null && (this.releasedBehindViewRef == null || this.releasedBehindViewRef.get() != view)) {
-                this.releasedBehindViewRef = new WeakReference<>(view);
+            this.lastTintExpansion = 0.0f;
+            if (obj == this.scrim) {
+                release();
             }
-            if (obj2 != null && (this.releasedDepthRef == null || this.releasedDepthRef.get() != obj2)) {
-                this.releasedDepthRef = new WeakReference<>(obj2);
-            }
-            if (this.viewExtension != null && (this.releasedViewExtRef == null || this.releasedViewExtRef.get() != this.viewExtension)) {
-                this.releasedViewExtRef = new WeakReference<>(this.viewExtension);
-            }
+            return;
         }
         if (view2 == null || shadeDecorHapticOwner == null || shadeDecorHapticOwner.preview.visible() || !view.isAttachedToWindow() || shadeDecorHapticOwner.frame.getRootView() != view.getRootView() || view2.getRootView() != view.getRootView() || !stateAllowed || this.transparent.getBoolean(obj) || this.blank.getBoolean(obj) || this.occluding.getBoolean(obj) || this.unlocking.getBoolean(obj) || this.bouncerTransition.getBoolean(obj) || !AospPanelsBridge.ensureWindowBlurSupported(this.windowSupported, this.windowBlur.get(obj2))) {
             if (obj == this.scrim) {
@@ -555,24 +573,41 @@ final class ShadeBackdrop implements View.OnAttachStateChangeListener {
         }
         float tintExp = this.activeExpansion;
         if ("UNLOCKED".equals(stateName)) {
-            float e = Math.max(0.0f, Math.min(1.0f, (this.activeExpansion - 0.08f) / 0.62f));
+            float e = Math.max(0.0f, Math.min(1.0f, (this.activeExpansion - 0.12f) / 0.58f));
             tintExp = e * e * (3.0f - 2.0f * e);
         } else if ("KEYGUARD".equals(stateName) && lsCenterActive && qsExp < 0.02f) {
             tintExp = Math.min(1.0f, 0.36f + 0.64f * lsCenterFrac);
+        } else if ("KEYGUARD".equals(stateName) && qsExp >= 0.02f) {
+            float e = Math.max(0.0f, Math.min(1.0f, (this.activeExpansion - 0.12f) / 0.58f));
+            tintExp = e * e * (3.0f - 2.0f * e);
         } else if ("SHADE_LOCKED".equals(stateName) && lsCenterClosing && qsExp < 0.02f) {
             tintExp = lsCenterFrac;
         }
+        this.lastTintExpansion = tintExp;
         applyTint(tintExp);
     }
 
+    public static void releaseActiveForScreenOff() {
+        ShadeBackdrop inst = activeInstance;
+        if (inst != null) {
+            inst.activeExpansion = 0.0f;
+            inst.lastTintExpansion = 0.0f;
+            inst.release();
+        }
+    }
+
     private void applyTint() throws ReflectiveOperationException {
-        applyTint(this.activeExpansion);
+        applyTint(this.lastTintExpansion);
     }
 
     private void applyTint(float tintExpansion) throws ReflectiveOperationException {
         int iTintAtExpansion = tintAtExpansion(this.panelColor, tintExpansion);
+        int alphaByte = iTintAtExpansion >>> 24;
         this.behindTint.setInt(this.scrim, this.panelColor);
-        this.behindAlpha.setFloat(this.scrim, (iTintAtExpansion >>> 24) / 255.0f);
+        this.behindAlpha.setFloat(this.scrim, alphaByte / 255.0f);
+        if (alphaByte == 0 && this.behind != null) {
+            AospPanelsBridge.releaseShadeBackdropBlur(this.behind);
+        }
         if (iTintAtExpansion != this.paintedColor) {
             this.paintedColor = iTintAtExpansion;
             this.behind.invalidate();
@@ -635,6 +670,8 @@ final class ShadeBackdrop implements View.OnAttachStateChangeListener {
             this.scrim = null;
             this.viewExtension = null;
             this.lastVendorAmount = 0.0f;
+            this.activeExpansion = 0.0f;
+            this.lastTintExpansion = 0.0f;
             this.paletteUiMode = -1;
             this.paletteDensityDpi = -1;
             this.paintedColor = 0;
