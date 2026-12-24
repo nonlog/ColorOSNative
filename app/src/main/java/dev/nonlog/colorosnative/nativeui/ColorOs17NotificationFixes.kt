@@ -433,6 +433,7 @@ internal object ColorOs17NotificationFixes {
         }
     }
     private val keyguardOverflowSuppressedRows = Collections.synchronizedMap(WeakHashMap<View, Boolean>())
+    private val NULL_ONE_ARG = arrayOf<Any?>(null)
 
     private class SbnRowHandles(
         val getEntry: Method?,
@@ -981,6 +982,7 @@ internal object ColorOs17NotificationFixes {
                 ModuleRuntime.hookFast("panels:cos17-notif-colormode", method, XposedInterface.Hooker { chain ->
                     if (AospPanelsBridge.isNotificationCardsEnabled()) {
                         ensureNormalPalettesLoaded()
+                        if (chain.args[4] == true) return@Hooker chain.proceed()
                         val modified = chain.args.toTypedArray()
                         modified[4] = true
                         chain.proceed(modified)
@@ -995,6 +997,7 @@ internal object ColorOs17NotificationFixes {
             }?.let { method ->
                 ModuleRuntime.hookFast("panels:cos17-notif-blurmode", method, XposedInterface.Hooker { chain ->
                     if (AospPanelsBridge.isNotificationCardsEnabled()) {
+                        if (chain.args[3] == true) return@Hooker chain.proceed()
                         val modified = chain.args.toTypedArray()
                         modified[3] = true
                         chain.proceed(modified)
@@ -5627,8 +5630,7 @@ internal object ColorOs17NotificationFixes {
                         AospPanelsBridge.releaseExpandedGroupHeaderSurface(groupHeader)
                         val setHdrBg = cachedPublicMethod(groupHeader.javaClass, "setHeaderBackgroundDrawable", 1)
                         if (setHdrBg != null) {
-                            val nullDrawableArg = arrayOf<Any?>(null)
-                            runCatching { setHdrBg.invoke(groupHeader, *nullDrawableArg) }
+                            runCatching { setHdrBg.invoke(groupHeader, *NULL_ONE_ARG) }
                         }
                         if (groupHeader.background != null) {
                             groupHeader.background = null
@@ -8703,6 +8705,7 @@ internal object ColorOs17NotificationFixes {
                 }?.let { method ->
                     ModuleRuntime.hookFast("panels:cos17-show-anim-reset-visible", method, XposedInterface.Hooker { chain ->
                         if (AospPanelsBridge.isNotificationCardsEnabled() || AospPanelsBridge.isCombinedQsEnabled()) {
+                            if (chain.args[1] == false) return@Hooker chain.proceed()
                             val args = chain.args.toTypedArray()
                             args[1] = false
                             chain.proceed(args)
@@ -8735,6 +8738,7 @@ internal object ColorOs17NotificationFixes {
                         if ((AospPanelsBridge.isNotificationCardsEnabled() || AospPanelsBridge.isCombinedQsEnabled()) &&
                             AospPanelsBridge.currentShadeExpansionFraction() >= 0.98f
                         ) {
+                            if (chain.args[1] == 1.0f) return@Hooker chain.proceed()
                             val args = chain.args.toTypedArray()
                             args[1] = 1.0f
                             chain.proceed(args)
