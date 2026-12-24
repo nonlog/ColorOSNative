@@ -5376,10 +5376,11 @@ internal object ColorOs17NotificationFixes {
             }
 
             val headerSysIconCache = Collections.synchronizedMap(WeakHashMap<View, WeakReference<View>>())
-            val collapsedHeaderSurfaceCleared = Collections.synchronizedMap(WeakHashMap<View, Boolean>())
+            val collapsedHeaderMaxH = WeakHashMap<View, Int>()
 
             fun syncExpandedGroupHeaderCardSurface(container: View?, explicitHeader: View? = null) {
                 if (container == null || !AospPanelsBridge.isNotificationCardsEnabled()) return
+                if (AospPanelsBridge.isMidQsExpansion() && AospPanelsBridge.currentQsExpansionFraction() >= 0.45f) return
                 val groupHeader = explicitHeader
                     ?: (runCatching { nccGroupHeaderField?.get(container) as? View }.getOrNull())
                     ?: (getObjectFieldInHierarchy(container, "mGroupHeader") as? View)
@@ -5388,6 +5389,18 @@ internal object ColorOs17NotificationFixes {
                     ?: (getObjectFieldInHierarchy(container, "mContainingNotification") as? View)
                 val rawExpanded = runCatching { nccExpandedField?.getBoolean(container) }.getOrNull() ?: false
                 val expanded = rawExpanded || AospPanelsBridge.isGroupCollapsingWithCards(summaryRow)
+                if (!expanded) {
+                    val cachedMaxH = collapsedHeaderMaxH[groupHeader]
+                    if (cachedMaxH != null &&
+                        groupHeader.background == null &&
+                        groupHeader.visibility == View.VISIBLE &&
+                        groupHeader.alpha >= 1f &&
+                        groupHeader.translationY == 0f &&
+                        (groupHeader.bottom - groupHeader.top) <= cachedMaxH
+                    ) {
+                        return
+                    }
+                }
                 var activeChildRows = 0
                 var singleActiveChildTopPx = 0f
                 if (expanded && container is ViewGroup) {
@@ -5430,7 +5443,7 @@ internal object ColorOs17NotificationFixes {
                     groupHeader.bottom = groupHeader.top + maxHdrH
                 }
                 if (effectiveExpanded && summaryRow != null) {
-                    collapsedHeaderSurfaceCleared.remove(groupHeader)
+                    collapsedHeaderMaxH.remove(groupHeader)
                     val outerR = (24f * density).roundToInt().toFloat()
                     val innerR = (4f * density).roundToInt().toFloat()
                     val joinFlags = AospPanelsBridge.getGroupSummaryJoinFlags(summaryRow)
@@ -5454,7 +5467,7 @@ internal object ColorOs17NotificationFixes {
                         }
                     }
                 } else {
-                    if (collapsedHeaderSurfaceCleared[groupHeader] != true ||
+                    if (collapsedHeaderMaxH[groupHeader] == null ||
                         groupHeader.background != null ||
                         AospPanelsBridge.hasExpandedGroupHeaderEntry(groupHeader)
                     ) {
@@ -5467,7 +5480,7 @@ internal object ColorOs17NotificationFixes {
                         if (groupHeader.background != null) {
                             groupHeader.background = null
                         }
-                        collapsedHeaderSurfaceCleared[groupHeader] = true
+                        collapsedHeaderMaxH[groupHeader] = maxHdrH
                     }
                     if (expanded && activeChildRows < 2) {
                         if (groupHeader.alpha != 0f) groupHeader.alpha = 0f

@@ -43,7 +43,8 @@ final class NotificationStackScrim {
     private int rawMin;
     private int rawTop;
     private Field screenCorner;
-    private int scrimId;
+    private int scrimId = -1;
+    private boolean nativeScrimSearched;
     private int lastStackScrollY;
     private float shadeFraction;
     private SplitShadeChrome.Surface splitLayer;
@@ -423,6 +424,7 @@ final class NotificationStackScrim {
                 } else {
                     this.stack = null;
                     this.nativeScrim = null;
+                    this.nativeScrimSearched = false;
                 }
             }
             View view6 = this.layer;
@@ -437,14 +439,15 @@ final class NotificationStackScrim {
                 this.drawHost = view7;
             }
             View view9 = this.nativeScrim;
-            if (view9 == null || !view9.isAttachedToWindow()) {
-                if (this.scrimId == 0) {
+            if ((view9 == null && !this.nativeScrimSearched) || (view9 != null && !view9.isAttachedToWindow())) {
+                if (this.scrimId < 0) {
                     this.scrimId = this.panel.getResources().getIdentifier("scrim_notifications", "id", this.panel.getContext().getPackageName());
                 }
                 if (this.scrimId != 0) {
                     viewFindViewById = this.panel.getRootView().findViewById(this.scrimId);
                 }
                 this.nativeScrim = viewFindViewById;
+                this.nativeScrimSearched = true;
             }
             view7.getLocationInWindow(this.hostPos);
             View rootView = this.panel.getRootView();
