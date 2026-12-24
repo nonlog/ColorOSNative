@@ -210,6 +210,7 @@ final class CombinedStatusIcons implements View.OnAttachStateChangeListener {
     }
 
     void dispose() {
+        active(false);
         ViewGroup viewGroup = this.icons;
         if (viewGroup != null) {
             viewGroup.removeOnAttachStateChangeListener(this);

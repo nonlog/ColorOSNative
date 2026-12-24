@@ -667,6 +667,54 @@ internal object ColorOs17QsFixes {
         }.onFailure {
             HookLog.w(TAG, "OplusCellularTile 2-line subtitle hook skipped", it)
         }
+
+        runCatching {
+            val wifiClass = Reflect.findClassIfExists(
+                "com.oplus.systemui.qs.tiles.OplusWifiTile",
+                loader
+            ) ?: return@runCatching
+            val stateClass = Reflect.findClassIfExists(
+                "com.android.systemui.plugins.qs.QSTile\$State",
+                loader
+            ) ?: return@runCatching
+            val labelField = stateClass.getField("label").apply { isAccessible = true }
+            val secondaryLabelField = stateClass.getField("secondaryLabel").apply { isAccessible = true }
+            val tileStateField = stateClass.getField("state").apply { isAccessible = true }
+            val getTileLabelMethod = findHierarchyMethod(wifiClass, "getTileLabel", 0)?.apply { isAccessible = true }
+            val handleUpdateState = wifiClass.declaredMethods.firstOrNull {
+                it.name == "handleUpdateState" && it.parameterCount == 2
+            } ?: return@runCatching
+
+            ModuleRuntime.hookFast("panels:cos17-qs-wifi-two-line", handleUpdateState, XposedInterface.Hooker { chain ->
+                val res = chain.proceed()
+                if (!AospPanelsBridge.isCombinedQsEnabled()) return@Hooker res
+                val tile = chain.thisObject ?: return@Hooker res
+                val booleanState = chain.getArg(0) ?: return@Hooker res
+                runCatching {
+                    val st = tileStateField.getInt(booleanState)
+                    if (st != 2) return@runCatching
+                    val curLabel = (labelField.get(booleanState) as? CharSequence)?.toString()?.trim().orEmpty()
+                    val genericTitle = (getTileLabelMethod?.invoke(tile) as? CharSequence)?.toString()?.trim().orEmpty()
+                    if (genericTitle.isEmpty() || curLabel.isEmpty() || curLabel.equals(genericTitle, ignoreCase = true)) {
+                        return@runCatching
+                    }
+                    labelField.set(booleanState, genericTitle)
+                    val curSec = (secondaryLabelField.get(booleanState) as? CharSequence)?.toString()?.trim().orEmpty()
+                    if (curSec.isEmpty() ||
+                        curSec.equals("on", ignoreCase = true) ||
+                        curSec.equals("connected", ignoreCase = true) ||
+                        curSec == "已连接" ||
+                        curSec == "开启"
+                    ) {
+                        secondaryLabelField.set(booleanState, curLabel)
+                    }
+                }
+                res
+            })
+            HookLog.i(TAG, "Installed OplusWifiTile 2-line SSID subtitle hook")
+        }.onFailure {
+            HookLog.w(TAG, "OplusWifiTile 2-line SSID subtitle hook skipped", it)
+        }
     }
 
     private fun installQsBuildNumberSuppression(loader: ClassLoader) {

@@ -58,7 +58,9 @@ final class FluidCardClip {
             Object objInvoke2 = method3.invoke(objInvoke, Reflect.EMPTY_ARGS);
             if (objInvoke2 instanceof View) {
                 View view2 = (View) objInvoke2;
-                if (view2.getParent() == view && view2.isShown() && view2.getMatrix().isIdentity() && !((Boolean) method4.invoke(method5.invoke(view, Reflect.EMPTY_ARGS), Reflect.EMPTY_ARGS)).booleanValue()) {
+                Object guide = method5.invoke(view, Reflect.EMPTY_ARGS);
+                boolean tipsVisible = guide != null && Boolean.TRUE.equals(method4.invoke(guide, Reflect.EMPTY_ARGS));
+                if (view2.getParent() == view && view2.isShown() && view2.getMatrix().isIdentity() && !tipsVisible) {
                     Path pathPathFor = pathFor(view2, ((Integer) method6.invoke(view, Reflect.EMPTY_ARGS)).intValue());
                     if (pathPathFor == null) {
                         return chain.proceed();
