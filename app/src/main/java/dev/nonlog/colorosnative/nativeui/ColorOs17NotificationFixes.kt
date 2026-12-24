@@ -5648,6 +5648,7 @@ internal object ColorOs17NotificationFixes {
                         }
                     }
                 }
+                val density = groupHeader.resources.displayMetrics.density
                 val effectiveExpanded = expanded && activeChildRows >= 2
                 if (effectiveExpanded || !expanded) {
                     if (groupHeader.visibility != View.VISIBLE) groupHeader.visibility = View.VISIBLE
@@ -11492,8 +11493,7 @@ internal object ColorOs17NotificationFixes {
             if (latestFooterViewRef?.get() !== footer) latestFooterViewRef = WeakReference(footer)
         }
         val targetAlpha = when {
-            latestLsAnimatingToCollapse -> 0f
-            latestLsAnimatingToExpand -> ((latestLsCenterFraction - 0.65f) / 0.35f).coerceIn(0f, 1f)
+            latestLsAnimatingToCollapse || latestLsAnimatingToExpand -> ((latestLsCenterFraction - 0.65f) / 0.35f).coerceIn(0f, 1f)
             isFooterOnRestingKeyguard(footer) -> 0f
             else -> 1f
         }
