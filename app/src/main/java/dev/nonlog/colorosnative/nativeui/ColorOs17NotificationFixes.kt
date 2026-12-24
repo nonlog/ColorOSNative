@@ -3241,9 +3241,9 @@ internal object ColorOs17NotificationFixes {
                             val existing = iconsGroup.getChildAt(idx) ?: continue
                             activePackedShelfIcons.remove(existing)
                             clearContinuousClippingOnIcon(existing)
-                            existing.alpha = 1f
-                            existing.translationX = 0f
-                            existing.translationY = 0f
+                            if (existing.alpha != 1f) existing.alpha = 1f
+                            if (existing.translationX != 0f) existing.translationX = 0f
+                            if (existing.translationY != 0f) existing.translationY = 0f
                             iconsGroup.removeViewAt(idx)
                         }
                     }
@@ -3264,10 +3264,14 @@ internal object ColorOs17NotificationFixes {
                     val iconTint = resolveShelfPrimaryTint(iconsGroup)
                     val dotColor = iconTint
                     val dotView = plan.dotViewRef.get()
-                    (dotView?.background as? GradientDrawable)?.setColor(dotColor)
+                    if (dotView != null && shelfDotLastColor[dotView] != dotColor) {
+                        (dotView.background as? GradientDrawable)?.setColor(dotColor)
+                        shelfDotLastColor[dotView] = dotColor
+                    }
                     var requiredEnd = plan.padH
-                    for (vRef in plan.viewRefs) {
-                        val v = vRef.get() ?: continue
+                    val refs = plan.viewRefs
+                    for (i in refs.indices) {
+                        val v = refs[i].get() ?: continue
                         if (v.parent !== iconsGroup) continue
                         requiredEnd += plan.iconSize + plan.iconGap
                     }
@@ -3285,8 +3289,8 @@ internal object ColorOs17NotificationFixes {
                     val drawSize = (15.0f * iconsGroup.resources.displayMetrics.density).roundToInt()
                     val iconInset = ((plan.iconSize - drawSize) / 2).coerceAtLeast(0)
                     var curX = plan.padH
-                    for (vRef in plan.viewRefs) {
-                        val v = vRef.get() ?: continue
+                    for (i in refs.indices) {
+                        val v = refs[i].get() ?: continue
                         if (v.parent !== iconsGroup) continue
                         val isDot = dotView != null && v === dotView
                         if (isDot) {
