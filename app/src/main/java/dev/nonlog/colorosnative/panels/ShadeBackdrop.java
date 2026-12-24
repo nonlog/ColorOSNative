@@ -450,31 +450,32 @@ final class ShadeBackdrop implements View.OnAttachStateChangeListener {
     }
 
     private void remember(Object obj, View view) {
+        if (view != null) {
+            View rootView = view.getRootView();
+            WeakReference<Object> weakReference = this.controllers.get(rootView);
+            if (weakReference != null && weakReference.get() == obj) {
+                return;
+            }
+            this.controllers.put(rootView, new WeakReference<>(obj));
+        }
         if (obj != null && this.depthExt != null) {
             try {
                 Object extVal = this.depthExt.get(obj);
-                if (extVal != null && "dagger.Lazy".equals(extVal.getClass().getName())) {
-                    extVal = Reflect.call(extVal, "get");
-                } else if (extVal != null) {
-                    try {
-                        Method mGet = extVal.getClass().getMethod("get");
-                        if (mGet.getParameterCount() == 0 && extVal.getClass().getName().contains("Lazy")) {
-                            extVal = mGet.invoke(extVal);
-                        }
-                    } catch (NoSuchMethodException ignored) {}
-                }
                 if (extVal != null) {
-                    this.extControllers.put(extVal, new WeakReference<>(obj));
+                    String extName = extVal.getClass().getName();
+                    if ("dagger.Lazy".equals(extName) || extName.contains("Lazy")) {
+                        try {
+                            Method mGet = extVal.getClass().getMethod("get");
+                            if (mGet.getParameterCount() == 0) {
+                                extVal = mGet.invoke(extVal);
+                            }
+                        } catch (NoSuchMethodException ignored) {}
+                    }
+                    if (extVal != null) {
+                        this.extControllers.put(extVal, new WeakReference<>(obj));
+                    }
                 }
             } catch (Throwable ignored) {}
-        }
-        if (view == null) {
-            return;
-        }
-        View rootView = view.getRootView();
-        WeakReference<Object> weakReference = this.controllers.get(rootView);
-        if (weakReference == null || weakReference.get() != obj) {
-            this.controllers.put(rootView, new WeakReference<>(obj));
         }
     }
 
