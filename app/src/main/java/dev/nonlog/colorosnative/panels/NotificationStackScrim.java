@@ -50,7 +50,7 @@ final class NotificationStackScrim {
     private SplitShadeChrome.Surface splitLayer;
     private boolean splitShade;
     private View stack;
-    private int stackId;
+    private int stackId = -1;
     private Method surfaceColor;
     private Method ownScrollYMethod;
     private boolean ownScrollYResolved;
@@ -347,7 +347,7 @@ final class NotificationStackScrim {
             } catch (Exception unused) {
             }
             if (this.stack == null) {
-                if (this.stackId == 0) {
+                if (this.stackId < 0) {
                     this.stackId = view.getResources().getIdentifier("notification_stack_scroller", "id", "com.android.systemui");
                 }
                 this.stack = this.stackId != 0 ? view.getRootView().findViewById(this.stackId) : null;

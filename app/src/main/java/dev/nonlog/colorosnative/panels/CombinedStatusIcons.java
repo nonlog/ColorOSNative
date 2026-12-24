@@ -124,6 +124,11 @@ final class CombinedStatusIcons implements View.OnAttachStateChangeListener {
         return this.listening && (view = this.chip) != null && view.isShown();
     }
 
+    private static final int[] ATTR_TEXT_COLOR_PRIMARY_INVERSE = new int[]{android.R.attr.textColorPrimaryInverse};
+    private int privacyMarginId = -1;
+    private Method managerSetTintMethod;
+    private Class<?> managerSetTintClass;
+
     void updateSpacing() {
         View view = this.batteryHost;
         if (view != null) {
@@ -143,8 +148,10 @@ final class CombinedStatusIcons implements View.OnAttachStateChangeListener {
             if (layoutParams3 instanceof LinearLayout.LayoutParams) {
                 LinearLayout.LayoutParams layoutParams4 = (LinearLayout.LayoutParams) layoutParams3;
                 Resources resources = this.row.getResources();
-                int identifier = resources.getIdentifier("qs_privacy_to_header_view_margin", "dimen", "com.android.systemui");
-                int iRound2 = identifier == 0 ? Math.round(resources.getDisplayMetrics().density * 4.0f) : resources.getDimensionPixelSize(identifier);
+                if (this.privacyMarginId < 0) {
+                    this.privacyMarginId = resources.getIdentifier("qs_privacy_to_header_view_margin", "dimen", "com.android.systemui");
+                }
+                int iRound2 = this.privacyMarginId == 0 ? Math.round(resources.getDisplayMetrics().density * 4.0f) : resources.getDimensionPixelSize(this.privacyMarginId);
                 if (iRound2 != layoutParams4.getMarginStart()) {
                     layoutParams4.setMarginStart(iRound2);
                     this.chip.setLayoutParams(layoutParams4);
@@ -167,14 +174,19 @@ final class CombinedStatusIcons implements View.OnAttachStateChangeListener {
             return;
         }
         try {
-            TypedArray typedArrayObtainStyledAttributes = this.row.getContext().obtainStyledAttributes(new int[]{android.R.attr.textColorPrimaryInverse});
+            TypedArray typedArrayObtainStyledAttributes = this.row.getContext().obtainStyledAttributes(ATTR_TEXT_COLOR_PRIMARY_INVERSE);
             try {
                 int color = typedArrayObtainStyledAttributes.getColor(0, i);
                 typedArrayObtainStyledAttributes.recycle();
                 if (darkIntensity(color) == darkIntensity(i)) {
                     color = darkIntensity(i) == 0.0f ? -16777216 : -1;
                 }
-                Reflect.method(this.manager.getClass(), "setTint", Integer.TYPE, Integer.TYPE).invoke(this.manager, Integer.valueOf(i), Integer.valueOf(color));
+                Class<?> mgrCls = this.manager.getClass();
+                if (this.managerSetTintClass != mgrCls) {
+                    this.managerSetTintMethod = Reflect.method(mgrCls, "setTint", Integer.TYPE, Integer.TYPE);
+                    this.managerSetTintClass = mgrCls;
+                }
+                this.managerSetTintMethod.invoke(this.manager, Integer.valueOf(i), Integer.valueOf(color));
                 ShadeBattery shadeBattery = this.battery;
                 if (shadeBattery != null) {
                     shadeBattery.tint(i);
