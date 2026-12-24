@@ -432,6 +432,9 @@ public final class ShadeBackdrop implements View.OnAttachStateChangeListener {
             if (!isBlurCall) {
                 return chain.proceed(new Object[]{Float.valueOf(0.0f), chain.getArg(1)});
             }
+            if (this.behind == null) {
+                return null;
+            }
             if (this.setBlurAndScale != null && chain.getExecutable().equals(this.setBlurAndScale)) {
                 if (this.setScaleAmount != null) {
                     this.setScaleAmount.invoke(extThis, Float.valueOf(0.0f), chain.getArg(1));
@@ -525,12 +528,12 @@ public final class ShadeBackdrop implements View.OnAttachStateChangeListener {
             if (AospPanelsBridge.isSplitShadeActive()) {
                 tintExp = ShadePullMotion.splitContentAlpha(this.activeExpansion);
             } else {
-                tintExp = Math.max(0.0f, Math.min(1.0f, (this.activeExpansion - 0.12f) / 0.43f));
+                tintExp = Math.max(0.0f, Math.min(1.0f, (this.activeExpansion - 0.24f) / 0.40f));
             }
         } else if ("KEYGUARD".equals(stateName) && lsCenterActive && qsExp < 0.02f) {
             tintExp = Math.max(0.0f, Math.min(1.0f, lsCenterFrac));
         } else if ("KEYGUARD".equals(stateName) && qsExp >= 0.02f) {
-            tintExp = Math.max(0.0f, Math.min(1.0f, (this.activeExpansion - 0.12f) / 0.43f));
+            tintExp = Math.max(0.0f, Math.min(1.0f, (this.activeExpansion - 0.24f) / 0.40f));
         } else if ("SHADE_LOCKED".equals(stateName) && lsCenterClosing && qsExp < 0.02f) {
             tintExp = lsCenterFrac;
         }

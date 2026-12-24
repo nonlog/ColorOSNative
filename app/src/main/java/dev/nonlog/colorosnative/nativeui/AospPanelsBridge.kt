@@ -1203,9 +1203,9 @@ object AospPanelsBridge {
     @JvmStatic
     fun portraitQsPullAlpha(progress: Float): Float {
         if (!progress.isFinite()) return 1f
-        // Keep exact 0.12..0.55 linear lockstep with ShadeBackdrop so neither
-        // early/lingering blur scrim nor ghostly unblurred tiles ever appear.
-        return ((progress - 0.12f) / 0.43f).coerceIn(0f, 1f)
+        // Keep exact 0.24..0.64 linear lockstep with ShadeBackdrop & NotificationStackScrim
+        // so neither early/lingering blur scrim nor ghostly unblurred tiles ever appear.
+        return ((progress - 0.24f) / 0.40f).coerceIn(0f, 1f)
     }
 
     @JvmStatic

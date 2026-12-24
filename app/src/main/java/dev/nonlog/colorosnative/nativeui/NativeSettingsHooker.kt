@@ -693,7 +693,7 @@ internal object NativeSettingsHooker {
         return runCatching {
             context.getColor(
                 if (night) {
-                    android.R.color.system_surface_container_high_dark
+                    android.R.color.system_surface_container_highest_dark
                 } else {
                     android.R.color.system_surface_container_lowest_light
                 },
