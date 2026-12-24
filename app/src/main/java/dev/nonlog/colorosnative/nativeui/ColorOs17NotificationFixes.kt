@@ -1023,6 +1023,14 @@ internal object ColorOs17NotificationFixes {
                     (it.name == "updateNotificationColorMode" && it.parameterCount == 1)
             }?.forEach { deoptimizeSafe(it) }
 
+            val modeAod = enumConst(modeClass, "PANORAMIC_AOD")
+            val modeColorNotif = enumConst(modeClass, "COLOR_NOTIFICATION")
+            val modeNormalDark = enumConst(modeClass, "NORMAL_DARK")
+            val modeNormalLight = enumConst(modeClass, "NORMAL_LIGHT")
+            val blurAod = enumConst(blurClass, "PANORAMIC_AOD")
+            val blurNoBlurDark = enumConst(blurClass, "NO_BLUR_DARK")
+            val blurNoBlurLight = enumConst(blurClass, "NO_BLUR_LIGHT")
+
             ctrlClass.declaredMethods.firstOrNull {
                 it.name == "getMaterialColorModeForRow" && it.parameterCount == 2
             }?.let { method ->
@@ -1030,14 +1038,12 @@ internal object ColorOs17NotificationFixes {
                     val res = chain.proceed()
                     val row = chain.args.getOrNull(0) as? View
                     if (!AospPanelsBridge.isNotificationCardsEnabled() || res == null) return@Hooker res
-                    val modeAod = enumConst(modeClass, "PANORAMIC_AOD")
-                    val modeColorNotif = enumConst(modeClass, "COLOR_NOTIFICATION")
                     if (res !== modeAod && res !== modeColorNotif) {
                         ensureNormalPalettesLoaded()
                         val target = if (isNightContext(chain.thisObject, ctrlContextField, row)) {
-                            enumConst(modeClass, "NORMAL_DARK")
+                            modeNormalDark
                         } else {
-                            enumConst(modeClass, "NORMAL_LIGHT")
+                            modeNormalLight
                         }
                         target ?: res
                     } else {
@@ -1053,12 +1059,11 @@ internal object ColorOs17NotificationFixes {
                     val res = chain.proceed()
                     val row = chain.args.getOrNull(0) as? View
                     if (!AospPanelsBridge.isNotificationCardsEnabled() || res == null) return@Hooker res
-                    val blurAod = enumConst(blurClass, "PANORAMIC_AOD")
                     if (res !== blurAod) {
                         val target = if (isNightContext(chain.thisObject, ctrlContextField, row)) {
-                            enumConst(blurClass, "NO_BLUR_DARK")
+                            blurNoBlurDark
                         } else {
-                            enumConst(blurClass, "NO_BLUR_LIGHT")
+                            blurNoBlurLight
                         }
                         target ?: res
                     } else {
@@ -1075,16 +1080,14 @@ internal object ColorOs17NotificationFixes {
                     val row = chain.args.getOrNull(0) as? View
                     if (!AospPanelsBridge.isNotificationCardsEnabled()) return@Hooker chain.proceed()
                     val mode = chain.args.getOrNull(1)
-                    val modeAod = enumConst(modeClass, "PANORAMIC_AOD")
-                    val modeColorNotif = enumConst(modeClass, "COLOR_NOTIFICATION")
                     if (mode != null && mode !== modeAod && mode !== modeColorNotif) {
                         ensureNormalPalettesLoaded()
                         val replacement = if (isNightContext(chain.thisObject, exContextField, row)) {
-                            enumConst(modeClass, "NORMAL_DARK")
+                            modeNormalDark
                         } else {
-                            enumConst(modeClass, "NORMAL_LIGHT")
+                            modeNormalLight
                         }
-                        if (replacement != null) {
+                        if (replacement != null && replacement !== mode) {
                             val modified = chain.args.toTypedArray()
                             modified[1] = replacement
                             val out = chain.proceed(modified)
@@ -1122,9 +1125,9 @@ internal object ColorOs17NotificationFixes {
                     if (!isNotificationColorized(row)) {
                         ensureNormalPalettesLoaded()
                         val target = if (isNightContext(chain.thisObject, exContextField, row)) {
-                            enumConst(modeClass, "NORMAL_DARK")
+                            modeNormalDark
                         } else {
-                            enumConst(modeClass, "NORMAL_LIGHT")
+                            modeNormalLight
                         }
                         if (target != null && chain.thisObject != null && applyColorModeForRowMethod != null) {
                             runCatching { applyColorModeForRowMethod.invoke(chain.thisObject, row, target) }
@@ -1289,7 +1292,7 @@ internal object ColorOs17NotificationFixes {
                 it.name == "requestStackedScale" && it.parameterCount == 2
             }?.let { method ->
                 ModuleRuntime.hookFast("panels:cos17-flat-card-scale", method, XposedInterface.Hooker { chain ->
-                    if (!AospPanelsBridge.isNotificationCardsEnabled()) return@Hooker chain.proceed()
+                    if (!AospPanelsBridge.isNotificationCardsEnabled() || chain.args[1] == 1.0f) return@Hooker chain.proceed()
                     val modified = chain.args.toTypedArray()
                     modified[1] = 1.0f
                     chain.proceed(modified)
