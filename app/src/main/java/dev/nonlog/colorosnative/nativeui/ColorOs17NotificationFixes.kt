@@ -7042,43 +7042,46 @@ internal object ColorOs17NotificationFixes {
                 val ctx = btn.context
                 val isDark = (ctx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
                     Configuration.UI_MODE_NIGHT_YES
-                btn.isForceDarkAllowed = false
                 val textColor = ctx.getColor(
                     if (isDark) android.R.color.system_neutral1_50 else android.R.color.system_neutral1_900
                 )
-                btn.setTextColor(textColor)
-                btn.setShadowLayer(0f, 0f, 0f, Color.TRANSPARENT)
-                btn.backgroundTintList = null
-                btn.stateListAnimator = null
-                btn.elevation = 0f
-
-                val strokePx = dp(btn, 1f).coerceAtLeast(1)
                 val strokeColor = if (isDark) 0x42FFFFFF else 0x2E000000
                 val fillColor = if (isDark) 0x16FFFFFF else 0x0C000000
-                val rippleColor = if (isDark) 0x2EFFFFFF else 0x1F000000
                 val styleKey = (textColor * 31) xor strokeColor xor fillColor
 
                 val curRipple = btn.background as? RippleDrawable
                 val curLayer0 = if (curRipple != null && curRipple.numberOfLayers > 0) curRipple.getDrawable(0) else null
-                if (styledSmartChips[btn] != styleKey || curLayer0 !is PillGradientDrawable) {
-                    val content = PillGradientDrawable().apply {
-                        setColor(fillColor)
-                        setStroke(strokePx, strokeColor)
-                    }
-                    val mask = PillGradientDrawable().apply {
-                        setColor(Color.WHITE)
-                    }
-                    btn.background = RippleDrawable(ColorStateList.valueOf(rippleColor), content, mask)
-                    val padH = dp(btn, 12f)
-                    val minH = dp(btn, 32f)
-                    if (btn.minimumHeight < minH) {
-                        btn.minimumHeight = minH
-                    }
-                    if (btn.paddingStart < padH || btn.paddingEnd < padH) {
-                        btn.setPaddingRelative(padH, btn.paddingTop, padH, btn.paddingBottom)
-                    }
-                    styledSmartChips[btn] = styleKey
+                if (styledSmartChips[btn] == styleKey && curLayer0 is PillGradientDrawable) {
+                    if (btn.currentTextColor != textColor) btn.setTextColor(textColor)
+                    return
                 }
+
+                if (btn.isForceDarkAllowed) btn.isForceDarkAllowed = false
+                if (btn.currentTextColor != textColor) btn.setTextColor(textColor)
+                btn.setShadowLayer(0f, 0f, 0f, Color.TRANSPARENT)
+                if (btn.backgroundTintList != null) btn.backgroundTintList = null
+                if (btn.stateListAnimator != null) btn.stateListAnimator = null
+                if (btn.elevation != 0f) btn.elevation = 0f
+
+                val strokePx = dp(btn, 1f).coerceAtLeast(1)
+                val rippleColor = if (isDark) 0x2EFFFFFF else 0x1F000000
+                val content = PillGradientDrawable().apply {
+                    setColor(fillColor)
+                    setStroke(strokePx, strokeColor)
+                }
+                val mask = PillGradientDrawable().apply {
+                    setColor(Color.WHITE)
+                }
+                btn.background = RippleDrawable(ColorStateList.valueOf(rippleColor), content, mask)
+                val padH = dp(btn, 12f)
+                val minH = dp(btn, 32f)
+                if (btn.minimumHeight < minH) {
+                    btn.minimumHeight = minH
+                }
+                if (btn.paddingStart < padH || btn.paddingEnd < padH) {
+                    btn.setPaddingRelative(padH, btn.paddingTop, padH, btn.paddingBottom)
+                }
+                styledSmartChips[btn] = styleKey
             }
 
             fun styleSmartRepliesInTree(root: View?) {
