@@ -233,23 +233,23 @@ internal object NativeStatusBarClockFontHooker {
 
     private fun syncStatusBarClock(tv: TextView) {
         trackedStatusBarClocks.add(tv)
-        if (!originalClockStyles.containsKey(tv)) {
-            originalClockStyles[tv] = OrigClockStyle(
-                typeface = tv.typeface,
-                fontFeatures = tv.fontFeatureSettings,
-                letterSpacing = tv.letterSpacing,
-            )
-        }
         if (isEnabled()) {
+            if (!originalClockStyles.containsKey(tv)) {
+                originalClockStyles[tv] = OrigClockStyle(
+                    typeface = tv.typeface,
+                    fontFeatures = tv.fontFeatureSettings,
+                    letterSpacing = tv.letterSpacing,
+                )
+            }
             val tf = resolveStatusBarClockTypeface()
             applyClockTypography(tv, tf, targetLetterSpacing = 0f)
         } else {
-            val orig = originalClockStyles[tv]
+            val orig = originalClockStyles.remove(tv) ?: return
             internalApplying.set(true)
             try {
-                tv.typeface = orig?.typeface ?: fallbackMedium()
-                tv.fontFeatureSettings = orig?.fontFeatures
-                if (orig != null && tv.letterSpacing != orig.letterSpacing) {
+                tv.typeface = orig.typeface ?: fallbackMedium()
+                tv.fontFeatureSettings = orig.fontFeatures
+                if (tv.letterSpacing != orig.letterSpacing) {
                     tv.letterSpacing = orig.letterSpacing
                 }
             } finally {

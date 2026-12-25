@@ -834,10 +834,10 @@ internal object C16StackedSignalHooker {
             var x = 0f
             for (barIdx in 1..numberOfBars) {
                 val secY = totalH - secHeight
-                if (barIdx <= secLevels) {
+                if (barIdx < secLevels) {
                     drawBar(drawScope, secLevel, barIdx, x, secY, barWidth, secHeight, activeColor)
                 }
-                if (barIdx <= priLevels) {
+                if (barIdx < priLevels) {
                     val priHeight = baseHeight + levelInc * (barIdx - 1)
                     val priY = secY - verticalPad - priHeight
                     drawBar(drawScope, priLevel, barIdx, x, priY, barWidth, priHeight, activeColor)

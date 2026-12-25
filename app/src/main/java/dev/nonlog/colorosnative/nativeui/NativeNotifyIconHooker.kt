@@ -99,6 +99,8 @@ internal object NativeNotifyIconHooker {
             "com.android.systemui.statusbar.notification.NotificationUtils",
             "com.oplus.systemui.statusbar.notification.NotificationUtils",
             "com.oplusos.systemui.statusbar.notification.NotificationUtils",
+            "com.oplus.systemui.statusbar.notification.OpNotificationUtils",
+            "com.oplusos.systemui.statusbar.notification.OpNotificationUtils",
         ).forEach { name ->
             Reflect.findClassIfExists(name, loader)?.declaredMethods?.filter {
                 it.returnType == Boolean::class.javaPrimitiveType &&
