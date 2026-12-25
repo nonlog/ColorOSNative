@@ -152,7 +152,8 @@ internal object NativeNetworkTypeFontHooker {
         val packMode = ModuleRuntime.getInt(PrefKeys.STATUS_BAR_ICON_PACK_MODE, StatusBarIconPackStore.MODE_BUILTIN_EVOX)
         val packFile = ModuleRuntime.getString(PrefKeys.STATUS_BAR_ICON_PACK_FILE, "") ?: ""
         val dpi = hostContext.resources.displayMetrics.densityDpi
-        val cacheKey = "vec:$dpi:$packMode:$packFile:${label.uppercase()}"
+        val nightMask = hostContext.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK
+        val cacheKey = "vec:$dpi:$nightMask:$packMode:$packFile:${label.uppercase()}"
         synchronized(vectorBitmapCache) {
             vectorBitmapCache.get(cacheKey)?.let { if (!it.isRecycled) return it }
         }

@@ -209,9 +209,15 @@ internal object ColorOs17NotificationFixes {
             style = Paint.Style.FILL
         }
         private val pillPath = Path()
+        private val strokePath = Path()
         private val startOval = RectF()
         private val endOval = RectF()
+        private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+        }
         private var managedFillColor: Int = Color.TRANSPARENT
+        private var managedStrokeWidth: Int = 0
+        private var managedStrokeColor: Int = Color.TRANSPARENT
         private var drawAlpha: Int = 255
 
         init {
@@ -230,6 +236,20 @@ internal object ColorOs17NotificationFixes {
         override fun setColor(colorStateList: ColorStateList?) {
             managedFillColor = colorStateList?.defaultColor ?: Color.TRANSPARENT
             super.setColor(colorStateList)
+            invalidateSelf()
+        }
+
+        override fun setStroke(width: Int, color: Int) {
+            managedStrokeWidth = width.coerceAtLeast(0)
+            managedStrokeColor = color
+            super.setStroke(width, color)
+            invalidateSelf()
+        }
+
+        override fun setStroke(width: Int, colorStateList: ColorStateList?) {
+            managedStrokeWidth = width.coerceAtLeast(0)
+            managedStrokeColor = colorStateList?.defaultColor ?: Color.TRANSPARENT
+            super.setStroke(width, colorStateList)
             invalidateSelf()
         }
 
@@ -255,29 +275,64 @@ internal object ColorOs17NotificationFixes {
             if (bw <= 1f || bh <= 1f) return
             val baseA = Color.alpha(managedFillColor)
             val effA = ((baseA * drawAlpha) / 255).coerceIn(0, 255)
-            if (effA <= 0) return
-            fillPaint.color = (managedFillColor and 0x00FFFFFF) or (effA shl 24)
             val l = b.left.toFloat()
             val t = b.top.toFloat()
             val r = b.right.toFloat()
             val bot = b.bottom.toFloat()
-            pillPath.reset()
-            if (bw >= bh) {
-                val d = bh
-                startOval.set(l, t, l + d, bot)
-                endOval.set(r - d, t, r, bot)
-                pillPath.arcTo(startOval, 90f, 180f, true)
-                pillPath.arcTo(endOval, 270f, 180f, false)
-                pillPath.close()
-            } else {
-                val d = bw
-                startOval.set(l, t, r, t + d)
-                endOval.set(l, bot - d, r, bot)
-                pillPath.arcTo(startOval, 180f, 180f, true)
-                pillPath.arcTo(endOval, 0f, 180f, false)
-                pillPath.close()
+            if (effA > 0) {
+                fillPaint.color = (managedFillColor and 0x00FFFFFF) or (effA shl 24)
+                pillPath.reset()
+                if (bw >= bh) {
+                    val d = bh
+                    startOval.set(l, t, l + d, bot)
+                    endOval.set(r - d, t, r, bot)
+                    pillPath.arcTo(startOval, 90f, 180f, true)
+                    pillPath.arcTo(endOval, 270f, 180f, false)
+                    pillPath.close()
+                } else {
+                    val d = bw
+                    startOval.set(l, t, r, t + d)
+                    endOval.set(l, bot - d, r, bot)
+                    pillPath.arcTo(startOval, 180f, 180f, true)
+                    pillPath.arcTo(endOval, 0f, 180f, false)
+                    pillPath.close()
+                }
+                canvas.drawPath(pillPath, fillPaint)
             }
-            canvas.drawPath(pillPath, fillPaint)
+            if (managedStrokeWidth > 0) {
+                val strokeBaseA = Color.alpha(managedStrokeColor)
+                val strokeEffA = ((strokeBaseA * drawAlpha) / 255).coerceIn(0, 255)
+                if (strokeEffA > 0) {
+                    val half = managedStrokeWidth * 0.5f
+                    val sl = l + half
+                    val st = t + half
+                    val sr = r - half
+                    val sbot = bot - half
+                    val sbw = sr - sl
+                    val sbh = sbot - st
+                    if (sbw > 1f && sbh > 1f) {
+                        strokePath.reset()
+                        if (sbw >= sbh) {
+                            val d = sbh
+                            startOval.set(sl, st, sl + d, sbot)
+                            endOval.set(sr - d, st, sr, sbot)
+                            strokePath.arcTo(startOval, 90f, 180f, true)
+                            strokePath.arcTo(endOval, 270f, 180f, false)
+                            strokePath.close()
+                        } else {
+                            val d = sbw
+                            startOval.set(sl, st, sr, st + d)
+                            endOval.set(sl, sbot - d, sr, sbot)
+                            strokePath.arcTo(startOval, 180f, 180f, true)
+                            strokePath.arcTo(endOval, 0f, 180f, false)
+                            strokePath.close()
+                        }
+                        strokePaint.strokeWidth = managedStrokeWidth.toFloat()
+                        strokePaint.color = (managedStrokeColor and 0x00FFFFFF) or (strokeEffA shl 24)
+                        canvas.drawPath(strokePath, strokePaint)
+                    }
+                }
+            }
         }
     }
 
@@ -3006,7 +3061,12 @@ internal object ColorOs17NotificationFixes {
                     var count = 0
                     for (idx in 0 until iconsGroup.childCount) {
                         val ic = iconsGroup.getChildAt(idx) ?: continue
-                        if (dotView != null && ic === dotView) continue
+                        if (dotView != null && ic === dotView) {
+                            if (ic.visibility == View.VISIBLE && ic.alpha > 0.01f) {
+                                count++
+                            }
+                            continue
+                        }
                         if (ic.visibility == View.VISIBLE && ic.alpha > 0.01f && (ic as? ImageView)?.drawable != null) {
                             count++
                         }
@@ -5789,8 +5849,10 @@ internal object ColorOs17NotificationFixes {
                     var curY = dp(container, 44f).toFloat()
                     val gap = dp(container, 2f).toFloat()
                     val fallbackLineH = dp(container, 22f).toFloat()
-                    attached?.forEachIndexed { idx, c ->
+                    var visibleSlot = 0
+                    attached?.forEachIndexed { _, c ->
                         val childRow = c as? View ?: return@forEachIndexed
+                        val dismissed = isGroupChildRemovedOrDismissedFlag(childRow)
                         for (lf in LAYOUT_FIELD_NAMES) {
                             val layout = getObjectFieldInHierarchy(childRow, lf)
                             if (layout != null) {
@@ -5812,7 +5874,8 @@ internal object ColorOs17NotificationFixes {
                             ?: singleLineView?.height?.takeIf { it in 1..dp(container, 36f) }
                         val lineH = slH?.toFloat() ?: fallbackLineH
                         val vs = runCatching { cachedPublicMethod(childRow.javaClass, "getViewState", 0)?.invoke(childRow) }.getOrNull()
-                        if (idx < 2) {
+                        if (!dismissed && visibleSlot < 2) {
+                            visibleSlot++
                             childRow.translationY = curY
                             childRow.alpha = 1f
                             if (childRow.visibility != View.VISIBLE) childRow.visibility = View.VISIBLE
@@ -8452,8 +8515,10 @@ internal object ColorOs17NotificationFixes {
                                             val gap = dp(container, 2f).toFloat()
                                             val fallbackLineH = dp(container, 22f).toFloat()
                                             val maxSlH = dp(container, 36f)
+                                            var visibleSlot = 0
                                             for (idx in attached.indices) {
                                                 val childRow = attached[idx] as? View ?: continue
+                                                val dismissed = isGroupChildRemovedOrDismissedFlag(childRow)
                                                 if (childRow.translationZ != 0f) childRow.translationZ = 0f
                                                 val vs = (uRowGetVsMethod ?: cachedPublicMethod(childRow.javaClass, "getViewState", 0))
                                                     ?.invoke(childRow) ?: continue
@@ -8467,7 +8532,8 @@ internal object ColorOs17NotificationFixes {
                                                     uVsResolvedClass = vsCls
                                                 }
                                                 uVsZField?.setFloat(vs, 0f)
-                                                if (idx < 2) {
+                                                if (!dismissed && visibleSlot < 2) {
+                                                    visibleSlot++
                                                     val singleLineView = (uRowSingleLineField?.get(childRow) as? View)
                                                         ?: ((uRowPrivLayoutField?.get(childRow) as? View)?.let { uNcvSingleLineField?.get(it) as? View })
                                                     val slH = singleLineView?.measuredHeight?.takeIf { it in 1..maxSlH }

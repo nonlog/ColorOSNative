@@ -945,8 +945,8 @@ internal object NativeSettingsHooker {
             if (night) spec.darkVal else spec.lightVal
         } else {
             val sysId = if (night) spec.darkVal else spec.lightVal
-            runCatching { Resources.getSystem().getColor(sysId, null) }.getOrNull()
-                ?: runCatching { res.getColor(sysId, null) }.getOrNull()
+            runCatching { res.getColor(sysId, null) }.getOrNull()
+                ?: runCatching { Resources.getSystem().getColor(sysId, null) }.getOrNull()
         }
     }
 
@@ -1815,9 +1815,9 @@ internal object NativeSettingsHooker {
                                 canvas.drawRoundRect(st.trackRect, (trackH - strokeW) * 0.5f, (trackH - strokeW) * 0.5f, st.paint)
                             }
 
-                            val thumbSize = (16f + 8f * animP) * density
-                            val minThumbX = left + 16f * density
-                            val maxThumbX = left + trackW - 16f * density
+                            val thumbSize = (16f + 8f * animP) * density * fitScale
+                            val minThumbX = left + 16f * density * fitScale
+                            val maxThumbX = left + trackW - 16f * density * fitScale
                             val thumbCx = minThumbX + (maxThumbX - minThumbX) * p
                             st.paint.style = Paint.Style.FILL
                             st.paint.color = mulAlpha(blendArgb(outline, onPrimary, animP), alphaMul)
@@ -1825,12 +1825,12 @@ internal object NativeSettingsHooker {
 
                             if (animP > 0.35f) {
                                 val checkAlpha = ((animP - 0.35f) / 0.65f).coerceIn(0f, 1f) * alphaMul
-                                val r = 5.2f * density
+                                val r = 5.2f * density * fitScale
                                 st.checkPath.reset()
                                 st.checkPath.moveTo(thumbCx - r * 0.85f, cyCenter + r * 0.05f)
                                 st.checkPath.lineTo(thumbCx - r * 0.2f, cyCenter + r * 0.7f)
                                 st.checkPath.lineTo(thumbCx + r * 0.95f, cyCenter - r * 0.55f)
-                                st.checkPaint.strokeWidth = 2.0f * density
+                                st.checkPaint.strokeWidth = 2.0f * density * fitScale
                                 st.checkPaint.color = mulAlpha(onPrimaryContainer, checkAlpha)
                                 canvas.drawPath(st.checkPath, st.checkPaint)
                             }
