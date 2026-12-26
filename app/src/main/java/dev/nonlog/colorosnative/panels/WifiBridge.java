@@ -2,9 +2,12 @@ package dev.nonlog.colorosnative.panels;
 
 import android.app.Dialog;
 import android.content.Context;
+import android.content.res.Configuration;
+import android.graphics.drawable.Drawable;
 import android.os.Handler;
 import android.os.Looper;
 import io.github.libxposed.api.XposedInterface;
+import java.lang.reflect.Field;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
@@ -104,6 +107,55 @@ final class WifiBridge {
                 return lambda$install$6(chain);
             }
         });
+        installDarkSignalTintFix(clsType);
+    }
+
+    private void installDarkSignalTintFix(Class<?> clsType) {
+        try {
+            final Field contextField = Reflect.optionalField(clsType, "mContext");
+            final Method activeCellularMethod = Reflect.optionalMethod(clsType, "activeNetworkIsCellular");
+            final Method carrierActiveMethod = Reflect.optionalMethod(clsType, "isCarrierNetworkActive");
+            if (contextField == null) {
+                return;
+            }
+            for (Method m : clsType.getDeclaredMethods()) {
+                Class<?>[] p = m.getParameterTypes();
+                if (m.getName().startsWith("getSignalStrengthDrawable")
+                        && p.length == 1 && p[0] == Integer.TYPE
+                        && Drawable.class.isAssignableFrom(m.getReturnType())) {
+                    this.r.module.hook(m).setId("native-panels:internet-signal-dark-tint").setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(new XposedInterface.Hooker() {
+                        public final Object intercept(XposedInterface.Chain chain) throws Throwable {
+                            Object res = chain.proceed();
+                            if (res instanceof Drawable) {
+                                try {
+                                    Object self = chain.getThisObject();
+                                    Context ctx = (Context) contextField.get(self);
+                                    if (ctx != null) {
+                                        boolean isNight = (ctx.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+                                        if (isNight) {
+                                            boolean activeCell = activeCellularMethod != null && Boolean.TRUE.equals(activeCellularMethod.invoke(self, Reflect.EMPTY_ARGS));
+                                            boolean carrierActive = carrierActiveMethod != null && Boolean.TRUE.equals(carrierActiveMethod.invoke(self, Reflect.EMPTY_ARGS));
+                                            if (!activeCell && !carrierActive) {
+                                                int tint = 0xFFBFC8CA;
+                                                try {
+                                                    tint = ctx.getColor(android.R.color.system_neutral2_200);
+                                                } catch (Throwable ignored) {
+                                                }
+                                                ((Drawable) res).setTint(tint);
+                                            }
+                                        }
+                                    }
+                                } catch (Throwable ignored) {
+                                }
+                            }
+                            return res;
+                        }
+                    });
+                    break;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
     }
 
     public /* synthetic */ Object lambda$install$3(XposedInterface.Chain chain) throws Throwable {
