@@ -426,7 +426,10 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
     private void restoreSharedHeader() {
         if (this.sharedHeader.placed()) {
             this.sharedHeader.restore(this.header, this.headerHost);
-            this.header.setPadding(this.sideLeft + headerPadStart(), 0, this.sideRight + headerPadEnd(), dp(8.0f));
+            boolean rtl = this.frame.getLayoutDirection() == 1;
+            int padLeft = (rtl ? headerPadEnd() : headerPadStart()) + this.sideLeft;
+            int padRight = (rtl ? headerPadStart() : headerPadEnd()) + this.sideRight;
+            this.header.setPadding(padLeft, 0, padRight, dp(8.0f));
             this.header.setLayoutParams(new FrameLayout.LayoutParams(-1, headerHeight(), 48));
             this.refreshInsets = true;
             this.lastReserve = -1;
@@ -684,7 +687,7 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
         this.top = identifier == 0 ? 0 : this.context.getResources().getDimensionPixelSize(identifier);
         int padStart = headerPadStart();
         int padEnd = headerPadEnd();
-        this.header.setPadding(padStart, 0, padEnd, dp(8.0f));
+        this.header.setPaddingRelative(padStart, 0, padEnd, dp(8.0f));
         this.header.setLayoutParams(new FrameLayout.LayoutParams(-1, headerHeight(), 48));
         FrameLayout.LayoutParams layoutParams = new FrameLayout.LayoutParams(-2, expandedClockHeight(), 8388659);
         layoutParams.setMarginStart(padStart);
@@ -1508,12 +1511,15 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
                     this.lastHeaderPadEnd = padEndNow;
                     int hdrH = headerHeight();
                     int expH = expandedHeight(hdrH);
-                    this.header.setPadding(padStartNow + iMax2, 0, padEndNow + iMax3, dp(8.0f));
+                    boolean rtl = this.frame.getLayoutDirection() == 1;
+                    int padLeft = (rtl ? padEndNow : padStartNow) + iMax2;
+                    int padRight = (rtl ? padStartNow : padEndNow) + iMax3;
+                    this.header.setPadding(padLeft, 0, padRight, dp(8.0f));
                     FrameLayout.LayoutParams layoutParams = (FrameLayout.LayoutParams) this.header.getLayoutParams();
                     layoutParams.height = hdrH;
                     this.header.setLayoutParams(layoutParams);
                     FrameLayout.LayoutParams layoutParams2 = (FrameLayout.LayoutParams) this.expandedClock.getLayoutParams();
-                    if (this.frame.getLayoutDirection() == 1) {
+                    if (rtl) {
                         iMax2 = iMax3;
                     }
                     layoutParams2.setMarginStart(padStartNow + iMax2);

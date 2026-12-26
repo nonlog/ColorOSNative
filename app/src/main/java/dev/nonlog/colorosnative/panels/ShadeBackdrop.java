@@ -34,6 +34,8 @@ public final class ShadeBackdrop implements View.OnAttachStateChangeListener {
     private Method onBlurApplied;
     private int paintedColor;
     private int paletteUiMode = -1;
+    private int paletteMonetSeed = 0;
+    private long lastMonetCheckMs = 0L;
     private int paletteDensityDpi = -1;
     private boolean paletteHasBlur;
     private int panelColor;
@@ -589,11 +591,18 @@ public final class ShadeBackdrop implements View.OnAttachStateChangeListener {
         }
         boolean zBooleanValue = ((Boolean) this.blurSupported.invoke(this.scrim, Reflect.EMPTY_ARGS)).booleanValue();
         Configuration configuration = this.behind.getResources().getConfiguration();
-        if (this.paletteHasBlur != zBooleanValue || configuration.uiMode != this.paletteUiMode || configuration.densityDpi != this.paletteDensityDpi) {
+        long nowMs = android.os.SystemClock.uptimeMillis();
+        boolean seedCheckDue = nowMs - this.lastMonetCheckMs >= 1500L;
+        int liveSeed = seedCheckDue ? this.behind.getContext().getColor(android.R.color.system_accent1_500) : this.paletteMonetSeed;
+        if (seedCheckDue) {
+            this.lastMonetCheckMs = nowMs;
+        }
+        if (this.paletteHasBlur != zBooleanValue || configuration.uiMode != this.paletteUiMode || configuration.densityDpi != this.paletteDensityDpi || liveSeed != this.paletteMonetSeed) {
             this.panelColor = AospPanelsBridge.resolveShadeBackdropColor(this.behind.getContext(), zBooleanValue);
             this.paletteUiMode = configuration.uiMode;
             this.paletteDensityDpi = configuration.densityDpi;
             this.paletteHasBlur = zBooleanValue;
+            this.paletteMonetSeed = liveSeed;
         }
         this.lastTintExpansion = tintExp;
         applyTint(tintExp);

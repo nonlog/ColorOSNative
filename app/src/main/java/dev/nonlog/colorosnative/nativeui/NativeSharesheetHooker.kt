@@ -261,8 +261,9 @@ internal object NativeSharesheetHooker {
                 if (v?.parent is LinearLayout) return v.parent as LinearLayout
             }
         }
-        // Fallback: android.R.id.datetime is the sticky content preview container in OP12 ChooserActivity
-        val sticky = root.findViewById<View>(android.R.id.datetime)
+        // Fallback: android:id/datetime is the sticky content preview container in OP12 ChooserActivity
+        val dtId = res.getIdentifier("datetime", "id", "android")
+        val sticky = if (dtId != 0) root.findViewById<View>(dtId) else null
         if (sticky is LinearLayout) return sticky
         if (sticky?.parent is LinearLayout) return sticky.parent as LinearLayout
         return null
