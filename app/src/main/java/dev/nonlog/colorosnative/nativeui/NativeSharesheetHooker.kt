@@ -343,17 +343,25 @@ internal object NativeSharesheetHooker {
 
     private fun ensureDragHandle(sheet: LinearLayout, palette: M3SheetPalette) {
         val existing = sheet.findViewWithTag<View>(DRAG_HANDLE_TAG)
-        val handle = existing ?: View(sheet.context).apply {
-            tag = DRAG_HANDLE_TAG
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            val lp = LinearLayout.LayoutParams(dp(sheet, 64f), dp(sheet, 4f)).apply {
-                gravity = Gravity.CENTER_HORIZONTAL
-                topMargin = dp(sheet, 8f)
-                bottomMargin = dp(sheet, 8f)
+        val container: FrameLayout = if (existing is FrameLayout) {
+            existing
+        } else {
+            // Remove any legacy bare View drag handle if present
+            if (existing != null) sheet.removeView(existing)
+            val bar = View(sheet.context).apply {
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             }
-            sheet.addView(this, 0, lp)
+            val barLp = FrameLayout.LayoutParams(dp(sheet, 64f), dp(sheet, 4f), Gravity.CENTER)
+            FrameLayout(sheet.context).apply {
+                tag = DRAG_HANDLE_TAG
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                setPadding(0, dp(sheet, 10f), 0, dp(sheet, 4f))
+                addView(bar, barLp)
+                sheet.addView(this, 0, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            }
         }
-        handle.background = GradientDrawable().apply {
+        val bar = container.getChildAt(0) ?: return
+        bar.background = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = dp(sheet, 999f).toFloat()
             setColor(palette.outline)

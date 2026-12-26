@@ -777,6 +777,36 @@ internal object NativeClipboardHooker {
                 count++
             }
 
+            overlayViewCls.declaredMethods.firstOrNull { it.name == "setInsets" && it.parameterCount == 2 }?.let { m ->
+                deoptimizeSafe(m)
+                ModuleRuntime.hookFast("clipboard:cos17-view-insets-expand", m, XposedInterface.Hooker { chain ->
+                    val res = chain.proceed()
+                    val v = chain.thisObject as? ViewGroup
+                    val insets = chain.getArg(0) as? WindowInsets
+                    if (v != null && insets != null && enabled() && insets.getInsets(WindowInsets.Type.ime()).bottom <= 0) {
+                        val minTab = v.findViewWithTag<View>(MINIMIZED_PREVIEW_TAG)
+                        if (minTab != null && minTab.visibility == View.VISIBLE) {
+                            val ctrl = activeControllers[v]?.get()
+                            if (ctrl != null) {
+                                runCatching {
+                                    val cCls = ctrl.javaClass
+                                    val fMin = cCls.getDeclaredField("mIsMinimized").apply { isAccessible = true }
+                                    if (fMin.getBoolean(ctrl)) {
+                                        fMin.setBoolean(ctrl, false)
+                                        minTab.visibility = View.GONE
+                                        val mExp = cCls.declaredMethods.firstOrNull { it.name == "setExpandedView" && it.parameterCount == 1 }?.apply { isAccessible = true }
+                                        val mAnim = cCls.declaredMethods.firstOrNull { it.name == "animateIn" && it.parameterCount == 0 }?.apply { isAccessible = true }
+                                        mExp?.invoke(ctrl, Runnable { runCatching { mAnim?.invoke(ctrl) } })
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    res
+                })
+                count++
+            }
+
             overlayViewCls.declaredMethods.firstOrNull { it.name == "setRemoteCopyVisibility" && it.parameterCount == 1 }?.let { m ->
                 deoptimizeSafe(m)
                 ModuleRuntime.hookFast("clipboard:cos17-remote-copy-vis", m, XposedInterface.Hooker { chain ->
