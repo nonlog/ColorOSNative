@@ -4137,7 +4137,7 @@ object AospPanelsBridge {
     @JvmStatic
     fun isMidQsExpansion(): Boolean {
         val f = currentQsExpansionFraction()
-        return f > 0.04f && f < 0.94f
+        return f > 0.04f && f < 0.98f
     }
 
     @JvmStatic
