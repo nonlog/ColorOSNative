@@ -4151,6 +4151,9 @@ object AospPanelsBridge {
     @JvmStatic
     fun shouldSuppressNotificationStackDraw(): Boolean {
         if (!isCombinedQsEnabled()) return false
+        // Keep the OEM NSSL alpha animation alive during an interactive pull. Suppressing
+        // dispatchDraw here turns the final card frame into a whole-stack hard cut.
+        if (isShadePullingDown()) return false
         if (shadeFullQsOrEditing) return true
         if (shadeSplitLayoutActive) return false
         if (currentQsExpansion >= 0.98f || fullQsExitActive) return true
