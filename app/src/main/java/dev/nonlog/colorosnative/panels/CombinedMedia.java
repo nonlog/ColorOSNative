@@ -2,6 +2,7 @@ package dev.nonlog.colorosnative.panels;
 
 import android.content.Context;
 import android.content.res.Resources;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.Icon;
 import android.os.Handler;
 import android.os.Looper;
@@ -52,7 +53,12 @@ final class CombinedMedia {
     private volatile String cachedTransportPkg;
     private int cachedPlayContainerId;
     private int cachedPauseContainerId;
+    private int cachedPrevContainerId;
+    private int cachedNextContainerId;
     private int cachedPlayButtonId;
+    private int cachedPauseButtonId;
+    private int cachedPrevButtonId;
+    private int cachedNextButtonId;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final MediaEntryBridge entries = new MediaEntryBridge();
     private final Runnable refresh = new Runnable() {
@@ -400,8 +406,16 @@ final class CombinedMedia {
         Class<?> clsType6 = this.runtime.type("com.android.systemui.media.remedia.shared.model.MediaSessionState");
         Class<?> clsType7 = this.runtime.type("kotlin.jvm.functions.Function0");
         Method declaredMethod = this.runtime.type("com.android.systemui.media.remedia.domain.interactor.MediaInteractorImpl").getDeclaredMethod("getMediaActionModel", clsType, Integer.class);
+        final Method getActionIcon = clsType.getMethod("getIcon", new Class[0]);
+        final Method setActionIcon = clsType.getMethod("setIcon", Drawable.class);
         final Method method = clsType.getMethod("getMediaActionEx", new Class[0]);
         final Method method2 = method.getReturnType().getMethod("getIcon", new Class[0]);
+        Method getAodIconMethod = null;
+        try {
+            getAodIconMethod = method.getReturnType().getMethod("getIconForAod", new Class[0]);
+        } catch (NoSuchMethodException unused) {
+        }
+        final Method getActionAodIcon = getAodIconMethod;
         final Method method3 = clsType2.getMethod("getIcon", new Class[0]);
         Method declaredMethod2 = cls.getDeclaredMethod("PlayPauseAction-Y0xEhic", this.runtime.type("com.android.compose.animation.scene.ContentScope"), clsType5, Long.TYPE, Long.TYPE, this.runtime.type("kotlin.jvm.functions.Function1"), this.runtime.type("androidx.compose.ui.Modifier"), cls2, Integer.TYPE);
         final Method method4 = clsType5.getMethod("getIcon", new Class[0]);
@@ -413,7 +427,7 @@ final class CombinedMedia {
         final Map mapSynchronizedMap = Collections.synchronizedMap(new WeakHashMap());
         this.runtime.module.hook(declaredMethod).setId("native-panels:media-action-source").intercept(new XposedInterface.Hooker() {
             public final Object intercept(XposedInterface.Chain chain) throws Throwable {
-                return CombinedMedia.lambda$installTransportGlyph$6(clsType2, method, method2, mapSynchronizedMap, method3, chain);
+                return lambda$installTransportGlyph$6(clsType2, getActionIcon, setActionIcon, method, method2, getActionAodIcon, mapSynchronizedMap, method3, chain);
             }
         });
         this.runtime.module.hook(declaredMethod2).setId("native-panels:qs-transport-glyph").intercept(new XposedInterface.Hooker() {
@@ -423,16 +437,99 @@ final class CombinedMedia {
         });
     }
 
-    static /* synthetic */ Object lambda$installTransportGlyph$6(Class cls, Method method, Method method2, Map map, Method method3, XposedInterface.Chain chain) throws Throwable {
-        Object objProceed = chain.proceed();
-        if (cls.isInstance(objProceed)) {
-            Object objInvoke = method.invoke(chain.getArg(0), Reflect.EMPTY_ARGS);
-            Icon icon = objInvoke == null ? null : (Icon) method2.invoke(objInvoke, Reflect.EMPTY_ARGS);
-            if (icon != null && icon.getType() == 2) {
-                int resId = icon.getResId();
-                if (resId > 0 && (resId >>> 24) != 0 && (resId >>> 24) != 0xff) {
-                    map.put(method3.invoke(objProceed, Reflect.EMPTY_ARGS), icon);
+    private void ensureTransportResourceIds(Context context) {
+        String packageName = context.getPackageName();
+        if (packageName.equals(this.cachedTransportPkg)) {
+            return;
+        }
+        Resources resources = context.getResources();
+        int playId = resources.getIdentifier("qs_media_container_action_play", "drawable", packageName);
+        if (playId == 0) {
+            playId = resources.getIdentifier("qs_media_container_action_play", "id", packageName);
+        }
+        int pauseId = resources.getIdentifier("qs_media_container_action_pause", "drawable", packageName);
+        if (pauseId == 0) {
+            pauseId = resources.getIdentifier("qs_media_container_action_pause", "id", packageName);
+        }
+        this.cachedPlayContainerId = playId;
+        this.cachedPauseContainerId = pauseId;
+        this.cachedPrevContainerId = resources.getIdentifier("qs_media_container_action_pre", "drawable", packageName);
+        this.cachedNextContainerId = resources.getIdentifier("qs_media_container_action_after", "drawable", packageName);
+        this.cachedPlayButtonId = resources.getIdentifier("ic_media_play_button", "drawable", packageName);
+        this.cachedPauseButtonId = resources.getIdentifier("ic_media_pause_button", "drawable", packageName);
+        this.cachedPrevButtonId = resources.getIdentifier("ic_media_prev", "drawable", packageName);
+        this.cachedNextButtonId = resources.getIdentifier("ic_media_next", "drawable", packageName);
+        this.cachedTransportPkg = packageName;
+    }
+
+    private Drawable resolveOplusStandardActionDrawable(Context context, Icon exIcon, Drawable aodIcon) {
+        if (context == null) {
+            return aodIcon;
+        }
+        if (exIcon != null && exIcon.getType() == 2) {
+            int resId = exIcon.getResId();
+            if (resId > 0 && (resId >>> 24) != 0 && (resId >>> 24) != 0xff && context.getPackageName().equals(exIcon.getResPackage())) {
+                ensureTransportResourceIds(context);
+                int aospId = 0;
+                if (resId == this.cachedPrevContainerId) {
+                    aospId = this.cachedPrevButtonId;
+                } else if (resId == this.cachedNextContainerId) {
+                    aospId = this.cachedNextButtonId;
+                } else if (resId == this.cachedPlayContainerId) {
+                    aospId = this.cachedPlayButtonId;
+                } else if (resId == this.cachedPauseContainerId) {
+                    aospId = this.cachedPauseButtonId;
                 }
+                if (aospId != 0) {
+                    try {
+                        Drawable d = context.getDrawable(aospId);
+                        if (d != null) {
+                            return d;
+                        }
+                    } catch (Resources.NotFoundException unused) {
+                    }
+                }
+            }
+        }
+        if (exIcon != null) {
+            try {
+                Drawable loaded = exIcon.loadDrawable(context);
+                if (loaded != null) {
+                    return loaded;
+                }
+            } catch (Throwable unused) {
+            }
+        }
+        return aodIcon;
+    }
+
+    private Object lambda$installTransportGlyph$6(Class<?> cls, Method getActionIcon, Method setActionIcon, Method method, Method method2, Method getActionAodIcon, Map map, Method method3, XposedInterface.Chain chain) throws Throwable {
+        Object mediaAction = chain.getArg(0);
+        Object actionEx = null;
+        Icon exIcon = null;
+        if (mediaAction != null) {
+            actionEx = method.invoke(mediaAction, Reflect.EMPTY_ARGS);
+            exIcon = actionEx == null ? null : (Icon) method2.invoke(actionEx, Reflect.EMPTY_ARGS);
+            // ColorOS OplusMediaDataManagerStrategy creates standard prev/next/play/pause MediaActions
+            // with MediaAction.icon == null and stores the icon in OplusMediaActionEx.icon instead.
+            // AOSP MediaInteractorImpl.getMediaActionModel() returns MediaActionModel.None when
+            // MediaAction.icon == null, causing Compose MediaKt.Navigation to drop Prev/Next buttons.
+            if (AospPanelsBridge.isPanelFeatureEnabled("media") && getActionIcon.invoke(mediaAction, Reflect.EMPTY_ARGS) == null && actionEx != null) {
+                Drawable aodIcon = getActionAodIcon == null ? null : (Drawable) getActionAodIcon.invoke(actionEx, Reflect.EMPTY_ARGS);
+                if (exIcon != null || aodIcon != null) {
+                    Context ctx = AospPanelsBridge.hostApplicationContext();
+                    Drawable resolved = resolveOplusStandardActionDrawable(ctx, exIcon, aodIcon);
+                    if (resolved != null) {
+                        setActionIcon.invoke(mediaAction, resolved);
+                    }
+                }
+            }
+        }
+        Object objProceed = chain.proceed();
+        if (cls.isInstance(objProceed) && exIcon != null && exIcon.getType() == 2) {
+            int resId = exIcon.getResId();
+            if (resId > 0 && (resId >>> 24) != 0 && (resId >>> 24) != 0xff) {
+                map.put(method3.invoke(objProceed, Reflect.EMPTY_ARGS), exIcon);
             }
         }
         return objProceed;
@@ -460,20 +557,7 @@ final class CombinedMedia {
         }
         Resources resources = context.getResources();
         try {
-            if (!packageName.equals(this.cachedTransportPkg)) {
-                int playId = resources.getIdentifier("qs_media_container_action_play", "drawable", packageName);
-                if (playId == 0) {
-                    playId = resources.getIdentifier("qs_media_container_action_play", "id", packageName);
-                }
-                int pauseId = resources.getIdentifier("qs_media_container_action_pause", "drawable", packageName);
-                if (pauseId == 0) {
-                    pauseId = resources.getIdentifier("qs_media_container_action_pause", "id", packageName);
-                }
-                this.cachedPlayContainerId = playId;
-                this.cachedPauseContainerId = pauseId;
-                this.cachedPlayButtonId = resources.getIdentifier("ic_media_play_button", "drawable", packageName);
-                this.cachedTransportPkg = packageName;
-            }
+            ensureTransportResourceIds(context);
             boolean matchesContainer;
             if (this.cachedPlayContainerId != 0 || this.cachedPauseContainerId != 0) {
                 matchesContainer = (iconResId == this.cachedPlayContainerId || iconResId == this.cachedPauseContainerId);

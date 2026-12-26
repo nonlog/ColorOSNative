@@ -741,6 +741,8 @@ object AospPanelsBridge {
     )
 
     private val cardTouchStates = Collections.synchronizedMap(WeakHashMap<View, CardTouchState>())
+    private val rowCardRipples = Collections.synchronizedMap(WeakHashMap<View, RippleDrawable>())
+    private val rowRippleSuppressUntilMs = Collections.synchronizedMap(WeakHashMap<View, Long>())
     private val ownedCardShapes = Collections.synchronizedMap(WeakHashMap<View, OwnedCardShape>())
     private val rippleMaskCache = WeakHashMap<RippleDrawable, GradientDrawable>()
     private val configuredRipples = Collections.synchronizedMap(WeakHashMap<RippleDrawable, Int>())
@@ -3231,6 +3233,22 @@ object AospPanelsBridge {
             ripple.setColor(if (isDark) RIPPLE_CSL_DARK else RIPPLE_CSL_LIGHT)
             configuredRipples[ripple] = rippleColor
         }
+        if (rowCardRipples[row] !== ripple) {
+            rowCardRipples[row] = ripple
+        }
+
+        val suppressedUntil = rowRippleSuppressUntilMs[row]
+        if (suppressedUntil != null) {
+            if (SystemClock.uptimeMillis() < suppressedUntil) {
+                if (!ripple.state.contentEquals(IDLE_ENABLED_STATE)) {
+                    ripple.state = IDLE_ENABLED_STATE
+                    ripple.jumpToCurrentState()
+                }
+                return
+            } else {
+                rowRippleSuppressUntilMs.remove(row)
+            }
+        }
 
         val touch = cardTouchStates[row]
         if (touch != null && touch.pressed) {
@@ -4802,6 +4820,7 @@ object AospPanelsBridge {
         if (row == null) return
         runCatching {
             clearCardTouchState(row)
+            rowRippleSuppressUntilMs[row] = SystemClock.uptimeMillis() + 320L
             row.isPressed = false
             row.isActivated = false
             row.isHovered = false
@@ -4818,6 +4837,7 @@ object AospPanelsBridge {
                     }
                 }
             }
+            resetDrawable(rowCardRipples[row])
             resetDrawable(row.background)
             resetDrawable(row.foreground)
         }

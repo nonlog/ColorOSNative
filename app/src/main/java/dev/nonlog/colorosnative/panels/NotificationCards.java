@@ -126,6 +126,7 @@ final class NotificationCards {
     private int peakSeams;
     private Method privateLayout;
     private boolean ready;
+    private boolean updatingInDraw;
     private Field removing;
     private Field rowDismissedField;
     private Field rowRemovedField;
@@ -623,6 +624,16 @@ final class NotificationCards {
                     this.shadeRoot.postInvalidateOnAnimation();
                 }
                 Card card2 = this.rows.get(view);
+                if (card2 == null && this.enabled && !this.updatingInDraw) {
+                    this.updatingInDraw = true;
+                    try {
+                        update(this.shadeRoot);
+                    } catch (Throwable ignored) {
+                    } finally {
+                        this.updatingInDraw = false;
+                    }
+                    card2 = this.rows.get(view);
+                }
                 if (card2 != null) {
                     this.boundPasses += JOIN_TOP;
                     this.lastPaint = "transition or restricted";

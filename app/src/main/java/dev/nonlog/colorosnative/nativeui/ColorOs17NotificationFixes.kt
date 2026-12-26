@@ -5852,6 +5852,7 @@ internal object ColorOs17NotificationFixes {
                     var visibleSlot = 0
                     attached?.forEachIndexed { _, c ->
                         val childRow = c as? View ?: return@forEachIndexed
+                        AospPanelsBridge.clearRowTouchAndRipple(childRow)
                         val dismissed = isGroupChildRemovedOrDismissedFlag(childRow)
                         for (lf in LAYOUT_FIELD_NAMES) {
                             val layout = getObjectFieldInHierarchy(childRow, lf)
@@ -5935,6 +5936,7 @@ internal object ColorOs17NotificationFixes {
                         val interChildGapPx = dp(container, 2f).toFloat()
                         attached?.forEachIndexed { idx, c ->
                             val childRow = c as? View ?: return@forEachIndexed
+                            AospPanelsBridge.clearRowTouchAndRipple(childRow)
                             if (physAbortMethodForGroup != null) {
                                 if (kotlin.math.abs(childRow.translationX) < 0.5f && allGroupAnimTags != null) {
                                     for (tag in allGroupAnimTags) {
@@ -6011,6 +6013,11 @@ internal object ColorOs17NotificationFixes {
                             }
                             runCatching { findFieldInHierarchy(childRow.javaClass, "mShowNoBackground")?.setBoolean(childRow, false) }
                             (getObjectFieldInHierarchy(childRow, "mBackgroundNormal") as? View)?.let { cBg ->
+                                AospPanelsBridge.clearRowTouchAndRipple(cBg)
+                                (getObjectFieldInHierarchy(cBg, "mBackground") as? RippleDrawable)?.let { rp ->
+                                    rp.state = EMPTY_INT_ARRAY
+                                    rp.jumpToCurrentState()
+                                }
                                 if (cBg.visibility != View.VISIBLE) cBg.visibility = View.VISIBLE
                                 if (cBg.alpha < 0.99f) cBg.alpha = 1f
                                 runCatching { findFieldInHierarchy(cBg.javaClass, "mDrawableAlpha")?.setInt(cBg, 255) }
@@ -8581,8 +8588,13 @@ internal object ColorOs17NotificationFixes {
                                             val total = attached.size
                                             (uNccGroupHeaderField?.get(container) as? View)?.let { gh ->
                                                 gh.translationZ = (total + 1) * 0.01f
-                                                if (ungroupingSingle && gh.alpha != 0f) {
-                                                    gh.alpha = 0f
+                                                if (ungroupingSingle) {
+                                                    if (gh.alpha != 0f) gh.alpha = 0f
+                                                    if (gh.visibility != View.INVISIBLE) gh.visibility = View.INVISIBLE
+                                                    getObjectFieldInHierarchy(container, "mHeaderViewState")?.let { hvs ->
+                                                        runCatching { findFieldInHierarchy(hvs.javaClass, "mAlpha")?.setFloat(hvs, 0f) }
+                                                        runCatching { findFieldInHierarchy(hvs.javaClass, "hidden")?.setBoolean(hvs, true) }
+                                                    }
                                                 }
                                             }
                                             var curCardY = if (ungroupingSingle) 0f else dp(container, 50f).toFloat()
@@ -8978,6 +8990,7 @@ internal object ColorOs17NotificationFixes {
                     val clsName = child.javaClass.name
                     if (child is Button ||
                         clsName.endsWith("NotificationExpandButton") ||
+                        clsName.contains("ExpandButton", ignoreCase = true) ||
                         clsName.contains("ExpandGroupHeader", ignoreCase = true) ||
                         (child.isClickable && (child is ImageView || (child is TextView && child !is ViewGroup)))
                     ) {
@@ -9000,7 +9013,14 @@ internal object ColorOs17NotificationFixes {
                     val ev = chain.getArg(0) as? MotionEvent
                     if (view != null && ev != null && rowClass.isInstance(view) && AospPanelsBridge.isNotificationCardsEnabled()) {
                         val hitControl = if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
-                            hitsInteractiveChildControl(view, ev.x, ev.y)
+                            val isCollapsedChild = runCatching {
+                                val isChild = cachedPublicMethod(view.javaClass, "isChildInGroup", 0)?.invoke(view) == true
+                                if (!isChild) false else {
+                                    val pRow = cachedPublicMethod(view.javaClass, "getNotificationParent", 0)?.invoke(view) as? View
+                                    pRow != null && cachedPublicMethod(pRow.javaClass, "areChildrenExpanded", 0)?.invoke(pRow) != true
+                                }
+                            }.getOrDefault(false)
+                            isCollapsedChild || hitsInteractiveChildControl(view, ev.x, ev.y)
                         } else {
                             false
                         }
