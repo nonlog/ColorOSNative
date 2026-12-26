@@ -4153,7 +4153,7 @@ object AospPanelsBridge {
         if (!isCombinedQsEnabled()) return false
         if (shadeFullQsOrEditing) return true
         if (shadeSplitLayoutActive) return false
-        if (currentQsExpansion >= 0.94f || fullQsExitActive) return true
+        if (currentQsExpansion >= 0.98f || fullQsExitActive) return true
         return SystemClock.uptimeMillis() < fullQsCollapseSuppressUntilMs
     }
 
