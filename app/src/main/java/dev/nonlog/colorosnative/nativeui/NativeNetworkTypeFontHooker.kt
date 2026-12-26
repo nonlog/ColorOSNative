@@ -300,7 +300,7 @@ internal object NativeNetworkTypeFontHooker {
                     !m.name.startsWith("hashCode") &&
                     !m.name.startsWith("toString") &&
                     !m.name.startsWith("getClass")
-            }
+            }.sortedWith(compareBy<Method>({ it.name }, { it.returnType.name }))
         }
 
         // Direct String getters or nested value object (e.g. DefaultNetworkTypeText -> NetworkTypeTextItem -> Strings)

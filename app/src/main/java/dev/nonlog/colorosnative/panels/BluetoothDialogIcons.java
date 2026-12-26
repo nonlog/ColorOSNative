@@ -3,13 +3,20 @@ package dev.nonlog.colorosnative.panels;
 import android.bluetooth.BluetoothClass;
 import android.bluetooth.BluetoothDevice;
 import android.content.Context;
+import android.content.res.ColorStateList;
+import android.content.res.Configuration;
 import android.content.res.Resources;
 import android.graphics.Bitmap;
+import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.util.Pair;
+import android.view.View;
+import android.widget.Button;
 import io.github.libxposed.api.XposedInterface;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
@@ -55,6 +62,168 @@ final class BluetoothDialogIcons {
             }
         });
         panelRuntime.module.deoptimize(method7);
+        installDialogSurfaceContrastFix(panelRuntime);
+    }
+
+    private static volatile int cachedInactiveSurfaceColorId = -1;
+    private static volatile int cachedInactiveRadiusId = -1;
+    private static volatile int cachedPairNewDeviceId = -1;
+    private static volatile int cachedSeeAllId = -1;
+
+    private static void installDialogSurfaceContrastFix(PanelRuntime panelRuntime) {
+        try {
+            Class<?> holderCls = panelRuntime.type("com.android.systemui.bluetooth.qsdialog.BluetoothDetailsContentManager$Adapter$DeviceItemViewHolder");
+            final Field containerField = Reflect.optionalField(holderCls, "container");
+            if (containerField != null) {
+                for (Method m : holderCls.getDeclaredMethods()) {
+                    if (m.getName().startsWith("bind") && m.getParameterCount() == 1) {
+                        final Field isActiveField = Reflect.optionalField(m.getParameterTypes()[0], "isActive");
+                        panelRuntime.module.hook(m)
+                            .setId("native-panels:bluetooth-dialog-row-surface")
+                            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                            .intercept(new XposedInterface.Hooker() {
+                                public final Object intercept(XposedInterface.Chain chain) throws Throwable {
+                                    Object res = chain.proceed();
+                                    try {
+                                        Object item = chain.getArg(0);
+                                        boolean active = isActiveField != null && item != null && isActiveField.getBoolean(item);
+                                        if (!active) {
+                                            View container = (View) containerField.get(chain.getThisObject());
+                                            if (container != null) {
+                                                applyInactivePillSurface(container);
+                                            }
+                                        }
+                                    } catch (Throwable ignored) {
+                                    }
+                                    return res;
+                                }
+                            });
+                        break;
+                    }
+                }
+            }
+
+            Class<?> delegateCls = panelRuntime.type("com.android.systemui.bluetooth.qsdialog.BluetoothTileDialogDelegate");
+            for (Method m : delegateCls.getDeclaredMethods()) {
+                if ("onCreate".equals(m.getName()) && m.getParameterCount() == 2) {
+                    panelRuntime.module.hook(m)
+                        .setId("native-panels:bluetooth-dialog-action-surface")
+                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                        .intercept(new XposedInterface.Hooker() {
+                            public final Object intercept(XposedInterface.Chain chain) throws Throwable {
+                                Object res = chain.proceed();
+                                try {
+                                    Object dialog = chain.getArg(0);
+                                    if (dialog instanceof android.app.Dialog) {
+                                        View decor = ((android.app.Dialog) dialog).getWindow() != null
+                                            ? ((android.app.Dialog) dialog).getWindow().getDecorView() : null;
+                                        if (decor != null) {
+                                            styleBluetoothDialogActionRows(decor);
+                                        }
+                                    }
+                                } catch (Throwable ignored) {
+                                }
+                                return res;
+                            }
+                        });
+                    break;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static void styleBluetoothDialogActionRows(View root) {
+        Context ctx = root.getContext();
+        Resources res = ctx.getResources();
+        int seeAllId = cachedSeeAllId;
+        if (seeAllId < 0) {
+            seeAllId = res.getIdentifier("see_all_button", "id", "com.android.systemui");
+            cachedSeeAllId = seeAllId;
+        }
+        int pairId = cachedPairNewDeviceId;
+        if (pairId < 0) {
+            pairId = res.getIdentifier("pair_new_device_button", "id", "com.android.systemui");
+            cachedPairNewDeviceId = pairId;
+        }
+        if (seeAllId != 0) {
+            View seeAll = root.findViewById(seeAllId);
+            if (seeAll != null) {
+                applyInactivePillSurface(seeAll);
+            }
+        }
+        if (pairId != 0) {
+            View pairContainer = root.findViewById(pairId);
+            if (pairContainer instanceof android.view.ViewGroup) {
+                android.view.ViewGroup vg = (android.view.ViewGroup) pairContainer;
+                for (int i = 0; i < vg.getChildCount(); i++) {
+                    View child = vg.getChildAt(i);
+                    if (child instanceof Button) {
+                        applyInactivePillSurface(child);
+                    }
+                }
+            } else if (pairContainer != null) {
+                applyInactivePillSurface(pairContainer);
+            }
+        }
+    }
+
+    private static void applyInactivePillSurface(View view) {
+        Context ctx = view.getContext();
+        Resources res = ctx.getResources();
+        boolean isNight = (res.getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+        // ColorOS 17 stripped the solid shape item out of bluetooth_tile_dialog_bg_off.xml (leaving only ripple mask),
+        // making inactive Bluetooth device cards and See All / Pair New Device blend into the #262E2E dialog surface.
+        int fillColor;
+        if (isNight) {
+            fillColor = 0xFF333C3D;
+            int id = cachedInactiveSurfaceColorId;
+            if (id < 0) {
+                id = res.getIdentifier("materialColorSurfaceContainerHighest", "color", "com.android.systemui");
+                cachedInactiveSurfaceColorId = id;
+            }
+            if (id != 0) {
+                try {
+                    int candidate = ctx.getColor(id);
+                    // Ensure clear elevation contrast against Theme.SystemUI.Dialog (#262E2E surfaceBright in dark mode)
+                    if (candidate != 0xFF262E2E) {
+                        fillColor = candidate;
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+        } else {
+            fillColor = 0xFFE9F0F0;
+            try {
+                int id = res.getIdentifier("materialColorSurfaceContainerHigh", "color", "com.android.systemui");
+                if (id != 0) {
+                    fillColor = ctx.getColor(id);
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        float radiusPx = 28f * res.getDisplayMetrics().density;
+        int rId = cachedInactiveRadiusId;
+        if (rId < 0) {
+            rId = res.getIdentifier("settingslib_switch_bar_radius", "dimen", "com.android.systemui");
+            cachedInactiveRadiusId = rId;
+        }
+        if (rId != 0) {
+            try {
+                radiusPx = res.getDimension(rId);
+            } catch (Throwable ignored) {
+            }
+        }
+        GradientDrawable content = new GradientDrawable();
+        content.setShape(GradientDrawable.RECTANGLE);
+        content.setCornerRadius(radiusPx);
+        content.setColor(fillColor);
+        GradientDrawable mask = new GradientDrawable();
+        mask.setShape(GradientDrawable.RECTANGLE);
+        mask.setCornerRadius(radiusPx);
+        mask.setColor(Color.WHITE);
+        int rippleColor = isNight ? 0x26FFFFFF : 0x1A000000;
+        view.setBackground(new RippleDrawable(ColorStateList.valueOf(rippleColor), content, mask));
     }
 
     static /* synthetic */ Object lambda$install$0(ThreadLocal threadLocal, XposedInterface.Chain chain) throws Throwable {

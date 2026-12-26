@@ -678,7 +678,7 @@ internal object NativeClipboardHooker {
                     val lp = runCatching {
                         clpClass?.getConstructor(Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
                             ?.newInstance(tabW, tabH) as? ViewGroup.MarginLayoutParams
-                    }.getOrNull() ?: ViewGroup.MarginLayoutParams(tabW, tabH)
+                    }.getOrNull() ?: FrameLayout.LayoutParams(tabW, tabH, Gravity.START or Gravity.BOTTOM)
                     lp.setMargins(0, 0, 0, dp(overlayView, 16f))
                     lp.marginStart = 0
                     lp.marginEnd = 0
@@ -706,6 +706,7 @@ internal object NativeClipboardHooker {
                         cCls.getDeclaredField("mIsMinimized").apply { isAccessible = true }.setBoolean(ctrl, false)
                         val mExp = cCls.declaredMethods.firstOrNull { it.name == "setExpandedView" && it.parameterCount == 1 }?.apply { isAccessible = true }
                         val mAnim = cCls.declaredMethods.firstOrNull { it.name == "animateIn" && it.parameterCount == 0 }?.apply { isAccessible = true }
+                        tab.animate().cancel()
                         tab.visibility = View.GONE
                         mExp?.invoke(ctrl, Runnable { runCatching { mAnim?.invoke(ctrl) } })
                     }
@@ -738,14 +739,22 @@ internal object NativeClipboardHooker {
                         val minTab = ensureMinimizedPreview(v)
                         if (min) {
                             scrollHost?.visibility = View.GONE
+                            if (scrollHost == null) {
+                                actionContainer?.visibility = View.GONE
+                            }
                             minTab?.let { tab ->
+                                tab.animate().cancel()
                                 tab.alpha = 1f
                                 tab.visibility = View.VISIBLE
                                 tab.translationX = -dp(v, 52f).toFloat()
                                 tab.animate().translationX(0f).setDuration(180L).start()
                             }
                         } else {
-                            minTab?.visibility = View.GONE
+                            minTab?.let { tab ->
+                                tab.animate().cancel()
+                                tab.visibility = View.GONE
+                            }
+                            scrollHost?.visibility = View.VISIBLE
                             applyMarbleOverlayLayoutAndTheme(v)
                         }
                     }
@@ -764,9 +773,15 @@ internal object NativeClipboardHooker {
                             return@Hooker ObjectAnimator.ofFloat(minTab, "alpha", 1f, 0f).apply {
                                 duration = 66L
                                 addListener(object : AnimatorListenerAdapter() {
+                                    private var cancelled = false
+                                    override fun onAnimationCancel(animation: Animator) {
+                                        cancelled = true
+                                    }
                                     override fun onAnimationEnd(animation: Animator) {
-                                        minTab.visibility = View.GONE
-                                        minTab.alpha = 1f
+                                        if (!cancelled) {
+                                            minTab.visibility = View.GONE
+                                            minTab.alpha = 1f
+                                        }
                                     }
                                 })
                             }
@@ -793,6 +808,7 @@ internal object NativeClipboardHooker {
                                     val fMin = cCls.getDeclaredField("mIsMinimized").apply { isAccessible = true }
                                     if (fMin.getBoolean(ctrl)) {
                                         fMin.setBoolean(ctrl, false)
+                                        minTab.animate().cancel()
                                         minTab.visibility = View.GONE
                                         val mExp = cCls.declaredMethods.firstOrNull { it.name == "setExpandedView" && it.parameterCount == 1 }?.apply { isAccessible = true }
                                         val mAnim = cCls.declaredMethods.firstOrNull { it.name == "animateIn" && it.parameterCount == 0 }?.apply { isAccessible = true }
@@ -974,6 +990,26 @@ internal object NativeClipboardHooker {
                     count++
                 }
 
+                val fTimeoutHandler = runCatching { ctrlCls.getDeclaredField("mTimeoutHandler").apply { isAccessible = true } }.getOrNull()
+                fun expandFromMinimized(ctrl: Any, view: ViewGroup) {
+                    runCatching {
+                        if (fIsMinimized?.getBoolean(ctrl) == true) {
+                            fIsMinimized.setBoolean(ctrl, false)
+                            view.findViewWithTag<View>(MINIMIZED_PREVIEW_TAG)?.let { tab ->
+                                tab.animate().cancel()
+                                tab.visibility = View.GONE
+                            }
+                            runCatching {
+                                val th = fTimeoutHandler?.get(ctrl)
+                                th?.javaClass?.methods?.firstOrNull { it.name == "resetTimeout" && it.parameterCount == 0 }?.invoke(th)
+                            }
+                            mSetExpandedView?.invoke(ctrl, Runnable {
+                                runCatching { mAnimateIn?.invoke(ctrl) }
+                            })
+                        }
+                    }
+                }
+
                 ctrlCls.declaredMethods.firstOrNull { it.name == "onInsetsChanged" && it.parameterCount == 2 }?.let { m ->
                     deoptimizeSafe(m)
                     ModuleRuntime.hookFast("clipboard:cos17-ctrl-insets-expand", m, XposedInterface.Hooker { chain ->
@@ -985,16 +1021,10 @@ internal object NativeClipboardHooker {
                                 activeControllers[view] = WeakReference(ctrl)
                             }
                             val insets = chain.getArg(0) as? WindowInsets
-                            val wasMin = runCatching { fIsMinimized?.getBoolean(ctrl) == true }.getOrDefault(false)
-                            if (ctrl != null && insets != null && wasMin &&
+                            if (ctrl != null && view != null && insets != null &&
                                 insets.getInsets(WindowInsets.Type.ime()).bottom <= 0
                             ) {
-                                runCatching {
-                                    fIsMinimized?.setBoolean(ctrl, false)
-                                    mSetExpandedView?.invoke(ctrl, Runnable {
-                                        runCatching { mAnimateIn?.invoke(ctrl) }
-                                    })
-                                }
+                                expandFromMinimized(ctrl, view)
                             }
                         }
                         res
@@ -1002,6 +1032,9 @@ internal object NativeClipboardHooker {
                     count++
                 }
 
+                // Additive ViewTreeObserver listener on ClipboardOverlayView itself (never overwrites any
+                // DecorView OnApplyWindowInsetsListener) so IME dismissal expands reliably even if
+                // ClipboardOverlayWindow's own keyboard tracker misses an async inset transition.
                 ctrlCls.declaredMethods.firstOrNull { it.name == "setClipData" }?.let { m ->
                     deoptimizeSafe(m)
                     ModuleRuntime.hookFast("clipboard:cos17-ctrl-set-clip", m, XposedInterface.Hooker { chain ->
@@ -1010,7 +1043,55 @@ internal object NativeClipboardHooker {
                         if (ctrl != null && view != null) {
                             activeControllers[view] = WeakReference(ctrl)
                         }
-                        chain.proceed()
+                        val res = chain.proceed()
+                        if (enabled() && ctrl != null && view != null &&
+                            runCatching { fIsMinimized?.getBoolean(ctrl) == true }.getOrDefault(false)
+                        ) {
+                            val observerTag = 0x434F5343 // 'COSC'
+                            if (view.getTag(observerTag) == null) {
+                                val cRef = WeakReference(ctrl)
+                                val vRef = WeakReference(view)
+                                val observer = object : android.view.ViewTreeObserver.OnGlobalLayoutListener,
+                                    View.OnAttachStateChangeListener {
+                                    private fun cleanup(target: View?) {
+                                        if (target != null) {
+                                            target.removeOnAttachStateChangeListener(this)
+                                            target.viewTreeObserver.takeIf { it.isAlive }?.removeOnGlobalLayoutListener(this)
+                                            target.setTag(observerTag, null)
+                                        }
+                                    }
+
+                                    override fun onGlobalLayout() {
+                                        val curView = vRef.get()
+                                        val curCtrl = cRef.get()
+                                        if (curView == null || curCtrl == null || !curView.isAttachedToWindow) {
+                                            cleanup(curView)
+                                            return
+                                        }
+                                        val stillMin = runCatching { fIsMinimized?.getBoolean(curCtrl) == true }.getOrDefault(false)
+                                        if (!stillMin) {
+                                            cleanup(curView)
+                                            return
+                                        }
+                                        val wi = curView.rootWindowInsets ?: return
+                                        if (enabled() && wi.getInsets(WindowInsets.Type.ime()).bottom <= 0) {
+                                            cleanup(curView)
+                                            expandFromMinimized(curCtrl, curView)
+                                        }
+                                    }
+
+                                    override fun onViewAttachedToWindow(v: View) {}
+
+                                    override fun onViewDetachedFromWindow(v: View) {
+                                        cleanup(v)
+                                    }
+                                }
+                                view.setTag(observerTag, observer)
+                                view.viewTreeObserver.addOnGlobalLayoutListener(observer)
+                                view.addOnAttachStateChangeListener(observer)
+                            }
+                        }
+                        res
                     })
                     count++
                 }

@@ -27,12 +27,57 @@ final class ChannelPanel {
     }
 
     void install() throws Throwable {
-        this.r.module.hook(Reflect.method(this.r.type(MENU), "$r8$lambda$fNxQdPMIg70ELy1_UZZUEDoi9GI", this.r.type("com.android.systemui.statusbar.notification.row.ExpandableNotificationRow"), this.r.type(MENU), Boolean.TYPE, this.r.type("com.oplus.systemui.notification.row.menupanel.OplusNotificationPopupMenuImpl$$ExternalSyntheticLambda0"))).setId("native-panels:notification-channel").setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(new XposedInterface.Hooker() {
-            public final Object intercept(XposedInterface.Chain chain) throws Throwable {
-                return lambda$install$0(chain);
+        Class<?> menuCls = this.r.type(MENU);
+        Class<?> rowCls = this.r.type(ROW + "ExpandableNotificationRow");
+        Method target = Reflect.optionalMethod(menuCls, "tryShowPopupMenu", rowCls, Boolean.TYPE);
+        if (target != null) {
+            this.r.module.hook(target)
+                .setId("native-panels:notification-channel")
+                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .intercept(new XposedInterface.Hooker() {
+                    public final Object intercept(XposedInterface.Chain chain) throws Throwable {
+                        return lambda$install$tryShowPopupMenu(chain);
+                    }
+                });
+            this.r.channelsHook = true;
+            return;
+        }
+        // Fallback for older ColorOS builds that expose a static $r8$lambda$ helper instead of tryShowPopupMenu
+        for (Method m : menuCls.getDeclaredMethods()) {
+            Class<?>[] params = m.getParameterTypes();
+            if (m.getName().startsWith("$r8$lambda$")
+                    && params.length == 4
+                    && params[0] == rowCls
+                    && params[1] == menuCls
+                    && params[2] == Boolean.TYPE) {
+                this.r.module.hook(m)
+                    .setId("native-panels:notification-channel")
+                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .intercept(new XposedInterface.Hooker() {
+                        public final Object intercept(XposedInterface.Chain chain) throws Throwable {
+                            return lambda$install$0(chain);
+                        }
+                    });
+                this.r.channelsHook = true;
+                return;
             }
-        });
-        this.r.channelsHook = true;
+        }
+        throw new NoSuchMethodException("No popup menu entrypoint found on " + MENU);
+    }
+
+    public /* synthetic */ Object lambda$install$tryShowPopupMenu(XposedInterface.Chain chain) throws Throwable {
+        if (!((Boolean) chain.getArg(1)).booleanValue() || !this.r.enabled("channels") || this.r.locked()) {
+            return chain.proceed();
+        }
+        try {
+            if (!show((View) chain.getArg(0))) {
+                return chain.proceed();
+            }
+            return null;
+        } catch (Throwable th) {
+            this.r.failure("channels", th);
+            return chain.proceed();
+        }
     }
 
     public /* synthetic */ Object lambda$install$0(XposedInterface.Chain chain) throws Throwable {

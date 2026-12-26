@@ -289,7 +289,7 @@ final class CombinedQsExpansion {
     private void installLockedDrag(final PanelRuntime panelRuntime, Class<?> cls, final Field field, final Field field2, final Field field3, final Method method) throws ReflectiveOperationException {
         Class<?> clsType = panelRuntime.type("com.oplus.systemui.panelanimation.OplusPanelAnimationExImpl");
         Class<?> clsType2 = panelRuntime.type(clsType.getName() + "$PanelTranslationYValue");
-        Class<?> clsType3 = panelRuntime.type(cls.getName() + "$$ExternalSyntheticLambda10");
+        Class<?> clsType3 = findLockedDragCallback(panelRuntime, cls);
         Method method2 = Reflect.method(clsType2, "updateKeyguardQs", Float.TYPE);
         Method method3 = Reflect.method(clsType, "onTouchMoveForKeyguardQs", Float.TYPE, panelRuntime.type("kotlin.jvm.functions.Function2"));
         panelRuntime.module.hook(method2).setId("native-panels:locked-qs-touch-height").setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(LockscreenQsMotion.dragHook(clsType2, clsType3, cls, new LockscreenQsMotion.DirectDrag() {
@@ -299,6 +299,25 @@ final class CombinedQsExpansion {
             }
         }));
         panelRuntime.module.deoptimize(method3);
+    }
+
+    private static Class<?> findLockedDragCallback(PanelRuntime panelRuntime, Class<?> controllerClass) throws ClassNotFoundException {
+        Class<?> function2 = panelRuntime.type("kotlin.jvm.functions.Function2");
+        String prefix = controllerClass.getName() + "$$ExternalSyntheticLambda";
+        for (int i = 0; i < 64; i++) {
+            try {
+                Class<?> candidate = Class.forName(prefix + i, false, panelRuntime.loader);
+                if (!function2.isAssignableFrom(candidate)) {
+                    continue;
+                }
+                Field f0 = candidate.getDeclaredField("f$0");
+                if (f0.getType() == controllerClass) {
+                    return candidate;
+                }
+            } catch (ClassNotFoundException | NoSuchFieldException ignored) {
+            }
+        }
+        throw new ClassNotFoundException("No Function2 synthetic drag callback for " + controllerClass.getName());
     }
 
     static /* synthetic */ boolean lambda$installLockedDrag$3(Field field, Field field2, PanelRuntime panelRuntime, Field field3, Method method, Object obj) throws Throwable {

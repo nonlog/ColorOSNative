@@ -1785,54 +1785,57 @@ internal object NativeSettingsHooker {
                                     )
                                 }.getOrDefault(if (night) 0xFF323637.toInt() else 0xFFE0E3E4.toInt())
 
-                            val alphaMul = if (v.isEnabled) 1f else 0.45f
-                            val density = ctx.resources.displayMetrics.density
-                            val availW = (v.width - v.paddingLeft - v.paddingRight).coerceAtLeast(1).toFloat()
-                            val availH = (v.height - v.paddingTop - v.paddingBottom).coerceAtLeast(1).toFloat()
-                            val fitScale = minOf(1f, availW / (52f * density), availH / (32f * density)).coerceAtLeast(0.5f)
-                            val trackW = 52f * density * fitScale
-                            val trackH = 32f * density * fitScale
-                            val strokeW = 2f * density * fitScale
-                            val cxCenter = v.width * 0.5f
-                            val cyCenter = v.height * 0.5f
-                            val left = cxCenter - trackW * 0.5f
-                            val top = cyCenter - trackH * 0.5f
-                            st.trackRect.set(left, top, left + trackW, top + trackH)
+                            // Run inside runCatching so a transient ColorOS view/state issue never crashes SystemUI/Settings onDraw
+                            runCatching {
+                                val alphaMul = if (v.isEnabled) 1f else 0.45f
+                                val density = ctx.resources.displayMetrics.density
+                                val availW = (v.width - v.paddingLeft - v.paddingRight).coerceAtLeast(1).toFloat()
+                                val availH = (v.height - v.paddingTop - v.paddingBottom).coerceAtLeast(1).toFloat()
+                                val fitScale = minOf(1f, availW / (52f * density), availH / (32f * density)).coerceAtLeast(0.5f)
+                                val trackW = 52f * density * fitScale
+                                val trackH = 32f * density * fitScale
+                                val strokeW = 2f * density * fitScale
+                                val cxCenter = v.width * 0.5f
+                                val cyCenter = v.height * 0.5f
+                                val left = cxCenter - trackW * 0.5f
+                                val top = cyCenter - trackH * 0.5f
+                                st.trackRect.set(left, top, left + trackW, top + trackH)
 
-                            val isRtl = v.layoutDirection == View.LAYOUT_DIRECTION_RTL
-                            val p = if (isRtl) (1f - st.progress) else st.progress
-                            val animP = st.progress
-                            val trackFill = mulAlpha(blendArgb(trackOff, primary, animP), alphaMul)
-                            st.paint.style = Paint.Style.FILL
-                            st.paint.color = trackFill
-                            canvas.drawRoundRect(st.trackRect, trackH * 0.5f, trackH * 0.5f, st.paint)
+                                val isRtl = v.layoutDirection == View.LAYOUT_DIRECTION_RTL
+                                val p = if (isRtl) (1f - st.progress) else st.progress
+                                val animP = st.progress
+                                val trackFill = mulAlpha(blendArgb(trackOff, primary, animP), alphaMul)
+                                st.paint.style = Paint.Style.FILL
+                                st.paint.color = trackFill
+                                canvas.drawRoundRect(st.trackRect, trackH * 0.5f, trackH * 0.5f, st.paint)
 
-                            if (animP < 0.99f) {
-                                st.paint.style = Paint.Style.STROKE
-                                st.paint.strokeWidth = strokeW
-                                st.paint.color = mulAlpha(outline, alphaMul * (1f - animP))
-                                st.trackRect.inset(strokeW * 0.5f, strokeW * 0.5f)
-                                canvas.drawRoundRect(st.trackRect, (trackH - strokeW) * 0.5f, (trackH - strokeW) * 0.5f, st.paint)
-                            }
+                                if (animP < 0.99f) {
+                                    st.paint.style = Paint.Style.STROKE
+                                    st.paint.strokeWidth = strokeW
+                                    st.paint.color = mulAlpha(outline, alphaMul * (1f - animP))
+                                    st.trackRect.inset(strokeW * 0.5f, strokeW * 0.5f)
+                                    canvas.drawRoundRect(st.trackRect, (trackH - strokeW) * 0.5f, (trackH - strokeW) * 0.5f, st.paint)
+                                }
 
-                            val thumbSize = (16f + 8f * animP) * density * fitScale
-                            val minThumbX = left + 16f * density * fitScale
-                            val maxThumbX = left + trackW - 16f * density * fitScale
-                            val thumbCx = minThumbX + (maxThumbX - minThumbX) * p
-                            st.paint.style = Paint.Style.FILL
-                            st.paint.color = mulAlpha(blendArgb(outline, onPrimary, animP), alphaMul)
-                            canvas.drawCircle(thumbCx, cyCenter, thumbSize * 0.5f, st.paint)
+                                val thumbSize = (16f + 8f * animP) * density * fitScale
+                                val minThumbX = left + 16f * density * fitScale
+                                val maxThumbX = left + trackW - 16f * density * fitScale
+                                val thumbCx = minThumbX + (maxThumbX - minThumbX) * p
+                                st.paint.style = Paint.Style.FILL
+                                st.paint.color = mulAlpha(blendArgb(outline, onPrimary, animP), alphaMul)
+                                canvas.drawCircle(thumbCx, cyCenter, thumbSize * 0.5f, st.paint)
 
-                            if (animP > 0.35f) {
-                                val checkAlpha = ((animP - 0.35f) / 0.65f).coerceIn(0f, 1f) * alphaMul
-                                val r = 5.2f * density * fitScale
-                                st.checkPath.reset()
-                                st.checkPath.moveTo(thumbCx - r * 0.85f, cyCenter + r * 0.05f)
-                                st.checkPath.lineTo(thumbCx - r * 0.2f, cyCenter + r * 0.7f)
-                                st.checkPath.lineTo(thumbCx + r * 0.95f, cyCenter - r * 0.55f)
-                                st.checkPaint.strokeWidth = 2.0f * density * fitScale
-                                st.checkPaint.color = mulAlpha(onPrimaryContainer, checkAlpha)
-                                canvas.drawPath(st.checkPath, st.checkPaint)
+                                if (animP > 0.35f) {
+                                    val checkAlpha = ((animP - 0.35f) / 0.65f).coerceIn(0f, 1f) * alphaMul
+                                    val r = 5.2f * density * fitScale
+                                    st.checkPath.reset()
+                                    st.checkPath.moveTo(thumbCx - r * 0.85f, cyCenter + r * 0.05f)
+                                    st.checkPath.lineTo(thumbCx - r * 0.2f, cyCenter + r * 0.7f)
+                                    st.checkPath.lineTo(thumbCx + r * 0.95f, cyCenter - r * 0.55f)
+                                    st.checkPaint.strokeWidth = 2.0f * density * fitScale
+                                    st.checkPaint.color = mulAlpha(onPrimaryContainer, checkAlpha)
+                                    canvas.drawPath(st.checkPath, st.checkPaint)
+                                }
                             }
                             null
                         },

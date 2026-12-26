@@ -404,6 +404,42 @@ internal object NativeSharesheetHooker {
                         rowParent.layoutParams = mlp
                     }
                 }
+                // Collapse the headline row completely when both headline & metadata are empty/invisible
+                // so it never leaves a ~32dp dead gap between the 64x4dp drag handle and preview card.
+                val hasHeadline = headlineTv != null && headlineTv.visibility == View.VISIBLE && !headlineTv.text.isNullOrBlank()
+                val hasMeta = metadataTv != null && metadataTv.visibility == View.VISIBLE && !metadataTv.text.isNullOrBlank()
+                if (!hasHeadline && !hasMeta) {
+                    rowParent.visibility = View.GONE
+                } else {
+                    rowParent.visibility = View.VISIBLE
+                }
+            }
+        }
+        val headlineContainerId = resolverId(ctx, "chooser_headline_row_container")
+        if (headlineContainerId != 0) {
+            content.findViewById<View>(headlineContainerId)?.let { container ->
+                container.minimumHeight = 0
+                if (container.paddingTop != 0) {
+                    container.setPadding(container.paddingLeft, 0, container.paddingRight, container.paddingBottom)
+                }
+                (container.layoutParams as? ViewGroup.MarginLayoutParams)?.let { mlp ->
+                    if (mlp.topMargin != 0) {
+                        mlp.topMargin = 0
+                        container.layoutParams = mlp
+                    }
+                }
+            }
+        }
+        val scrollableId = resolverId(ctx, "chooser_scrollable_container")
+        if (scrollableId != 0) {
+            content.findViewById<View>(scrollableId)?.let { scroller ->
+                (scroller.layoutParams as? ViewGroup.MarginLayoutParams)?.let { mlp ->
+                    val targetTop = dp(scroller, 6f)
+                    if (mlp.topMargin != targetTop) {
+                        mlp.topMargin = targetTop
+                        scroller.layoutParams = mlp
+                    }
+                }
             }
         }
         if (headlineTv != null) {
@@ -519,7 +555,8 @@ internal object NativeSharesheetHooker {
         val imgId = resolverId(ctx, "image_view")
         val resTextId = resolverId(ctx, "content_preview_text")
         val imgView = if (imgId != 0) content.findViewById<View>(imgId) else null
-        val mixTextView = if (resTextId != 0) content.findViewById<TextView>(resTextId) else null
+        val mixTextView = (if (resTextId != 0) content.findViewById<TextView>(resTextId) else null)
+            ?: (if (previewTextId != 0) content.findViewById<TextView>(previewTextId) else null)
         if (imgView != null && mixTextView != null && imgView.parent === mixTextView.parent) {
             (imgView.parent as? View)?.let { applyCardBg(it) }
             mixTextView.setTextColor(palette.onSurfaceVariant)
@@ -528,7 +565,8 @@ internal object NativeSharesheetHooker {
 
         // 4. Collapse empty action row wrapper so it leaves zero 24dp dead vertical gap
         val actionRowLayoutId = resolverId(ctx, "chooser_action_row_layout")
-        val actionRowId = frameworkId(ctx, "chooser_action_row")
+        val actionRowId = frameworkId(ctx, "chooser_action_row").takeIf { it != 0 }
+            ?: resolverId(ctx, "chooser_action_row")
         val actionRowLayout = if (actionRowLayoutId != 0) content.findViewById<View>(actionRowLayoutId) else null
         val actionRow = if (actionRowId != 0) content.findViewById<ViewGroup>(actionRowId) else null
         if (actionRowLayout != null && actionRow != null) {
