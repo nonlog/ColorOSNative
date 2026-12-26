@@ -7443,6 +7443,17 @@ internal object ColorOs17NotificationFixes {
 
             fun styleSmartChip(btn: Button) {
                 if (!AospPanelsBridge.isNotificationCardsEnabled()) return
+                // Preserve ROM's contrast-computed colors on colorized notifications
+                var p: View? = btn.parent as? View
+                var depth = 0
+                while (p != null && depth < 14) {
+                    if (p.javaClass.name.endsWith("ExpandableNotificationRow")) {
+                        if (isNotificationColorized(p)) return
+                        break
+                    }
+                    p = p.parent as? View
+                    depth++
+                }
                 val ctx = btn.context
                 val liveCtx = ctx.applicationContext ?: ctx
                 val isDark = (liveCtx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
@@ -11641,7 +11652,8 @@ internal object ColorOs17NotificationFixes {
                     for (id in ids.footerIds) {
                         val btn = (if (id != 0) footer.findViewById<View>(id) else null) ?: continue
                         if (btn.clipToOutline) btn.clipToOutline = false
-                        if (styledFooterButtons[btn] == styleKey && btn.background is RippleDrawable) continue
+                        val curRipple = btn.background as? RippleDrawable
+                        if (styledFooterButtons[btn] == styleKey && curRipple != null && curRipple.numberOfLayers > 0 && curRipple.getDrawable(0) is PillGradientDrawable) continue
                         val isIconPill = id == ids.historyButton || id == ids.settingsButton ||
                             (btn is TextView && btn.text.isNullOrEmpty())
                         val prePadStart = btn.paddingStart

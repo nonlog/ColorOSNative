@@ -254,6 +254,18 @@ class LiveVerifyReceiver : BroadcastReceiver() {
                 val text = intent.getStringExtra("text") ?: "ColorOSNative M3 Clipboard Minimized Tab Test"
                 cm?.setPrimaryClip(android.content.ClipData.newPlainText("verify", text))
             }
+            "share_test" -> {
+                val url = intent.getStringExtra("text") ?: "https://t3os.dev/"
+                val send = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_TEXT, url)
+                    putExtra(Intent.EXTRA_TITLE, "t3os is not for you")
+                }
+                val chooser = Intent.createChooser(send, "Share link").apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(chooser)
+            }
             "clear" -> {
                 nm.cancel(ID_LIVE)
                 nm.cancel(ID_HUN)
