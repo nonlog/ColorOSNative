@@ -17,6 +17,7 @@ import dev.nonlog.colorosnative.nativeui.NativeNetworkTypeFontHooker
 import dev.nonlog.colorosnative.nativeui.NativeNotifyIconHooker
 import dev.nonlog.colorosnative.nativeui.NativePowerMenuHooker
 import dev.nonlog.colorosnative.nativeui.NativeSettingsHooker
+import dev.nonlog.colorosnative.nativeui.NativeSharesheetHooker
 import dev.nonlog.colorosnative.nativeui.NativeStatusBarClockFontHooker
 import dev.nonlog.colorosnative.nativeui.NativeStatusBarIconsHooker
 import io.github.libxposed.api.XposedModule

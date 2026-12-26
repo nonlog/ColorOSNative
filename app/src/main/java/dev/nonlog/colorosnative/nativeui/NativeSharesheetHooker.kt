@@ -108,7 +108,7 @@ internal object NativeSharesheetHooker {
     fun hook(loader: ClassLoader) {
         val chooserCls = Reflect.findClassIfExists("com.android.intentresolver.ChooserActivity", loader)
         if (chooserCls == null) {
-            HookLog.d(TAG, "ChooserActivity not found in intentresolver")
+            HookLog.i(TAG, "ChooserActivity not found in intentresolver")
             return
         }
         var count = 0
