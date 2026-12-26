@@ -3,7 +3,11 @@ package dev.nonlog.colorosnative.nativeui
 import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.AnimatorSet
+import android.animation.ObjectAnimator
 import android.animation.ValueAnimator
+import java.lang.ref.WeakReference
+import java.util.Collections
+import java.util.WeakHashMap
 import android.app.RemoteAction
 import android.content.ClipData
 import android.content.ClipDescription
@@ -70,8 +74,10 @@ import kotlin.math.roundToInt
 internal object NativeClipboardHooker {
     private const val TAG = "ColorOSNative-Clipboard"
     private const val CHIP_ICON_TAG = "colorosnative_chip_icon"
+    private const val MINIMIZED_PREVIEW_TAG = "colorosnative_minimized_preview"
 
     private val inClipboardDispatch = ThreadLocal<Boolean>()
+    private val activeControllers = Collections.synchronizedMap(WeakHashMap<View, WeakReference<Any>>())
     @Volatile private var lastOutsideMonitorDownRawX: Float = -1f
     @Volatile private var lastOutsideMonitorDownRawY: Float = -1f
     @Volatile private var lastOutsideMonitorDownUptimeMs: Long = 0L
@@ -635,11 +641,86 @@ internal object NativeClipboardHooker {
                 }
             }
 
+            fun ensureMinimizedPreview(overlayView: ViewGroup): View? {
+                val palette = resolvePalette(overlayView.context)
+                val existing = overlayView.findViewWithTag<View>(MINIMIZED_PREVIEW_TAG)
+                val tabW = dp(overlayView, 52f)
+                val tabH = dp(overlayView, 48f)
+                val r = dp(overlayView, 24f).toFloat()
+                val bg = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadii = floatArrayOf(0f, 0f, r, r, r, r, 0f, 0f)
+                    setColor(palette.surfaceBright)
+                }
+                val mask = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadii = floatArrayOf(0f, 0f, r, r, r, r, 0f, 0f)
+                    setColor(Color.WHITE)
+                }
+                val tab: FrameLayout = if (existing is FrameLayout) {
+                    existing
+                } else {
+                    val created = FrameLayout(overlayView.context).apply {
+                        tag = MINIMIZED_PREVIEW_TAG
+                        visibility = View.GONE
+                        isClickable = true
+                        isFocusable = true
+                        elevation = dp(overlayView, 6f).toFloat()
+                        clipToOutline = true
+                        contentDescription = "Clipboard"
+                        val iconView = ImageView(overlayView.context).apply {
+                            scaleType = ImageView.ScaleType.FIT_CENTER
+                            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                        }
+                        val iconPx = dp(overlayView, 22f)
+                        addView(iconView, FrameLayout.LayoutParams(iconPx, iconPx, Gravity.CENTER))
+                    }
+                    val lp = runCatching {
+                        clpClass?.getConstructor(Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
+                            ?.newInstance(tabW, tabH) as? ViewGroup.MarginLayoutParams
+                    }.getOrNull() ?: ViewGroup.MarginLayoutParams(tabW, tabH)
+                    lp.setMargins(0, 0, 0, dp(overlayView, 16f))
+                    lp.marginStart = 0
+                    lp.marginEnd = 0
+                    if (clpClass?.isInstance(lp) == true) {
+                        fStartToStart?.setInt(lp, parentId)
+                        fStartToEnd?.setInt(lp, unset)
+                        fEndToEnd?.setInt(lp, unset)
+                        fEndToStart?.setInt(lp, unset)
+                        fBottomToBottom?.setInt(lp, parentId)
+                        fBottomToTop?.setInt(lp, unset)
+                        fTopToTop?.setInt(lp, unset)
+                        fTopToBottom?.setInt(lp, unset)
+                        runCatching { mValidate?.invoke(lp) }
+                    }
+                    overlayView.addView(created, lp)
+                    created
+                }
+                tab.background = RippleDrawable(ColorStateList.valueOf(palette.ripple), bg, mask)
+                val iconView = tab.getChildAt(0) as? ImageView
+                iconView?.setImageDrawable(createMinimizedClipboardIcon(palette.secondary))
+                tab.setOnClickListener {
+                    val ctrl = activeControllers[overlayView]?.get() ?: return@setOnClickListener
+                    runCatching {
+                        val cCls = ctrl.javaClass
+                        cCls.getDeclaredField("mIsMinimized").apply { isAccessible = true }.setBoolean(ctrl, false)
+                        val mExp = cCls.declaredMethods.firstOrNull { it.name == "setExpandedView" && it.parameterCount == 1 }?.apply { isAccessible = true }
+                        val mAnim = cCls.declaredMethods.firstOrNull { it.name == "animateIn" && it.parameterCount == 0 }?.apply { isAccessible = true }
+                        tab.visibility = View.GONE
+                        mExp?.invoke(ctrl, Runnable { runCatching { mAnim?.invoke(ctrl) } })
+                    }
+                }
+                return tab
+            }
+
             overlayViewCls.declaredMethods.firstOrNull { it.name == "onFinishInflate" && it.parameterCount == 0 }?.let { m ->
                 deoptimizeSafe(m)
                 ModuleRuntime.hookFast("clipboard:cos17-view-finish-inflate", m, XposedInterface.Hooker { chain ->
                     val res = chain.proceed()
-                    (chain.thisObject as? ViewGroup)?.let { applyMarbleOverlayLayoutAndTheme(it) }
+                    (chain.thisObject as? ViewGroup)?.let {
+                        ensureMinimizedPreview(it)
+                        applyMarbleOverlayLayoutAndTheme(it)
+                    }
                     res
                 })
                 count++
@@ -654,13 +735,44 @@ internal object NativeClipboardHooker {
                     if (v != null && enabled()) {
                         val actionContainer = runCatching { fActionContainer?.get(v) as? LinearLayout }.getOrNull()
                         val scrollHost = (actionContainer?.parent as? View)?.takeIf { it !== v }
+                        val minTab = ensureMinimizedPreview(v)
                         if (min) {
                             scrollHost?.visibility = View.GONE
+                            minTab?.let { tab ->
+                                tab.alpha = 1f
+                                tab.visibility = View.VISIBLE
+                                tab.translationX = -dp(v, 52f).toFloat()
+                                tab.animate().translationX(0f).setDuration(180L).start()
+                            }
                         } else {
+                            minTab?.visibility = View.GONE
                             applyMarbleOverlayLayoutAndTheme(v)
                         }
                     }
                     res
+                })
+                count++
+            }
+
+            overlayViewCls.declaredMethods.firstOrNull { it.name == "getMinimizedFadeoutAnimation" && it.parameterCount == 0 }?.let { m ->
+                deoptimizeSafe(m)
+                ModuleRuntime.hookFast("clipboard:cos17-view-min-fadeout", m, XposedInterface.Hooker { chain ->
+                    val v = chain.thisObject as? ViewGroup
+                    if (v != null && enabled()) {
+                        val minTab = ensureMinimizedPreview(v)
+                        if (minTab != null) {
+                            return@Hooker ObjectAnimator.ofFloat(minTab, "alpha", 1f, 0f).apply {
+                                duration = 66L
+                                addListener(object : AnimatorListenerAdapter() {
+                                    override fun onAnimationEnd(animation: Animator) {
+                                        minTab.visibility = View.GONE
+                                        minTab.alpha = 1f
+                                    }
+                                })
+                            }
+                        }
+                    }
+                    chain.proceed()
                 })
                 count++
             }
@@ -731,6 +843,7 @@ internal object NativeClipboardHooker {
                 }
                 val actionContainer = runCatching { fActionContainer?.get(overlayView) as? LinearLayout }.getOrNull()
                 val scrollHost = (actionContainer?.parent as? View)?.takeIf { it !== overlayView }
+                if (hitView(overlayView.findViewWithTag(MINIMIZED_PREVIEW_TAG))) return true
                 if (hitView(runCatching { fPreviewBorder?.get(overlayView) as? View }.getOrNull())) return true
                 if (hitView(runCatching { fClipboardPreview?.get(overlayView) as? View }.getOrNull())) return true
                 if (hitView(scrollHost)) return true
@@ -761,6 +874,9 @@ internal object NativeClipboardHooker {
                     ModuleRuntime.hookFast("clipboard:cos17-ctrl-expanded-view", m, XposedInterface.Hooker { chain ->
                         val ctrl = chain.thisObject
                         val view = runCatching { fView?.get(ctrl) as? ViewGroup }.getOrNull()
+                        if (ctrl != null && view != null) {
+                            activeControllers[view] = WeakReference(ctrl)
+                        }
                         fun ensureShareVisibleAndStyled(applyLayoutAndAlpha: Boolean) {
                             if (view == null || !enabled()) return
                             val model = runCatching { fModel?.get(ctrl) }.getOrNull()
@@ -834,6 +950,10 @@ internal object NativeClipboardHooker {
                         val res = chain.proceed()
                         if (enabled()) {
                             val ctrl = chain.thisObject
+                            val view = runCatching { fView?.get(ctrl) as? ViewGroup }.getOrNull()
+                            if (ctrl != null && view != null) {
+                                activeControllers[view] = WeakReference(ctrl)
+                            }
                             val insets = chain.getArg(0) as? WindowInsets
                             val wasMin = runCatching { fIsMinimized?.getBoolean(ctrl) == true }.getOrDefault(false)
                             if (ctrl != null && insets != null && wasMin &&
@@ -851,9 +971,64 @@ internal object NativeClipboardHooker {
                     })
                     count++
                 }
+
+                ctrlCls.declaredMethods.firstOrNull { it.name == "setClipData" }?.let { m ->
+                    deoptimizeSafe(m)
+                    ModuleRuntime.hookFast("clipboard:cos17-ctrl-set-clip", m, XposedInterface.Hooker { chain ->
+                        val ctrl = chain.thisObject
+                        val view = runCatching { fView?.get(ctrl) as? ViewGroup }.getOrNull()
+                        if (ctrl != null && view != null) {
+                            activeControllers[view] = WeakReference(ctrl)
+                        }
+                        chain.proceed()
+                    })
+                    count++
+                }
             }
         }
         return count
+    }
+
+    private fun createMinimizedClipboardIcon(color: Int): Drawable {
+        val rawPath = parseFrameworkVectorPath(
+            "M19,2h-4.18C14.4,0.84 13.3,0 12,0c-1.3,0 -2.4,0.84 -2.82,2L5,2c-1.1,0 -2,0.9 -2,2v16c0,1.1 0.9,2 2,2h14c1.1,0 2,-0.9 2,-2L21,4c0,-1.1 -0.9,-2 -2,-2zM12,2c0.55,0 1,0.45 1,1s-0.45,1 -1,1 -1,-0.45 -1,-1 0.45,-1 1,-1zM19,20L5,20L5,4h2v3h10L17,4h2v16z"
+        )
+        return object : Drawable() {
+            private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.FILL
+                this.color = color
+            }
+            private val scaled = Path()
+            private val matrix = Matrix()
+
+            override fun draw(canvas: Canvas) {
+                val b = bounds
+                if (b.width() <= 0 || b.height() <= 0) return
+                if (rawPath != null) {
+                    matrix.reset()
+                    matrix.setScale(b.width() / 24f, b.height() / 24f)
+                    matrix.postTranslate(b.left.toFloat(), b.top.toFloat())
+                    rawPath.transform(matrix, scaled)
+                    canvas.drawPath(scaled, paint)
+                } else {
+                    val pad = b.width() * 0.2f
+                    canvas.drawRect(b.left + pad, b.top + pad, b.right - pad, b.bottom - pad, paint)
+                }
+            }
+
+            override fun setAlpha(alpha: Int) {
+                paint.alpha = alpha
+                invalidateSelf()
+            }
+
+            override fun setColorFilter(colorFilter: ColorFilter?) {
+                paint.colorFilter = colorFilter
+                invalidateSelf()
+            }
+
+            @Suppress("DEPRECATION")
+            override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+        }
     }
 
     private fun syncActionPillVisibility(overlayView: ViewGroup, actionContainer: LinearLayout) {

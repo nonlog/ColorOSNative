@@ -37,6 +37,7 @@ object PrefKeys {
     const val NATIVE_FLOATING_TOOLBAR = "framework_native_floating_toolbar"
     const val NATIVE_IME_SWITCHER = "system_native_ime_switcher"
     const val NATIVE_SETTINGS_THEME = "settings_native_material_theme"
+    const val NATIVE_SHARESHEET = "intentresolver_native_sharesheet"
     const val AOSP_CHARGING_EFFECT = "systemui_aosp_charging_effect"
     const val AOSP_CHARGING_SOUND = "systemui_aosp_charging_sound"
 

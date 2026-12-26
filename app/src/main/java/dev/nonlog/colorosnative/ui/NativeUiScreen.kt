@@ -34,6 +34,7 @@ import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.NotificationsNone
 import androidx.compose.material.icons.outlined.PlayCircleOutline
 import androidx.compose.material.icons.outlined.PowerSettingsNew
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.SignalCellularAlt
 import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material.icons.outlined.TextFormat
@@ -135,6 +136,7 @@ internal fun NativeUiScreen(
     var floatingToolbar by remember { mutableStateOf(AppPrefStore.getBool(context, PrefKeys.NATIVE_FLOATING_TOOLBAR, true)) }
     var imeSwitcher by remember { mutableStateOf(AppPrefStore.getBool(context, PrefKeys.NATIVE_IME_SWITCHER, false)) }
     var settingsTheme by remember { mutableStateOf(AppPrefStore.getBool(context, PrefKeys.NATIVE_SETTINGS_THEME, true)) }
+    var sharesheet by remember { mutableStateOf(AppPrefStore.getBool(context, PrefKeys.NATIVE_SHARESHEET, true)) }
 
     // Section 4: Charging Feedback
     var chargingEffect by remember { mutableStateOf(AppPrefStore.getBool(context, PrefKeys.AOSP_CHARGING_EFFECT)) }
@@ -521,6 +523,17 @@ internal fun NativeUiScreen(
                         onCheckedChange = {
                             settingsTheme = it
                             AppPrefStore.setBool(context, PrefKeys.NATIVE_SETTINGS_THEME, it)
+                        },
+                    )
+                    InsetDivider()
+                    SettingSwitchRow(
+                        icon = Icons.Outlined.Share,
+                        title = stringResource(R.string.pref_sharesheet_title),
+                        summary = stringResource(R.string.pref_sharesheet_summary),
+                        checked = sharesheet,
+                        onCheckedChange = {
+                            sharesheet = it
+                            AppPrefStore.setBool(context, PrefKeys.NATIVE_SHARESHEET, it)
                         },
                     )
                 }

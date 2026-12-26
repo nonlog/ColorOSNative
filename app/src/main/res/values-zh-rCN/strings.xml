@@ -140,6 +140,9 @@
     <string name="pref_settings_theme_title">设置莫奈取色与原生弹窗</string>
     <string name="pref_settings_theme_summary">保留系统设置动态莫奈配色，并统一原生蓝牙与权限对话框主题</string>
 
+    <string name="pref_sharesheet_title">原生 Material 3 分享菜单</string>
+    <string name="pref_sharesheet_summary">为系统分享面板应用动态莫奈底色、拖拽条与原生顶栏样式（需在 LSPosed 勾选 IntentResolver）</string>
+
     <!-- Charging Feedback -->
     <string name="pref_charging_effect_title">原生水波纹充电特效</string>
     <string name="pref_charging_effect_summary">插入充电线时播放 AOSP 原生水波纹扩散动效</string>

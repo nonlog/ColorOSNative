@@ -140,6 +140,9 @@
     <string name="pref_settings_theme_title">Settings Monet &amp; Native Sheets</string>
     <string name="pref_settings_theme_summary">Preserve Material You dynamic palette in Settings &amp; Bluetooth dialogs</string>
 
+    <string name="pref_sharesheet_title">Native Material 3 Sharesheet</string>
+    <string name="pref_sharesheet_summary">Material You surface, drag handle &amp; clean header in system Share sheet (enable IntentResolver in LSPosed)</string>
+
     <!-- Charging Feedback -->
     <string name="pref_charging_effect_title">Native Charging Ripple</string>
     <string name="pref_charging_effect_summary">AOSP wired plug-in surface ripple animation</string>

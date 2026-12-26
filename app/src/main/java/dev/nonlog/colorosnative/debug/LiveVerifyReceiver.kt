@@ -249,6 +249,11 @@ class LiveVerifyReceiver : BroadcastReceiver() {
                     .build()
                 nm.notify(ID_PROGRESS, notif)
             }
+            "clip_test" -> {
+                val cm = context.getSystemService(android.content.ClipboardManager::class.java)
+                val text = intent.getStringExtra("text") ?: "ColorOSNative M3 Clipboard Minimized Tab Test"
+                cm?.setPrimaryClip(android.content.ClipData.newPlainText("verify", text))
+            }
             "clear" -> {
                 nm.cancel(ID_LIVE)
                 nm.cancel(ID_HUN)

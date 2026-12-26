@@ -91,6 +91,9 @@ class ModuleEntry : XposedModule() {
             "com.android.launcher" -> {
                 NativeSettingsHooker.hook(pkg, loader)
             }
+            "com.android.intentresolver" -> {
+                NativeSharesheetHooker.hook(loader)
+            }
         }
     }
 }
