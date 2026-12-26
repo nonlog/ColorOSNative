@@ -52,21 +52,21 @@
     <string name="pref_signal_type_left_summary">将 5G / LTE 类型标识置于信号条左侧（实时生效）</string>
 
     <string name="pref_network_font_title">原生 5G 矢量网络标识</string>
-    <string name="pref_network_font_summary">渲染 Evolution X 17 原生紧凑矢量字形，不受全局自定义字体干扰</string>
+    <string name="pref_network_font_summary">渲染 Android 17 原生紧凑矢量字形，不受全局自定义字体干扰</string>
     <string name="pref_network_style_vector">原生矢量图标</string>
     <string name="pref_network_style_font">Google Sans 字体</string>
-    <string name="pref_network_style_vector_hint">单双卡均渲染 Evolution X 17（或当前自定义图标包）的原生 5G / LTE 矢量图形</string>
+    <string name="pref_network_style_vector_hint">单双卡均渲染内置 Android 17（或当前自定义图标包）的原生 5G / LTE 矢量图形</string>
     <string name="pref_network_style_font_hint">直接从 APK 内存加载独立 Google Sans Rounded Bold，彻底隔离全局字体</string>
 
     <string name="pref_aosp_sb_icons_title">原生状态栏图标与电池</string>
     <string name="pref_aosp_sb_icons_summary">统一替换 Wi-Fi、蓝牙、定位、勿扰等矢量图标与原生胶囊电池</string>
-    <string name="pref_aosp_sb_icons_live_builtin">内置 Evolution X 17 图标与胶囊电池 · 点击管理图标包</string>
+    <string name="pref_aosp_sb_icons_live_builtin">内置 Android 17 图标与胶囊电池 · 点击管理图标包</string>
     <string name="pref_aosp_sb_icons_live_custom">图标包：%1$s · 点击管理</string>
-    <string name="pref_sb_pack_builtin">内置 Evolution X</string>
+    <string name="pref_sb_pack_builtin">内置 Android 17</string>
     <string name="pref_sb_pack_custom">自定义图标包</string>
-    <string name="pref_sb_pack_builtin_hint">内置 Redmi Note 12 Turbo (Evolution X 12.4 · Android 17) 1:1 矢量图标与原生横向胶囊电池</string>
+    <string name="pref_sb_pack_builtin_hint">内置 Android 17 原生 AOSP 矢量状态栏图标与横向胶囊电池</string>
     <string name="pref_sb_pack_custom_active">当前生效图标包：%1$s</string>
-    <string name="pref_sb_pack_custom_none">尚未导入自定义包（当前回退使用内置 Evolution X 图标）</string>
+    <string name="pref_sb_pack_custom_none">尚未导入自定义包（当前回退使用内置 Android 17 图标）</string>
     <string name="pref_sb_pack_import_btn">导入状态栏图标包 (.apk / .zip)</string>
     <string name="snackbar_sb_pack_imported">已导入 %1$s（%2$d 项资源），状态栏已实时更新</string>
     <string name="toast_sb_pack_import_failed">图标包导入失败：%1$s</string>
@@ -96,7 +96,7 @@
     <string name="pref_aosp_qs_details_title">原生磁贴二级展开面板</string>
     <string name="pref_aosp_qs_details_summary">支持互联网、蓝牙、音频输出、勿扰模式、手电筒亮度与隐私详情弹窗</string>
     <string name="pref_aosp_media_waveform_title">媒体进度条波浪动效</string>
-    <string name="pref_aosp_media_waveform_summary">在控制中心与锁屏媒体卡片上启用 Evolution X 波浪形动态进度条</string>
+    <string name="pref_aosp_media_waveform_summary">在控制中心与锁屏媒体卡片上启用原生 Android 17 波浪形动态进度条</string>
 
     <string name="pref_aosp_notif_cards_title">原生聚合通知卡片</string>
     <string name="pref_aosp_notif_cards_summary">Android 17 M3 分组圆角卡片、平铺等宽锁屏列表与原生折叠底栏</string>

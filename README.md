@@ -46,6 +46,22 @@ Native Android 17 Material 3 Expressive UI restoration and system-wide typograph
 
 Requires JDK 17 and Android SDK 37. When Android NDK and CMake are present in the SDK directory, the native font bridge (`libcoloros_font_bridge.so`) is compiled automatically for `arm64-v8a`.
 
+### KernelSU / Magisk RRO Companion Module
+
+`ksu-rro/` contains static Runtime Resource Overlays (`oplus`, `com.android.settings`, `com.oplus.wirelesssettings`) packaged as a companion KernelSU / Magisk module for system Material You palette and floating toolbar/toast styling:
+
+```powershell
+# Windows
+./ksu-rro/build-ksu-rro.ps1
+```
+
+```bash
+# Linux / macOS / CI
+./ksu-rro/build-ksu-rro.sh
+```
+
+The built module archive is output to `ksu-rro/dist/ColorOSNative-RRO-*.zip`.
+
 ## License
 
 Released under the [GNU General Public License v3.0](LICENSE).

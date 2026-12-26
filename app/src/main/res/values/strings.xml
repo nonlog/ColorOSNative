@@ -52,21 +52,21 @@
     <string name="pref_signal_type_left_summary">Place 5G / LTE indicator to the left of signal bars</string>
 
     <string name="pref_network_font_title">Native 5G Vector Indicator</string>
-    <string name="pref_network_font_summary">Crisp Evolution X 17 vector network glyphs, immune to custom fonts</string>
+    <string name="pref_network_font_summary">Crisp Android 17 vector network glyphs, immune to custom fonts</string>
     <string name="pref_network_style_vector">AOSP Vector</string>
     <string name="pref_network_style_font">Google Sans</string>
-    <string name="pref_network_style_vector_hint">Renders Evolution X 17 (or active custom icon pack) vector 5G / LTE glyphs on Dual &amp; Single SIM</string>
+    <string name="pref_network_style_vector_hint">Renders built-in Android 17 (or active custom icon pack) vector 5G / LTE glyphs on Dual &amp; Single SIM</string>
     <string name="pref_network_style_font_hint">Renders isolated Google Sans Rounded Bold from APK ByteBuffer, unaffected by custom fonts</string>
 
     <string name="pref_aosp_sb_icons_title">AOSP Status Bar Icons &amp; Battery</string>
     <string name="pref_aosp_sb_icons_summary">Replace Wi-Fi, Bluetooth, Location, DND &amp; battery capsule with native Android 17 style</string>
-    <string name="pref_aosp_sb_icons_live_builtin">Evolution X 17 icons &amp; battery · Tap for icon pack</string>
+    <string name="pref_aosp_sb_icons_live_builtin">Android 17 icons &amp; battery · Tap for icon pack</string>
     <string name="pref_aosp_sb_icons_live_custom">Pack: %1$s · Tap to configure</string>
-    <string name="pref_sb_pack_builtin">Evolution X 17</string>
+    <string name="pref_sb_pack_builtin">Android 17 Built-in</string>
     <string name="pref_sb_pack_custom">Custom Pack</string>
-    <string name="pref_sb_pack_builtin_hint">Built-in Evolution X 12.4 (Android 17 marble) vector status bar icons and horizontal capsule battery</string>
+    <string name="pref_sb_pack_builtin_hint">Built-in Android 17 AOSP vector status bar icons and horizontal capsule battery</string>
     <string name="pref_sb_pack_custom_active">Active pack: %1$s</string>
-    <string name="pref_sb_pack_custom_none">No custom pack imported yet (using built-in Evolution X fallback)</string>
+    <string name="pref_sb_pack_custom_none">No custom pack imported yet (using built-in Android 17 fallback)</string>
     <string name="pref_sb_pack_import_btn">Import Icon Pack (.apk / .zip)</string>
     <string name="snackbar_sb_pack_imported">Imported %1$s (%2$d icons) — applied live</string>
     <string name="toast_sb_pack_import_failed">Icon pack import failed: %1$s</string>
@@ -96,7 +96,7 @@
     <string name="pref_aosp_qs_details_title">Expandable Tile Detail Sheets</string>
     <string name="pref_aosp_qs_details_summary">Inline sheets for Internet, Bluetooth, Audio, Modes, Flashlight &amp; Privacy</string>
     <string name="pref_aosp_media_waveform_title">Waveform Media Seekbar</string>
-    <string name="pref_aosp_media_waveform_summary">Evolution X animated wavy progress bar on shade and lockscreen media cards</string>
+    <string name="pref_aosp_media_waveform_summary">Native Android 17 animated wavy progress bar on shade and lockscreen media cards</string>
 
     <string name="pref_aosp_notif_cards_title">AOSP Notification Cards</string>
     <string name="pref_aosp_notif_cards_summary">Android 17 M3 grouped cards, flat lockscreen stack &amp; NotificationShelf</string>
