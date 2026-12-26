@@ -5,14 +5,15 @@ import android.content.Context
 import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Color
+import android.graphics.Paint
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
-import android.os.SystemClock
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
-import android.view.ViewTreeObserver
+import android.view.WindowInsetsController
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -24,26 +25,30 @@ import dev.nonlog.colorosnative.xposed.Reflect
 import io.github.libxposed.api.XposedInterface
 import java.lang.reflect.Executable
 import java.lang.reflect.Modifier
-import java.util.Collections
-import java.util.WeakHashMap
 import kotlin.math.roundToInt
 
 /**
- * Restyles ColorOS 17's `com.android.intentresolver.ChooserActivity` Sharesheet into
- * native Android 17 Material 3 Expressive style using exact OP12 IntentResolver view IDs:
- * - Dynamic Monet `surfaceContainerLow` sheet (`28dp` top radius) + centered `32dp x 4dp` M3 drag handle.
- * - Hides ColorOS's floating `"Cancel"` pill (`oplus_resolve_close_icon`) & `placeholder_view`,
- *   centering `headline_ll` (`headline` / `metadata`) cleanly.
- * - Restyles `text_preview_layout` (link/text preview) and `day_picker_view_pager` (file preview)
- *   into M3 `16dp` rounded `surfaceContainerHigh` cards, tints URL links with Monet `primary`,
- *   and upgrades `copy` into a `40dp` circular `secondaryContainer` M3 tonal button with ripple.
- * - Restyles `ScrollableActionRow` chips, `resolver_item_app_name`/`resolver_item_name` labels,
- *   and `oplus_resolver_app_page_indicator` dots with live Light/Dark Monet colors.
+ * Restyles ColorOS 17's `com.android.intentresolver.ChooserActivity` Sharesheet 1:1 with
+ * Android 17 (`marble`) Material 3 Expressive design using exact OP12 framework & resolver IDs:
+ *
+ * - Exact `content_layout` (`RoundedLinearLayout`) sheet with `surfaceContainer` fill,
+ *   16dp top corners (4 corners when centered), and `64dp x 4dp` `outline` M3 drag handle.
+ * - Collapses ColorOS's floating `"Cancel"` toolbars (`android:id/chooser_header` and
+ *   `oplus_resolve_close_icon` / `placeholder_view` inside `chooser_headline_row`) without
+ *   leaving a 68dp blank gap.
+ * - Styles link/text (`text_preview_layout`), file (`android:id/content_preview_file_layout`),
+ *   and mixed (`image_view` + `content_preview_text`) preview cards to `16dp` `surfaceContainerHigh`,
+ *   tints URL links with Monet `primary`, and upgrades `copy` to a `48dp` transparent M3 ripple
+ *   target with `onSurfaceVariant` icon.
+ * - Hooks `ScrollableActionRow$Adapter.onBindViewHolder`, `ChooserListAdapter.onBindView`,
+ *   `OplusResolverRecyclerAdapter.onBindViewHolder`, `ResolverItemNameUtil.updateResolverItemName`,
+ *   `ChooserActivity.syncNavBarMaterialWithBlur`, and `ResolverDrawerLayout.setShowAtCenter`
+ *   directly (zero polling global-layout loops), and tints `COUIPageIndicator` via its real
+ *   `mDotColor`/`mTraceColor`/`mDotPaint`/`mTracePaint` fields.
  */
 internal object NativeSharesheetHooker {
     private const val TAG = "ColorOSNative-Sharesheet"
     private const val DRAG_HANDLE_TAG = "colorosnative_m3_drag_handle"
-    private val attachedActivities = Collections.synchronizedMap(WeakHashMap<Activity, Long>())
 
     private fun enabled(): Boolean = ModuleRuntime.getBool(PrefKeys.NATIVE_SHARESHEET, true)
 
@@ -55,22 +60,26 @@ internal object NativeSharesheetHooker {
     private fun dp(view: View, value: Float): Int =
         (value * view.resources.displayMetrics.density).roundToInt()
 
+    private fun frameworkId(ctx: Context, name: String): Int =
+        ctx.resources.getIdentifier(name, "id", "android")
+
+    private fun resolverId(ctx: Context, name: String): Int =
+        ctx.resources.getIdentifier(name, "id", ctx.packageName)
+
     private data class M3SheetPalette(
         val isDark: Boolean,
-        val surfaceLow: Int,
+        val surfaceContainer: Int,
         val surfaceHigh: Int,
-        val secondaryContainer: Int,
-        val onSecondaryContainer: Int,
         val primary: Int,
         val onSurface: Int,
         val onSurfaceVariant: Int,
+        val outline: Int,
         val outlineVariant: Int,
         val ripple: Int,
     )
 
     private fun resolveColor(ctx: Context, name: String, fallbackRes: Int, fallbackHex: Int): Int {
-        val res = ctx.resources
-        val id = res.getIdentifier(name, "color", "android")
+        val id = ctx.resources.getIdentifier(name, "color", "android")
         if (id != 0) {
             runCatching { return ctx.getColor(id) }
         }
@@ -86,27 +95,25 @@ internal object NativeSharesheetHooker {
         return if (isDark) {
             M3SheetPalette(
                 isDark = true,
-                surfaceLow = resolveColor(ctx, "system_surface_container_low_dark", android.R.color.system_neutral1_900, 0xFF191C1D.toInt()),
-                surfaceHigh = resolveColor(ctx, "system_surface_container_high_dark", android.R.color.system_neutral1_800, 0xFF252B2C.toInt()),
-                secondaryContainer = resolveColor(ctx, "system_secondary_container_dark", android.R.color.system_accent2_700, 0xFF334B4F.toInt()),
-                onSecondaryContainer = resolveColor(ctx, "system_on_secondary_container_dark", android.R.color.system_accent2_100, 0xFFCDE7EC.toInt()),
-                primary = resolveColor(ctx, "system_primary_dark", android.R.color.system_accent1_200, 0xFF82D3E0.toInt()),
-                onSurface = resolveColor(ctx, "system_on_surface_dark", android.R.color.system_neutral1_100, 0xFFE1E3E3.toInt()),
-                onSurfaceVariant = resolveColor(ctx, "system_on_surface_variant_dark", android.R.color.system_neutral2_200, 0xFFBFC8CA.toInt()),
-                outlineVariant = resolveColor(ctx, "system_outline_variant_dark", android.R.color.system_neutral2_600, 0xFF3F484A.toInt()),
+                surfaceContainer = resolveColor(ctx, "system_surface_container_dark", android.R.color.system_neutral1_900, 0xFF131B1B.toInt()),
+                surfaceHigh = resolveColor(ctx, "system_surface_container_high_dark", android.R.color.system_neutral1_800, 0xFF192121.toInt()),
+                primary = resolveColor(ctx, "system_primary_dark", android.R.color.system_accent1_200, 0xFF9BD0D2.toInt()),
+                onSurface = resolveColor(ctx, "system_on_surface_dark", android.R.color.system_neutral1_100, 0xFFDCE8E8.toInt()),
+                onSurfaceVariant = resolveColor(ctx, "system_on_surface_variant_dark", android.R.color.system_neutral2_200, 0xFFA2ADAD.toInt()),
+                outline = resolveColor(ctx, "system_outline_dark", android.R.color.system_neutral2_400, 0xFF6D7778.toInt()),
+                outlineVariant = resolveColor(ctx, "system_outline_variant_dark", android.R.color.system_neutral2_600, 0xFF3F4A4A.toInt()),
                 ripple = 0x29FFFFFF,
             )
         } else {
             M3SheetPalette(
                 isDark = false,
-                surfaceLow = resolveColor(ctx, "system_surface_container_low_light", android.R.color.system_neutral1_50, 0xFFF2F7F8.toInt()),
-                surfaceHigh = resolveColor(ctx, "system_surface_container_high_light", android.R.color.system_neutral1_100, 0xFFE6ECEE.toInt()),
-                secondaryContainer = resolveColor(ctx, "system_secondary_container_light", android.R.color.system_accent2_100, 0xFFCDE7EC.toInt()),
-                onSecondaryContainer = resolveColor(ctx, "system_on_secondary_container_light", android.R.color.system_accent2_800, 0xFF1C3438.toInt()),
-                primary = resolveColor(ctx, "system_primary_light", android.R.color.system_accent1_600, 0xFF006874.toInt()),
-                onSurface = resolveColor(ctx, "system_on_surface_light", android.R.color.system_neutral1_900, 0xFF191C1D.toInt()),
-                onSurfaceVariant = resolveColor(ctx, "system_on_surface_variant_light", android.R.color.system_neutral2_700, 0xFF3F484A.toInt()),
-                outlineVariant = resolveColor(ctx, "system_outline_variant_light", android.R.color.system_neutral2_300, 0xFFBFC8CA.toInt()),
+                surfaceContainer = resolveColor(ctx, "system_surface_container_light", android.R.color.system_neutral1_100, 0xFFE7EFEF.toInt()),
+                surfaceHigh = resolveColor(ctx, "system_surface_container_high_light", android.R.color.system_neutral1_50, 0xFFE1EAEA.toInt()),
+                primary = resolveColor(ctx, "system_primary_light", android.R.color.system_accent1_600, 0xFF1A696C.toInt()),
+                onSurface = resolveColor(ctx, "system_on_surface_light", android.R.color.system_neutral1_900, 0xFF2A3435.toInt()),
+                onSurfaceVariant = resolveColor(ctx, "system_on_surface_variant_light", android.R.color.system_neutral2_700, 0xFF566161.toInt()),
+                outline = resolveColor(ctx, "system_outline_light", android.R.color.system_neutral2_500, 0xFF727D7D.toInt()),
+                outlineVariant = resolveColor(ctx, "system_outline_variant_light", android.R.color.system_neutral2_300, 0xFFA9B4B4.toInt()),
                 ripple = 0x1F000000,
             )
         }
@@ -123,15 +130,134 @@ internal object NativeSharesheetHooker {
         }
         var count = 0
 
-        listOf("onCreate", "onResume", "onConfigurationChanged", "updateStickyContentPreview", "notifyGridAdapter").forEach { methodName ->
-            chooserCls.declaredMethods.filter { it.name == methodName }.forEach { m ->
+        // 1. Core ChooserActivity lifecycle + preview + nav bar hooks (unique hook keys per overload)
+        listOf(
+            "onCreate",
+            "onResume",
+            "onConfigurationChanged",
+            "updateStickyContentPreview",
+            "syncNavBarMaterialWithBlur",
+        ).forEach { methodName ->
+            chooserCls.declaredMethods.filter { it.name == methodName }.forEachIndexed { idx, m ->
                 deoptimizeSafe(m)
-                ModuleRuntime.hookFast("sharesheet:$methodName", m, XposedInterface.Hooker { chain ->
+                ModuleRuntime.hookFast("sharesheet:act:$methodName:$idx", m, XposedInterface.Hooker { chain ->
                     val res = chain.proceed()
                     val act = chain.thisObject as? Activity
                     if (act != null && enabled()) {
-                        ensureLayoutWatcher(act)
-                        scheduleStyle(act)
+                        if (methodName == "syncNavBarMaterialWithBlur") {
+                            styleNavBar(act, resolvePalette(act))
+                        } else {
+                            scheduleStyle(act)
+                        }
+                    }
+                    res
+                })
+                count++
+            }
+        }
+
+        // 2. ResolverDrawerLayout.setShowAtCenter -> re-sync corners & opaque surface
+        Reflect.findClassIfExists("com.android.intentresolver.widget.ResolverDrawerLayout", loader)?.let { drawerCls ->
+            drawerCls.declaredMethods.filter { it.name == "setShowAtCenter" && it.parameterCount == 1 }.forEachIndexed { idx, m ->
+                deoptimizeSafe(m)
+                ModuleRuntime.hookFast("sharesheet:drawer:center:$idx", m, XposedInterface.Hooker { chain ->
+                    val res = chain.proceed()
+                    val drawer = chain.thisObject as? ViewGroup
+                    val centered = chain.getArg(0) as? Boolean ?: false
+                    if (drawer != null && enabled()) {
+                        styleDrawerAndSheet(drawer, centered)
+                    }
+                    res
+                })
+                count++
+            }
+        }
+
+        // 3. ScrollableActionRow$Adapter.onBindViewHolder -> M3 surfaceContainerHigh 28dp pills
+        Reflect.findClassIfExists("com.android.intentresolver.widget.ScrollableActionRow\$Adapter", loader)?.let { actAdapterCls ->
+            actAdapterCls.declaredMethods.filter { it.name == "onBindViewHolder" && it.parameterCount >= 2 }.forEachIndexed { idx, m ->
+                deoptimizeSafe(m)
+                ModuleRuntime.hookFast("sharesheet:actionrow:bind:$idx", m, XposedInterface.Hooker { chain ->
+                    val res = chain.proceed()
+                    if (enabled()) {
+                        val vh = chain.getArg(0)
+                        val itemView = runCatching { vh?.javaClass?.getField("itemView")?.get(vh) as? View }.getOrNull()
+                        if (itemView != null) {
+                            styleActionChipView(itemView, resolvePalette(itemView.context))
+                        }
+                    }
+                    res
+                })
+                count++
+            }
+        }
+
+        // 4. Direct Share target binding (ChooserListAdapter.onBindView)
+        Reflect.findClassIfExists("com.android.intentresolver.ChooserListAdapter", loader)?.let { listCls ->
+            listCls.declaredMethods.filter { it.name == "onBindView" && it.parameterCount >= 1 }.forEachIndexed { idx, m ->
+                deoptimizeSafe(m)
+                ModuleRuntime.hookFast("sharesheet:direct:bind:$idx", m, XposedInterface.Hooker { chain ->
+                    val res = chain.proceed()
+                    if (enabled()) {
+                        val itemView = chain.getArg(0) as? View
+                        if (itemView != null) {
+                            styleDirectShareItem(itemView, resolvePalette(itemView.context))
+                        }
+                    }
+                    res
+                })
+                count++
+            }
+        }
+
+        // 5. App grid target binding (OplusResolverRecyclerAdapter.onBindViewHolder + ResolverItemNameUtil)
+        Reflect.findClassIfExists("com.android.intentresolver.widget.OplusResolverRecyclerAdapter", loader)?.let { gridCls ->
+            gridCls.declaredMethods.filter { it.name == "onBindViewHolder" && it.parameterCount >= 2 }.forEachIndexed { idx, m ->
+                deoptimizeSafe(m)
+                ModuleRuntime.hookFast("sharesheet:grid:bind:$idx", m, XposedInterface.Hooker { chain ->
+                    val res = chain.proceed()
+                    if (enabled()) {
+                        val vh = chain.getArg(0)
+                        val itemView = runCatching { vh?.javaClass?.getField("itemView")?.get(vh) as? View }.getOrNull()
+                        if (itemView != null) {
+                            styleGridItem(itemView, resolvePalette(itemView.context))
+                        }
+                    }
+                    res
+                })
+                count++
+            }
+        }
+        Reflect.findClassIfExists("com.android.intentresolver.utils.ResolverItemNameUtil", loader)?.let { nameUtilCls ->
+            nameUtilCls.declaredMethods.filter { it.name == "updateResolverItemName" }.forEachIndexed { idx, m ->
+                deoptimizeSafe(m)
+                ModuleRuntime.hookFast("sharesheet:grid:name:$idx", m, XposedInterface.Hooker { chain ->
+                    val res = chain.proceed()
+                    if (enabled()) {
+                        for (arg in chain.args) {
+                            if (arg is TextView) {
+                                styleGridLabel(arg, resolvePalette(arg.context))
+                            }
+                        }
+                    }
+                    res
+                })
+                count++
+            }
+        }
+
+        // 6. ChooserGridAdapter.onBindViewHolder -> tint COUIPageIndicator + collapse empty indicator wrapper
+        Reflect.findClassIfExists("com.android.intentresolver.ChooserActivity\$ChooserGridAdapter", loader)?.let { gaCls ->
+            gaCls.declaredMethods.filter { it.name == "onBindViewHolder" && it.parameterCount >= 2 }.forEachIndexed { idx, m ->
+                deoptimizeSafe(m)
+                ModuleRuntime.hookFast("sharesheet:pager:bind:$idx", m, XposedInterface.Hooker { chain ->
+                    val res = chain.proceed()
+                    if (enabled()) {
+                        val vh = chain.getArg(0)
+                        val itemView = runCatching { vh?.javaClass?.getField("itemView")?.get(vh) as? View }.getOrNull()
+                        if (itemView != null) {
+                            stylePageIndicatorInTree(itemView, resolvePalette(itemView.context))
+                        }
                     }
                     res
                 })
@@ -142,293 +268,352 @@ internal object NativeSharesheetHooker {
         HookLog.i(TAG, "Installed native Material 3 Sharesheet hooker ($count hooks)")
     }
 
-    private fun ensureLayoutWatcher(activity: Activity) {
-        if (attachedActivities.containsKey(activity)) return
-        val decor = activity.window?.decorView ?: return
-        attachedActivities[activity] = 0L
-        decor.viewTreeObserver.addOnGlobalLayoutListener(object : ViewTreeObserver.OnGlobalLayoutListener {
-            override fun onGlobalLayout() {
-                if (activity.isFinishing || activity.isDestroyed) {
-                    runCatching { decor.viewTreeObserver.removeOnGlobalLayoutListener(this) }
-                    attachedActivities.remove(activity)
-                    return
-                }
-                if (!enabled()) return
-                val now = SystemClock.uptimeMillis()
-                val last = attachedActivities[activity] ?: 0L
-                if (now - last < 80L) return
-                attachedActivities[activity] = now
-                applyNativeM3Style(activity)
-            }
-        })
-    }
-
     private fun scheduleStyle(activity: Activity) {
         val decor = activity.window?.decorView ?: return
         decor.post { applyNativeM3Style(activity) }
-        decor.postDelayed({
-            if (!activity.isFinishing && !activity.isDestroyed) {
-                applyNativeM3Style(activity)
-            }
-        }, 120L)
     }
 
     private fun applyNativeM3Style(activity: Activity) {
         if (!enabled() || activity.isFinishing || activity.isDestroyed) return
         runCatching {
             val palette = resolvePalette(activity)
-            val window = activity.window ?: return
-            @Suppress("DEPRECATION")
-            window.navigationBarColor = palette.surfaceLow
-            val content = window.decorView.findViewById<ViewGroup>(android.R.id.content) ?: return
+            val content = activity.window?.decorView?.findViewById<ViewGroup>(android.R.id.content) ?: return
 
-            // 1. Style ResolverDrawerLayout's visible bottom-sheet surface with M3 28dp top corners
-            val sheetRoot = findSheetContainer(content) ?: content
-            val topRadiusPx = dp(sheetRoot, 28f).toFloat()
-            val sheetBg = GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadii = floatArrayOf(topRadiusPx, topRadiusPx, topRadiusPx, topRadiusPx, 0f, 0f, 0f, 0f)
-                setColor(palette.surfaceLow)
-            }
-            styleSheetSurface(sheetRoot, sheetBg, palette)
-
-            val res = activity.resources
-            val pkg = activity.packageName
-
-            // 2. Inject centered M3 drag handle pill (32dp x 4dp) at top of header host
-            val headerHost = findHeaderContainer(content, res, pkg)
-            if (headerHost is LinearLayout) {
-                ensureDragHandle(headerHost, palette)
+            // 1. Exact sheet surface: content_layout inside ResolverDrawerLayout (android:id/contentPanel)
+            val drawerId = frameworkId(activity, "contentPanel")
+            val drawer = if (drawerId != 0) content.findViewById<ViewGroup>(drawerId) else null
+            val centered = if (drawer != null) {
+                runCatching {
+                    drawer.javaClass.getDeclaredField("mShowAtCenter").apply { isAccessible = true }.getBoolean(drawer)
+                }.getOrDefault(false)
+            } else false
+            if (drawer != null) {
+                styleDrawerAndSheet(drawer, centered)
             }
 
-            // 3. Walk view tree using exact OP12 IntentResolver IDs
-            restyleTree(content, palette, res)
+            // 2. Collapse Cancel toolbars cleanly & inject 64x4dp M3 drag handle
+            val sheetId = resolverId(activity, "content_layout")
+            val sheet = if (sheetId != 0) content.findViewById<ViewGroup>(sheetId) else null
+            if (sheet is LinearLayout) {
+                ensureDragHandle(sheet, palette)
+            }
+            collapseCancelToolbars(activity, content, palette)
+
+            // 3. Restyle Link/Text, File, and Mixed preview cards (leaving outer wrapper transparent!)
+            stylePreviewCards(activity, content, palette)
+
+            // 4. Restyle page indicator & collapse empty wrapper
+            stylePageIndicatorInTree(content, palette)
+
+            // 5. Sync edge-to-edge nav_bar_spacer & light/dark nav bar icons
+            styleNavBar(activity, palette, centered)
         }.onFailure {
             HookLog.w(TAG, "Failed styling native Sharesheet", it)
         }
     }
 
-    private fun findSheetContainer(root: ViewGroup): ViewGroup? {
-        val queue = ArrayDeque<View>()
-        queue.add(root)
-        var drawer: ViewGroup? = null
-        while (queue.isNotEmpty()) {
-            val v = queue.removeFirst()
-            if (v.javaClass.name.contains("ResolverDrawerLayout", ignoreCase = true) && v is ViewGroup) {
-                drawer = v
-                break
-            }
-            if (v is ViewGroup) {
-                for (i in 0 until v.childCount) queue.add(v.getChildAt(i))
-            }
+    private fun styleDrawerAndSheet(drawer: ViewGroup, centered: Boolean) {
+        val ctx = drawer.context
+        val palette = resolvePalette(ctx)
+        val sheetId = resolverId(ctx, "content_layout")
+        val sheet = if (sheetId != 0) drawer.findViewById<ViewGroup>(sheetId) else null
+        if (sheet == null) return
+
+        // Match marble Android 17: 16dp top corners (or all 4 when centered)
+        val r = dp(sheet, 16f).toFloat()
+        val radii = if (centered) {
+            floatArrayOf(r, r, r, r, r, r, r, r)
+        } else {
+            floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
         }
-        if (drawer != null) {
-            for (i in 0 until drawer.childCount) {
-                val ch = drawer.getChildAt(i)
-                if (ch is ViewGroup && ch.visibility == View.VISIBLE && ch.childCount > 0) {
-                    return ch
-                }
-            }
-            return drawer
+        val bg = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadii = radii
+            setColor(palette.surfaceContainer)
         }
-        return null
+        // Sync RoundedLinearLayout's own cornerRadius so CustomOutlineProvider matches 1:1
+        runCatching {
+            sheet.javaClass.methods.firstOrNull { it.name == "setCornerRadius" && it.parameterCount == 1 }
+                ?.invoke(sheet, r)
+        }
+        sheet.background = bg
+        sheet.clipToOutline = true
+        drawer.setBackgroundColor(Color.TRANSPARENT)
     }
 
-    private fun styleSheetSurface(sheetRoot: ViewGroup, bg: GradientDrawable, palette: M3SheetPalette) {
-        sheetRoot.background = bg
-        sheetRoot.clipToOutline = true
-        (sheetRoot.parent as? View)?.let { p ->
-            if (p.javaClass.name.contains("ResolverDrawerLayout", ignoreCase = true)) {
-                p.setBackgroundColor(Color.TRANSPARENT)
-            }
-        }
-        for (i in 0 until sheetRoot.childCount) {
-            val ch = sheetRoot.getChildAt(i) ?: continue
-            val name = if (ch.id != View.NO_ID) runCatching { sheetRoot.resources.getResourceEntryName(ch.id) }.getOrNull().orEmpty() else ""
-            if (name.contains("nav_bar", ignoreCase = true) || name.contains("spacer", ignoreCase = true)) {
-                ch.setBackgroundColor(palette.surfaceLow)
-            }
-        }
-    }
-
-    private fun findHeaderContainer(root: ViewGroup, res: android.content.res.Resources, pkg: String): ViewGroup? {
-        val candidates = listOf("chooser_headline_row_container", "chooser_header_row_container")
-        for (name in candidates) {
-            val id = res.getIdentifier(name, "id", pkg)
-            if (id != 0) {
-                val v = root.findViewById<View>(id)
-                if (v is LinearLayout) return v
-                if (v?.parent is LinearLayout) return v.parent as LinearLayout
-            }
-        }
-        // Fallback: android:id/datetime is the sticky content preview container in OP12 ChooserActivity
-        val dtId = res.getIdentifier("datetime", "id", "android")
-        val sticky = if (dtId != 0) root.findViewById<View>(dtId) else null
-        if (sticky is LinearLayout) return sticky
-        if (sticky?.parent is LinearLayout) return sticky.parent as LinearLayout
-        return null
-    }
-
-    private fun ensureDragHandle(host: LinearLayout, palette: M3SheetPalette) {
-        val existing = host.findViewWithTag<View>(DRAG_HANDLE_TAG)
-        val handle = existing ?: View(host.context).apply {
+    private fun ensureDragHandle(sheet: LinearLayout, palette: M3SheetPalette) {
+        val existing = sheet.findViewWithTag<View>(DRAG_HANDLE_TAG)
+        val handle = existing ?: View(sheet.context).apply {
             tag = DRAG_HANDLE_TAG
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            val lp = LinearLayout.LayoutParams(dp(host, 32f), dp(host, 4f)).apply {
+            val lp = LinearLayout.LayoutParams(dp(sheet, 64f), dp(sheet, 4f)).apply {
                 gravity = Gravity.CENTER_HORIZONTAL
-                topMargin = dp(host, 10f)
-                bottomMargin = dp(host, 4f)
+                topMargin = dp(sheet, 8f)
+                bottomMargin = dp(sheet, 8f)
             }
-            host.addView(this, 0, lp)
+            sheet.addView(this, 0, lp)
         }
         handle.background = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
-            cornerRadius = dp(host, 999f).toFloat()
-            setColor(palette.outlineVariant)
+            cornerRadius = dp(sheet, 999f).toFloat()
+            setColor(palette.outline)
         }
     }
 
-    private fun restyleTree(root: ViewGroup, palette: M3SheetPalette, res: android.content.res.Resources) {
-        val queue = ArrayDeque<View>()
-        queue.add(root)
-        while (queue.isNotEmpty()) {
-            val v = queue.removeFirst()
-            if (v.tag == DRAG_HANDLE_TAG) continue
-            val vid = v.id
-            val entryName = if (vid != View.NO_ID) {
-                runCatching { res.getResourceEntryName(vid) }.getOrNull().orEmpty()
-            } else ""
+    private fun collapseCancelToolbars(ctx: Context, content: ViewGroup, palette: M3SheetPalette) {
+        // Path A: non-preview Cancel-only header (android:id/chooser_header)
+        val headerId = frameworkId(ctx, "chooser_header")
+        if (headerId != 0) {
+            content.findViewById<View>(headerId)?.visibility = View.GONE
+        }
 
-            when {
-                // Hide ColorOS floating "Cancel" pill & right-side balancing placeholder
-                entryName == "oplus_resolve_close_icon" || entryName == "placeholder_view" -> {
-                    if (v.visibility != View.GONE) v.visibility = View.GONE
-                }
-                // Center headline cleanly without ColorOS toolbar translation offset
-                entryName == "headline_ll" -> {
-                    if (v.translationY != 0f) v.translationY = 0f
-                }
-                entryName == "headline" || entryName == "title" -> {
-                    if (v is TextView) {
-                        v.setTextColor(palette.onSurface)
-                        if (v.typeface !== SANS_MEDIUM) v.typeface = SANS_MEDIUM
-                    }
-                }
-                entryName == "metadata" -> {
-                    if (v is TextView) {
-                        v.setTextColor(palette.onSurfaceVariant)
-                        if (v.typeface !== SANS_REGULAR) v.typeface = SANS_REGULAR
-                    }
-                }
-                // Link/text preview card (chooser_grid_preview_text.xml -> text_preview_layout)
-                // File preview card (chooser_grid_preview_file.xml -> android.R.id.day_picker_view_pager)
-                entryName == "text_preview_layout" ||
-                    entryName == "day_picker_view_pager" ||
-                    entryName.contains("content_preview_text_area", ignoreCase = true) ||
-                    entryName.contains("content_preview_file_area", ignoreCase = true) -> {
-                    v.background = GradientDrawable().apply {
-                        shape = GradientDrawable.RECTANGLE
-                        cornerRadius = dp(v, 16f).toFloat()
-                        setColor(palette.surfaceHigh)
-                    }
-                    v.clipToOutline = true
-                }
-                // Preview title (android.R.id.development in chooser_grid_preview_text.xml) & filename
-                entryName == "development" || entryName == "content_preview_filename" -> {
-                    if (v is TextView) {
-                        v.setTextColor(palette.onSurface)
-                        if (v.typeface !== SANS_MEDIUM) v.typeface = SANS_MEDIUM
-                    }
-                }
-                // Preview URL / body (android.R.id.deleteButton in chooser_grid_preview_text.xml) & more files
-                entryName == "deleteButton" || entryName == "content_preview_more_files" -> {
-                    if (v is TextView) {
-                        v.setTextColor(palette.onSurfaceVariant)
-                        v.setLinkTextColor(palette.primary)
-                        if (v.typeface !== SANS_REGULAR) v.typeface = SANS_REGULAR
-                    }
-                }
-                // Copy button container (chooser_grid_preview_text.xml -> @+id/copy FrameLayout -> ImageView)
-                entryName == "copy" || entryName.contains("copy_button", ignoreCase = true) -> {
-                    val iconTarget: ImageView? = when {
-                        v is ImageView -> v
-                        v is ViewGroup && v.childCount > 0 -> v.getChildAt(0) as? ImageView
-                        else -> null
-                    }
-                    if (iconTarget != null) {
-                        iconTarget.imageTintList = ColorStateList.valueOf(palette.onSecondaryContainer)
-                        val sizePx = dp(iconTarget, 40f)
-                        val padPx = dp(iconTarget, 9f)
-                        iconTarget.setPadding(padPx, padPx, padPx, padPx)
-                        iconTarget.minimumWidth = sizePx
-                        iconTarget.minimumHeight = sizePx
-                        val pillBg = GradientDrawable().apply {
-                            shape = GradientDrawable.RECTANGLE
-                            cornerRadius = dp(iconTarget, 999f).toFloat()
-                            setColor(palette.secondaryContainer)
-                        }
-                        val mask = GradientDrawable().apply {
-                            shape = GradientDrawable.RECTANGLE
-                            cornerRadius = dp(iconTarget, 999f).toFloat()
-                            setColor(Color.WHITE)
-                        }
-                        iconTarget.background = RippleDrawable(ColorStateList.valueOf(palette.ripple), pillBg, mask)
-                    }
-                }
-                // App grid item labels (oplus_resolver_grid_item.xml)
-                entryName == "resolver_item_app_name" || entryName == "resolver_item_name" -> {
-                    if (v is TextView) {
-                        v.setTextColor(palette.onSurface)
-                        if (v.typeface !== SANS_REGULAR) v.typeface = SANS_REGULAR
-                    }
-                }
-                // Action row chips (ScrollableActionRow children)
-                v.javaClass.name.contains("ScrollableActionRow", ignoreCase = true) && v is ViewGroup -> {
-                    styleActionRowChildren(v, palette)
-                }
-                // Pagination dots (COUIPageIndicator)
-                entryName == "oplus_resolver_app_page_indicator" ||
-                    v.javaClass.name.contains("COUIPageIndicator", ignoreCase = true) -> {
-                    runCatching {
-                        v.javaClass.methods.firstOrNull { it.name == "setDotColor" && it.parameterCount == 1 }
-                            ?.invoke(v, palette.outlineVariant)
-                        v.javaClass.methods.firstOrNull { it.name == "setTraceDotColor" && it.parameterCount == 1 }
-                            ?.invoke(v, palette.primary)
-                    }
-                }
-            }
+        // Path B: sticky preview headline row (chooser_headline_row_container)
+        val closeId = resolverId(ctx, "oplus_resolve_close_icon")
+        if (closeId != 0) {
+            content.findViewById<View>(closeId)?.visibility = View.GONE
+        }
+        val placeholderId = resolverId(ctx, "placeholder_view")
+        if (placeholderId != 0) {
+            content.findViewById<View>(placeholderId)?.visibility = View.GONE
+        }
 
-            if (v is ViewGroup) {
-                for (i in 0 until v.childCount) {
-                    queue.add(v.getChildAt(i))
+        val headlineLlId = resolverId(ctx, "headline_ll")
+        val headlineId = resolverId(ctx, "headline")
+        val metadataId = resolverId(ctx, "metadata")
+        val headlineLl = if (headlineLlId != 0) content.findViewById<View>(headlineLlId) else null
+        val headlineTv = if (headlineId != 0) content.findViewById<TextView>(headlineId) else null
+        val metadataTv = if (metadataId != 0) content.findViewById<TextView>(metadataId) else null
+
+        if (headlineLl != null) {
+            headlineLl.translationY = 0f
+            val rowParent = headlineLl.parent as? View
+            if (rowParent != null) {
+                rowParent.minimumHeight = 0
+                rowParent.setPadding(rowParent.paddingLeft, 0, rowParent.paddingRight, dp(rowParent, 4f))
+                (rowParent.layoutParams as? ViewGroup.MarginLayoutParams)?.let { mlp ->
+                    if (mlp.topMargin != 0) {
+                        mlp.topMargin = 0
+                        rowParent.layoutParams = mlp
+                    }
                 }
             }
         }
+        if (headlineTv != null) {
+            headlineTv.setTextColor(palette.onSurface)
+            if (headlineTv.typeface !== SANS_MEDIUM) headlineTv.typeface = SANS_MEDIUM
+        }
+        if (metadataTv != null) {
+            metadataTv.setTextColor(palette.onSurfaceVariant)
+            if (metadataTv.typeface !== SANS_REGULAR) metadataTv.typeface = SANS_REGULAR
+        }
     }
 
-    private fun styleActionRowChildren(row: ViewGroup, palette: M3SheetPalette) {
-        val queue = ArrayDeque<View>()
-        for (i in 0 until row.childCount) queue.add(row.getChildAt(i))
-        while (queue.isNotEmpty()) {
-            val ch = queue.removeFirst()
-            if (ch is TextView) {
-                ch.setTextColor(palette.onSecondaryContainer)
-                if (ch.typeface !== SANS_MEDIUM) ch.typeface = SANS_MEDIUM
-                ch.compoundDrawableTintList = ColorStateList.valueOf(palette.onSecondaryContainer)
+    private fun stylePreviewCards(ctx: Context, content: ViewGroup, palette: M3SheetPalette) {
+        val cardRadius = dp(content, 16f).toFloat()
+        fun applyCardBg(card: View) {
+            card.background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = cardRadius
+                setColor(palette.surfaceHigh)
+            }
+            card.clipToOutline = true
+        }
+
+        // Keep outer preview containers transparent so margins & action row stay clean
+        listOf("content_preview_container", "content_preview_text_area", "content_preview_file_area").forEach { name ->
+            val id = frameworkId(ctx, name)
+            if (id != 0) {
+                content.findViewById<View>(id)?.background = null
+            }
+        }
+
+        // 1. Link / Text preview card: text_preview_layout
+        val textCardId = resolverId(ctx, "text_preview_layout")
+        if (textCardId != 0) {
+            content.findViewById<View>(textCardId)?.let { card ->
+                applyCardBg(card)
+                (card.layoutParams as? ViewGroup.MarginLayoutParams)?.let { mlp ->
+                    val edge16 = dp(card, 16f)
+                    if (mlp.marginStart != edge16 || mlp.marginEnd != edge16) {
+                        mlp.marginStart = edge16
+                        mlp.marginEnd = edge16
+                        card.layoutParams = mlp
+                    }
+                }
+            }
+        }
+
+        // Link / Text title (android:id/content_preview_title) & body/URL (android:id/content_preview_text)
+        val previewTitleId = frameworkId(ctx, "content_preview_title")
+        if (previewTitleId != 0) {
+            content.findViewById<TextView>(previewTitleId)?.let { tv ->
+                tv.setTextColor(palette.onSurface)
+                if (tv.typeface !== SANS_MEDIUM) tv.typeface = SANS_MEDIUM
+            }
+        }
+        val previewTextId = frameworkId(ctx, "content_preview_text")
+        if (previewTextId != 0) {
+            content.findViewById<TextView>(previewTextId)?.let { tv ->
+                tv.setTextColor(palette.onSurfaceVariant)
+                tv.setLinkTextColor(palette.primary)
+                if (tv.typeface !== SANS_REGULAR) tv.typeface = SANS_REGULAR
+            }
+        }
+
+        // Copy button: 48x48dp FrameLayout (#copy) with transparent M3 circular ripple + centered 24dp onSurfaceVariant icon
+        val copyId = resolverId(ctx, "copy")
+        if (copyId != 0) {
+            content.findViewById<View>(copyId)?.let { copyHost ->
+                val touch48 = dp(copyHost, 48f)
+                copyHost.minimumWidth = touch48
+                copyHost.minimumHeight = touch48
                 val pillBg = GradientDrawable().apply {
                     shape = GradientDrawable.RECTANGLE
-                    cornerRadius = dp(ch, 999f).toFloat()
-                    setColor(palette.secondaryContainer)
+                    cornerRadius = dp(copyHost, 999f).toFloat()
+                    setColor(Color.TRANSPARENT)
                 }
                 val mask = GradientDrawable().apply {
                     shape = GradientDrawable.RECTANGLE
-                    cornerRadius = dp(ch, 999f).toFloat()
+                    cornerRadius = dp(copyHost, 999f).toFloat()
                     setColor(Color.WHITE)
                 }
-                ch.background = RippleDrawable(ColorStateList.valueOf(palette.ripple), pillBg, mask)
-            } else if (ch is ViewGroup) {
-                for (i in 0 until ch.childCount) queue.add(ch.getChildAt(i))
+                copyHost.background = RippleDrawable(ColorStateList.valueOf(palette.ripple), pillBg, mask)
+                if (copyHost is ViewGroup && copyHost.childCount > 0) {
+                    (copyHost.getChildAt(0) as? ImageView)?.let { iv ->
+                        iv.background = null
+                        iv.imageTintList = ColorStateList.valueOf(palette.onSurfaceVariant)
+                    }
+                }
             }
+        }
+
+        // 2. File preview card: android:id/content_preview_file_layout
+        val fileCardId = frameworkId(ctx, "content_preview_file_layout")
+        if (fileCardId != 0) {
+            content.findViewById<View>(fileCardId)?.let { applyCardBg(it) }
+        }
+        val fileNameId = resolverId(ctx, "content_preview_filename")
+        if (fileNameId != 0) {
+            content.findViewById<TextView>(fileNameId)?.let { tv ->
+                tv.setTextColor(palette.onSurface)
+                if (tv.typeface !== SANS_MEDIUM) tv.typeface = SANS_MEDIUM
+            }
+        }
+        val moreFilesId = resolverId(ctx, "content_preview_more_files")
+        if (moreFilesId != 0) {
+            content.findViewById<TextView>(moreFilesId)?.let { tv ->
+                tv.setTextColor(palette.onSurfaceVariant)
+                if (tv.typeface !== SANS_REGULAR) tv.typeface = SANS_REGULAR
+            }
+        }
+
+        // 3. Mixed Files + Text preview card (unidentified LinearLayout parent of image_view & content_preview_text)
+        val imgId = resolverId(ctx, "image_view")
+        val resTextId = resolverId(ctx, "content_preview_text")
+        val imgView = if (imgId != 0) content.findViewById<View>(imgId) else null
+        val mixTextView = if (resTextId != 0) content.findViewById<TextView>(resTextId) else null
+        if (imgView != null && mixTextView != null && imgView.parent === mixTextView.parent) {
+            (imgView.parent as? View)?.let { applyCardBg(it) }
+            mixTextView.setTextColor(palette.onSurfaceVariant)
+            mixTextView.setLinkTextColor(palette.primary)
+        }
+
+        // 4. Collapse empty action row wrapper so it leaves zero 24dp dead vertical gap
+        val actionRowLayoutId = resolverId(ctx, "chooser_action_row_layout")
+        val actionRowId = frameworkId(ctx, "chooser_action_row")
+        val actionRowLayout = if (actionRowLayoutId != 0) content.findViewById<View>(actionRowLayoutId) else null
+        val actionRow = if (actionRowId != 0) content.findViewById<ViewGroup>(actionRowId) else null
+        if (actionRowLayout != null && actionRow != null) {
+            actionRowLayout.visibility = if (actionRow.childCount == 0) View.GONE else View.VISIBLE
+        }
+    }
+
+    private fun styleActionChipView(view: View, palette: M3SheetPalette) {
+        val tv = view as? TextView ?: return
+        tv.setTextColor(palette.onSurface)
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+        if (tv.typeface !== SANS_MEDIUM) tv.typeface = SANS_MEDIUM
+        tv.compoundDrawableTintList = ColorStateList.valueOf(palette.onSurface)
+        tv.compoundDrawablePadding = dp(tv, 6f)
+        val pillBg = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(tv, 28f).toFloat()
+            setColor(palette.surfaceHigh)
+        }
+        val mask = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(tv, 28f).toFloat()
+            setColor(Color.WHITE)
+        }
+        tv.background = RippleDrawable(ColorStateList.valueOf(palette.ripple), pillBg, mask)
+    }
+
+    private fun styleDirectShareItem(itemView: View, palette: M3SheetPalette) {
+        itemView.findViewById<TextView>(android.R.id.text1)?.let { tv ->
+            tv.setTextColor(palette.onSurface)
+            tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            if (tv.typeface !== SANS_REGULAR) tv.typeface = SANS_REGULAR
+        }
+        itemView.findViewById<TextView>(android.R.id.text2)?.let { tv ->
+            tv.setTextColor(palette.onSurfaceVariant)
+            tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            if (tv.typeface !== SANS_REGULAR) tv.typeface = SANS_REGULAR
+        }
+    }
+
+    private fun styleGridItem(itemView: View, palette: M3SheetPalette) {
+        val ctx = itemView.context
+        val appNameId = resolverId(ctx, "resolver_item_app_name")
+        val subNameId = resolverId(ctx, "resolver_item_name")
+        if (appNameId != 0) {
+            itemView.findViewById<TextView>(appNameId)?.let { styleGridLabel(it, palette, isSecondary = false) }
+        }
+        if (subNameId != 0) {
+            itemView.findViewById<TextView>(subNameId)?.let { styleGridLabel(it, palette, isSecondary = true) }
+        }
+    }
+
+    private fun styleGridLabel(tv: TextView, palette: M3SheetPalette, isSecondary: Boolean = false) {
+        val ctx = tv.context
+        val secondary = isSecondary || (tv.id != View.NO_ID && tv.id == resolverId(ctx, "resolver_item_name"))
+        tv.setTextColor(if (secondary) palette.onSurfaceVariant else palette.onSurface)
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+        if (tv.typeface !== SANS_REGULAR) tv.typeface = SANS_REGULAR
+    }
+
+    private fun stylePageIndicatorInTree(root: View, palette: M3SheetPalette) {
+        val indId = resolverId(root.context, "oplus_resolver_app_page_indicator")
+        val ind = if (indId != 0) root.findViewById<View>(indId) else null
+        if (ind != null) {
+            runCatching {
+                val cls = ind.javaClass
+                cls.getDeclaredField("mDotColor").apply { isAccessible = true }.setInt(ind, palette.outlineVariant)
+                cls.getDeclaredField("mTraceColor").apply { isAccessible = true }.setInt(ind, palette.primary)
+                (cls.getDeclaredField("mDotPaint").apply { isAccessible = true }.get(ind) as? Paint)?.color = palette.outlineVariant
+                (cls.getDeclaredField("mTracePaint").apply { isAccessible = true }.get(ind) as? Paint)?.color = palette.primary
+                ind.invalidate()
+            }
+            // Collapse indicator's outer 22dp wrapper when indicator is hidden (< 2 pages)
+            (ind.parent as? View)?.let { wrapper ->
+                if (wrapper.id == View.NO_ID) {
+                    wrapper.visibility = if (ind.visibility == View.VISIBLE) View.VISIBLE else View.GONE
+                }
+            }
+        }
+    }
+
+    private fun styleNavBar(activity: Activity, palette: M3SheetPalette, centered: Boolean = false) {
+        val window = activity.window ?: return
+        val spacerId = resolverId(activity, "nav_bar_spacer")
+        if (spacerId != 0) {
+            window.decorView.findViewById<View>(spacerId)?.setBackgroundColor(
+                if (centered) Color.TRANSPARENT else palette.surfaceContainer
+            )
+        }
+        runCatching {
+            val ctrl = window.insetsController ?: return@runCatching
+            val mask = WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+            ctrl.setSystemBarsAppearance(if (palette.isDark) 0 else mask, mask)
         }
     }
 }
