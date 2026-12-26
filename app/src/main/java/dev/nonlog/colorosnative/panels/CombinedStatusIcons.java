@@ -104,6 +104,7 @@ final class CombinedStatusIcons implements View.OnAttachStateChangeListener {
             this.privacy = null;
             this.r.combinedQs.layout.warn(th2);
         }
+        this.icons.addOnLayoutChangeListener(this.iconsLayoutListener);
         updateSpacing();
         tint(i);
         observeGroup(obj3, this.r.type("com.android.systemui.statusbar.phone.ui.IconManager"));
@@ -129,13 +130,20 @@ final class CombinedStatusIcons implements View.OnAttachStateChangeListener {
     private Method managerSetTintMethod;
     private Class<?> managerSetTintClass;
 
+    private final View.OnLayoutChangeListener iconsLayoutListener = new View.OnLayoutChangeListener() {
+        @Override // android.view.View.OnLayoutChangeListener
+        public void onLayoutChange(View v, int l, int t, int r, int b, int ol, int ot, int or, int ob) {
+            updateSpacing();
+        }
+    };
+
     void updateSpacing() {
         View view = this.batteryHost;
         if (view != null) {
             ViewGroup.LayoutParams layoutParams = view.getLayoutParams();
             if (layoutParams instanceof LinearLayout.LayoutParams) {
                 LinearLayout.LayoutParams layoutParams2 = (LinearLayout.LayoutParams) layoutParams;
-                int iRound = Math.round(this.row.getResources().getDisplayMetrics().density * 2.0f);
+                int iRound = AospPanelsBridge.resolveQsBatteryMarginStartPx(this.icons);
                 if (iRound != layoutParams2.getMarginStart()) {
                     layoutParams2.setMarginStart(iRound);
                     this.batteryHost.setLayoutParams(layoutParams2);
@@ -213,6 +221,7 @@ final class CombinedStatusIcons implements View.OnAttachStateChangeListener {
         active(false);
         ViewGroup viewGroup = this.icons;
         if (viewGroup != null) {
+            viewGroup.removeOnLayoutChangeListener(this.iconsLayoutListener);
             viewGroup.removeOnAttachStateChangeListener(this);
         }
         attached(false);

@@ -159,6 +159,8 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
     private int lastInsetsFrameTop = Integer.MIN_VALUE;
     private int lastInsetsFrameLeft = Integer.MIN_VALUE;
     private boolean lastInsetsSplit = false;
+    private int lastHeaderPadStart = -1;
+    private int lastHeaderPadEnd = -1;
 
     boolean splitLayout() {
         ShadeLayout shadeLayout = this.layout;
@@ -374,6 +376,14 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
         return Math.round(f * this.context.getResources().getDisplayMetrics().density);
     }
 
+    private int headerPadStart() {
+        return AospPanelsBridge.resolveShadeHeaderSidePaddingPx(this.context, false, splitLayout());
+    }
+
+    private int headerPadEnd() {
+        return AospPanelsBridge.resolveShadeHeaderSidePaddingPx(this.context, true, splitLayout());
+    }
+
     private int buttonRadius(String str, int i) {
         int iId = id(str, "dimen");
         return Math.min(dp(24.0f), iId == 0 ? dp(i) : this.context.getResources().getDimensionPixelSize(iId));
@@ -416,7 +426,7 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
     private void restoreSharedHeader() {
         if (this.sharedHeader.placed()) {
             this.sharedHeader.restore(this.header, this.headerHost);
-            this.header.setPadding(this.sideLeft + dp(16.0f), 0, this.sideRight + dp(16.0f), dp(8.0f));
+            this.header.setPadding(this.sideLeft + headerPadStart(), 0, this.sideRight + headerPadEnd(), dp(8.0f));
             this.header.setLayoutParams(new FrameLayout.LayoutParams(-1, headerHeight(), 48));
             this.refreshInsets = true;
             this.lastReserve = -1;
@@ -672,10 +682,12 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
         style();
         int identifier = this.context.getResources().getIdentifier("status_bar_height", "dimen", "android");
         this.top = identifier == 0 ? 0 : this.context.getResources().getDimensionPixelSize(identifier);
-        this.header.setPadding(dp(16.0f), 0, dp(16.0f), dp(8.0f));
+        int padStart = headerPadStart();
+        int padEnd = headerPadEnd();
+        this.header.setPadding(padStart, 0, padEnd, dp(8.0f));
         this.header.setLayoutParams(new FrameLayout.LayoutParams(-1, headerHeight(), 48));
         FrameLayout.LayoutParams layoutParams = new FrameLayout.LayoutParams(-2, expandedClockHeight(), 8388659);
-        layoutParams.setMarginStart(dp(16.0f));
+        layoutParams.setMarginStart(padStart);
         this.expandedClock.setLayoutParams(layoutParams);
         this.frame.addOnAttachStateChangeListener(this);
         if (this.frame.isAttachedToWindow()) {
@@ -1468,7 +1480,9 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
             int curW = this.frame.getWidth();
             int curTop = this.frame.getTop();
             int curLeft = this.frame.getLeft();
-            if (this.refreshInsets || rootWindowInsets != this.lastInsetsObj || curW != this.lastInsetsFrameW || curTop != this.lastInsetsFrameTop || curLeft != this.lastInsetsFrameLeft || curSplit != this.lastInsetsSplit) {
+            int padStartNow = headerPadStart();
+            int padEndNow = headerPadEnd();
+            if (this.refreshInsets || rootWindowInsets != this.lastInsetsObj || curW != this.lastInsetsFrameW || curTop != this.lastInsetsFrameTop || curLeft != this.lastInsetsFrameLeft || curSplit != this.lastInsetsSplit || padStartNow != this.lastHeaderPadStart || padEndNow != this.lastHeaderPadEnd) {
                 this.lastInsetsObj = rootWindowInsets;
                 this.lastInsetsFrameW = curW;
                 this.lastInsetsFrameTop = curTop;
@@ -1485,15 +1499,16 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
                 } else {
                     this.lastPortraitInset = iMax;
                 }
-                if (this.refreshInsets || iMax != this.top || iMax2 != this.sideLeft || iMax3 != this.sideRight) {
+                if (this.refreshInsets || iMax != this.top || iMax2 != this.sideLeft || iMax3 != this.sideRight || padStartNow != this.lastHeaderPadStart || padEndNow != this.lastHeaderPadEnd) {
                     this.refreshInsets = false;
                     this.top = iMax;
                     this.sideLeft = iMax2;
                     this.sideRight = iMax3;
-                    int pad16 = dp(16.0f);
+                    this.lastHeaderPadStart = padStartNow;
+                    this.lastHeaderPadEnd = padEndNow;
                     int hdrH = headerHeight();
                     int expH = expandedHeight(hdrH);
-                    this.header.setPadding(pad16 + iMax2, 0, pad16 + iMax3, dp(8.0f));
+                    this.header.setPadding(padStartNow + iMax2, 0, padEndNow + iMax3, dp(8.0f));
                     FrameLayout.LayoutParams layoutParams = (FrameLayout.LayoutParams) this.header.getLayoutParams();
                     layoutParams.height = hdrH;
                     this.header.setLayoutParams(layoutParams);
@@ -1501,7 +1516,7 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
                     if (this.frame.getLayoutDirection() == 1) {
                         iMax2 = iMax3;
                     }
-                    layoutParams2.setMarginStart(pad16 + iMax2);
+                    layoutParams2.setMarginStart(padStartNow + iMax2);
                     layoutParams2.height = expandedClockHeight();
                     this.expandedClock.setLayoutParams(layoutParams2);
                     updateHostHeight();

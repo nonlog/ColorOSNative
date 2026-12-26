@@ -90,9 +90,20 @@ object AospPanelsBridge {
         var localY: Float = 0f,
         var downX: Float = 0f,
         var downY: Float = 0f,
+        var downRawX: Float = 0f,
+        var downRawY: Float = 0f,
+        var downUptimeMs: Long = 0L,
+        var lastCancelOrScrollUptimeMs: Long = 0L,
         var pressed: Boolean = false,
         var suppressed: Boolean = false,
+        var pendingPress: Runnable? = null,
     )
+
+    @Volatile private var statusBarPortraitStartPx: Int = 0
+    @Volatile private var statusBarPortraitEndPx: Int = 0
+    @Volatile private var sbContentsId: Int = -1
+    @Volatile private var sbEndContainerId: Int = -1
+    @Volatile private var sbClockId: Int = -1
 
     /**
      * Composite drawable placed at layer 0 of `NotificationCards$Card.art` when frosted blur is active:
@@ -3243,7 +3254,10 @@ object AospPanelsBridge {
                 break
             }
         }
-        val targetState = if (hasPressed && (touch?.suppressed == true || isRowSwiping(row))) {
+        // AospPanelsBridge owns card pressed state via delayed touch + click-animation gates;
+        // never let stale native ExpandableNotificationRow state_pressed leak into the synthetic
+        // ripple while scrolling expanded notification groups.
+        val targetState = if (hasPressed) {
             IDLE_ENABLED_STATE
         } else {
             rowState
@@ -3351,6 +3365,150 @@ object AospPanelsBridge {
         return (leadPx.toLong() shl 32) or (trailPx.toLong() and 0xFFFFFFFFL)
     }
 
+    private fun detectRightmostStatusIconKind(iconGroup: ViewGroup?): String {
+        if (iconGroup == null || iconGroup.visibility != View.VISIBLE || iconGroup.childCount == 0) {
+            return "none"
+        }
+        if (!statusIconSlotResolved) {
+            synchronized(this) {
+                if (!statusIconSlotResolved) {
+                    val displayable = Reflect.findClassIfExists(
+                        "com.android.systemui.statusbar.StatusIconDisplayable",
+                        iconGroup.javaClass.classLoader
+                    )
+                    statusIconGetSlotMethod = runCatching {
+                        displayable?.getMethod("getSlot")?.apply { isAccessible = true }
+                    }.getOrNull()
+                    statusIconGetVisibleStateMethod = runCatching {
+                        displayable?.getMethod("getVisibleState")?.apply { isAccessible = true }
+                    }.getOrNull()
+                    statusIconSlotResolved = true
+                }
+            }
+        }
+        var rightmost: View? = null
+        for (i in iconGroup.childCount - 1 downTo 0) {
+            val child = iconGroup.getChildAt(i) ?: continue
+            if (child.visibility != View.VISIBLE || child.alpha <= 0.05f) continue
+            val w = if (child.width > 0) child.width else child.measuredWidth
+            if (w <= 0) continue
+            val visState = runCatching {
+                (statusIconGetVisibleStateMethod?.invoke(child) as? Number)?.toInt()
+            }.getOrNull()
+            if (visState == 2) continue // STATE_HIDDEN
+            rightmost = child
+            break
+        }
+        if (rightmost == null) return "none"
+        val clsName = rightmost.javaClass.name
+        val slot = (runCatching { statusIconGetSlotMethod?.invoke(rightmost) as? String }.getOrNull())
+            ?.lowercase().orEmpty()
+        return when {
+            clsName.contains("Wifi", ignoreCase = true) || slot == "wifi" -> "wifi"
+            clsName.contains("Mobile", ignoreCase = true) ||
+                clsName.contains("ComposeIconView", ignoreCase = true) ||
+                slot.contains("mobile") ||
+                slot == "stacked_mobile" -> "mobile"
+            else -> "standard"
+        }
+    }
+
+    @JvmStatic
+    fun resolveQsBatteryMarginStartPx(icons: ViewGroup?): Int {
+        if (icons == null) return 0
+        val density = icons.resources.displayMetrics.density
+        val marginDp = when (detectRightmostStatusIconKind(icons)) {
+            "wifi" -> -2.0f
+            "mobile" -> 2.0f
+            "none" -> 0.0f
+            else -> 0.0f
+        }
+        return (marginDp * density).roundToInt()
+    }
+
+    private fun captureLiveStatusBarSideInsets(host: View, trailPx: Int) {
+        val res = host.resources
+        if (res.configuration.orientation != Configuration.ORIENTATION_PORTRAIT) return
+        val density = res.displayMetrics.density
+        val minPx = (12f * density).roundToInt()
+        val maxPx = (48f * density).roundToInt()
+        if (sbContentsId < 0) {
+            sbContentsId = res.getIdentifier("status_bar_contents", "id", "com.android.systemui")
+        }
+        if (sbEndContainerId < 0) {
+            sbEndContainerId = res.getIdentifier("status_bar_end_side_container", "id", "com.android.systemui")
+        }
+        if (sbClockId < 0) {
+            sbClockId = res.getIdentifier("clock", "id", "com.android.systemui")
+        }
+        var cur: View? = host
+        var contents: View? = null
+        var endContainer: View? = null
+        var steps = 0
+        while (cur != null && steps < 12) {
+            val id = cur.id
+            if (endContainer == null && sbEndContainerId != 0 && id == sbEndContainerId) {
+                endContainer = cur
+            }
+            if (sbContentsId != 0 && id == sbContentsId) {
+                contents = cur
+                break
+            }
+            cur = cur.parent as? View
+            steps++
+        }
+        if (endContainer != null) {
+            val isRtl = endContainer.layoutDirection == View.LAYOUT_DIRECTION_RTL
+            val endPad = (if (isRtl) endContainer.paddingLeft else endContainer.paddingRight) + trailPx
+            if (endPad in minPx..maxPx && statusBarPortraitEndPx != endPad) {
+                statusBarPortraitEndPx = endPad
+            }
+        }
+        if (contents != null && sbClockId != 0) {
+            val clockView = contents.findViewById<View>(sbClockId)
+            if (clockView != null && clockView.visibility == View.VISIBLE && clockView.width > 0) {
+                var relX = 0
+                var v: View? = clockView
+                var depth = 0
+                while (v != null && v !== contents && depth < 10) {
+                    relX += v.left
+                    v = v.parent as? View
+                    depth++
+                }
+                if (v === contents) {
+                    val isRtl = contents.layoutDirection == View.LAYOUT_DIRECTION_RTL
+                    val startInset = if (isRtl) {
+                        (contents.width - (relX + clockView.width)) + clockView.paddingStart
+                    } else {
+                        relX + clockView.paddingStart
+                    }
+                    if (startInset in minPx..maxPx && statusBarPortraitStartPx != startInset) {
+                        statusBarPortraitStartPx = startInset
+                    }
+                }
+            }
+        }
+    }
+
+    @JvmStatic
+    fun resolveShadeHeaderSidePaddingPx(context: Context, isEnd: Boolean, splitLayout: Boolean): Int {
+        val res = context.resources
+        val density = res.displayMetrics.density
+        val fallback16 = (16f * density).roundToInt()
+        if (splitLayout || res.configuration.orientation != Configuration.ORIENTATION_PORTRAIT) {
+            return fallback16
+        }
+        val measured = if (isEnd) statusBarPortraitEndPx else statusBarPortraitStartPx
+        if (measured > 0) return measured
+        val roundedId = res.getIdentifier("rounded_corner_content_padding", "dimen", "com.android.systemui")
+        val sideName = if (isEnd) "status_bar_padding_end" else "status_bar_padding_start"
+        val sideId = res.getIdentifier(sideName, "dimen", "com.android.systemui")
+        val roundedPx = if (roundedId != 0) runCatching { res.getDimensionPixelSize(roundedId) }.getOrDefault(0) else 0
+        val sidePx = if (sideId != 0) runCatching { res.getDimensionPixelSize(sideId) }.getOrDefault(0) else 0
+        val combined = roundedPx + sidePx
+        return if (combined >= fallback16) combined else (22f * density).roundToInt()
+    }
+
     @JvmStatic
     fun measureStatusBatterySlotWidth(
         host: View,
@@ -3448,46 +3606,98 @@ object AospPanelsBridge {
         val ty = ((hostH - bh * scale) / 2f)
         if (batteryView.translationX != tx) batteryView.translationX = tx
         if (batteryView.translationY != ty) batteryView.translationY = ty
+        if (!keyguard) {
+            captureLiveStatusBarSideInsets(host, trailPx)
+        }
         return true
     }
 
     internal fun onCardTouchEvent(row: View, ev: MotionEvent, hitChildControl: Boolean) {
         val state = cardTouchStates.getOrPut(row) { CardTouchState() }
+        val now = SystemClock.uptimeMillis()
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                state.pendingPress?.let { row.removeCallbacks(it) }
+                state.pendingPress = null
                 activeSwipedRowRef = WeakReference(row)
                 state.downX = ev.x
                 state.downY = ev.y
+                state.downRawX = ev.rawX
+                state.downRawY = ev.rawY
                 state.localX = ev.x
                 state.localY = ev.y
+                state.downUptimeMs = now
                 state.suppressed = hitChildControl
-                state.pressed = !hitChildControl
+                state.pressed = false
                 updateHunForegroundRipple(row, state)
-                row.invalidate()
-                (row.parent as? View)?.invalidate()
+                if (!hitChildControl) {
+                    lateinit var prePress: Runnable
+                    prePress = Runnable {
+                        if (state.pendingPress !== prePress) return@Runnable
+                        state.pendingPress = null
+                        if (state.suppressed || isRowSwiping(row) || !row.isAttachedToWindow) return@Runnable
+                        state.pressed = true
+                        updateHunForegroundRipple(row, state)
+                        row.invalidate()
+                        (row.parent as? View)?.invalidate()
+                    }
+                    state.pendingPress = prePress
+                    row.postDelayed(prePress, ViewConfiguration.getTapTimeout().toLong())
+                }
             }
             MotionEvent.ACTION_MOVE -> {
                 state.localX = ev.x
                 state.localY = ev.y
-                if (state.pressed) {
-                    val slop = ViewConfiguration.get(row.context).scaledTouchSlop * 1.25f
-                    if (abs(ev.x - state.downX) > slop || abs(ev.y - state.downY) > slop || isRowSwiping(row)) {
+                val slop = ViewConfiguration.get(row.context).scaledTouchSlop.toFloat()
+                val moved = abs(ev.rawX - state.downRawX) > slop ||
+                    abs(ev.rawY - state.downRawY) > slop ||
+                    abs(ev.x - state.downX) > slop ||
+                    abs(ev.y - state.downY) > slop ||
+                    isRowSwiping(row)
+                if (moved) {
+                    state.pendingPress?.let { row.removeCallbacks(it) }
+                    state.pendingPress = null
+                    state.suppressed = true
+                    state.lastCancelOrScrollUptimeMs = now
+                    if (state.pressed) {
                         state.pressed = false
                         updateHunForegroundRipple(row, state)
                         row.invalidate()
                         (row.parent as? View)?.invalidate()
-                    } else {
-                        updateHunForegroundRipple(row, state)
                     }
+                    if (row.isPressed) {
+                        row.isPressed = false
+                    }
+                } else if (state.pressed) {
+                    updateHunForegroundRipple(row, state)
                 }
             }
-            MotionEvent.ACTION_UP,
             MotionEvent.ACTION_CANCEL -> {
+                state.pendingPress?.let { row.removeCallbacks(it) }
+                state.pendingPress = null
+                state.suppressed = true
+                state.lastCancelOrScrollUptimeMs = now
                 if (state.pressed) {
                     state.pressed = false
                     updateHunForegroundRipple(row, state)
                     row.invalidate()
                     (row.parent as? View)?.invalidate()
+                }
+                if (row.isPressed) {
+                    row.isPressed = false
+                }
+            }
+            MotionEvent.ACTION_UP -> {
+                state.pendingPress?.let { row.removeCallbacks(it) }
+                state.pendingPress = null
+                if (state.pressed) {
+                    state.pressed = false
+                    updateHunForegroundRipple(row, state)
+                    row.invalidate()
+                    (row.parent as? View)?.invalidate()
+                }
+                if (state.suppressed && row.isPressed) {
+                    row.isPressed = false
                 }
                 state.suppressed = false
             }
@@ -3501,10 +3711,33 @@ object AospPanelsBridge {
                 localY = row.height / 2f,
             )
         }
-        if (state.suppressed) return
-        val nextPressed = !reverse && !isRowSwiping(row)
-        if (state.pressed != nextPressed) {
-            state.pressed = nextPressed
+        val now = SystemClock.uptimeMillis()
+        if (reverse) {
+            state.pendingPress?.let { row.removeCallbacks(it) }
+            state.pendingPress = null
+            if (state.pressed) {
+                state.pressed = false
+                updateHunForegroundRipple(row, state)
+                row.invalidate()
+                (row.parent as? View)?.invalidate()
+            }
+            return
+        }
+        if (
+            state.suppressed ||
+            isRowSwiping(row) ||
+            (now - state.lastCancelOrScrollUptimeMs) < 300L ||
+            state.downUptimeMs == 0L ||
+            (now - state.downUptimeMs) > 1500L
+        ) {
+            return
+        }
+        // Defer click-animation press until tapTimeout has elapsed so vertical scroll starts never flash
+        if ((now - state.downUptimeMs) < ViewConfiguration.getTapTimeout().toLong()) {
+            return
+        }
+        if (!state.pressed) {
+            state.pressed = true
             updateHunForegroundRipple(row, state)
             row.invalidate()
             (row.parent as? View)?.invalidate()
@@ -3513,7 +3746,10 @@ object AospPanelsBridge {
 
     internal fun clearCardTouchState(row: View) {
         cardTouchStates.remove(row)?.let { state ->
+            state.pendingPress?.let { row.removeCallbacks(it) }
+            state.pendingPress = null
             state.pressed = false
+            state.suppressed = false
             updateHunForegroundRipple(row, state)
         }
     }
