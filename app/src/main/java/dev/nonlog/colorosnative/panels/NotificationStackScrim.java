@@ -191,9 +191,8 @@ final class NotificationStackScrim {
             }
         }
         if (!this.effectiveSplit && AospPanelsBridge.isCombinedQsEnabled() && AospPanelsBridge.isShadeDecorOpen()) {
-            if (AospPanelsBridge.shouldSuppressNotificationStackDraw()) {
-                return null;
-            }
+            // Keep NSSL.dispatchDraw in the pipeline so OEM alpha/visibility animation can
+            // finish the transition. Returning null here hard-cuts every notification row.
             if (!AospPanelsBridge.isLockscreenCenterClosing() && (this.shadeFraction > 0.0f || this.lastStackScrollY > 0) && this.panel != null && view.getRootView() == this.panel.getRootView() && this.visible && !this.shape.isEmpty()) {
                 Canvas canvas2 = (Canvas) chain.getArg(0);
                 view.getLocationInWindow(this.nsslPos);
