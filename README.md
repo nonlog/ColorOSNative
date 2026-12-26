@@ -6,23 +6,23 @@ Native Android 17 Material 3 Expressive UI restoration and system-wide typograph
 
 ### Status Bar
 - **Stacked Dual-SIM Signal**: Compact Android 17 dual-row stacked mobile signal bars with reactive `isStackableMode` override on parallel-SIM devices.
-- **Network Type Positioning & Vector Glyphs**: Optional left-of-signal `5G` / `LTE` placement and crisp vector network indicators (or isolated `Google Sans Rounded` rendering) immune to custom system fonts.
+- **Network Type Positioning & Vector Glyphs**: Optional left-of-signal `5G` / `LTE` placement and crisp vector network indicators (or isolated rounded sans-serif rendering) immune to custom system fonts.
 - **Native Status Bar Icons & Icon Packs**: Built-in Android 17 vector icons for Wi-Fi, Bluetooth, DND, alarm, and headset battery with live `.apk` / `.zip` icon pack import.
 - **Capsule Battery**: Android 17 horizontal battery capsule with embedded percentage and neighbor-aware optical spacing.
 - **Live Updates**: Android 17 status bar ongoing chips for calls, screen recording, and promoted notifications, with pure native or intelligent Fluid Cloud fallback modes.
 - **Monochrome Notification Icons**: Tinted Material status bar small icons.
 
 ### Quick Settings & Notifications
-- **Android 17 Quick Settings**: Compose Quick Settings panel with hardware Kawase frosted backdrop blur, 120 Hz fling physics, and expandable inline detail sheets for Internet, Bluetooth, Audio Output, Modes, Flashlight, and Privacy.
+- **Android 17 Quick Settings**: Compose Quick Settings panel with hardware frosted backdrop blur, 120 Hz fling physics, and expandable inline detail sheets for Internet, Bluetooth, Audio Output, Modes, Flashlight, and Privacy.
 - **Material 3 Expressive Notification Cards**: Grouped `28dp` / `4dp` joined notification cards across the Notification Shade, flat unstacked Lockscreen list, and Heads-Up Banners, with magnetic swipe dismiss, M3 action pills, and dynamic overflow `NotificationShelf`.
 - **Native Lockscreen Media & Waveform Seekbar**: Stock Android 17 Compose media player on the Lockscreen with an optional animated squiggly waveform progress bar.
 - **Notification Channel Sheet & Bubbles**: Stock Android long-press notification channel controls and framework conversation bubble support.
 
 ### System Interaction & Charging
 - **Back Gesture Pill**: Android 17 Material 3 Expressive floating edge back-gesture arrow and threshold haptics without interfering with OEM navigation commit.
-- **Volume Dialog, Power Menu & Overlays**: Stock Android floating volume dialog (with scale control and QS auto-hide), `GlobalActions` power sheet, bottom-left clipboard preview overlay, `FloatingToolbar` text selection menu, and native input method switcher.
+- **Volume Dialog, Power Menu & Overlays**: Stock Android floating volume dialog (with scale control and QS auto-hide), `GlobalActions` power sheet, bottom-left clipboard preview overlay, `FloatingToolbar` text selection menu, `ChooserActivity` Sharesheet, and native input method switcher.
 - **Settings Dynamic Palette**: Preserves Material You dynamic Monet colors across Settings and system Bluetooth/permission sheets.
-- **Charging Feedback**: AOSP wired charging surface ripple animation and Pixel charging audio cue.
+- **Charging Feedback**: Stock wired charging surface ripple animation and charging audio cue.
 
 ### System Typography
 - **Unified or Per-Slot Font Replacement**: Replace Chinese and Latin together using a single full-coverage or variable font (up to 256 MB), or configure Chinese, Latin, Monospace, and Emoji slots independently.
@@ -37,6 +37,8 @@ Native Android 17 Material 3 Expressive UI restoration and system-wide typograph
   - `android` (System Framework)
   - `com.android.systemui` (System UI)
   - `com.android.settings` (Settings)
+  - `com.oplus.wirelesssettings` (Wireless Settings)
+  - `com.android.intentresolver` (Sharesheet)
 
 ## Building
 
@@ -61,6 +63,14 @@ Requires JDK 17 and Android SDK 37. When Android NDK and CMake are present in th
 ```
 
 The built module archive is output to `ksu-rro/dist/ColorOSNative-RRO-*.zip`.
+
+## Acknowledgements
+
+Thanks to the following open-source projects for their ideas and inspiration:
+
+- [ONextBox](https://github.com/MiToverG422/ONextBox)
+- [coloros-mod](https://github.com/rikumi/coloros-mod)
+- [Amalor](https://github.com/AcardiaX/Amalor)
 
 ## License
 
