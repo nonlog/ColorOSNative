@@ -602,22 +602,12 @@ final class NotificationCards {
     public /* synthetic */ Object lambda$install$4(XposedInterface.Chain chain) throws Throwable {
         View view = (View) chain.getThisObject();
         Canvas canvas = (Canvas) chain.getArg(0);
-        float localClipTop = canvas != null ? computeExpandedGroupChildLocalClipTop(view) : 0f;
-        if (Float.isInfinite(localClipTop) || (canvas != null && shouldSuppressBottomShelfSliver(view))) {
-            AospPanelsBridge.releaseCardBlur(view);
-            return null;
-        }
+        // Single authoritative geometry/clip owner: do NOT apply a second mAttachedChildren
+        // sibling-order clip or shelf-sliver row dropper here. OEM/AOSP stack & row bounds
+        // own clipping; Card.drawInRow paints strictly inside the row's canonical bounds.
         Card card = this.paintedRow;
         this.paintedRow = null;
-        int clipSave = -1;
         try {
-            int clipBottomBound = Math.max(view.getHeight(), 4096);
-            if (localClipTop > 0f && canvas != null) {
-                clipSave = canvas.save();
-                if (!canvas.clipRect(-16f, localClipTop, view.getWidth() + 16f, clipBottomBound)) {
-                    return null;
-                }
-            }
             if (this.shadeRoot != null && view.getRootView() == this.shadeRoot) {
                 this.rowDraws += JOIN_TOP;
                 if (this.attached.add(view)) {
@@ -638,7 +628,7 @@ final class NotificationCards {
                     this.boundPasses += JOIN_TOP;
                     this.lastPaint = "transition or restricted";
                     try {
-                        if (!restricted(view) && !((Boolean) this.gutsExposed.invoke(view, EMPTY_ARGS)).booleanValue() && !((Boolean) this.launchRunning.invoke(view, EMPTY_ARGS)).booleanValue() && card2.drawInRow(canvas, localClipTop)) {
+                        if (!restricted(view) && !((Boolean) this.gutsExposed.invoke(view, EMPTY_ARGS)).booleanValue() && !((Boolean) this.launchRunning.invoke(view, EMPTY_ARGS)).booleanValue() && card2.drawInRow(canvas, 0f)) {
                             this.lastPaint = "painted";
                             this.paintedRow = card2;
                             this.drawCount += JOIN_TOP;
@@ -649,30 +639,8 @@ final class NotificationCards {
                     }
                 }
             }
-            if (localClipTop > 0f && canvas != null && this.paintedRow != null) {
-                float density = view.getResources().getDisplayMetrics().density;
-                int curAh = ((Number) this.actualHeight.invoke(view, EMPTY_ARGS)).intValue();
-                int curCb = ((Number) this.clipBottom.invoke(view, EMPTY_ARGS)).intValue();
-                float visH = (curAh > 0 ? curAh : view.getHeight()) - Math.max(0, curCb) - localClipTop;
-                float minContentVisH = Math.round(18f * density);
-                if (visH <= minContentVisH) {
-                    return null;
-                }
-                float contentClipTop = localClipTop + Math.round(10f * density);
-                if (!canvas.clipRect(-16f, contentClipTop, view.getWidth() + 16f, clipBottomBound)) {
-                    return null;
-                }
-                float revealFrac = Math.min(1f, (visH - minContentVisH) / (26f * density));
-                if (revealFrac < 0.99f) {
-                    float layerBot = Math.min(clipBottomBound, (curAh > 0 ? curAh : view.getHeight()) + 16f);
-                    canvas.saveLayerAlpha(0f, contentClipTop, view.getWidth(), layerBot, Math.max(1, Math.round(255f * revealFrac)));
-                }
-            }
             return chain.proceed();
         } finally {
-            if (clipSave >= 0 && canvas != null) {
-                canvas.restoreToCount(clipSave);
-            }
             this.paintedRow = card;
         }
     }
@@ -682,36 +650,10 @@ final class NotificationCards {
     }
 
     private void installOverlayBackgrounds(final PanelRuntime panelRuntime) {
-        try {
-            Class<?> clsType = panelRuntime.type("com.oplus.systemui.statusbar.notification.stack.OplusNotificationChildrenContainerOverlayExImpl");
-            Method method = Reflect.method(clsType, "flushBackground", View.class, this.rowType, String.class);
-            try {
-                this.overlayDefaultDrawable = Reflect.method(panelRuntime.type("com.oplusos.systemui.common.blurability.drawable.AutoBlurDrawable"), "getDefaultDrawable", new Class[0]);
-            } catch (Exception unused) {
-            }
-            panelRuntime.module.hook(method).setId("native-panels:notification-overlay-bind").setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(new XposedInterface.Hooker() {
-                public final Object intercept(XposedInterface.Chain chain) throws Throwable {
-                    return lambda$installOverlayBackgrounds$6(panelRuntime, chain);
-                }
-            });
-            deoptimizeOverlayMethod(panelRuntime, method);
-            Method[] declaredMethods = clsType.getDeclaredMethods();
-            int length = declaredMethods.length;
-            for (int i = 0; i < length; i += JOIN_TOP) {
-                Method method2 = declaredMethods[i];
-                String name = method2.getName();
-                if (name.equals("onUiModeChanged") || name.equals("getOverlayBlurDrawable") || name.equals("updateOverlayClipping")) {
-                    deoptimizeOverlayMethod(panelRuntime, method2);
-                }
-            }
-            try {
-                deoptimizeOverlayMethod(panelRuntime, Reflect.method(panelRuntime.type(clsType.getName() + "$createOverlayContainer$2$1"), "onViewAttachedToWindow", View.class));
-            } catch (Exception unused2) {
-            }
-            this.overlayHook = "ready";
-        } catch (Exception e) {
-            this.overlayHook = "unavailable: " + e;
-        }
+        // P0-2 single-owner convergence: NotificationCards draws per-row M3 cards directly;
+        // do NOT register/tint/draw OEM OplusNotificationChildrenContainerOverlayExImpl AutoBlurDrawable
+        // (whose full-group frosted blur sheet wiped lower cards during group expand).
+        this.overlayHook = "disabled-single-owner";
     }
 
     public /* synthetic */ Object lambda$installOverlayBackgrounds$6(PanelRuntime panelRuntime, XposedInterface.Chain chain) throws Throwable {

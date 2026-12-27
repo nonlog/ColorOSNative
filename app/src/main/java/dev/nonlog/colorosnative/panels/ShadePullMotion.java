@@ -2,6 +2,7 @@ package dev.nonlog.colorosnative.panels;
 
 import android.view.View;
 import android.view.ViewGroup;
+import dev.nonlog.colorosnative.nativeui.AospPanelsBridge;
 import io.github.libxposed.api.XposedInterface;
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Field;
@@ -417,9 +418,10 @@ final class ShadePullMotion {
         for (int i = 0; i < 2; i++) {
             Method method4 = methodArr[i];
             final boolean zIsStatic = Modifier.isStatic(method4.getModifiers());
+            final boolean isEnsureHidden = "ensureNsslHiddenWhenElementNotShowing".equals(method4.getName());
             this.runtime.module.hook(method4).setId("native-panels:classic-stack-" + method4.getName()).intercept(new XposedInterface.Hooker() {
                 public final Object intercept(XposedInterface.Chain chain) throws Throwable {
-                    return lambda$installRows$7(declaredMethod, zIsStatic, chain);
+                    return lambda$installRows$7(declaredMethod, zIsStatic, isEnsureHidden, chain);
                 }
             });
         }
@@ -498,12 +500,18 @@ final class ShadePullMotion {
         return chain.proceed();
     }
 
-    public /* synthetic */ Object lambda$installRows$7(Method method, boolean z, XposedInterface.Chain chain) throws Throwable {
+    public /* synthetic */ Object lambda$installRows$7(Method method, boolean z, boolean isEnsureHidden, XposedInterface.Chain chain) throws Throwable {
         if (!this.rowsReady) {
             return chain.proceed();
         }
         View view = (View) method.invoke(z ? chain.getArg(0) : chain.getThisObject(), Reflect.EMPTY_ARGS);
-        if (view == null || listPane(view) == Pane.STOCK) {
+        Pane pane = view == null ? Pane.STOCK : listPane(view);
+        if (view == null || pane == Pane.STOCK) {
+            return chain.proceed();
+        }
+        // In portrait combined QS, let OEM hide NSSL cleanly once full QS / editor covers notifications;
+        // keep split-pane bypass intact.
+        if (isEnsureHidden && pane == Pane.PORTRAIT && AospPanelsBridge.isFullQsOrEditorCoveringNotifications()) {
             return chain.proceed();
         }
         return null;

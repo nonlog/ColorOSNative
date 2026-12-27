@@ -190,23 +190,8 @@ final class NotificationStackScrim {
                 canvas.restoreToCount(iSave);
             }
         }
-        if (!this.effectiveSplit && AospPanelsBridge.isCombinedQsEnabled() && AospPanelsBridge.isShadeDecorOpen()) {
-            // Keep NSSL.dispatchDraw in the pipeline so OEM alpha/visibility animation can
-            // finish the transition. Returning null here hard-cuts every notification row.
-            if (!AospPanelsBridge.isLockscreenCenterClosing() && (this.shadeFraction > 0.0f || this.lastStackScrollY > 0) && this.panel != null && view.getRootView() == this.panel.getRootView() && this.visible && !this.shape.isEmpty()) {
-                Canvas canvas2 = (Canvas) chain.getArg(0);
-                view.getLocationInWindow(this.nsslPos);
-                int iSave2 = canvas2.save();
-                try {
-                    this.nsslClipShape.set(this.shape);
-                    this.nsslClipShape.offset(this.hostPos[0] - this.nsslPos[0], this.hostPos[1] - this.nsslPos[1]);
-                    canvas2.clipPath(this.nsslClipShape);
-                    return chain.proceed();
-                } finally {
-                    canvas2.restoreToCount(iSave2);
-                }
-            }
-        }
+        // Non-split combined QS must NOT clip NSSL with nsslClipShape (empty->non-empty
+        // shape boundary causes whole-stack hard clip jumps); split pane clipping is handled above.
         return chain.proceed();
     }
 

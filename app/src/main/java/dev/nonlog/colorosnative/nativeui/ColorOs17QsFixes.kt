@@ -938,8 +938,15 @@ internal object ColorOs17QsFixes {
                             if (!AospPanelsBridge.isCombinedQsEnabled()) return@Hooker chain.proceed()
                             val view = chain.thisObject as? View ?: return@Hooker chain.proceed()
                             if (isNotifScrimView(view)) {
-                                if (view.background != null) view.background = null
-                                return@Hooker null
+                                // P0-1: never hard-suppress scrim_notifications mid-pull; let OEM scrim
+                                // composite continuously during pull and suppress only once full QS covers
+                                // or shade has settled open with NotificationStackScrim owning the backdrop.
+                                if (AospPanelsBridge.isShadePullingDown()) {
+                                    return@Hooker chain.proceed()
+                                }
+                                if (AospPanelsBridge.isFullQsOrEditorCoveringNotifications() || AospPanelsBridge.currentShadeExpansionFraction() >= 0.995f) {
+                                    return@Hooker null
+                                }
                             }
                             chain.proceed()
                         })
@@ -1238,13 +1245,47 @@ internal object ColorOs17QsFixes {
                 }
             }
 
+            // P0-1: Restore AOSP smooth notification keyguard/QS alpha flows on ColorOS 17.
+            // ColorOS OplusNotificationContainerExImpl replaces alphaForShadeAndQsExpansion(Flow)
+            // with FlowKt.emptyFlow() and hijacks lockscreenToPrimaryBouncerTransition(Flow) with
+            // NotificationDependOnKeyguard.getClockAlpha() (snapping NSSL alpha=0 & INVISIBLE at
+            // qsExpansion=0.044). Passing through arg0 restores AOSP's own smooth flows.
+            Reflect.findClassIfExists(
+                "com.oplus.systemui.notification.container.OplusNotificationContainerExImpl",
+                loader
+            )?.let { containerExClass ->
+                val flowClass = Reflect.findClassIfExists("kotlinx.coroutines.flow.Flow", loader)
+                listOf("alphaForShadeAndQsExpansion", "lockscreenToPrimaryBouncerTransition").forEach { mName ->
+                    val method = containerExClass.declaredMethods.firstOrNull { m ->
+                        m.name == mName &&
+                            m.parameterCount == 1 &&
+                            (flowClass == null || (flowClass.isAssignableFrom(m.parameterTypes[0]) && flowClass.isAssignableFrom(m.returnType))) &&
+                            m.returnType == m.parameterTypes[0]
+                    }
+                    if (method != null) {
+                        ModuleRuntime.hookFast("panels:cos17-aosp-notif-alpha-flow:$mName", method, XposedInterface.Hooker { chain ->
+                            if (!AospPanelsBridge.isCombinedQsEnabled()) return@Hooker chain.proceed()
+                            val aospFlow = chain.getArg(0)
+                            aospFlow ?: chain.proceed()
+                        })
+                        HookLog.i(TAG, "Hooked OplusNotificationContainerExImpl.$mName for AOSP smooth alpha flow")
+                    } else {
+                        HookLog.w(TAG, "OplusNotificationContainerExImpl.$mName signature not matched; keeping OEM flow")
+                    }
+                }
+            }
+
             Reflect.findClassIfExists(
                 "com.oplus.systemui.statusbar.notification.stack.NotificationStackScrollLayoutExtImpl",
                 loader
             )?.let { nsslExtClass ->
                 findHierarchyMethod(nsslExtClass, "getShouldNsslAlphaAnimation", 0)?.let { method ->
                     ModuleRuntime.hookFast("panels:cos17-nssl-no-stock-alpha", method, XposedInterface.Hooker { chain ->
-                        if (AospPanelsBridge.isCombinedQsEnabled()) false else chain.proceed()
+                        // Allow OEM stack alpha animation during active shade/QS pull; suppress only at rest.
+                        if (AospPanelsBridge.isCombinedQsEnabled() &&
+                            !AospPanelsBridge.isShadePullingDown() &&
+                            !AospPanelsBridge.isMidQsExpansion()
+                        ) false else chain.proceed()
                     })
                 }
             }
