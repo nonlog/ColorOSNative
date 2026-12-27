@@ -1275,6 +1275,105 @@ internal object ColorOs17QsFixes {
                 }
             }
 
+            // P0-1 single-owner lockscreen QS fade: AOSP alphaForShadeAndQsExpansion$2$1 only emits
+            // binary 1.0f during lockscreen QS expansion, and NSSL.setQsExpansionFraction() does not
+            // update alpha. Clamp mMaxAlphaForKeyguard BEFORE NSSLC.updateAlpha$2() runs (restoring
+            // in finally) so OEM performs the single setAlpha() + syncVisibilityForKeyguardQsCoverAlpha()
+            // write with smooth (1 - qs)^2 fade and hides only at full QS (qs >= 0.995f -> alpha = 0f).
+            Reflect.findClassIfExists(
+                "com.android.systemui.statusbar.notification.stack.NotificationStackScrollLayoutController",
+                loader
+            )?.let { nsslcClass ->
+                fun findDeclaredFieldInHierarchy(cls: Class<*>?, name: String): Field? =
+                    generateSequence<Class<*>>(cls) { it.superclass }
+                        .mapNotNull { c -> runCatching { c.getDeclaredField(name) }.getOrNull() }
+                        .firstOrNull()?.apply { isAccessible = true }
+
+                val ctrlViewField = findDeclaredFieldInHierarchy(nsslcClass, "mView")
+                val ctrlBarStateField = findDeclaredFieldInHierarchy(nsslcClass, "mBarState")
+                val ctrlMaxKgAlphaField = findDeclaredFieldInHierarchy(nsslcClass, "mMaxAlphaForKeyguard")
+                val ctrlUpdateAlphaMethod = findHierarchyMethod(nsslcClass, "updateAlpha\$2", 0)
+                val separateModeHelperCls = Reflect.findClassIfExists(
+                    "com.oplus.systemui.separate.SeparateModeHelper",
+                    loader
+                )
+                val separateModeInstance = runCatching {
+                    separateModeHelperCls?.getDeclaredField("INSTANCE")?.apply { isAccessible = true }?.get(null)
+                }.getOrNull()
+                val getSeparateModeMethod = runCatching {
+                    separateModeHelperCls?.getDeclaredMethod("getSeparateMode")?.apply { isAccessible = true }
+                }.getOrNull()
+                var cachedNsslGetQsExpMethod: Method? = null
+                var cachedNsslSplitField: Field? = null
+                var cachedNsslClass: Class<*>? = null
+
+                fun ensureNsslHandles(nssl: View) {
+                    val cls = nssl.javaClass
+                    if (cls !== cachedNsslClass) {
+                        cachedNsslGetQsExpMethod = findHierarchyMethod(cls, "getQsExpansionFraction", 0)
+                        cachedNsslSplitField = findDeclaredFieldInHierarchy(cls, "mInSplitShade")
+                            ?: findDeclaredFieldInHierarchy(cls, "mSplitShadeEnabled")
+                        cachedNsslClass = cls
+                    }
+                }
+
+                fun readNsslQsExpansion(nssl: View): Float {
+                    ensureNsslHandles(nssl)
+                    return (runCatching { (cachedNsslGetQsExpMethod?.invoke(nssl) as? Number)?.toFloat() }.getOrNull()) ?: 0f
+                }
+
+                fun isPortraitCombinedKeyguardQs(ctrl: Any, nssl: View): Boolean {
+                    if (!AospPanelsBridge.isCombinedQsEnabled()) return false
+                    val barState = runCatching { ctrlBarStateField?.getInt(ctrl) }.getOrNull() ?: -1
+                    if (barState != 1 && barState != 2) return false
+                    val sep = runCatching { (getSeparateModeMethod?.invoke(separateModeInstance) as? Boolean) == true }.getOrDefault(false)
+                    if (sep) return false
+                    ensureNsslHandles(nssl)
+                    val split = runCatching { cachedNsslSplitField?.getBoolean(nssl) == true }.getOrDefault(false)
+                    return !split
+                }
+
+                findHierarchyMethod(nsslcClass, "setQsExpansionFraction", 1)?.let { setQsFracMethod ->
+                    ModuleRuntime.hookFast("panels:cos17-nsslc-kg-qs-exp-sync", setQsFracMethod, XposedInterface.Hooker { chain ->
+                        val res = chain.proceed()
+                        val ctrl = chain.thisObject
+                        val nssl = ctrl?.let { runCatching { ctrlViewField?.get(it) as? View }.getOrNull() }
+                        if (ctrl != null && nssl != null && isPortraitCombinedKeyguardQs(ctrl, nssl)) {
+                            runCatching { ctrlUpdateAlphaMethod?.invoke(ctrl) }
+                        }
+                        res
+                    })
+                }
+
+                ctrlUpdateAlphaMethod?.let { updAlphaMethod ->
+                    ModuleRuntime.hookFast("panels:cos17-nsslc-kg-qs-alpha-curve", updAlphaMethod, XposedInterface.Hooker { chain ->
+                        val ctrl = chain.thisObject ?: return@Hooker chain.proceed()
+                        val nssl = runCatching { ctrlViewField?.get(ctrl) as? View }.getOrNull()
+                            ?: return@Hooker chain.proceed()
+                        if (!isPortraitCombinedKeyguardQs(ctrl, nssl) || ctrlMaxKgAlphaField == null) {
+                            return@Hooker chain.proceed()
+                        }
+                        val qs = readNsslQsExpansion(nssl).coerceIn(0f, 1f)
+                        if (qs <= 0.001f) {
+                            return@Hooker chain.proceed()
+                        }
+                        val qsCurve = if (qs >= 0.995f) 0f else (1f - qs) * (1f - qs)
+                        val origKgAlpha = runCatching { ctrlMaxKgAlphaField.getFloat(ctrl) }.getOrNull()
+                            ?: return@Hooker chain.proceed()
+                        if (qsCurve >= origKgAlpha) {
+                            return@Hooker chain.proceed()
+                        }
+                        runCatching { ctrlMaxKgAlphaField.setFloat(ctrl, qsCurve) }
+                        try {
+                            chain.proceed()
+                        } finally {
+                            runCatching { ctrlMaxKgAlphaField.setFloat(ctrl, origKgAlpha) }
+                        }
+                    })
+                }
+                HookLog.i(TAG, "Installed single-owner lockscreen QS (1-qs)^2 alpha curve on NSSLC.updateAlpha\$2")
+            }
+
             Reflect.findClassIfExists(
                 "com.oplus.systemui.statusbar.notification.stack.NotificationStackScrollLayoutExtImpl",
                 loader
