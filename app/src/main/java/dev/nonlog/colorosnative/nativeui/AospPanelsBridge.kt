@@ -988,6 +988,7 @@ object AospPanelsBridge {
     const val GROUP_JOIN_BOTTOM = 2
     private val groupSummaryJoinFlags = Collections.synchronizedMap(WeakHashMap<View, Int>())
     private val collapsingExpandedCardGroups = Collections.synchronizedMap(WeakHashMap<View, Boolean>())
+    private val pendingExpandedCardGroups = Collections.synchronizedMap(WeakHashMap<View, Boolean>())
     private val activeExpandedGroupHeaders = Collections.synchronizedMap(WeakHashMap<View, Pair<WeakReference<View>, WeakReference<GradientDrawable>>>())
     private val pendingRowGeometrySync = Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap<View, Boolean>()))
 
@@ -1006,8 +1007,23 @@ object AospPanelsBridge {
         summaryRow != null && collapsingExpandedCardGroups[summaryRow] == true
 
     @JvmStatic
+    fun setGroupPendingExpandedHandoff(summaryRow: View?, pending: Boolean) {
+        if (summaryRow == null) return
+        if (pending) {
+            pendingExpandedCardGroups[summaryRow] = true
+        } else {
+            pendingExpandedCardGroups.remove(summaryRow)
+        }
+    }
+
+    @JvmStatic
+    fun isGroupPendingExpandedHandoff(summaryRow: View?): Boolean =
+        summaryRow != null && pendingExpandedCardGroups[summaryRow] == true
+
+    @JvmStatic
     fun clearAllCollapsingGroups() {
         collapsingExpandedCardGroups.clear()
+        pendingExpandedCardGroups.clear()
     }
 
     @JvmStatic
@@ -4175,12 +4191,12 @@ object AospPanelsBridge {
     @JvmStatic
     fun shouldSuppressNotificationStackDraw(): Boolean {
         if (!isCombinedQsEnabled()) return false
-        // Keep the OEM NSSL alpha animation alive during an interactive pull. Suppressing
-        // dispatchDraw here turns the final card frame into a whole-stack hard cut.
-        if (isShadePullingDown()) return false
-        if (shadeFullQsOrEditing) return true
         if (shadeSplitLayoutActive) return false
-        if (currentQsExpansion >= 0.98f || fullQsExitActive) return true
+        // Always suppress notification stack behind Full QS / tile editor / Full QS exit
+        // even while swiping up directly to collapse Full QS; in normal Notification Shade
+        // (qsExpansion < 0.98f), never hard-cut dispatchDraw so Pane.PORTRAIT fades smoothly.
+        if (shadeFullQsOrEditing || currentQsExpansion >= 0.98f || fullQsExitActive) return true
+        if (isShadePullingDown()) return false
         return SystemClock.uptimeMillis() < fullQsCollapseSuppressUntilMs
     }
 

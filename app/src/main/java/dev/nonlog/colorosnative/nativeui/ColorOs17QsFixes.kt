@@ -1416,7 +1416,73 @@ internal object ColorOs17QsFixes {
                         }
                     })
                 }
-                HookLog.i(TAG, "Installed single-owner lockscreen QS (1-qs)^2 alpha curve on NSSLC.updateAlpha\$2")
+
+                Reflect.findClassIfExists(
+                    "com.oplus.systemui.statusbar.notification.stack.NotificationStackScrollLayoutControllerExtImpl",
+                    loader
+                )?.let { nsslcExtClass ->
+                    val extHiddenField = findDeclaredFieldInHierarchy(nsslcExtClass, "hiddenByKeyguardQsCover")
+                    val extScrollerField = findDeclaredFieldInHierarchy(nsslcExtClass, "notifScroller")
+                    val applyCoverVisMethod = findHierarchyMethod(nsslcExtClass, "applyKeyguardQsCoverVisibility", 4)
+
+                    fun setCoverVis(ext: Any, nssl: View, alpha: Float, qs: Float, vis: Int) {
+                        if (applyCoverVisMethod != null) {
+                            runCatching { applyCoverVisMethod.invoke(ext, nssl, alpha, qs, vis) }
+                        } else {
+                            if (nssl.visibility != vis) nssl.visibility = vis
+                            runCatching { extHiddenField?.setBoolean(ext, vis == View.INVISIBLE) }
+                        }
+                    }
+
+                    findHierarchyMethod(nsslcExtClass, "onStatusBarStateChanged", 1)?.let { stateMethod ->
+                        ModuleRuntime.hookFast("panels:cos17-nsslcext-kg-state-vis", stateMethod, XposedInterface.Hooker { chain ->
+                            val ext = chain.thisObject
+                            val wasHidden = ext != null && runCatching { extHiddenField?.getBoolean(ext) == true }.getOrDefault(false)
+                            val res = chain.proceed()
+                            if (ext != null && AospPanelsBridge.isCombinedQsEnabled()) {
+                                val nssl = runCatching { extScrollerField?.get(ext) as? View }.getOrNull()
+                                val newState = (chain.getArg(0) as? Number)?.toInt() ?: -1
+                                if (nssl != null && (wasHidden || nssl.visibility == View.INVISIBLE)) {
+                                    if (newState == 0 && nssl.alpha > 0.001f) {
+                                        setCoverVis(ext, nssl, nssl.alpha, readNsslQsExpansion(nssl), View.VISIBLE)
+                                    } else if (wasHidden && nssl.visibility == View.INVISIBLE) {
+                                        runCatching { extHiddenField?.setBoolean(ext, true) }
+                                    }
+                                    invalidateKgAlphaFromBridge()
+                                }
+                            }
+                            res
+                        })
+                    }
+
+                    findHierarchyMethod(nsslcExtClass, "syncVisibilityForKeyguardQsCoverAlpha", 4)?.let { syncVisMethod ->
+                        ModuleRuntime.hookFast("panels:cos17-nsslcext-kg-qs-cover-vis", syncVisMethod, XposedInterface.Hooker { chain ->
+                            if (!AospPanelsBridge.isCombinedQsEnabled()) return@Hooker chain.proceed()
+                            val sep = runCatching { (getSeparateModeMethod?.invoke(separateModeInstance) as? Boolean) == true }.getOrDefault(false)
+                            if (sep) return@Hooker chain.proceed()
+                            val ext = chain.thisObject ?: return@Hooker chain.proceed()
+                            val nssl = chain.getArg(0) as? View ?: return@Hooker chain.proceed()
+                            val minAlpha = (chain.getArg(1) as? Number)?.toFloat() ?: nssl.alpha
+                            val barState = (chain.getArg(3) as? Number)?.toInt() ?: -1
+                            ensureNsslHandles(nssl)
+                            val split = runCatching { cachedNsslSplitField?.getBoolean(nssl) == true }.getOrDefault(false)
+                            val qs = (if (AospPanelsBridge.isBridgeQsExpansionAuthoritative()) {
+                                AospPanelsBridge.currentQsExpansionAuthoritative()
+                            } else {
+                                readNsslQsExpansion(nssl)
+                            }).coerceIn(0f, 1f)
+                            val wasHidden = runCatching { extHiddenField?.getBoolean(ext) == true }.getOrDefault(false)
+                            val shouldHideForCover = !split && (barState == 1 || barState == 2) && qs >= 0.995f && minAlpha <= 0.001f
+                            if (shouldHideForCover) {
+                                setCoverVis(ext, nssl, minAlpha, qs, View.INVISIBLE)
+                            } else if (minAlpha > 0.001f && (wasHidden || ((barState == 1 || barState == 2) && nssl.visibility == View.INVISIBLE))) {
+                                setCoverVis(ext, nssl, minAlpha, qs, View.VISIBLE)
+                            }
+                            null
+                        })
+                    }
+                }
+                HookLog.i(TAG, "Installed single-owner lockscreen QS (1-qs)^2 alpha + visibility sync on NSSLC")
             }
 
             Reflect.findClassIfExists(
@@ -1425,11 +1491,10 @@ internal object ColorOs17QsFixes {
             )?.let { nsslExtClass ->
                 findHierarchyMethod(nsslExtClass, "getShouldNsslAlphaAnimation", 0)?.let { method ->
                     ModuleRuntime.hookFast("panels:cos17-nssl-no-stock-alpha", method, XposedInterface.Hooker { chain ->
-                        // Allow OEM stack alpha animation during active shade/QS pull; suppress only at rest.
-                        if (AospPanelsBridge.isCombinedQsEnabled() &&
-                            !AospPanelsBridge.isShadePullingDown() &&
-                            !AospPanelsBridge.isMidQsExpansion()
-                        ) false else chain.proceed()
+                        // Keep ShadePullMotion stably on Pane.PORTRAIT across rest, pull-down, and
+                        // bottom-up collapse/hold so continuous AOSP ShadeInterpolation (0.30..0.88)
+                        // drives notification card fade without Pane.STOCK alpha=1.0 lock or hold oscillation.
+                        if (AospPanelsBridge.isCombinedQsEnabled()) false else chain.proceed()
                     })
                 }
             }

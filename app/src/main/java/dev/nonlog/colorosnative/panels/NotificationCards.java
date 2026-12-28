@@ -502,6 +502,9 @@ final class NotificationCards {
         if (summaryRow == null) {
             return false;
         }
+        if (AospPanelsBridge.isGroupPendingExpandedHandoff(summaryRow)) {
+            return false;
+        }
         return ((Boolean) this.childrenExpanded.invoke(summaryRow, EMPTY_ARGS)).booleanValue()
                 || AospPanelsBridge.isGroupCollapsingWithCards(summaryRow);
     }
