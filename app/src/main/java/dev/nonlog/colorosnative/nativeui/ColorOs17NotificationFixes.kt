@@ -6056,26 +6056,33 @@ internal object ColorOs17NotificationFixes {
                     val attached = getObjectFieldInHierarchy(container, "mAttachedChildren") as? List<*> ?: return
                     if (!isExp && isCollapsingCards) {
                         var activeCount = 0
+                        var firstActiveAh = 0
                         for (c in attached) {
                             val ch = c as? View ?: continue
-                            if (!isGroupChildRemovedOrDismissedFlag(ch)) activeCount++
+                            if (!isGroupChildRemovedOrDismissedFlag(ch)) {
+                                activeCount++
+                                if (firstActiveAh == 0) {
+                                    firstActiveAh = ((runCatching {
+                                        (cachedPublicMethod(ch.javaClass, "getActualHeight", 0)?.invoke(ch) as? Number)?.toInt()
+                                    }.getOrNull()) ?: ch.height).coerceAtLeast(0)
+                                }
+                            }
                         }
                         val collapsedH = (runCatching {
                             (cachedPublicMethod(container.javaClass, "getCollapsedHeight", 0)?.invoke(container) as? Number)?.toInt()
                         }.getOrNull()) ?: 0
-                        if (activeCount >= 2 && collapsedH > 0 && sumAh <= collapsedH + dp(container, 18f)) {
+                        if (activeCount >= 2 && (
+                                (firstActiveAh in 1..dp(container, 48f)) ||
+                                    (collapsedH > 0 && sumAh <= collapsedH + dp(container, 24f))
+                                )
+                        ) {
                             groupCollapseSurfaceFinalizer?.invoke(container)
                             return
                         }
                     }
                     val gapPx = dp(container, 2f).toFloat()
-                    val hdrView = (runCatching { nccGroupHeaderField?.get(container) as? View }.getOrNull())
-                        ?: (getObjectFieldInHierarchy(container, "mGroupHeader") as? View)
-                    val hdrMinTop = if (hdrView != null && hdrView.visibility == View.VISIBLE && hdrView.alpha > 0.05f) {
-                        val hH = (hdrView.bottom - hdrView.top).coerceAtLeast(0)
-                        if (hH > 0) hH + gapPx else 0f
-                    } else 0f
-                    var prevMinTop = hdrMinTop
+                    // Keep child 0 top unclipped as it glides 50 -> 44dp; only clip overlapping lower siblings.
+                    var prevMinTop = 0f
                     for (c in attached) {
                         val ch = c as? View ?: continue
                         if (ch.visibility == View.GONE || isGroupChildRemovedOrDismissedFlag(ch)) continue
@@ -7695,20 +7702,31 @@ internal object ColorOs17NotificationFixes {
                                         }
                                     }
                                 } else {
-                                    val collapsedH = if (!isUserSwiping && !isExp && isCollapsingCards && activeSurvivorCount >= 2) {
-                                        (runCatching {
+                                    if (!isUserSwiping && !isExp && isCollapsingCards && activeSurvivorCount >= 2) {
+                                        val attachedCheck = runCatching { nccAttachedFieldForClip?.get(container) as? List<*> }.getOrNull()
+                                        var firstActiveAh = 0
+                                        if (attachedCheck != null) {
+                                            for (c in attachedCheck) {
+                                                val ch = c as? View ?: continue
+                                                if (!isGroupChildRemovedOrDismissedFlag(ch)) {
+                                                    firstActiveAh = ((runCatching { (rowActualHeightMethod?.invoke(ch) as? Number)?.toInt() }.getOrNull()) ?: ch.height).coerceAtLeast(0)
+                                                    break
+                                                }
+                                            }
+                                        }
+                                        val collapsedH = (runCatching {
                                             (cachedPublicMethod(container.javaClass, "getCollapsedHeight", 0)?.invoke(container) as? Number)?.toInt()
                                         }.getOrNull()) ?: 0
-                                    } else 0
-                                    if (!isUserSwiping && !isExp && isCollapsingCards && activeSurvivorCount >= 2 &&
-                                        collapsedH > 0 && actualH != null && actualH <= collapsedH + dp(row, 18f)
-                                    ) {
-                                        finalizeCollapsedGroupSurfacesNow(container)
-                                    } else {
-                                        runCatching { nccUpdateClippingMethod?.invoke(container) }
-                                        if (isCollapsingCards && !isExp) {
+                                        if ((firstActiveAh in 1..dp(row, 48f)) ||
+                                            (collapsedH > 0 && actualH != null && actualH <= collapsedH + dp(row, 24f))
+                                        ) {
+                                            finalizeCollapsedGroupSurfacesNow(container)
+                                        } else {
+                                            runCatching { nccUpdateClippingMethod?.invoke(container) }
                                             enforceGroupChildrenBottomClip(container, row)
                                         }
+                                    } else {
+                                        runCatching { nccUpdateClippingMethod?.invoke(container) }
                                     }
                                 }
                             }
@@ -8976,6 +8994,10 @@ internal object ColorOs17NotificationFixes {
                                                 }
                                             }
                                             var curCardY = if (ungroupingSingle) 0f else dp(container, 50f).toFloat()
+                                            var collapseCurY = dp(container, 44f).toFloat()
+                                            val fallbackCollapseLineH = dp(container, 22f).toFloat()
+                                            val minCollapseSlH = dp(container, 20f)
+                                            val maxCollapseSlH = dp(container, 36f)
                                             val cardGap = dp(container, 2f).toFloat()
                                             var singleTargetH = 0
                                             for (idx in attached.indices) {
@@ -9018,17 +9040,25 @@ internal object ColorOs17NotificationFixes {
                                                             }
                                                             fullH
                                                         } else if (collapsingCards) {
-                                                            if (curAh > 0) {
-                                                                uVsHeightField?.setInt(vs, curAh)
-                                                            }
-                                                            curAh
+                                                            val singleLineView = (uRowSingleLineField?.get(childRow) as? View)
+                                                                ?: ((uRowPrivLayoutField?.get(childRow) as? View)?.let { uNcvSingleLineField?.get(it) as? View })
+                                                            val slH = singleLineView?.measuredHeight?.takeIf { it in minCollapseSlH..maxCollapseSlH }
+                                                                ?: singleLineView?.height?.takeIf { it in minCollapseSlH..maxCollapseSlH }
+                                                            val lineH = (slH?.toFloat() ?: fallbackCollapseLineH).coerceAtLeast(minCollapseSlH.toFloat())
+                                                            uVsHeightField?.setInt(vs, lineH.roundToInt())
+                                                            lineH.roundToInt()
                                                         } else {
                                                             if (vsH > 0) vsH else curAh
                                                         }
-                                                        // Multi-child collapse Deck-Fold: animate children smoothly upward to y=0f
-                                                        // under mGroupHeader / upper sibling cards instead of pinning at expanded Y slots.
-                                                        val targetY = if (collapsingCards && !ungroupingSingle) 0f else curCardY
-                                                        uVsYField?.setFloat(vs, targetY)
+                                                        // Symmetric mirror of EXP: compress multi-child cards smoothly toward
+                                                        // collapsed SINGLELINE slots (y=44,68,92, h=lineH) with 2dp seams;
+                                                        // finalizeCollapsedGroupSurfacesNow hands off to SINGLELINE at <= 48dp.
+                                                        if (collapsingCards && !ungroupingSingle) {
+                                                            uVsYField?.setFloat(vs, collapseCurY)
+                                                            collapseCurY += effH + cardGap
+                                                        } else {
+                                                            uVsYField?.setFloat(vs, curCardY)
+                                                        }
                                                         val swipeMul = swipeFadeFactor[childRow] ?: 1f
                                                         uVsAlphaField?.setFloat(vs, swipeMul)
                                                         uVsHiddenField?.setBoolean(vs, false)
