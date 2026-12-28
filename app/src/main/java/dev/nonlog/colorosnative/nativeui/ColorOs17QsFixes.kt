@@ -1245,17 +1245,33 @@ internal object ColorOs17QsFixes {
                 }
             }
 
-            // P0-1: Restore AOSP smooth notification keyguard/QS alpha flows on ColorOS 17.
-            // ColorOS OplusNotificationContainerExImpl replaces alphaForShadeAndQsExpansion(Flow)
-            // with FlowKt.emptyFlow() and hijacks lockscreenToPrimaryBouncerTransition(Flow) with
-            // NotificationDependOnKeyguard.getClockAlpha() (snapping NSSL alpha=0 & INVISIBLE at
-            // qsExpansion=0.044). Passing through arg0 restores AOSP's own smooth flows.
+            // P0-1: Restore the complete AOSP SharedNotificationContainerViewModel keyguard alpha pipeline.
+            // ColorOS OplusNotificationContainerExImpl overrides all 13 single-arg Flow->Flow methods:
+            // 10 return FlowKt.emptyFlow() (leaving mMaxAlphaForKeyguard stuck at 0f on DOZING/OFF/
+            // OCCLUDED/PRIMARY_BOUNCER -> LOCKSCREEN wake), lockscreenToPrimaryBouncerTransition returns
+            // getClockAlpha(), and mapNotificationKeyguardAlphaFlow clamps with _notificationAnimAlpha
+            // (which stays 0f across interrupted screen-off/AOD wake). Pass through the verified AOSP
+            // Flow on all 13 explicitly allowlisted methods when combined QS is enabled.
             Reflect.findClassIfExists(
                 "com.oplus.systemui.notification.container.OplusNotificationContainerExImpl",
                 loader
             )?.let { containerExClass ->
                 val flowClass = Reflect.findClassIfExists("kotlinx.coroutines.flow.Flow", loader)
-                listOf("alphaForShadeAndQsExpansion", "lockscreenToPrimaryBouncerTransition").forEach { mName ->
+                listOf(
+                    "alphaForShadeAndQsExpansion",
+                    "bouncerToGoneTransition",
+                    "dozingToDreamingTransition",
+                    "dozingToLockscreenTransition",
+                    "dozingToOccludedTransition",
+                    "dozingToPrimaryBouncerTransition",
+                    "lockscreenToGoneTransition",
+                    "lockscreenToOccludedTransition",
+                    "lockscreenToPrimaryBouncerTransition",
+                    "mapNotificationKeyguardAlphaFlow",
+                    "occludedToLockscreenTransition",
+                    "offToLockscreenTransition",
+                    "primaryBouncerToLockscreenTransition",
+                ).forEach { mName ->
                     val method = containerExClass.declaredMethods.firstOrNull { m ->
                         m.name == mName &&
                             m.parameterCount == 1 &&
@@ -1276,10 +1292,11 @@ internal object ColorOs17QsFixes {
             }
 
             // P0-1 single-owner lockscreen QS fade: AOSP alphaForShadeAndQsExpansion$2$1 only emits
-            // binary 1.0f during lockscreen QS expansion, and NSSL.setQsExpansionFraction() does not
-            // update alpha. Clamp mMaxAlphaForKeyguard BEFORE NSSLC.updateAlpha$2() runs (restoring
-            // in finally) so OEM performs the single setAlpha() + syncVisibilityForKeyguardQsCoverAlpha()
-            // write with smooth (1 - qs)^2 fade and hides only at full QS (qs >= 0.995f -> alpha = 0f).
+            // binary 1.0f during lockscreen QS expansion, and NSSL.setQsExpansionFraction() lags or
+            // stays 0f while ShadeLayout drives qsExpansion. Use ONE authoritative QS source (no maxOf),
+            // invalidate NSSLC.updateAlpha$2() on the UI thread when bridge expansion changes, and clamp
+            // mMaxAlphaForKeyguard BEFORE updateAlpha$2() runs (restoring in finally) so OEM performs
+            // the single setAlpha() + syncVisibilityForKeyguardQsCoverAlpha() write.
             Reflect.findClassIfExists(
                 "com.android.systemui.statusbar.notification.stack.NotificationStackScrollLayoutController",
                 loader
@@ -1306,6 +1323,8 @@ internal object ColorOs17QsFixes {
                 var cachedNsslGetQsExpMethod: Method? = null
                 var cachedNsslSplitField: Field? = null
                 var cachedNsslClass: Class<*>? = null
+                var activeKgNsslcRef: WeakReference<Any>? = null
+                var inKgQsAlphaUpdate = false
 
                 fun ensureNsslHandles(nssl: View) {
                     val cls = nssl.javaClass
@@ -1333,13 +1352,32 @@ internal object ColorOs17QsFixes {
                     return !split
                 }
 
+                fun invalidateKgAlphaFromBridge() {
+                    val ctrl = activeKgNsslcRef?.get() ?: return
+                    val nssl = runCatching { ctrlViewField?.get(ctrl) as? View }.getOrNull() ?: return
+                    val runUpdate = {
+                        if (!inKgQsAlphaUpdate && isPortraitCombinedKeyguardQs(ctrl, nssl)) {
+                            runCatching { ctrlUpdateAlphaMethod?.invoke(ctrl) }
+                        }
+                    }
+                    if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+                        runUpdate()
+                    } else {
+                        nssl.post { runUpdate() }
+                    }
+                }
+                AospPanelsBridge.onKeyguardQsExpansionChanged = { invalidateKgAlphaFromBridge() }
+
                 findHierarchyMethod(nsslcClass, "setQsExpansionFraction", 1)?.let { setQsFracMethod ->
                     ModuleRuntime.hookFast("panels:cos17-nsslc-kg-qs-exp-sync", setQsFracMethod, XposedInterface.Hooker { chain ->
                         val res = chain.proceed()
                         val ctrl = chain.thisObject
                         val nssl = ctrl?.let { runCatching { ctrlViewField?.get(it) as? View }.getOrNull() }
-                        if (ctrl != null && nssl != null && isPortraitCombinedKeyguardQs(ctrl, nssl)) {
-                            runCatching { ctrlUpdateAlphaMethod?.invoke(ctrl) }
+                        if (ctrl != null) {
+                            activeKgNsslcRef = WeakReference(ctrl)
+                            if (!inKgQsAlphaUpdate && nssl != null && isPortraitCombinedKeyguardQs(ctrl, nssl)) {
+                                runCatching { ctrlUpdateAlphaMethod?.invoke(ctrl) }
+                            }
                         }
                         res
                     })
@@ -1348,12 +1386,17 @@ internal object ColorOs17QsFixes {
                 ctrlUpdateAlphaMethod?.let { updAlphaMethod ->
                     ModuleRuntime.hookFast("panels:cos17-nsslc-kg-qs-alpha-curve", updAlphaMethod, XposedInterface.Hooker { chain ->
                         val ctrl = chain.thisObject ?: return@Hooker chain.proceed()
+                        activeKgNsslcRef = WeakReference(ctrl)
                         val nssl = runCatching { ctrlViewField?.get(ctrl) as? View }.getOrNull()
                             ?: return@Hooker chain.proceed()
                         if (!isPortraitCombinedKeyguardQs(ctrl, nssl) || ctrlMaxKgAlphaField == null) {
                             return@Hooker chain.proceed()
                         }
-                        val qs = readNsslQsExpansion(nssl).coerceIn(0f, 1f)
+                        val qs = if (AospPanelsBridge.isBridgeQsExpansionAuthoritative()) {
+                            AospPanelsBridge.currentQsExpansionAuthoritative()
+                        } else {
+                            readNsslQsExpansion(nssl)
+                        }.coerceIn(0f, 1f)
                         if (qs <= 0.001f) {
                             return@Hooker chain.proceed()
                         }
@@ -1363,11 +1406,13 @@ internal object ColorOs17QsFixes {
                         if (qsCurve >= origKgAlpha) {
                             return@Hooker chain.proceed()
                         }
+                        inKgQsAlphaUpdate = true
                         runCatching { ctrlMaxKgAlphaField.setFloat(ctrl, qsCurve) }
                         try {
                             chain.proceed()
                         } finally {
                             runCatching { ctrlMaxKgAlphaField.setFloat(ctrl, origKgAlpha) }
+                            inKgQsAlphaUpdate = false
                         }
                     })
                 }

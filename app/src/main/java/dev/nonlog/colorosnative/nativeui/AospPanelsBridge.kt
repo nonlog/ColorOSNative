@@ -4092,6 +4092,7 @@ object AospPanelsBridge {
         currentShadeExpansionFraction = 0f
         lsNotificationCenterActive = false
         lsNotificationCenterClosing = false
+        lockedQsExpansionAuthoritative = false
         setLockedQsUdfpsSuppress(false)
         dev.nonlog.colorosnative.panels.ShadeBackdrop.releaseActiveForScreenOff()
         if (wasOpen) {
@@ -4104,6 +4105,12 @@ object AospPanelsBridge {
 
     @Volatile
     var onLockedQsUdfpsSuppressChanged: ((Boolean) -> Unit)? = null
+
+    @Volatile
+    private var lockedQsExpansionAuthoritative: Boolean = false
+
+    @Volatile
+    var onKeyguardQsExpansionChanged: ((Float) -> Unit)? = null
 
     @JvmStatic
     fun isLockedQsUdfpsSuppressed(): Boolean = lockedQsUdfpsSuppress
@@ -4123,12 +4130,29 @@ object AospPanelsBridge {
     @JvmStatic
     fun updateCurrentQsExpansion(fraction: Float, lockedShade: Boolean) {
         val clamped = if (fraction.isFinite()) fraction.coerceIn(0f, 1f) else 0f
+        val prev = currentQsExpansion
+        val prevAuth = lockedQsExpansionAuthoritative
         currentQsExpansion = clamped
+        val nowAuth = isCombinedQsEnabled() && (lockedShade || shadeDecorCurrentlyOpen)
+        lockedQsExpansionAuthoritative = nowAuth
         setLockedQsUdfpsSuppress(lockedShade && isInteractiveNow() && clamped > 0.02f)
+        if (isCombinedQsEnabled() && (lockedShade || prevAuth) &&
+            (kotlin.math.abs(clamped - prev) > 0.0005f || prevAuth != nowAuth)
+        ) {
+            onKeyguardQsExpansionChanged?.invoke(clamped)
+        }
         if (clamped > 0.005f && clamped < 0.995f) {
             reassertActiveShadeVri120IfNeeded()
         }
     }
+
+    @JvmStatic
+    fun isBridgeQsExpansionAuthoritative(): Boolean =
+        isCombinedQsEnabled() && lockedQsExpansionAuthoritative
+
+    @JvmStatic
+    fun currentQsExpansionAuthoritative(): Float =
+        if (isCombinedQsEnabled() && lockedQsExpansionAuthoritative) currentQsExpansion else 0f
 
     @JvmStatic
     fun currentQsExpansionFraction(): Float =
