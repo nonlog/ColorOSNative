@@ -8930,6 +8930,12 @@ internal object ColorOs17NotificationFixes {
                                             }.getOrDefault(0).coerceAtLeast(0)
                                             (sumAhForSettle - nccCbForSettle).coerceAtLeast(0)
                                         } else 0
+                                        val collapsedHForSettle = if (settlingCollapse) {
+                                            (runCatching {
+                                                (cachedPublicMethod(container.javaClass, "getCollapsedHeight", 0)?.invoke(container) as? Number)?.toInt()
+                                            }.getOrNull()) ?: 0
+                                        } else 0
+                                        val settleSlackPx = dp(container, 12f)
                                         (uNccGroupHeaderField?.get(container) as? View)?.let { gh ->
                                             if (gh.translationZ != 0f) gh.translationZ = 0f
                                         }
@@ -8939,7 +8945,7 @@ internal object ColorOs17NotificationFixes {
                                             val gap = dp(container, 2f).toFloat()
                                             val fallbackLineH = dp(container, 22f).toFloat()
                                             val maxSlH = dp(container, 36f)
-                                            val minOverflowPad = dp(container, 4f)
+                                            val minOverflowPad = dp(container, 8f)
                                             var visibleSlot = 0
                                             for (idx in attached.indices) {
                                                 val childRow = attached[idx] as? View ?: continue
@@ -8958,7 +8964,9 @@ internal object ColorOs17NotificationFixes {
                                                 }
                                                 uVsZField?.setFloat(vs, 0f)
                                                 val keepOverflowWhileSettling = settlingCollapse && !dismissed &&
-                                                    availHForSettle > 0 && curY < availHForSettle - minOverflowPad
+                                                    availHForSettle > 0 &&
+                                                    (curY + fallbackLineH + minOverflowPad < availHForSettle) &&
+                                                    (collapsedHForSettle <= 0 || availHForSettle > collapsedHForSettle + settleSlackPx)
                                                 if (!dismissed && (visibleSlot < 2 || keepOverflowWhileSettling)) {
                                                     visibleSlot++
                                                     val singleLineView = (uRowSingleLineField?.get(childRow) as? View)
@@ -8985,6 +8993,9 @@ internal object ColorOs17NotificationFixes {
                                                     }
                                                     uVsAlphaField?.setFloat(vs, 0f)
                                                     uVsHiddenField?.setBoolean(vs, true)
+                                                    if (settlingCollapse && !dismissed && childRow.alpha > 0f) {
+                                                        childRow.alpha = 0f
+                                                    }
                                                 }
                                             }
                                         }
