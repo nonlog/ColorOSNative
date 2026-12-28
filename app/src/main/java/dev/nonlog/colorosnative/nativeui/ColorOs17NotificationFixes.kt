@@ -6050,6 +6050,16 @@ internal object ColorOs17NotificationFixes {
                                 ch.translationY = maxTop
                             }
                         }
+                        if (activeSurvivors.size == 1) {
+                            val hdr = (runCatching { nccGroupHeaderField?.get(container) as? View }.getOrNull())
+                                ?: (getObjectFieldInHierarchy(container, "mGroupHeader") as? View)
+                            if (hdr != null && hdr.visibility == View.VISIBLE && hdr.alpha > 0f) {
+                                val hdrH = (hdr.bottom - hdr.top).coerceAtLeast(dp(container, 24f))
+                                if (ch.translationY < hdrH.toFloat()) {
+                                    hdr.alpha = 0f
+                                }
+                            }
+                        }
                         if (ch.translationY + chAh > sumH + 1f) {
                             val chFullH = maxOf(chAh, ch.height).coerceAtLeast(1)
                             val safetyClip = kotlin.math.ceil((ch.translationY + chAh - sumH).toDouble()).toInt().coerceIn(0, chFullH)
@@ -6389,7 +6399,7 @@ internal object ColorOs17NotificationFixes {
                             val totalChildren = attached?.size ?: 0
                             if (groupHeaderView != null) {
                                 groupHeaderView.translationZ = (totalChildren + 1) * 0.01f
-                                if (ungroupingSingleSurvivor && occupyingChildCount <= 1) {
+                                if (ungroupingSingleSurvivor) {
                                     groupHeaderView.alpha = 0f
                                 }
                             }
@@ -7717,6 +7727,16 @@ internal object ColorOs17NotificationFixes {
                                                     val maxTop = (maxBottom - chAh).coerceAtLeast(minAllowedTop)
                                                     if (ch.translationY > maxTop) {
                                                         ch.translationY = maxTop
+                                                    }
+                                                }
+                                                if (activeSurvivors.size == 1) {
+                                                    val hdr = (runCatching { nccGroupHeaderField?.get(container) as? View }.getOrNull())
+                                                        ?: (getObjectFieldInHierarchy(container, "mGroupHeader") as? View)
+                                                    if (hdr != null && hdr.visibility == View.VISIBLE && hdr.alpha > 0f) {
+                                                        val hdrH = (hdr.bottom - hdr.top).coerceAtLeast(dp(container, 24f))
+                                                        if (ch.translationY < hdrH.toFloat()) {
+                                                            hdr.alpha = 0f
+                                                        }
                                                     }
                                                 }
                                                 if (ch.translationY + chAh > sumH + 1f) {
