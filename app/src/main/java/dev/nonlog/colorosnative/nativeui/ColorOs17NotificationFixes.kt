@@ -5888,7 +5888,8 @@ internal object ColorOs17NotificationFixes {
                         getObjectFieldInHierarchy(layout, "mHeadsUpChild") as? View,
                         getObjectFieldInHierarchy(layout, "mSingleLineView") as? View,
                     )
-                    if (visType in 0..3 && slotViews[visType] != null) {
+                    val rowLevelSingleLine = getObjectFieldInHierarchy(childRow, "mSingleLineView") as? View
+                    if (visType in 0..3 && (slotViews[visType] != null || (visType == 3 && rowLevelSingleLine != null))) {
                         for (si in slotViews.indices) {
                             val sv = slotViews[si] ?: continue
                             sv.animate().cancel()
@@ -5898,6 +5899,16 @@ internal object ColorOs17NotificationFixes {
                                 if (sv.translationY != 0f) sv.translationY = 0f
                             } else if (sv.visibility == View.VISIBLE) {
                                 sv.visibility = View.INVISIBLE
+                            }
+                        }
+                        if (rowLevelSingleLine != null && rowLevelSingleLine !== slotViews[3]) {
+                            rowLevelSingleLine.animate().cancel()
+                            if (visType == 3) {
+                                if (rowLevelSingleLine.visibility != View.VISIBLE) rowLevelSingleLine.visibility = View.VISIBLE
+                                if (rowLevelSingleLine.alpha < 0.99f) rowLevelSingleLine.alpha = 1f
+                                if (rowLevelSingleLine.translationY != 0f) rowLevelSingleLine.translationY = 0f
+                            } else if (rowLevelSingleLine.visibility == View.VISIBLE) {
+                                rowLevelSingleLine.visibility = View.INVISIBLE
                             }
                         }
                     } else if (layout is ViewGroup) {
@@ -9047,7 +9058,7 @@ internal object ColorOs17NotificationFixes {
                                                         uVsResolvedClass = vsCls
                                                     }
                                                     uVsZField?.setFloat(vs, zOrder)
-                                                    val occupiesSlot = if (ungroupingSingle) {
+                                                    val occupiesSlot = if (ungroupingSingle || (expanded && !collapsingCards)) {
                                                         !isGroupChildRemovedOrDismissedFlag(childRow)
                                                     } else {
                                                         isChildVisuallyOccupyingGroupSlot(childRow, container)
@@ -9092,6 +9103,9 @@ internal object ColorOs17NotificationFixes {
                                                         val swipeMul = swipeFadeFactor[childRow] ?: 1f
                                                         uVsAlphaField?.setFloat(vs, swipeMul)
                                                         uVsHiddenField?.setBoolean(vs, false)
+                                                        if (expanded && !collapsingCards && swipeMul > 0.05f && abs(childRow.translationX) <= dp(container, 2f)) {
+                                                            if (childRow.visibility == View.INVISIBLE) childRow.visibility = View.VISIBLE
+                                                        }
                                                         if (effH > 0) {
                                                             curCardY += effH + cardGap
                                                         }
