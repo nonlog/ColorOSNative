@@ -6053,10 +6053,15 @@ internal object ColorOs17NotificationFixes {
                         if (activeSurvivors.size == 1) {
                             val hdr = (runCatching { nccGroupHeaderField?.get(container) as? View }.getOrNull())
                                 ?: (getObjectFieldInHierarchy(container, "mGroupHeader") as? View)
-                            if (hdr != null && hdr.visibility == View.VISIBLE && hdr.alpha > 0f) {
+                            if (hdr != null) {
                                 val hdrH = (hdr.bottom - hdr.top).coerceAtLeast(dp(container, 24f))
                                 if (ch.translationY < hdrH.toFloat()) {
-                                    hdr.alpha = 0f
+                                    if (hdr.alpha != 0f) hdr.alpha = 0f
+                                    if (hdr.visibility != View.INVISIBLE) hdr.visibility = View.INVISIBLE
+                                    getObjectFieldInHierarchy(container, "mHeaderViewState")?.let { hvs ->
+                                        runCatching { findFieldInHierarchy(hvs.javaClass, "mAlpha")?.setFloat(hvs, 0f) }
+                                        runCatching { findFieldInHierarchy(hvs.javaClass, "hidden")?.setBoolean(hvs, true) }
+                                    }
                                 }
                             }
                         }
@@ -7732,10 +7737,15 @@ internal object ColorOs17NotificationFixes {
                                                 if (activeSurvivors.size == 1) {
                                                     val hdr = (runCatching { nccGroupHeaderField?.get(container) as? View }.getOrNull())
                                                         ?: (getObjectFieldInHierarchy(container, "mGroupHeader") as? View)
-                                                    if (hdr != null && hdr.visibility == View.VISIBLE && hdr.alpha > 0f) {
+                                                    if (hdr != null) {
                                                         val hdrH = (hdr.bottom - hdr.top).coerceAtLeast(dp(container, 24f))
                                                         if (ch.translationY < hdrH.toFloat()) {
-                                                            hdr.alpha = 0f
+                                                            if (hdr.alpha != 0f) hdr.alpha = 0f
+                                                            if (hdr.visibility != View.INVISIBLE) hdr.visibility = View.INVISIBLE
+                                                            getObjectFieldInHierarchy(container, "mHeaderViewState")?.let { hvs ->
+                                                                runCatching { findFieldInHierarchy(hvs.javaClass, "mAlpha")?.setFloat(hvs, 0f) }
+                                                                runCatching { findFieldInHierarchy(hvs.javaClass, "hidden")?.setBoolean(hvs, true) }
+                                                            }
                                                         }
                                                     }
                                                 }
@@ -9061,7 +9071,7 @@ internal object ColorOs17NotificationFixes {
                                                 if (isChildVisuallyOccupyingGroupSlot(ch, container)) occupyingKids++
                                                 if (!isGroupChildRemovedOrDismissedFlag(ch)) nonDismissedKids++
                                             }
-                                            val ungroupingSingle = (collapsingCards || expanded) && nonDismissedKids == 1 && occupyingKids <= 1
+                                            val ungroupingSingle = (collapsingCards || expanded) && nonDismissedKids == 1
                                             val total = attached.size
                                             (uNccGroupHeaderField?.get(container) as? View)?.let { gh ->
                                                 gh.translationZ = (total + 1) * 0.01f
