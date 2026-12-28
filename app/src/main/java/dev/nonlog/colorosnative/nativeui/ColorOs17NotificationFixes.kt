@@ -8918,7 +8918,18 @@ internal object ColorOs17NotificationFixes {
                                     val userLocked = uNccUserLockedField?.getBoolean(container) ?: false
                                     val summaryRow = uNccContainingField?.get(container) as? View
                                     val collapsingWithCards = AospPanelsBridge.isGroupCollapsingWithCards(summaryRow)
-                                    if (!expanded && !collapsingWithCards && !userLocked && !isRowGroupExpansionChanging(summaryRow, container)) {
+                                    val settlingCollapse = !expanded && !collapsingWithCards && !userLocked && isRowGroupExpansionChanging(summaryRow, container)
+                                    if (!expanded && !collapsingWithCards && !userLocked) {
+                                        val availHForSettle = if (settlingCollapse && summaryRow != null) {
+                                            val sumAhForSettle = (runCatching {
+                                                ((uRowActualHMethod ?: cachedPublicMethod(summaryRow.javaClass, "getActualHeight", 0))
+                                                    ?.invoke(summaryRow) as? Number)?.toInt()
+                                            }.getOrNull()) ?: summaryRow.height
+                                            val nccCbForSettle = runCatching {
+                                                findFieldInHierarchy(container.javaClass, "mClipBottomAmount")?.getInt(container) ?: 0
+                                            }.getOrDefault(0).coerceAtLeast(0)
+                                            (sumAhForSettle - nccCbForSettle).coerceAtLeast(0)
+                                        } else 0
                                         (uNccGroupHeaderField?.get(container) as? View)?.let { gh ->
                                             if (gh.translationZ != 0f) gh.translationZ = 0f
                                         }
@@ -8928,6 +8939,7 @@ internal object ColorOs17NotificationFixes {
                                             val gap = dp(container, 2f).toFloat()
                                             val fallbackLineH = dp(container, 22f).toFloat()
                                             val maxSlH = dp(container, 36f)
+                                            val minOverflowPad = dp(container, 4f)
                                             var visibleSlot = 0
                                             for (idx in attached.indices) {
                                                 val childRow = attached[idx] as? View ?: continue
@@ -8945,7 +8957,9 @@ internal object ColorOs17NotificationFixes {
                                                     uVsResolvedClass = vsCls
                                                 }
                                                 uVsZField?.setFloat(vs, 0f)
-                                                if (!dismissed && visibleSlot < 2) {
+                                                val keepOverflowWhileSettling = settlingCollapse && !dismissed &&
+                                                    availHForSettle > 0 && curY < availHForSettle - minOverflowPad
+                                                if (!dismissed && (visibleSlot < 2 || keepOverflowWhileSettling)) {
                                                     visibleSlot++
                                                     val singleLineView = (uRowSingleLineField?.get(childRow) as? View)
                                                         ?: ((uRowPrivLayoutField?.get(childRow) as? View)?.let { uNcvSingleLineField?.get(it) as? View })
@@ -8956,6 +8970,11 @@ internal object ColorOs17NotificationFixes {
                                                     uVsYField?.setFloat(vs, curY)
                                                     uVsAlphaField?.setFloat(vs, 1f)
                                                     uVsHiddenField?.setBoolean(vs, false)
+                                                    if (keepOverflowWhileSettling) {
+                                                        uVsHeightField?.setInt(vs, lineH.roundToInt())
+                                                        if (childRow.visibility != View.VISIBLE) childRow.visibility = View.VISIBLE
+                                                        if (childRow.alpha < 0.99f) childRow.alpha = 1f
+                                                    }
                                                     curY += lineH + gap
                                                 } else {
                                                     // Keep collapsed overflow children tucked at curY (not stale expanded 250..380dp)
