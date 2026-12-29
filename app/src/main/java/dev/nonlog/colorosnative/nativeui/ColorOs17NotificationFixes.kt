@@ -3479,6 +3479,75 @@ internal object ColorOs17NotificationFixes {
                     }.getOrDefault(false)
                 }
 
+                fun computeLiveKeyguardCutoff(shelf: View, nssl: ViewGroup): Float {
+                    val d = shelf.resources.displayMetrics.density
+                    val borderSlack = (2f * d + 0.5f).toInt().toFloat()
+                    val screenH = (if (nssl.height > 400) nssl.height else shelf.resources.displayMetrics.heightPixels).toFloat()
+                    val bottomShortcutTop = screenH - (132f * d + 0.5f).toInt().toFloat()
+                    val cutoffBottom = latestKeyguardBottomBorder
+                    return if (cutoffBottom > 200f) minOf(cutoffBottom + borderSlack, bottomShortcutTop) else bottomShortcutTop
+                }
+
+                fun applyLiveKeyguardRowClipping(shelf: View, nssl: ViewGroup): Float {
+                    val d = shelf.resources.displayMetrics.density
+                    val minVisH = (20f * d + 0.5f).toInt()
+                    val liveCutoff = computeLiveKeyguardCutoff(shelf, nssl)
+                    var liveVisibleCount = 0
+                    var liveHitBorder = false
+                    var lastLiveBottom = 0f
+                    for (idx in 0 until nssl.childCount) {
+                        val r = nssl.getChildAt(idx) ?: continue
+                        if (r === shelf || r.visibility == View.GONE) continue
+                        if (!isExpandableRowFast(r)) continue
+                        val dismissed = runCatching {
+                            (findFieldInHierarchy(r.javaClass, "mDismissed")?.getBoolean(r)) ?: false
+                        }.getOrDefault(false)
+                        val removed = runCatching {
+                            (findFieldInHierarchy(r.javaClass, "mRemoved")?.getBoolean(r)) ?: false
+                        }.getOrDefault(false)
+                        if (dismissed || removed) continue
+                        val rvs = getViewStateMethod?.invoke(r)
+                        val rGone = (rvs?.let { runCatching { vsGoneField?.getBoolean(it) }.getOrNull() }) ?: false
+                        if (rGone) continue
+                        val rH = (rvs?.let { runCatching { vsHeightField?.getInt(it) }.getOrNull() }) ?: r.height
+                        val liveH = ((runCatching {
+                            (cachedPublicMethod(r.javaClass, "getActualHeight", 0)?.invoke(r) as? Number)?.toInt()
+                        }.getOrNull()) ?: rH).coerceAtLeast(0)
+                        val liveFullH = maxOf(liveH, r.height).coerceAtLeast(1)
+                        val liveY = r.translationY
+                        val liveBot = liveY + liveH
+                        val firstPushed = liveVisibleCount == 0 && liveY >= liveCutoff - minVisH
+                        if (liveHitBorder || firstPushed || (liveVisibleCount > 0 && liveY >= liveCutoff - minVisH)) {
+                            liveHitBorder = true
+                            runCatching { setClipBottomMethod?.invoke(r, liveFullH) }
+                            if (r.alpha != 0f) r.alpha = 0f
+                            AospPanelsBridge.releaseCardBlur(r)
+                        } else if (liveVisibleCount > 0 && liveBot > liveCutoff) {
+                            val liveClip = kotlin.math.ceil((liveBot - liveCutoff).toDouble()).toInt().coerceIn(0, liveFullH)
+                            if (liveH - liveClip < minVisH) {
+                                liveHitBorder = true
+                                runCatching { setClipBottomMethod?.invoke(r, liveFullH) }
+                                if (r.alpha != 0f) r.alpha = 0f
+                                AospPanelsBridge.releaseCardBlur(r)
+                            } else {
+                                runCatching { setClipBottomMethod?.invoke(r, liveClip) }
+                                if (r.visibility == View.INVISIBLE) r.visibility = View.VISIBLE
+                                if (r.alpha < 0.99f) r.alpha = 1f
+                                if (liveCutoff > lastLiveBottom) lastLiveBottom = liveCutoff
+                                liveVisibleCount++
+                                liveHitBorder = true
+                            }
+                        } else if (liveH >= minVisH) {
+                            runCatching { setClipBottomMethod?.invoke(r, 0) }
+                            if (r.visibility == View.INVISIBLE) r.visibility = View.VISIBLE
+                            if (r.alpha < 0.99f) r.alpha = 1f
+                            if (liveBot > lastLiveBottom) lastLiveBottom = liveBot
+                            liveVisibleCount++
+                        }
+                    }
+                    return lastLiveBottom
+                }
+
                 fun syncKeyguardOverflowShelf(shelf: View, nssl: ViewGroup, vs: Any) {
                     val iconsGroup = runCatching { shelfIconsField?.get(shelf) as? ViewGroup }.getOrNull()
                     if (iconsGroup == null ||
@@ -3565,18 +3634,8 @@ internal object ColorOs17NotificationFixes {
                                     }
                                 }
                                 runCatching { rowInShelfField?.setBoolean(child, false) }
-                                runCatching { setClipBottomMethod?.invoke(child, 0) }
-                                if (child.visibility == View.INVISIBLE) {
-                                    child.visibility = View.VISIBLE
-                                }
-                                if (wasClippedOrHidden || child.alpha <= 0.01f) {
-                                    child.alpha = 1f
-                                }
                                 visibleCount++
                                 if (rY + rH > lastVisibleBottom) lastVisibleBottom = rY + rH
-                                val liveH = if (child.height > 0) child.height else rH
-                                val liveBot = child.top + child.translationY + liveH
-                                if (liveBot > lastLiveVisibleBottom) lastLiveVisibleBottom = liveBot
                             } else {
                                 if (firstOverflowRow == null) firstOverflowRow = child
                                 keyguardOverflowSuppressedRows[child] = true
@@ -3587,11 +3646,6 @@ internal object ColorOs17NotificationFixes {
                                     setViewStateAlpha(rvs, 0f)
                                 }
                                 runCatching { rowInShelfField?.setBoolean(child, true) }
-                                if (rH > 0) {
-                                    runCatching { setClipBottomMethod?.invoke(child, rH) }
-                                }
-                                if (child.alpha != 0f) child.alpha = 0f
-                                AospPanelsBridge.releaseCardBlur(child)
                                 forEachUnpackedRow(child) { uRow ->
                                     totalOverflowCount++
                                     if (overflowIcons.size < 8) {
@@ -3609,6 +3663,7 @@ internal object ColorOs17NotificationFixes {
                                 }
                             }
                         }
+                        lastLiveVisibleBottom = applyLiveKeyguardRowClipping(shelf, nssl)
                         if (visibleCount == 0 || overflowIcons.isEmpty() || lastVisibleBottom <= 0f) {
                             lastKgShelfCompactW = 0
                             lastKgShelfTargetY = 0f
@@ -3662,9 +3717,10 @@ internal object ColorOs17NotificationFixes {
                         shelfPackedPlans[iconsGroup] = PackedShelfPlan(ordered, dotView, padH, iconSize, iconGap, dotSize, targetShelfH)
                         applyPackedShelfLayout(iconsGroup)
                         val gapPx = (4f * d + 0.5f).toInt().toFloat()
+                        val liveCutoff = computeLiveKeyguardCutoff(shelf, nssl)
                         val targetPillY = lastVisibleBottom + gapPx
-                        val livePillY = if (lastLiveVisibleBottom > 0f) lastLiveVisibleBottom + gapPx else targetPillY
-                        val effPillY = if (latestLsAnimatingToCollapse) livePillY else targetPillY
+                        val livePillY = if (lastLiveVisibleBottom > 0f) minOf(lastLiveVisibleBottom, liveCutoff) + gapPx else targetPillY
+                        val effPillY = livePillY
                         if ((cutoffBottom > 200f && effPillY > cutoffBottom + (28f * d + 0.5f).toInt()) ||
                             (screenH > 400f && effPillY + targetShelfH > screenH - (88f * d + 0.5f).toInt())
                         ) {
@@ -3942,34 +3998,39 @@ internal object ColorOs17NotificationFixes {
                                     shelf.visibility = View.INVISIBLE
                                     shelf.alpha = 0f
                                     if (nsslParent != null) {
-                                        for (idx in 0 until nsslParent.childCount) {
-                                            val r = nsslParent.getChildAt(idx) ?: continue
-                                            if (r === shelf || r.visibility == View.GONE) continue
-                                            if (!isExpandableRowFast(r)) continue
-                                            runCatching { setClipBottomMethod?.invoke(r, 0) }
+                                        if (!latestLsAnimatingToExpand &&
+                                            !latestLsCenterActive &&
+                                            !isLockscreenCapsuleModeActive(nsslParent) &&
+                                            !AospPanelsBridge.isFullQsOrEditorCoveringNotifications() &&
+                                            !AospPanelsBridge.shouldSuppressNotificationStackDraw()
+                                        ) {
+                                            applyLiveKeyguardRowClipping(shelf, nsslParent)
+                                        } else {
+                                            for (idx in 0 until nsslParent.childCount) {
+                                                val r = nsslParent.getChildAt(idx) ?: continue
+                                                if (r === shelf || r.visibility == View.GONE) continue
+                                                if (!isExpandableRowFast(r)) continue
+                                                runCatching { setClipBottomMethod?.invoke(r, 0) }
+                                            }
                                         }
                                     }
                                 } else {
                                     runCatching { shelfSetHasStableMethod?.invoke(shelf, true) }
                                     runCatching { findFieldInHierarchy(shelf.javaClass, "mHideBackground")?.setBoolean(shelf, false) }
-                                    keyguardShelfTargetY[shelf]?.let { targetY ->
+                                    val liveVisBot = if (nsslParent != null) applyLiveKeyguardRowClipping(shelf, nsslParent) else 0f
+                                    val desiredPillY = if (nsslParent != null && liveVisBot > 0f) {
+                                        val d = shelf.resources.displayMetrics.density
+                                        val gapPx = (4f * d + 0.5f).toInt().toFloat()
+                                        val liveCutoff = computeLiveKeyguardCutoff(shelf, nsslParent)
+                                        minOf(liveVisBot, liveCutoff) + gapPx
+                                    } else {
+                                        keyguardShelfTargetY[shelf]
+                                    }
+                                    desiredPillY?.let { targetY ->
+                                        keyguardShelfTargetY[shelf] = targetY
+                                        lastKgShelfTargetY = targetY
                                         if (kotlin.math.abs(shelf.translationY - targetY) > 0.5f) {
                                             shelf.translationY = targetY
-                                        }
-                                    }
-                                    if (nsslParent != null) {
-                                        for (idx in 0 until nsslParent.childCount) {
-                                            val r = nsslParent.getChildAt(idx) ?: continue
-                                            if (r === shelf || r.visibility == View.GONE) continue
-                                            if (!isExpandableRowFast(r)) continue
-                                            if (keyguardOverflowSuppressedRows[r] == true) {
-                                                val rh = r.height
-                                                if (rh > 0) runCatching { setClipBottomMethod?.invoke(r, rh) }
-                                                r.alpha = 0f
-                                                AospPanelsBridge.releaseCardBlur(r)
-                                            } else {
-                                                runCatching { setClipBottomMethod?.invoke(r, 0) }
-                                            }
                                         }
                                     }
                                     shelf.visibility = View.VISIBLE

@@ -33,8 +33,8 @@ android {
         applicationId = "dev.nonlog.colorosnative"
         minSdk = 31
         targetSdk = 36
-        versionCode = 502
-        versionName = "2.6.163"
+        versionCode = 503
+        versionName = "2.6.164"
 
         if (hasNdkAndCmake) {
             externalNativeBuild {
