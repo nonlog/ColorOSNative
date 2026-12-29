@@ -1692,11 +1692,11 @@ object AospPanelsBridge {
         }
 
         // 6. Lockscreen notification cards over 260px hardware BlurDrawable:
-        //    Exact algebraic equivalence to marble's 24% Dark Lockscreen wallpaper dim + 0x8A system_surface_effect_1_dark:
-        //    0.541 * eff1 + 0.459 * (0.76 * W_raw) == 0.651 * (0.831 * eff1) + 0.349 * W_raw (alpha = 0xA6 = 166)
+        //    Match live marble Android 17 Lockscreen (normal night mode, no Bedtime DND wallpaper dim)
+        //    using dynamic system_surface_effect_1_dark (~52% translucency) without artificial black crush.
         val frostedKeyguard = if (isDark) {
-            val kgRgb = blendRgb(eff1Dark, Color.BLACK, 0.83f)
-            Color.argb(0xA6, Color.red(kgRgb), Color.green(kgRgb), Color.blue(kgRgb))
+            val kgRgb = blendRgb(eff1Dark, opaqueSurface, 0.65f)
+            Color.argb(0x84, Color.red(kgRgb), Color.green(kgRgb), Color.blue(kgRgb))
         } else {
             Color.argb(0xD0, Color.red(eff1Light), Color.green(eff1Light), Color.blue(eff1Light))
         }

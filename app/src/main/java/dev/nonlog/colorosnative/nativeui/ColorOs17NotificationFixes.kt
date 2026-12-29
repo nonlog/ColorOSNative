@@ -4051,11 +4051,29 @@ internal object ColorOs17NotificationFixes {
                                 if (AospPanelsBridge.isFullQsOrEditorCoveringNotifications() ||
                                     (!AospPanelsBridge.isSplitShadeActive() && AospPanelsBridge.isMidQsExpansion() && AospPanelsBridge.currentQsExpansionFraction() > 0.18f)
                                 ) {
-                                    if (AospPanelsBridge.isFullQsOrEditorCoveringNotifications() ||
+                                    val noUnlockedShelf = unlockedShelfOverflowActive[shelf] != true
+                                    if (noUnlockedShelf ||
+                                        AospPanelsBridge.isFullQsOrEditorCoveringNotifications() ||
                                         (!AospPanelsBridge.isSplitShadeActive() && AospPanelsBridge.currentQsExpansionFraction() >= 0.45f)
                                     ) {
                                         if (shelf.visibility == View.VISIBLE) shelf.visibility = View.INVISIBLE
                                         if (shelf.alpha != 0f) shelf.alpha = 0f
+                                    }
+                                    if (noUnlockedShelf && setClipBottomMethod != null) {
+                                        val nssl = shelf.parent as? ViewGroup
+                                        if (nssl != null) {
+                                            for (i in 0 until nssl.childCount) {
+                                                val child = nssl.getChildAt(i) ?: continue
+                                                if (child.visibility == View.GONE || child === shelf) continue
+                                                if (!isExpandableRowFast(child)) continue
+                                                val curClip = (runCatching { getClipBottomMethod?.invoke(child) as? Number }.getOrNull())?.toInt() ?: 0
+                                                if (curClip > 0) runCatching { setClipBottomMethod.invoke(child, 0) }
+                                                val rvs = runCatching { getViewStateMethod?.invoke(child) }.getOrNull()
+                                                if (rvs != null && vsClipBottomField != null && runCatching { vsClipBottomField.getInt(rvs) }.getOrDefault(0) > 0) {
+                                                    runCatching { vsClipBottomField.setInt(rvs, 0) }
+                                                }
+                                            }
+                                        }
                                     }
                                     return@let
                                 }
@@ -4552,7 +4570,15 @@ internal object ColorOs17NotificationFixes {
                                                     runCatching { vsHiddenField?.setBoolean(svs, true) }
                                                     setViewStateAlpha(svs, 0f)
                                                 }
-                                                break
+                                            } else if (isExpandableRowFast(child) && child.visibility != View.GONE) {
+                                                val rvs = getViewStateMethod?.invoke(child)
+                                                if (rvs != null && vsClipBottomField != null && runCatching { vsClipBottomField.getInt(rvs) }.getOrDefault(0) > 0) {
+                                                    runCatching { vsClipBottomField.setInt(rvs, 0) }
+                                                }
+                                                if (setClipBottomMethod != null) {
+                                                    val curClip = (runCatching { getClipBottomMethod?.invoke(child) as? Number }.getOrNull())?.toInt() ?: 0
+                                                    if (curClip > 0) runCatching { setClipBottomMethod.invoke(child, 0) }
+                                                }
                                             }
                                         }
                                         return@runCatching
@@ -6192,9 +6218,11 @@ internal object ColorOs17NotificationFixes {
                     val gapPx = dp(container, 2f).toFloat()
                     // Keep child 0 top unclipped as it glides 50 -> 44dp; only clip overlapping lower siblings.
                     var prevMinTop = 0f
+                    var collapsedSlotIdx = 0
                     for (c in attached) {
                         val ch = c as? View ?: continue
                         if (ch.visibility == View.GONE || isGroupChildRemovedOrDismissedFlag(ch)) continue
+                        val curCollapsedSlot = collapsedSlotIdx++
                         val chAh = ((runCatching {
                             (cachedPublicMethod(ch.javaClass, "getActualHeight", 0)?.invoke(ch) as? Number)?.toInt()
                         }.getOrNull()) ?: ch.height).coerceAtLeast(0)
@@ -6222,7 +6250,9 @@ internal object ColorOs17NotificationFixes {
                             if (vs != null) {
                                 runCatching { findFieldInHierarchy(vs.javaClass, "clipBottomAmount")?.setInt(vs, chFullH) }
                             }
-                            if (!swipingHoriz && ch.visibility == View.VISIBLE) {
+                            // Never poison the 2 primary collapsed preview slots with View.INVISIBLE when the
+                            // collapsed summary row transiently passes through Lockscreen shelf overflow (availH == 0).
+                            if (!swipingHoriz && ch.visibility == View.VISIBLE && (isExp || isCollapsingCards || curCollapsedSlot >= 2)) {
                                 ch.visibility = View.INVISIBLE
                             }
                         } else {
@@ -6249,6 +6279,25 @@ internal object ColorOs17NotificationFixes {
                                     val vsAlpha = vs?.let { runCatching { findFieldInHierarchy(it.javaClass, "mAlpha")?.getFloat(it) }.getOrNull() } ?: 1f
                                     if (!vsHidden && vsAlpha > 0.01f) {
                                         ch.visibility = View.VISIBLE
+                                    }
+                                }
+                            } else if (curCollapsedSlot < 2) {
+                                val remVis = chAh - needClipTop - needClip
+                                if (chAh <= 0 || remVis >= dp(ch, 2f)) {
+                                    val vsHidden = vs?.let { runCatching { findFieldInHierarchy(it.javaClass, "hidden")?.getBoolean(it) == true }.getOrNull() } ?: false
+                                    val vsAlpha = vs?.let { runCatching { findFieldInHierarchy(it.javaClass, "mAlpha")?.getFloat(it) }.getOrNull() } ?: 1f
+                                    if (!vsHidden && vsAlpha > 0.01f) {
+                                        if (ch.visibility == View.INVISIBLE) ch.visibility = View.VISIBLE
+                                        if (!swipingHoriz && ch.alpha < 0.99f) ch.alpha = 1f
+                                        val activeLayout = resolveActiveRowContentLayout(ch)
+                                        val rowSl = getObjectFieldInHierarchy(ch, "mSingleLineView") as? View
+                                        val layoutSl = activeLayout?.let { getObjectFieldInHierarchy(it, "mSingleLineView") as? View }
+                                        val slView = rowSl ?: layoutSl
+                                        val layoutStuckHidden = activeLayout != null && (activeLayout.visibility != View.VISIBLE || activeLayout.alpha < 0.99f)
+                                        val slStuckHidden = slView != null && (slView.visibility != View.VISIBLE || slView.alpha < 0.99f)
+                                        if (layoutStuckHidden || slStuckHidden) {
+                                            reconcileActiveChildLayoutImmediate(ch)
+                                        }
                                     }
                                 }
                             }
@@ -9104,10 +9153,39 @@ internal object ColorOs17NotificationFixes {
                                                     uVsYField?.setFloat(vs, curY)
                                                     uVsAlphaField?.setFloat(vs, 1f)
                                                     uVsHiddenField?.setBoolean(vs, false)
-                                                    if (keepOverflowWhileSettling) {
+                                                    val curVsH = runCatching { uVsHeightField?.getInt(vs) ?: 0 }.getOrDefault(0)
+                                                    if (keepOverflowWhileSettling || curVsH < minSlH) {
                                                         uVsHeightField?.setInt(vs, lineH.roundToInt())
-                                                        if (childRow.visibility != View.VISIBLE) childRow.visibility = View.VISIBLE
-                                                        if (childRow.alpha < 0.99f) childRow.alpha = 1f
+                                                    }
+                                                    val nccClipB = runCatching {
+                                                        findFieldInHierarchy(container.javaClass, "mClipBottomAmount")?.getInt(container) ?: 0
+                                                    }.getOrDefault(0)
+                                                    if (keepOverflowWhileSettling || nccClipB <= 0) {
+                                                        if (nccClipB <= 0) {
+                                                            runCatching { findFieldInHierarchy(vsCls, "clipBottomAmount")?.setInt(vs, 0) }
+                                                            val curChildCb = (runCatching {
+                                                                (cachedPublicMethod(childRow.javaClass, "getClipBottomAmount", 0)?.invoke(childRow) as? Number)?.toInt()
+                                                            }.getOrNull()) ?: 0
+                                                            if (curChildCb > 0) {
+                                                                runCatching { cachedPublicMethod(childRow.javaClass, "setClipBottomAmount", 1)?.invoke(childRow, 0) }
+                                                            }
+                                                        }
+                                                        if (childRow.visibility == View.INVISIBLE) childRow.visibility = View.VISIBLE
+                                                        if (abs(childRow.translationX) <= dp(container, 2f) && childRow.alpha < 0.99f) {
+                                                            childRow.alpha = 1f
+                                                        }
+                                                        if (singleLineView != null && (singleLineView.visibility != View.VISIBLE || singleLineView.alpha < 0.99f)) {
+                                                            val privLayout = uRowPrivLayoutField?.get(childRow) as? View
+                                                            val visType = privLayout?.let { runCatching { findFieldInHierarchy(it.javaClass, "mVisibleType")?.getInt(it) }.getOrNull() } ?: -1
+                                                            if (visType == 3 || visType == -1) {
+                                                                if (privLayout != null) {
+                                                                    if (privLayout.visibility == View.INVISIBLE) privLayout.visibility = View.VISIBLE
+                                                                    if (privLayout.alpha < 0.99f) privLayout.alpha = 1f
+                                                                }
+                                                                if (singleLineView.visibility != View.VISIBLE) singleLineView.visibility = View.VISIBLE
+                                                                if (singleLineView.alpha < 0.99f) singleLineView.alpha = 1f
+                                                            }
+                                                        }
                                                     }
                                                     curY += lineH + gap
                                                 } else {
