@@ -5766,16 +5766,18 @@ internal object ColorOs17NotificationFixes {
                     }
                 }
                 val density = groupHeader.resources.displayMetrics.density
-                val effectiveExpanded = expanded && (
-                    activeChildRows >= 2 ||
-                    countNonDismissedGroupChildren(container) >= 2
-                )
+                val nonDismissedCount = countNonDismissedGroupChildren(container)
+                val effectiveExpanded = expanded && nonDismissedCount >= 2
                 if (effectiveExpanded || !expanded) {
                     if (groupHeader.visibility != View.VISIBLE) groupHeader.visibility = View.VISIBLE
                     if (groupHeader.alpha < 1f) groupHeader.alpha = 1f
                 } else if (expanded) {
                     if (groupHeader.alpha != 0f) groupHeader.alpha = 0f
                     if (groupHeader.visibility == View.VISIBLE) groupHeader.visibility = View.INVISIBLE
+                    getObjectFieldInHierarchy(container, "mHeaderViewState")?.let { hvs ->
+                        runCatching { findFieldInHierarchy(hvs.javaClass, "mAlpha")?.setFloat(hvs, 0f) }
+                        runCatching { findFieldInHierarchy(hvs.javaClass, "hidden")?.setBoolean(hvs, true) }
+                    }
                 }
                 if (groupHeader.translationY != 0f) groupHeader.translationY = 0f
                 if (sysIconResId != 0) {
@@ -8548,8 +8550,7 @@ internal object ColorOs17NotificationFixes {
                         // (both while still expanded during the ~400ms pre-ungroup window and during collapse)
                         // until ShadeListBuilder finishes ungrouping it out of summaryRow!
                         if (activeNonDismissed == 1 && loneSurvivor != null &&
-                            ((!expanded && AospPanelsBridge.isGroupCollapsingWithCards(summaryRow)) ||
-                                (expanded && occupyingCount <= 1))
+                            (expanded || AospPanelsBridge.isGroupCollapsingWithCards(summaryRow))
                         ) {
                             invalidateRowResetPassCache(summaryRow)
                             clearRowExpandAnimFlags(summaryRow)
@@ -8561,10 +8562,13 @@ internal object ColorOs17NotificationFixes {
                                     if (sBg.visibility == View.VISIBLE) sBg.visibility = View.INVISIBLE
                                 }
                             }
-                            if (occupyingCount <= 1) {
-                                (getObjectFieldInHierarchy(container, "mGroupHeader") as? View)?.let { gh ->
-                                    if (gh.alpha != 0f) gh.alpha = 0f
-                                }
+                            (getObjectFieldInHierarchy(container, "mGroupHeader") as? View)?.let { gh ->
+                                if (gh.alpha != 0f) gh.alpha = 0f
+                                if (gh.visibility != View.INVISIBLE) gh.visibility = View.INVISIBLE
+                            }
+                            getObjectFieldInHierarchy(container, "mHeaderViewState")?.let { hvs ->
+                                runCatching { findFieldInHierarchy(hvs.javaClass, "mAlpha")?.setFloat(hvs, 0f) }
+                                runCatching { findFieldInHierarchy(hvs.javaClass, "hidden")?.setBoolean(hvs, true) }
                             }
                             val survivor = loneSurvivor!!
                             for (lf in LAYOUT_FIELD_NAMES) {
