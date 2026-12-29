@@ -4,6 +4,9 @@ import android.content.Context;
 import android.content.res.Resources;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.Icon;
+import android.media.session.MediaController;
+import android.media.session.MediaSessionManager;
+import android.media.session.PlaybackState;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
@@ -25,6 +28,8 @@ final class CombinedMedia {
     private Method add;
     private Method addListener;
     private Object filter;
+    private Object fullQsHeight;
+    private Method thenModifier;
     private Method getActive;
     private Method getEntries;
     private Method getId;
@@ -209,6 +214,9 @@ final class CombinedMedia {
         Class<?> clsType19 = this.runtime.type("com.android.systemui.media.remedia.ui.compose.Media");
         final float f = clsType19.getField("COMPRESSED_HEIGHT").getFloat(null);
         final float f2 = clsType19.getField("DEFAULT_HEIGHT").getFloat(null);
+        this.thenModifier = clsType3.getMethod("then", clsType3);
+        this.fullQsHeight = this.runtime.type("androidx.compose.foundation.layout.SizeKt")
+                .getMethod("height-3ABfNKs", clsType3, float.class).invoke(null, obj, f2);
         final Object obj4 = clsType7.getField("Compressed").get(null);
         final Method method6 = cls.getMethod("startReplaceGroup", Integer.TYPE);
         final Method method7 = cls.getMethod("endReplaceGroup", new Class[0]);
@@ -300,7 +308,51 @@ final class CombinedMedia {
         } catch (Exception e7) {
             this.layout.warn(e7);
         }
+        try {
+            installPausedSessionRetention(clsType10);
+        } catch (ReflectiveOperationException e) {
+            this.layout.warn(e);
+        }
         this.installed = true;
+    }
+
+    private void installPausedSessionRetention(Class<?> mediaData) throws ReflectiveOperationException {
+        Class<?> manager = this.runtime.type(MEDIA + "controls.domain.pipeline.LegacyMediaDataManagerImpl");
+        Method setInactive = manager.getDeclaredMethod("setInactive", String.class, boolean.class, boolean.class);
+        Method getData = manager.getMethod("getMediaData", String.class);
+        Method resumption = mediaData.getMethod("getResumption");
+        Field managerFilter = Reflect.field(manager, "mediaDataFilter");
+        this.runtime.module.deoptimize(this.runtime.type(manager.getName() + "$$ExternalSyntheticLambda0")
+                .getDeclaredMethod("invoke", Object.class, Object.class));
+        this.runtime.module.hook(setInactive).setId("native-panels:media-paused-timeout")
+                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
+            if (!this.listening || !Boolean.TRUE.equals(chain.getArg(1)) || !Boolean.FALSE.equals(chain.getArg(2))
+                    || managerFilter.get(chain.getThisObject()) != this.filter) {
+                return chain.proceed();
+            }
+            Object key = chain.getArg(0);
+            Object data = getData.invoke(chain.getThisObject(), key);
+            if (data == null || Boolean.TRUE.equals(resumption.invoke(data))
+                    || !hasPausedSession(this.getToken.invoke(data))) {
+                return chain.proceed();
+            }
+            // ColorOS normally deletes timed-out players. Its update branch marks them
+            // inactive and redispatches the same id, keeping them available in full QS.
+            return chain.proceed(new Object[]{key, true, true});
+        });
+    }
+
+    private static boolean hasPausedSession(Object token) {
+        Context context = AospPanelsBridge.hostApplicationContext();
+        if (token == null || context == null) return false;
+        MediaSessionManager sessions = context.getSystemService(MediaSessionManager.class);
+        for (MediaController controller : sessions.getActiveSessions(null)) {
+            if (token.equals(controller.getSessionToken())) {
+                PlaybackState state = controller.getPlaybackState();
+                return state != null && state.getState() == PlaybackState.STATE_PAUSED;
+            }
+        }
+        return false;
     }
 
     public /* synthetic */ Object lambda$install$2(Object obj, Method method, final Object obj2, final Method method2, Object obj3, Class cls, final Method method3, final float f, final float f2, final Method method4, Method method5, Class cls2, final Object obj4, Method method6, Method method7, Object obj5, Method method8, XposedInterface.Chain chain) throws Throwable {
@@ -317,6 +369,11 @@ final class CombinedMedia {
             try {
                 if (scenes.visible(z)) {
                     Object arg3 = chain.getArg(2) == null ? obj2 : chain.getArg(2);
+                    // Keep the same outer constraint when the shared carousel becomes QS-only.
+                    // The SHADE slot still interpolates from compressed to full during the drag.
+                    if (!z) {
+                        arg3 = arg3 == obj2 ? this.fullQsHeight : this.thenModifier.invoke(arg3, this.fullQsHeight);
+                    }
                     final Object arg4 = chain.getArg(3);
                     final Object arg5 = chain.getArg(4);
                     final Object arg6 = chain.getArg(5);
@@ -715,7 +772,7 @@ final class CombinedMedia {
                 Map<?, ?> liveEntries = this.store.entries();
                 if (liveEntries != null) {
                     for (Object val : liveEntries.values()) {
-                        if (val != null) {
+                        if (val != null && Boolean.TRUE.equals(this.getActive.invoke(val))) {
                             hasLiveEntry = true;
                             break;
                         }

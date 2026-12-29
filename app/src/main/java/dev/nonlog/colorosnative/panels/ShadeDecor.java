@@ -32,7 +32,6 @@ import android.util.TypedValue;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.ViewParent;
 import android.view.ViewTreeObserver;
 import android.view.WindowInsets;
 import android.view.accessibility.AccessibilityNodeInfo;
@@ -81,8 +80,7 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
     final boolean hasAutomaticBrightness;
     private final LinearLayout header;
     private boolean headerBound;
-    Object headerFactory;
-    private FrameLayout headerHost;
+    private final FrameLayout headerHost;
     private float headerTranslation;
     private final int horizontal;
     private int lastSharedHeight;
@@ -186,10 +184,8 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
     private void resetPlacement(boolean z) {
         resetContentMotion();
         this.headerTranslation = 0.0f;
-        FrameLayout frameLayout = this.headerHost;
-        if (frameLayout != null) {
-            frameLayout.setTranslationY(0.0f);
-        }
+        this.headerHost.setTranslationY(0.0f);
+        this.headerHost.setScrollY(0);
         restoreSharedHeader();
         this.splitChrome.restore();
         ShadeLayout shadeLayout = this.layout;
@@ -260,6 +256,7 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
         this.runtime = panelRuntime;
         Context context = frameLayout.getContext();
         this.context = context;
+        this.headerHost = new FrameLayout(context);
         this.orientation = context.getResources().getConfiguration().orientation;
         this.panelPaddingTop = id("qs_panel_padding_top", "dimen");
         this.panelVerticalPadding = id("overlay_qs_layout_vertical_padding", "dimen");
@@ -481,11 +478,7 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
     }
 
     private void updateHostHeight() {
-        FrameLayout frameLayout = this.headerHost;
-        if (frameLayout == null) {
-            return;
-        }
-        ViewGroup.LayoutParams layoutParams = frameLayout.getLayoutParams();
+        ViewGroup.LayoutParams layoutParams = this.headerHost.getLayoutParams();
         int iVisibleHeaderHeight = visibleHeaderHeight();
         if (layoutParams == null || layoutParams.height == iVisibleHeaderHeight) {
             return;
@@ -519,8 +512,7 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
     }
 
     private float syncContentMotion() throws ReflectiveOperationException {
-        boolean z = false;
-        View childAt = this.frame.getChildCount() > 0 ? this.frame.getChildAt(0) : null;
+        View childAt = this.frame.getChildAt(0);
         if (childAt != this.movingContent) {
             resetContentMotion();
         }
@@ -537,8 +529,7 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
         }
         if (fContentTranslation == 0.0f) {
             resetContentMotion();
-            FrameLayout frameLayout = this.headerHost;
-            if (frameLayout != null && frameLayout.getTranslationY() != 0.0f) {
+            if (this.headerHost.getTranslationY() != 0.0f) {
                 this.headerHost.setTranslationY(0.0f);
             }
             return 0.0f;
@@ -548,11 +539,7 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
         if (translationY != this.appliedMotion) {
             this.addedMotion = 0.0f;
         }
-        FrameLayout frameLayout2 = this.headerHost;
-        if (frameLayout2 != null && frameLayout2.isLaidOut() && (this.headerHost.getParent() instanceof View) && this.headerHost.getParent() != this.frame) {
-            z = true;
-        }
-        (z ? (View) this.headerHost.getParent() : childAt).getLocationInWindow(this.hostOrigin);
+        childAt.getLocationInWindow(this.hostOrigin);
         this.frame.getLocationInWindow(this.location);
         float translationY2 = ((this.hostOrigin[1] - this.location[1]) + this.frame.getTranslationY()) - this.addedMotion;
         Object parent = this.frame.getParent();
@@ -566,34 +553,14 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
         if (translationY != f) {
             childAt.setTranslationY(f);
         }
-        if (this.headerHost != null) {
-            float fRemainingTranslation = z ? 0.0f : remainingTranslation(fContentTranslation, this.frame.getTranslationY());
-            if (this.headerHost.getTranslationY() != fRemainingTranslation) {
-                this.headerHost.setTranslationY(fRemainingTranslation);
-            }
+        if (this.headerHost.getTranslationY() != f) {
+            this.headerHost.setTranslationY(f);
         }
         return fContentTranslation;
     }
 
     private void syncHeaderTranslation() {
-        float translationY;
-        FrameLayout frameLayout = this.headerHost;
-        if (frameLayout == null) {
-            return;
-        }
-        if (frameLayout.isLaidOut()) {
-            Object parent = this.headerHost.getParent();
-            if (parent instanceof View) {
-                ((View) parent).getLocationInWindow(this.hostOrigin);
-                this.frame.getLocationInWindow(this.location);
-                translationY = (this.hostOrigin[1] - this.location[1]) + this.frame.getTranslationY();
-            } else {
-                translationY = 0.0f;
-            }
-        } else {
-            translationY = 0.0f;
-        }
-        float targetTy = remainingTranslation(this.headerTranslation, translationY);
+        float targetTy = remainingTranslation(this.headerTranslation, this.frame.getTranslationY());
         if (this.headerHost.getTranslationY() != targetTy) {
             this.headerHost.setTranslationY(targetTy);
         }
@@ -631,13 +598,10 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
         // Match AOSP Android 17 (marble) QQS <-> QS header cross-fade: snap header row cleanly between
         // QQS (Y=0) and Full QS (Y=iExpandedHeight) while date + right-side status/battery icons are
         // faded out in the mid-band (0.16..0.90) so the Brightness Slider never overlaps them mid-drag.
-        // Also fade & translate the expanded header out when Full QS scrolls vertically (e.g. with Media Card).
-        float scrollWeight = (!isSplit && f3 > 0.78f) ? Math.min(1.0f, (f3 - 0.78f) / 0.22f) : 0.0f;
-        int rawScrollY = (scrollWeight > 0.0f && this.layout != null) ? this.layout.currentScrollValue() : 0;
-        int qsScrollY = Math.round(rawScrollY * scrollWeight);
-        float scrollFade = qsScrollY <= 0 ? 1.0f : Math.max(0.0f, 1.0f - (qsScrollY / (28.0f * density)));
-        int clampedScroll = Math.min(qsScrollY, hdrH);
-        float hdrShiftY = (f3 < 0.55f ? 0.0f : iExpandedHeight) - clampedScroll;
+        // Scroll the whole header in step with the native spacer, independently of shade translation.
+        int scrollY = !isSplit && f3 > 0.78f && this.layout != null ? this.layout.currentScrollValue() : 0;
+        if (this.headerHost.getScrollY() != scrollY) this.headerHost.setScrollY(scrollY);
+        float hdrShiftY = f3 < 0.55f ? 0.0f : iExpandedHeight;
         float hdrTy = hdrShiftY + (zIsFinite ? LockscreenQsMotion.offset(f, Math.round(72.0f * density), f2) : 0.0f);
         if (this.header.getTranslationY() != hdrTy) this.header.setTranslationY(hdrTy);
         float smallClockAlpha = Math.max(0.0f, 1.0f - (f3 / 0.18f));
@@ -647,7 +611,7 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
         if (this.clock.getTranslationY() != -hdrShiftY) this.clock.setTranslationY(-hdrShiftY);
         int clockA11y = f3 < 0.20f ? 1 : 2;
         if (this.clock.getImportantForAccessibility() != clockA11y) this.clock.setImportantForAccessibility(clockA11y);
-        float dateAlpha = (f3 < 0.16f ? (1.0f - (f3 / 0.16f)) : Math.max(0.0f, (f3 - 0.90f) / 0.10f)) * scrollFade;
+        float dateAlpha = f3 < 0.16f ? (1.0f - (f3 / 0.16f)) : Math.max(0.0f, (f3 - 0.90f) / 0.10f);
         if (this.date.getAlpha() != dateAlpha) this.date.setAlpha(dateAlpha);
         int dateVis = dateAlpha <= 0.005f ? 4 : 0;
         if (this.date.getVisibility() != dateVis) this.date.setVisibility(dateVis);
@@ -662,7 +626,7 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
         if (this.date.getImportantForAccessibility() != dateA11y) this.date.setImportantForAccessibility(dateA11y);
         float dateTx = f3 < 0.55f ? 0.0f : ((this.header.getLayoutDirection() == 1 ? 1 : -1) * (this.clock.getWidth() + Math.round(10.0f * density)));
         if (this.date.getTranslationX() != dateTx) this.date.setTranslationX(dateTx);
-        float bigClockProgress = Math.min(1.0f, Math.max(0.0f, (f3 - 0.78f) / 0.22f)) * scrollFade;
+        float bigClockProgress = Math.min(1.0f, Math.max(0.0f, (f3 - 0.78f) / 0.22f));
         int bigClockVis = bigClockProgress <= 0.005f ? 4 : 0;
         if (this.expandedClock.getVisibility() != bigClockVis) this.expandedClock.setVisibility(bigClockVis);
         int bigClockA11y = bigClockProgress > 0.20f ? 1 : 2;
@@ -677,7 +641,7 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
         if (this.expandedClock.getPivotY() != pivotY) this.expandedClock.setPivotY(pivotY);
         if (this.expandedClock.getScaleX() != f5) this.expandedClock.setScaleX(f5);
         if (this.expandedClock.getScaleY() != f5) this.expandedClock.setScaleY(f5);
-        float bigClockTy = this.top - clampedScroll + (zIsFinite ? LockscreenQsMotion.offset(f, dp(48.0f), f2) : 0.0f);
+        float bigClockTy = this.top + (zIsFinite ? LockscreenQsMotion.offset(f, dp(48.0f), f2) : 0.0f);
         if (this.expandedClock.getTranslationY() != bigClockTy) this.expandedClock.setTranslationY(bigClockTy);
     }
 
@@ -692,6 +656,14 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
         FrameLayout.LayoutParams layoutParams = new FrameLayout.LayoutParams(-2, expandedClockHeight(), 8388659);
         layoutParams.setMarginStart(padStart);
         this.expandedClock.setLayoutParams(layoutParams);
+        // A full-width AndroidView above the scene masks the top of the scroll viewport in Compose.
+        // Keep the header beside the ComposeView so empty space passes touches through to QS.
+        this.headerHost.setClipChildren(false);
+        this.headerHost.setClipToPadding(false);
+        this.headerHost.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        this.headerHost.addView(this.header);
+        this.headerHost.addView(this.expandedClock);
+        this.frame.addView(this.headerHost, new FrameLayout.LayoutParams(-1, visibleHeaderHeight(), 48));
         this.frame.addOnAttachStateChangeListener(this);
         if (this.frame.isAttachedToWindow()) {
             onViewAttachedToWindow(this.frame);
@@ -700,26 +672,6 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
 
     FrameLayout headerHost() {
         return this.headerHost;
-    }
-
-    FrameLayout createHeaderHost(Context context) {
-        FrameLayout frameLayout = new FrameLayout(context);
-        frameLayout.setClipChildren(false);
-        frameLayout.setClipToPadding(false);
-        frameLayout.setImportantForAccessibility(2);
-        frameLayout.setLayoutParams(new FrameLayout.LayoutParams(-1, visibleHeaderHeight(), 48));
-        FrameLayout frameLayout2 = this.headerHost;
-        if (frameLayout2 != null) {
-            frameLayout2.removeView(this.header);
-            this.headerHost.removeView(this.expandedClock);
-        }
-        if (!this.sharedHeader.placed()) {
-            frameLayout.addView(this.header);
-        }
-        frameLayout.addView(this.expandedClock);
-        frameLayout.setTranslationY((!this.open || splitLayout()) ? 0.0f : this.headerTranslation);
-        this.headerHost = frameLayout;
-        return frameLayout;
     }
 
     private void style() {
@@ -1044,9 +996,8 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
     }
 
     String report() {
-        StringBuilder sb = new StringBuilder("QS layout: headerInContent=");
-        FrameLayout frameLayout = this.headerHost;
-        StringBuilder sbAppend = sb.append((frameLayout == null || !frameLayout.isAttachedToWindow() || this.headerHost.getParent() == this.frame) ? false : true).append(" split=").append(splitLayout()).append(" lastSplitHeader=").append(this.lastSharedWidth).append("x").append(this.lastSharedHeight).append(" oosIconsHidden=").append(this.splitChrome.suppressed()).append(" inset(portrait/split)=").append(this.lastPortraitInset).append("/").append(this.lastSplitInset).append(" headerY=").append(this.headerTranslation).append(" header=").append(this.header.getHeight()).append("px mode=").append(this.hasAutomaticBrightness ? "supported" : "unavailable").append(" iconGroup=");
+        StringBuilder sb = new StringBuilder("QS layout: headerScrollY=");
+        StringBuilder sbAppend = sb.append(this.headerHost.getScrollY()).append(" split=").append(splitLayout()).append(" lastSplitHeader=").append(this.lastSharedWidth).append("x").append(this.lastSharedHeight).append(" oosIconsHidden=").append(this.splitChrome.suppressed()).append(" inset(portrait/split)=").append(this.lastPortraitInset).append("/").append(this.lastSplitInset).append(" headerY=").append(this.headerTranslation).append(" header=").append(this.header.getHeight()).append("px mode=").append(this.hasAutomaticBrightness ? "supported" : "unavailable").append(" iconGroup=");
         CombinedStatusIcons combinedStatusIcons = this.statusIcons;
         return sbAppend.append(combinedStatusIcons == null ? "none" : combinedStatusIcons.status()).append(" brightnessInSlider=").append(this.buttons.keySet().stream().anyMatch(new Predicate() {
             @Override // java.util.function.Predicate
@@ -1192,18 +1143,7 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
             onViewDetachedFromWindow(this.frame);
         }
         this.frame.removeOnAttachStateChangeListener(this);
-        FrameLayout frameLayout = this.headerHost;
-        if (frameLayout != null) {
-            frameLayout.removeView(this.header);
-            this.headerHost.removeView(this.expandedClock);
-            ViewParent parent = this.headerHost.getParent();
-            FrameLayout frameLayout2 = this.frame;
-            if (parent == frameLayout2) {
-                frameLayout2.removeView(this.headerHost);
-            }
-            this.headerHost = null;
-        }
-        this.headerFactory = null;
+        this.frame.removeView(this.headerHost);
         this.buttonFactory = null;
         this.buttons.clear();
         this.slider = null;
@@ -1535,8 +1475,7 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
             boolean computedContentTranslation = false;
             if (this.preview.visible() || splitLayout()) {
                 resetContentMotion();
-                FrameLayout frameLayout = this.headerHost;
-                if (frameLayout != null && frameLayout.getTranslationY() != 0.0f) {
+                if (this.headerHost.getTranslationY() != 0.0f) {
                     this.headerHost.setTranslationY(0.0f);
                 }
             } else {
@@ -1546,22 +1485,17 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
             if (this.frame.getAlpha() != 1.0f) {
                 this.frame.setAlpha(1.0f);
             }
-            FrameLayout frameLayout2 = this.headerHost;
-            boolean needHostAlpha = frameLayout2 != null && frameLayout2.getParent() == this.frame;
-            boolean needSharedAlpha = this.sharedHeader.placed();
-            if (needHostAlpha || needSharedAlpha) {
-                float qsA = this.layout.qsAlpha();
-                if (needHostAlpha && Math.abs(this.headerHost.getAlpha() - qsA) > 0.002f) {
-                    this.headerHost.setAlpha(qsA);
+            float qsA = this.layout.qsAlpha();
+            if (Math.abs(this.headerHost.getAlpha() - qsA) > 0.002f) {
+                this.headerHost.setAlpha(qsA);
+            }
+            if (this.sharedHeader.placed()) {
+                float sharedA = qsA * this.editExitAlpha;
+                if (Math.abs(this.header.getAlpha() - sharedA) > 0.002f) {
+                    this.header.setAlpha(sharedA);
                 }
-                if (needSharedAlpha) {
-                    float sharedA = qsA * this.editExitAlpha;
-                    if (Math.abs(this.header.getAlpha() - sharedA) > 0.002f) {
-                        this.header.setAlpha(sharedA);
-                    }
-                    this.lastSharedWidth = this.header.getWidth();
-                    this.lastSharedHeight = this.sharedHeader.height;
-                }
+                this.lastSharedWidth = this.header.getWidth();
+                this.lastSharedHeight = this.sharedHeader.height;
             }
             float fDirectLockProgress = (!this.lockedShade || this.preview.visible()) ? Float.NaN : this.layout.directLockProgress();
             float headerMotion = Float.isFinite(fDirectLockProgress)

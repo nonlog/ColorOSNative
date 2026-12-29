@@ -21,7 +21,6 @@ final class ShadeLayout {
     private Method consume;
     private Method editing;
     private Object headerSize;
-    private boolean headerSlotInstalled;
     private float headerTranslation;
     private Object localView;
     private LockscreenQsMotion lockMotion;
@@ -45,7 +44,6 @@ final class ShadeLayout {
     private WeakReference<ShadeDecor> decor = new WeakReference<>(null);
     private WeakReference<Object> model = new WeakReference<>(null);
     private final ThreadLocal<ShadeDecor> brightnessBox = new ThreadLocal<>();
-    private final ThreadLocal<ShadeDecor> headerBox = new ThreadLocal<>();
     private String warning = "";
     final CombinedBrightness brightness = new CombinedBrightness(new Supplier() {
         @Override // java.util.function.Supplier
@@ -182,11 +180,6 @@ final class ShadeLayout {
                 }
             });
             try {
-                installHeaderSlot(cls, clsType2);
-            } catch (Exception e6) {
-                warn(e6);
-            }
-            try {
                 this.media.install(clsType2);
             } catch (Exception e7) {
                 warn(e7);
@@ -226,9 +219,6 @@ final class ShadeLayout {
                     resetGeometry(shadeDecor2, true);
                 }
                 shadeDecor2.install();
-                if (!this.headerSlotInstalled) {
-                    frameLayout.addView(shadeDecor2.createHeaderHost(frameLayout.getContext()));
-                }
                 shadeDecor2.setOpen(this.open, this.lockedShade);
                 shadeDecor2.expansion(this.qsExpansion);
                 shadeDecor2.headerTranslation(this.open ? this.headerTranslation : 0.0f);
@@ -303,6 +293,7 @@ final class ShadeLayout {
             }
             boolean zSplitLayout = shadeDecor.splitLayout();
             if (this.measuringExpanded) {
+                // QuickSettingsElement puts this spacer inside verticalScroll, above the panel.
                 return Integer.valueOf(shadeDecor.expandedGridHeaderHeight(zSplitLayout));
             }
             return Integer.valueOf(zSplitLayout ? shadeDecor.gridHeaderHeight() : Math.max(iIntValue, shadeDecor.headerHeight()));
@@ -390,86 +381,6 @@ final class ShadeLayout {
             fFloatValue = Math.min(fFloatValue, 8.0f);
         }
         return Float.valueOf(fFloatValue);
-    }
-
-    private void installHeaderSlot(Class<?> cls, Class<?> cls2) throws Exception {
-        Class<?> clsType = this.runtime.type("androidx.compose.ui.Modifier");
-        final Class<?> clsType2 = this.runtime.type("kotlin.jvm.functions.Function1");
-        final Method method = this.runtime.type("androidx.compose.ui.viewinterop.AndroidView_androidKt").getMethod("AndroidView", clsType2, clsType, clsType2, cls2, Integer.TYPE, Integer.TYPE);
-        final Object objInvoke = this.runtime.type("androidx.compose.foundation.layout.SizeKt").getMethod("fillMaxWidth", clsType, Float.TYPE).invoke(null, clsType.getField("Companion").get(null), Float.valueOf(1.0f));
-        Method declaredMethod = this.runtime.type("com.android.compose.animation.scene.SceneTransitionLayoutKt").getDeclaredMethod("SceneTransitionLayout", this.runtime.type("com.android.compose.animation.scene.SceneTransitionLayoutState"), clsType, this.runtime.type("com.android.compose.animation.scene.SceneTransitions"), this.runtime.type("com.android.compose.animation.scene.SwipeSourceDetector"), this.runtime.type("com.android.compose.animation.scene.SwipeDetector"), Float.TYPE, Boolean.TYPE, String.class, clsType2, cls2, Integer.TYPE, Integer.TYPE);
-        Method declaredMethod2 = cls.getDeclaredMethod("CollapsableQuickSettingsSTL", cls2, Integer.TYPE);
-        this.runtime.module.hook(declaredMethod2).setId("native-panels:qs-header-container").intercept(new XposedInterface.Hooker() {
-            public final Object intercept(XposedInterface.Chain chain) throws Throwable {
-                return lambda$installHeaderSlot$9(chain);
-            }
-        });
-        this.runtime.module.hook(declaredMethod).setId("native-panels:qs-content-header").intercept(new XposedInterface.Hooker() {
-            public final Object intercept(XposedInterface.Chain chain) throws Throwable {
-                return lambda$installHeaderSlot$11(clsType2, method, objInvoke, chain);
-            }
-        });
-        this.runtime.module.deoptimize(declaredMethod2);
-        this.headerSlotInstalled = true;
-    }
-
-    public /* synthetic */ Object lambda$installHeaderSlot$9(XposedInterface.Chain chain) throws Throwable {
-        ShadeDecor shadeDecor = this.headerBox.get();
-        this.headerBox.set(isSelected(chain.getThisObject()) ? this.decor.get() : null);
-        try {
-            return chain.proceed();
-        } finally {
-            ThreadLocal<ShadeDecor> threadLocal = this.headerBox;
-            if (shadeDecor == null) {
-                threadLocal.remove();
-            } else {
-                threadLocal.set(shadeDecor);
-            }
-        }
-    }
-
-    public /* synthetic */ Object lambda$installHeaderSlot$11(Class cls, Method method, Object obj, XposedInterface.Chain chain) throws Throwable {
-        if (!"QuickSettings".equals(chain.getArg(7))) {
-            return chain.proceed();
-        }
-        Object arg = chain.getArg(9);
-        final ShadeDecor shadeDecor = this.headerBox.get();
-        if (shadeDecor == null) {
-            return chain.proceed();
-        }
-        this.headerBox.remove();
-        try {
-            Object objProceed = chain.proceed();
-            if (shadeDecor.headerFactory == null) {
-                shadeDecor.headerFactory = Proxy.newProxyInstance(cls.getClassLoader(), new Class[]{cls}, new InvocationHandler() {
-                    @Override // java.lang.reflect.InvocationHandler
-                    public final Object invoke(Object obj2, Method method2, Object[] objArr) throws Throwable {
-                        return ShadeLayout.lambda$installHeaderSlot$10(shadeDecor, obj2, method2, objArr);
-                    }
-                });
-            }
-            method.invoke(null, shadeDecor.headerFactory, obj, null, arg, 0, 4);
-            return objProceed;
-        } finally {
-            this.headerBox.set(shadeDecor);
-        }
-    }
-
-    static /* synthetic */ Object lambda$installHeaderSlot$10(ShadeDecor shadeDecor, Object obj, Method method, Object[] objArr) throws Throwable {
-        String name = method.getName();
-        name.hashCode();
-        switch (name) {
-            case "toString":
-                return "QS header";
-            case "equals":
-                return Boolean.valueOf(obj == objArr[0]);
-            case "invoke":
-                return shadeDecor.createHeaderHost((Context) objArr[0]);
-            case "hashCode":
-                return Integer.valueOf(System.identityHashCode(obj));
-            default:
-                throw new UnsupportedOperationException(method.getName());
-        }
     }
 
     private boolean ownsComposition(ShadeDecor shadeDecor, Object obj) {

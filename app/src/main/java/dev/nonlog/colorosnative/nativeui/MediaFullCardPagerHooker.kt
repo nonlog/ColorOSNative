@@ -8,17 +8,23 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
+import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
+import android.view.ViewParent
 import dev.nonlog.colorosnative.xposed.HookLog
 import dev.nonlog.colorosnative.xposed.ModuleRuntime
 import dev.nonlog.colorosnative.xposed.Reflect
 import io.github.libxposed.api.XposedInterface
+import java.lang.ref.WeakReference
 import java.lang.reflect.Executable
 import java.lang.reflect.InvocationHandler
+import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 import java.lang.reflect.Proxy
-import kotlin.math.min
+import java.util.WeakHashMap
+import kotlin.math.abs
 
 /**
  * Replaces Android 17 `remedia` `HorizontalCenteredHeroCarousel` (which rendered a 48dp peeking right
@@ -28,24 +34,165 @@ import kotlin.math.min
  */
 internal object MediaFullCardPagerHooker {
     private const val TAG = "ColorOSNative-MediaPager"
+    private const val CHEVRON_SIZE_DP = 48f
+    private const val ROW_INSET_DP = 32f // The native row already has 16dp on each side.
+    // Default page size, fling and pageNestedScrollConnection (2048), explicit overscrollEffect (8192 clear).
+    private const val PAGER_DEFAULTS = 7900
 
-    private data class PagerContext(
+    private class PagerContext(
         val carouselState: Any,
         val userScrollEnabled: Boolean,
-        val uiBehavior: Any,
         val viewModel: Any,
         val presentationStyle: Any,
-        val roundedShape: Any,
         val onDismissOrClick0: Any?,
         val onDismissOrClick1: Any?,
     )
 
     private val activePagerCtx = ThreadLocal<PagerContext?>()
-    private val multiCardInsetActive = ThreadLocal<Boolean>()
 
     private fun deoptimizeSafe(executable: Executable) {
         if (Modifier.isAbstract(executable.modifiers) || Modifier.isNative(executable.modifiers)) return
         runCatching { ModuleRuntime.requireModule().deoptimize(executable) }
+    }
+
+    // AndroidComposeView normally disallows interception only after a MOVE has been consumed.
+    // Keep the first MOVE inside this pager, then hand vertical and multi-pointer drags back.
+    private class PagerTouch(val host: View) {
+        lateinit var modifier: Any
+        private val slop = ViewConfiguration.get(host.context).scaledTouchSlop
+        private var parent: ViewParent? = null
+        private var downX = 0f
+        private var downY = 0f
+        private var horizontal = false
+        var enabled = false
+            set(value) {
+                field = value
+                if (!value) release()
+            }
+
+        fun observe(event: MotionEvent) {
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    if (!enabled) return
+                    downX = event.rawX
+                    downY = event.rawY
+                    horizontal = false
+                    parent = host.parent
+                    parent?.requestDisallowInterceptTouchEvent(true)
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (parent == null || horizontal) return
+                    val dx = abs(event.rawX - downX)
+                    val dy = abs(event.rawY - downY)
+                    if (dx <= slop && dy <= slop) return
+                    if (dx > dy) horizontal = true else release()
+                }
+                MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> release()
+            }
+        }
+
+        fun release() {
+            parent?.requestDisallowInterceptTouchEvent(false)
+            parent = null
+        }
+    }
+
+    // PlayPauseAction in this ROM always passes Modifier.Companion to Element, even when its
+    // modifier argument is replaced. Decorate only the media foreground's own ContentScope.
+    // AnimatedVisibility may recompose the play button after CardForegroundContent has returned.
+    private class RowInsets(
+        private val loader: ClassLoader,
+        modifierType: Class<*>,
+        private val pageCount: Method,
+    ) {
+        private val scopeType = Reflect.findClass("com.android.compose.animation.scene.ContentScope", loader)
+        private val interfaces = arrayOf(scopeType)
+        private val then = modifierType.getMethod("then", modifierType)
+        private val metadata: Any
+        private val playPause: Any
+        private val start: Any
+        private val end: Any
+        private val pagers = WeakHashMap<Any, WeakReference<Any>>()
+        private val scopes = WeakHashMap<Any, WeakReference<Foreground>>()
+
+        init {
+            val elements = Reflect.findClass("com.android.systemui.media.remedia.ui.compose.Media\$Elements", loader)
+            val keys = elements.getField("INSTANCE").get(null)
+            metadata = elements.getMethod("getMetadata").invoke(keys)
+            playPause = elements.getMethod("getPlayPauseButton").invoke(keys)
+            val dp = Float::class.javaPrimitiveType
+            val padding = Reflect.findClass("androidx.compose.foundation.layout.PaddingKt", loader)
+                .getMethod("padding-qDBjuR0", modifierType, dp, dp, dp, dp)
+            val base = modifierType.getField("Companion").get(null)
+            start = padding.invoke(null, base, ROW_INSET_DP, 0f, 0f, 0f)
+            end = padding.invoke(null, base, 0f, 0f, ROW_INSET_DP, 0f)
+        }
+
+        fun bind(viewModel: Any, pager: Any) {
+            if (pagers[viewModel]?.get() !== pager) pagers[viewModel] = WeakReference(pager)
+        }
+
+        private inner class Foreground(val delegate: Any, val pager: Any) : InvocationHandler {
+            val proxy: Any = Proxy.newProxyInstance(loader, interfaces, this)
+
+            override fun invoke(proxy: Any, method: Method, args: Array<out Any?>?): Any? {
+                try {
+                    if (method.name == "Element" && args != null && args.size == 5) {
+                        val inset = when (args[0]) {
+                            metadata -> start
+                            playPause -> end
+                            else -> null
+                        }
+                        var modifier = args[1]
+                        var changed = args[4] as Int
+                        if (inset != null) {
+                            // Read the live page count in each element's restart scope, including 2 -> 1.
+                            if (AospPanelsBridge.isPanelFeatureEnabled("media") && (pageCount.invoke(pager) as Int) > 1) {
+                                modifier = then.invoke(modifier, inset)
+                            }
+                            changed = changed and 0x70.inv() // Re-evaluate Element's second argument.
+                        }
+                        return method.invoke(delegate, args[0], modifier, args[2], args[3], changed)
+                    }
+                    return when (method.name) {
+                        "equals" -> proxy === args?.get(0)
+                        "hashCode" -> System.identityHashCode(proxy)
+                        "toString" -> "MediaForegroundScope($delegate)"
+                        else -> if (args == null) method.invoke(delegate) else method.invoke(delegate, *args)
+                    }
+                } catch (e: InvocationTargetException) {
+                    throw e.targetException
+                }
+            }
+        }
+
+        fun install(mediaKt: Class<*>, viewModelType: Class<*>) {
+            val foreground = mediaKt.declaredMethods.first {
+                it.name == "CardForegroundContent" && it.parameterTypes.contains(scopeType)
+            }
+            val scopeIndex = foreground.parameterTypes.indexOf(scopeType)
+            val modelIndex = foreground.parameterTypes.indexOf(viewModelType)
+            require(modelIndex >= 0)
+            mediaKt.declaredMethods.firstOrNull { it.name == "CardForeground" }?.let(::deoptimizeSafe)
+            deoptimizeSafe(foreground)
+            ModuleRuntime.hookFast("panels:media-foreground-insets", foreground, XposedInterface.Hooker { chain ->
+                if (!AospPanelsBridge.isPanelFeatureEnabled("media")) return@Hooker chain.proceed()
+                val pager = pagers[chain.getArg(modelIndex)]?.get() ?: return@Hooker chain.proceed()
+                val scope = chain.getArg(scopeIndex) ?: return@Hooker chain.proceed()
+                val cached = scopes[scope]?.get()
+                val bound = if (cached != null && cached.pager === pager) cached else {
+                    val created = Foreground(cached?.delegate ?: scope, pager)
+                    val ref = WeakReference(created)
+                    scopes[created.delegate] = ref
+                    scopes[created.proxy] = ref // A restart passes the decorated scope back to us.
+                    created
+                }
+                if (scope === bound.proxy) return@Hooker chain.proceed()
+                val args = chain.args.toTypedArray()
+                args[scopeIndex] = bound.proxy
+                chain.proceed(args)
+            })
+        }
     }
 
     private class ChevronButtonView(
@@ -197,10 +344,6 @@ internal object MediaFullCardPagerHooker {
                 "androidx.compose.foundation.layout.SizeKt",
                 loader
             ) ?: return
-            val paddingKtClass = Reflect.findClassIfExists(
-                "androidx.compose.foundation.layout.PaddingKt",
-                loader
-            ) ?: return
             val clipKtClass = Reflect.findClassIfExists(
                 "androidx.compose.ui.draw.ClipKt",
                 loader
@@ -229,10 +372,10 @@ internal object MediaFullCardPagerHooker {
                 "androidx.compose.ui.viewinterop.AndroidView_androidKt",
                 loader
             ) ?: return
+            val fn0Class = Reflect.findClass("kotlin.jvm.functions.Function0", loader)
             val fn1Class = Reflect.findClassIfExists("kotlin.jvm.functions.Function1", loader) ?: return
             val fn4Class = Reflect.findClassIfExists("kotlin.jvm.functions.Function4", loader) ?: return
             val unitInstance = Reflect.findClassIfExists("kotlin.Unit", loader)?.getField("INSTANCE")?.get(null) ?: return
-            val continuationClass = Reflect.findClassIfExists("kotlin.coroutines.Continuation", loader)
 
             val pagerContentMethod = mediaKtClass.declaredMethods.firstOrNull {
                 it.name == "CardCarouselContent\$lambda\$31\$PagerContent" && it.parameterCount == 9
@@ -253,19 +396,23 @@ internal object MediaFullCardPagerHooker {
             val getCurrentPageMethod = pagerStateClass.methods.firstOrNull {
                 it.name == "getCurrentPage" && it.parameterCount == 0
             } ?: return
-            val requestScrollToPageMethod = pagerStateClass.methods.firstOrNull {
-                it.name.startsWith("requestScrollToPage") && it.parameterCount >= 1
-            }
-            val animateScrollToItemMethod = carouselStateClass.methods.firstOrNull {
-                it.name == "animateScrollToItem" && it.parameterCount == 3
-            }
-            val animSpecKtClass = Reflect.findClassIfExists("androidx.compose.animation.core.AnimationSpecKt", loader)
-            val springDefaultMethod = animSpecKtClass?.declaredMethods?.firstOrNull {
-                it.name == "spring\$default" && it.parameterCount == 5
-            }?.apply { isAccessible = true }
-            val getApplyCoroutineCtxMethod = composerClass.methods.firstOrNull {
-                it.name == "getApplyCoroutineContext" && it.parameterCount == 0
-            }
+            val getPageCount = pagerStateClass.getMethod("getPageCount")
+            val viewModelClass = cardMethod.parameterTypes[0]
+            val getCards = viewModelClass.getMethod("getCards")
+            val onCardSelected = viewModelClass.getMethod("onCardSelected", Int::class.javaPrimitiveType)
+            val falsingSystem = Reflect.findField(viewModelClass, "falsingSystem")
+            val runIfNotFalseTap = falsingSystem.type.getMethod("runIfNotFalseTap", Int::class.javaPrimitiveType, fn0Class)
+            val rowInsets = RowInsets(loader, modifierClass, getPageCount)
+
+            val localView = Reflect.findClass("androidx.compose.ui.platform.AndroidCompositionLocals_androidKt", loader)
+                .getMethod("getLocalView").invoke(null)
+            val consume = composerClass.getMethod("consume", Reflect.findClass("androidx.compose.runtime.CompositionLocal", loader))
+            val startGroup = composerClass.getMethod("startReplaceGroup", Int::class.javaPrimitiveType)
+            val endGroup = composerClass.getMethod("endReplaceGroup")
+            val rememberedValue = composerClass.getMethod("rememberedValue")
+            val updateRememberedValue = composerClass.getMethod("updateRememberedValue", Any::class.java)
+            val motionEventSpy = Reflect.findClass("androidx.compose.ui.input.pointer.PointerInteropFilter_androidKt", loader)
+                .getMethod("motionEventSpy", modifierClass, fn1Class)
 
             val modifierCompanion = modifierClass.getField("Companion").get(null) ?: return
             val fillMaxWidthMethod = sizeKtClass.declaredMethods.firstOrNull {
@@ -303,11 +450,8 @@ internal object MediaFullCardPagerHooker {
                 it.name == "sysuiResTag" && it.parameterCount == 2
             }?.apply { isAccessible = true }
 
-            val paddingDefaultMethod = paddingKtClass.declaredMethods.firstOrNull {
-                it.name.startsWith("padding-qDBjuR0\$default") && it.parameterCount == 7
-            }?.apply { isAccessible = true }
-
             val fillWidthMod = fillMaxWidthMethod.invoke(null, modifierCompanion, 0.0f, 1, null) ?: return
+            val pagerBaseMod = sysuiResTagMethod?.invoke(null, fillWidthMod, "media_carousel") ?: fillWidthMod
             val clippedCardBaseMod = run {
                 val clipped = clipMethod.invoke(null, fillWidthMod, rounded28) ?: fillWidthMod
                 if (sysuiResTagMethod != null) {
@@ -317,14 +461,14 @@ internal object MediaFullCardPagerHooker {
             val leftChevronMod = sizeVpMethod.invoke(
                 null,
                 boxAlignMethod.invoke(boxScopeInstance, modifierCompanion, centerStart),
-                44.0f,
-                48.0f,
+                CHEVRON_SIZE_DP,
+                CHEVRON_SIZE_DP,
             ) ?: return
             val rightChevronMod = sizeVpMethod.invoke(
                 null,
                 boxAlignMethod.invoke(boxScopeInstance, modifierCompanion, centerEnd),
-                44.0f,
-                48.0f,
+                CHEVRON_SIZE_DP,
+                CHEVRON_SIZE_DP,
             ) ?: return
             val dotsMod = sizeVpMethod.invoke(
                 null,
@@ -333,56 +477,14 @@ internal object MediaFullCardPagerHooker {
                 16.0f,
             ) ?: return
 
-            var getCardsMethodCache: Method? = null
-            fun resolveCardCount(vm: Any?): Int {
-                if (vm == null) return 0
-                val m = getCardsMethodCache ?: vm.javaClass.methods.firstOrNull {
-                    it.name == "getCards" && it.parameterCount == 0
-                }?.also { getCardsMethodCache = it }
-                return ((runCatching { m?.invoke(vm) }.getOrNull()) as? List<*>)?.size ?: 0
-            }
-
-            val contInterfaces = continuationClass?.let { arrayOf(it) }
+            val fn0Interfaces = arrayOf(fn0Class)
             val fn1Interfaces = arrayOf(fn1Class)
             val fn4Interfaces = arrayOf(fn4Class)
-            val cachedSpring = runCatching { springDefaultMethod?.invoke(null, 0.0f, 420.0f, null, 5, null) }.getOrNull()
 
-            fun scrollPagerTo(carouselState: Any, pagerState: Any, targetPage: Int, applyCoroutineCtx: Any?) {
-                val animated = runCatching {
-                    if (animateScrollToItemMethod != null && contInterfaces != null && applyCoroutineCtx != null && cachedSpring != null) {
-                        val cont = Proxy.newProxyInstance(
-                            loader,
-                            contInterfaces,
-                            InvocationHandler { proxy, m, args ->
-                                when (m.name) {
-                                    "getContext" -> applyCoroutineCtx
-                                    "resumeWith" -> null
-                                    "toString" -> "MediaPagerScrollContinuation"
-                                    "hashCode" -> System.identityHashCode(proxy)
-                                    "equals" -> proxy === args?.getOrNull(0)
-                                    else -> null
-                                }
-                            },
-                        )
-                        animateScrollToItemMethod.invoke(carouselState, targetPage, cachedSpring, cont)
-                        true
-                    } else false
-                }.getOrDefault(false)
-                if (!animated && requestScrollToPageMethod != null) {
-                    runCatching {
-                        if (requestScrollToPageMethod.parameterCount == 2) {
-                            requestScrollToPageMethod.invoke(pagerState, targetPage, 0.0f)
-                        } else {
-                            requestScrollToPageMethod.invoke(pagerState, targetPage)
-                        }
-                    }
-                }
-            }
-
-            fun fn1Proxy(tag: String, block: (Any?) -> Any?): Any =
+            fun fnProxy(tag: String, interfaces: Array<Class<*>> = fn1Interfaces, block: (Any?) -> Any?): Any =
                 Proxy.newProxyInstance(
                     loader,
-                    fn1Interfaces,
+                    interfaces,
                     InvocationHandler { proxy, m, args ->
                         when (m.name) {
                             "invoke" -> block(args?.getOrNull(0))
@@ -394,25 +496,68 @@ internal object MediaFullCardPagerHooker {
                     },
                 )
 
-            val leftFactory = fn1Proxy("MediaLeftChevronFactory") { ctx -> ChevronButtonView(ctx as Context, isRight = false) }
-            val rightFactory = fn1Proxy("MediaRightChevronFactory") { ctx -> ChevronButtonView(ctx as Context, isRight = true) }
-            val dotsFactory = fn1Proxy("MediaDotsFactory") { ctx -> PageDotsView(ctx as Context) }
+            fun pagerModifier(composer: Any, enabled: Boolean): Any {
+                startGroup.invoke(composer, 0x2F4D4753)
+                try {
+                    val host = consume.invoke(composer, localView) as View
+                    val remembered = rememberedValue.invoke(composer) as? PagerTouch
+                    val touch = if (remembered != null && remembered.host === host) remembered else {
+                        remembered?.release()
+                        val guard = PagerTouch(host)
+                        val watcher = fnProxy("MediaPagerMotionSpy") { event ->
+                            guard.observe(event as MotionEvent)
+                            unitInstance
+                        }
+                        guard.modifier = motionEventSpy.invoke(null, pagerBaseMod, watcher)
+                        updateRememberedValue.invoke(composer, guard)
+                        guard
+                    }
+                    touch.enabled = enabled
+                    return touch.modifier
+                } finally {
+                    endGroup.invoke(composer)
+                }
+            }
 
+            val leftFactory = fnProxy("MediaLeftChevronFactory") { ctx -> ChevronButtonView(ctx as Context, isRight = false) }
+            val rightFactory = fnProxy("MediaRightChevronFactory") { ctx -> ChevronButtonView(ctx as Context, isRight = true) }
+            val dotsFactory = fnProxy("MediaDotsFactory") { ctx -> PageDotsView(ctx as Context) }
+
+            // SwipeToReveal supplies its foreground OffsetOverscrollEffect to this lambda. The
+            // optimized PagerContent call drops that argument. Dismissible hosts have no effect.
+            val foregroundEffect = ThreadLocal<Any?>()
+            val effectType = horizontalPagerMethod.parameterTypes[13]
+            Reflect.findClassIfExists("${mediaKtClass.name}\$\$ExternalSyntheticLambda65", loader)
+                ?.declaredMethods?.firstOrNull { it.name == "invoke" && it.parameterCount == 3 }
+                ?.let { foreground ->
+                    deoptimizeSafe(foreground)
+                    ModuleRuntime.hookFast("panels:media-reveal-effect", foreground, XposedInterface.Hooker { chain ->
+                        val effect = chain.getArg(0)
+                        if (!effectType.isInstance(effect)) return@Hooker chain.proceed()
+                        val previous = foregroundEffect.get()
+                        foregroundEffect.set(effect)
+                        try {
+                            chain.proceed()
+                        } finally {
+                            foregroundEffect.set(previous)
+                        }
+                    })
+                }
+            rowInsets.install(mediaKtClass, viewModelClass)
             deoptimizeSafe(pagerContentMethod)
             deoptimizeSafe(heroCarouselMethod)
 
             ModuleRuntime.hookFast("panels:media-full-pager-ctx", pagerContentMethod, XposedInterface.Hooker { chain ->
                 if (!AospPanelsBridge.isPanelFeatureEnabled("media")) return@Hooker chain.proceed()
                 val cs = chain.getArg(0) ?: return@Hooker chain.proceed()
-                val scrollEnabled = (chain.getArg(1) as? Boolean) ?: true
-                val behavior = chain.getArg(2) ?: return@Hooker chain.proceed()
+                // CardCarouselContent rechecks falsing on each Initial down and includes it here.
+                val scrollEnabled = chain.getArg(1) as Boolean
                 val vm = chain.getArg(3) ?: return@Hooker chain.proceed()
                 val style = chain.getArg(4) ?: return@Hooker chain.proceed()
-                val shape = chain.getArg(5) ?: rounded28
                 val f0 = chain.getArg(6)
                 val f1 = chain.getArg(7)
                 val prev = activePagerCtx.get()
-                activePagerCtx.set(PagerContext(cs, scrollEnabled, behavior, vm, style, shape, f0, f1))
+                activePagerCtx.set(PagerContext(cs, scrollEnabled, vm, style, f0, f1))
                 try {
                     chain.proceed()
                 } finally {
@@ -427,10 +572,11 @@ internal object MediaFullCardPagerHooker {
                 }
                 val composer = chain.getArg(10) ?: return@Hooker chain.proceed()
                 val pagerState = getPagerStateMethod.invoke(pCtx.carouselState) ?: return@Hooker chain.proceed()
-                val cardCount = resolveCardCount(pCtx.viewModel)
-                val curPage = ((getCurrentPageMethod.invoke(pagerState) as? Number)?.toInt() ?: 0)
+                rowInsets.bind(pCtx.viewModel, pagerState)
+                val cardCount = getPageCount.invoke(pagerState) as Int
+                val curPage = (getCurrentPageMethod.invoke(pagerState) as Int)
                     .coerceIn(0, (cardCount - 1).coerceAtLeast(0))
-                val applyCoroutineCtx = runCatching { getApplyCoroutineCtxMethod?.invoke(composer) }.getOrNull()
+                val pagerMod = pagerModifier(composer, pCtx.userScrollEnabled)
 
                 val pageContentFn4 = Proxy.newProxyInstance(
                     loader,
@@ -440,8 +586,7 @@ internal object MediaFullCardPagerHooker {
                             "invoke" -> {
                                 val pageIdx = (args?.getOrNull(1) as? Number)?.toInt() ?: 0
                                 val pageComposer = args?.getOrNull(2)
-                                val liveCount = resolveCardCount(pCtx.viewModel)
-                                if (pageComposer != null && pageIdx in 0 until liveCount) {
+                                if (pageComposer != null && pageIdx in (getCards.invoke(pCtx.viewModel) as List<*>).indices) {
                                     cardMethod.invoke(
                                         null,
                                         pCtx.viewModel,
@@ -466,45 +611,51 @@ internal object MediaFullCardPagerHooker {
                 )
                 val pageLambda = rememberLambdaMethod.invoke(null, 0x2F4D4544, true, pageContentFn4, composer, 54)
 
-                // Default mask 16092 = 4|8|16|64|128|512|1024|2048|4096|8192 (supplies Fill PageSize, native flingBehavior, SnapPosition.Start, OverscrollEffect)
+                // Even a single page must dispatch unconsumed drag/fling to the outer native
+                // NestedDraggable (SwipeToReveal in QS, OverscrollToDismiss on dismissible hosts).
                 horizontalPagerMethod.invoke(
                     null,
                     pagerState,
-                    fillWidthMod,
+                    pagerMod,
                     null,
                     null,
                     0,
                     16.0f,
                     null,
                     null,
-                    pCtx.userScrollEnabled && cardCount > 1,
+                    pCtx.userScrollEnabled,
                     false,
                     null,
                     null,
                     null,
-                    null,
+                    foregroundEffect.get(),
                     pageLambda,
                     composer,
-                    196656,
+                    196608,
                     24576,
-                    16092,
+                    PAGER_DEFAULTS,
                 )
 
                 if (cardCount > 1) {
+                    // The native current-index effect animates CarouselState and synchronizes the
+                    // other media hosts. Use the same tap protection as the transport controls.
                     val navCallback: (Int) -> Unit = { target ->
-                        val clamped = target.coerceIn(0, (resolveCardCount(pCtx.viewModel) - 1).coerceAtLeast(0))
-                        scrollPagerTo(pCtx.carouselState, pagerState, clamped, applyCoroutineCtx)
+                        val vm = pCtx.viewModel
+                        val select = fnProxy("MediaSelectCard", fn0Interfaces) {
+                            if (target in (getCards.invoke(vm) as List<*>).indices) onCardSelected.invoke(vm, target)
+                            unitInstance
+                        }
+                        runIfNotFalseTap.invoke(falsingSystem.get(vm), 2, select)
                     }
-                    val leftUpdate = fn1Proxy("MediaLeftChevronUpdate") { v ->
-                        (v as? ChevronButtonView)?.bindState(curPage > 0, (curPage - 1).coerceAtLeast(0), navCallback)
+                    val leftUpdate = fnProxy("MediaLeftChevronUpdate") { v ->
+                        (v as? ChevronButtonView)?.bindState(pCtx.userScrollEnabled && curPage > 0, curPage - 1, navCallback)
                         unitInstance
                     }
-                    val rightUpdate = fn1Proxy("MediaRightChevronUpdate") { v ->
-                        val maxIdx = (cardCount - 1).coerceAtLeast(0)
-                        (v as? ChevronButtonView)?.bindState(curPage < maxIdx, min(maxIdx, curPage + 1), navCallback)
+                    val rightUpdate = fnProxy("MediaRightChevronUpdate") { v ->
+                        (v as? ChevronButtonView)?.bindState(pCtx.userScrollEnabled && curPage + 1 < cardCount, curPage + 1, navCallback)
                         unitInstance
                     }
-                    val dotsUpdate = fn1Proxy("MediaDotsUpdate") { v ->
+                    val dotsUpdate = fnProxy("MediaDotsUpdate") { v ->
                         (v as? PageDotsView)?.bind(cardCount, curPage)
                         unitInstance
                     }
@@ -514,87 +665,6 @@ internal object MediaFullCardPagerHooker {
                 }
                 null
             })
-
-            // Shift middle-row Title/Artist (+28dp start) and Play/Pause (+28dp end) inward ONLY when cardCount > 1
-            // so left `<` and right `>` arrows never overlap text or the Play/Pause button (matching marble 1:1).
-            if (paddingDefaultMethod != null) {
-                mediaKtClass.declaredMethods.firstOrNull {
-                    it.name == "CardForegroundContent" && it.parameterCount >= 8
-                }?.let { fgContentMethod ->
-                    val vmIdx = fgContentMethod.parameterTypes.indexOfFirst { it.simpleName == "MediaViewModel" }
-                    if (vmIdx >= 0) {
-                        deoptimizeSafe(fgContentMethod)
-                        ModuleRuntime.hookFast("panels:media-fg-multi-track", fgContentMethod, XposedInterface.Hooker { chain ->
-                            if (!AospPanelsBridge.isPanelFeatureEnabled("media")) return@Hooker chain.proceed()
-                            val vm = chain.getArg(vmIdx)
-                            val multi = resolveCardCount(vm) > 1
-                            val prev = multiCardInsetActive.get()
-                            multiCardInsetActive.set(multi)
-                            try {
-                                chain.proceed()
-                            } finally {
-                                multiCardInsetActive.set(prev)
-                            }
-                        })
-                    }
-                }
-
-                mediaKtClass.declaredMethods.firstOrNull {
-                    it.name.startsWith("Metadata-") && it.parameterTypes.contains(modifierClass)
-                }?.let { metaMethod ->
-                    val modIdx = metaMethod.parameterTypes.indexOfFirst { it == modifierClass }
-                    if (modIdx >= 0) {
-                        deoptimizeSafe(metaMethod)
-                        ModuleRuntime.hookFast("panels:media-meta-multi-inset", metaMethod, XposedInterface.Hooker { chain ->
-                            if (multiCardInsetActive.get() == true && AospPanelsBridge.isPanelFeatureEnabled("media")) {
-                                val origMod = chain.getArg(modIdx)
-                                if (origMod != null) {
-                                    val padded = runCatching {
-                                        paddingDefaultMethod.invoke(null, origMod, 28.0f, 0.0f, 0.0f, 0.0f, 14, null)
-                                    }.getOrNull()
-                                    if (padded != null) {
-                                        val args = chain.args.toTypedArray()
-                                        args[modIdx] = padded
-                                        val chgIdx = args.lastIndex
-                                        if (chgIdx > modIdx && args[chgIdx] is Int) {
-                                            args[chgIdx] = (args[chgIdx] as Int) and -458753
-                                        }
-                                        return@Hooker chain.proceed(args)
-                                    }
-                                }
-                            }
-                            chain.proceed()
-                        })
-                    }
-                }
-
-                mediaKtClass.declaredMethods.firstOrNull {
-                    it.name.startsWith("PlayPauseAction-") && it.parameterTypes.contains(modifierClass)
-                }?.let { ppMethod ->
-                    val modIdx = ppMethod.parameterTypes.indexOfFirst { it == modifierClass }
-                    if (modIdx >= 0) {
-                        deoptimizeSafe(ppMethod)
-                        ModuleRuntime.hookFast("panels:media-playpause-multi-inset", ppMethod, XposedInterface.Hooker { chain ->
-                            if (multiCardInsetActive.get() == true && AospPanelsBridge.isPanelFeatureEnabled("media")) {
-                                val origMod = chain.getArg(modIdx) ?: modifierCompanion
-                                val padded = runCatching {
-                                    paddingDefaultMethod.invoke(null, origMod, 0.0f, 0.0f, 28.0f, 0.0f, 11, null)
-                                }.getOrNull()
-                                if (padded != null) {
-                                    val args = chain.args.toTypedArray()
-                                    args[modIdx] = padded
-                                    val chgIdx = args.lastIndex
-                                    if (chgIdx > modIdx && args[chgIdx] is Int) {
-                                        args[chgIdx] = (args[chgIdx] as Int) and -458753
-                                    }
-                                    return@Hooker chain.proceed(args)
-                                }
-                            }
-                            chain.proceed()
-                        })
-                    }
-                }
-            }
 
             HookLog.i(TAG, "Installed marble full-width 28dp Media HorizontalPager + < / > arrows + page indicator dots")
         }.onFailure {

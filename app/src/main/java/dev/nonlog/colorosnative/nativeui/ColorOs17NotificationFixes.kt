@@ -3492,6 +3492,8 @@ internal object ColorOs17NotificationFixes {
                     val d = shelf.resources.displayMetrics.density
                     val minVisH = (20f * d + 0.5f).toInt()
                     val liveCutoff = computeLiveKeyguardCutoff(shelf, nssl)
+                    val wholeRowsOnly = latestKeyguardDragAmount == 0f && !latestLsCenterActive &&
+                        !latestLsAnimatingToExpand && !latestLsAnimatingToCollapse
                     var liveVisibleCount = 0
                     var liveHitBorder = false
                     var lastLiveBottom = 0f
@@ -3516,13 +3518,16 @@ internal object ColorOs17NotificationFixes {
                         val liveFullH = maxOf(liveH, r.height).coerceAtLeast(1)
                         val liveY = r.translationY
                         val liveBot = liveY + liveH
-                        val firstPushed = liveVisibleCount == 0 && liveY >= liveCutoff - minVisH
-                        if (liveHitBorder || firstPushed || (liveVisibleCount > 0 && liveY >= liveCutoff - minVisH)) {
+                        val crossesCutoff = liveVisibleCount > 0 && liveBot > liveCutoff
+                        if (liveY >= liveCutoff - minVisH || (wholeRowsOnly && crossesCutoff)) {
                             liveHitBorder = true
+                        }
+                        // At rest, updateAppearance must not reveal a row already packed into the shelf.
+                        if (liveHitBorder || (wholeRowsOnly && keyguardOverflowSuppressedRows.containsKey(r))) {
                             runCatching { setClipBottomMethod?.invoke(r, liveFullH) }
                             if (r.alpha != 0f) r.alpha = 0f
                             AospPanelsBridge.releaseCardBlur(r)
-                        } else if (liveVisibleCount > 0 && liveBot > liveCutoff) {
+                        } else if (crossesCutoff) {
                             val liveClip = kotlin.math.ceil((liveBot - liveCutoff).toDouble()).toInt().coerceIn(0, liveFullH)
                             if (liveH - liveClip < minVisH) {
                                 liveHitBorder = true
@@ -8096,6 +8101,7 @@ internal object ColorOs17NotificationFixes {
 
     /**
      * Enforces `marble` Android 17 M3 notification spacing:
+     * - `6.0dp` between lockscreen media and the first notification
      * - `2.0dp` between adjacent notification cards (`mPaddingBetweenElements = 2dp`)
      * - `16.0dp` between Alerting and Silent sections (`mGapHeight = 16dp`)
      * - `2.0dp` between expanded group children (`mChildPadding = 2dp`, `mDividerHeight = 2dp`)
@@ -8188,14 +8194,22 @@ internal object ColorOs17NotificationFixes {
                 }?.let { method ->
                     ModuleRuntime.hookFast("panels:cos17-algo-section-gap", method, XposedInterface.Hooker { chain ->
                         val rawGap = (chain.proceed() as? Number)?.toFloat() ?: 0f
-                        if (!AospPanelsBridge.isNotificationCardsEnabled() || rawGap > 0.5f) {
-                            return@Hooker rawGap
-                        }
+                        if (!AospPanelsBridge.isNotificationCardsEnabled()) return@Hooker rawGap
                         val visibleIdx = (chain.getArg(1) as? Number)?.toInt() ?: 0
                         if (visibleIdx <= 0) return@Hooker rawGap
                         val curr = chain.getArg(2) as? View ?: return@Hooker rawGap
                         val prev = chain.getArg(3) as? View ?: return@Hooker rawGap
                         val prevName = cachedSimpleName(prev.javaClass)
+                        if (prevName == "MediaContainerView" && chain.getArg(5) == true &&
+                            isExpandableRowFast(curr) && AospPanelsBridge.isPanelFeatureEnabled("media")
+                        ) {
+                            // The stack adds its 2dp divider separately, including for bundled rows.
+                            val density = curr.resources.displayMetrics.density
+                            val extraGap = (6f * density).roundToInt() - (2f * density).roundToInt()
+                            val fractionToShade = ((chain.getArg(4) as? Number)?.toFloat() ?: 0f).coerceIn(0f, 1f)
+                            return@Hooker extraGap + (rawGap - extraGap) * fractionToShade
+                        }
+                        if (rawGap > 0.5f) return@Hooker rawGap
                         val currName = cachedSimpleName(curr.javaClass)
                         if (prevName.contains("SectionHeader") || currName.contains("FooterView")) {
                             return@Hooker rawGap
