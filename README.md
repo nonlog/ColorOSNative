@@ -44,6 +44,8 @@ Native Android 17 Material 3 Expressive UI restoration and system-wide typograph
 
 ## Building
 
+Local release builds produce an unsigned APK. Only the `main` CI workflow signs `ColorOSNative-release-apk`. The release certificate SHA-256 fingerprint is `996462305ace4be3de7551d522fa3cfd72a0bf2ae9d0c85a1aed529a70fb0a02`.
+
 ```bash
 ./gradlew :app:assembleRelease
 ```

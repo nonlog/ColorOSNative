@@ -44,6 +44,8 @@
 
 ## 构建
 
+本地构建的 Release APK 未签名。只有 `main` 分支的 CI 会签署 `ColorOSNative-release-apk`，正式签名证书的 SHA-256 指纹为 `996462305ace4be3de7551d522fa3cfd72a0bf2ae9d0c85a1aed529a70fb0a02`。
+
 ```bash
 ./gradlew :app:assembleRelease
 ```

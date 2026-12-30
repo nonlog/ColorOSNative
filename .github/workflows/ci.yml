@@ -6,6 +6,9 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -35,9 +38,45 @@ jobs:
           ./ksu-rro/build-ksu-rro.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: ColorOSNative-release-apk
-          path: app/build/outputs/apk/release/*.apk
+          name: ColorOSNative-unsigned-apk
+          path: app/build/outputs/apk/release/app-release-unsigned.apk
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: ColorOSNative-RRO-ksu-module
           path: ksu-rro/dist/ColorOSNative-RRO-*.zip
+
+  sign:
+    needs: build
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    environment: android-release
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ColorOSNative-unsigned-apk
+      - name: Install Android signing tools
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;36.1.0"
+      - name: Sign and verify release APK
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          keystore=$(mktemp "$RUNNER_TEMP/release.XXXXXXXX")
+          trap 'rm -f "$keystore"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$keystore"
+          unset KEYSTORE_BASE64
+          signer="$ANDROID_HOME/build-tools/36.1.0/apksigner"
+          "$signer" sign --ks "$keystore" --ks-key-alias colorosnative \
+            --ks-pass env:KEYSTORE_PASSWORD --out app-release.apk app-release-unsigned.apk
+          unset KEYSTORE_PASSWORD
+          "$signer" verify --print-certs app-release.apk | tee certificate.txt
+          grep -Fx 'Signer #1 certificate SHA-256 digest: 996462305ace4be3de7551d522fa3cfd72a0bf2ae9d0c85a1aed529a70fb0a02' certificate.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ColorOSNative-release-apk
+          path: app-release.apk
+          if-no-files-found: error
