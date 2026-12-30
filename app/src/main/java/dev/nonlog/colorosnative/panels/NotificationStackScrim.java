@@ -45,7 +45,6 @@ final class NotificationStackScrim {
     private Field screenCorner;
     private int scrimId = -1;
     private boolean nativeScrimSearched;
-    private int lastStackScrollY;
     private float shadeFraction;
     private SplitShadeChrome.Surface splitLayer;
     private boolean splitShade;
@@ -67,11 +66,9 @@ final class NotificationStackScrim {
     private Class<?> windowType;
     private final Paint paint = new Paint(1);
     private final Path shape = new Path();
-    private final Path nsslClipShape = new Path();
     private final Rect bounds = new Rect();
     private final int[] hostPos = new int[2];
     private final int[] scrimPos = new int[2];
-    private final int[] nsslPos = new int[2];
     private final float[] radii = new float[8];
     private String lastColumn = "none";
     private String firstHost = "none";
@@ -190,8 +187,7 @@ final class NotificationStackScrim {
                 canvas.restoreToCount(iSave);
             }
         }
-        // Non-split combined QS must NOT clip NSSL with nsslClipShape (empty->non-empty
-        // shape boundary causes whole-stack hard clip jumps); split pane clipping is handled above.
+        // In combined QS the stack owns its clipping, independent of the background.
         return chain.proceed();
     }
 
@@ -498,7 +494,6 @@ final class NotificationStackScrim {
                     stackScrollY = Math.max(0, this.stack.getScrollY());
                 }
             }
-            this.lastStackScrollY = stackScrollY;
             if (rect != null && !rect.isEmpty() && (view3 = this.nativeScrim) != null) {
                 view3.getLocationInWindow(this.scrimPos);
                 int i3 = this.scrimPos[0] - this.hostPos[0];
@@ -605,6 +600,11 @@ final class NotificationStackScrim {
                 }
             } catch (Throwable ignoredPad) {
             }
+            // Shelf updates reset and reapply each row's clipTopAmount. Once scrolled,
+            // follow the viewport, even when a partially clipped row or a header redraws.
+            if (stackScrollY > 0) {
+                return Math.max(currentTop, stackWinTop + nsslTopPad - stackScrollY);
+            }
             int minVisTop = Integer.MAX_VALUE;
             boolean firstIsHeader = false;
             int sCount = stackGroup.getChildCount();
@@ -678,22 +678,7 @@ final class NotificationStackScrim {
             }
             int trayInsetPx = Math.round((firstIsHeader ? 8.0f : 16.0f) * density);
             int baseTrayTop = nsslTopPad > 0 ? Math.max(currentTop, stackWinTop + nsslTopPad) : currentTop;
-            if (minVisTop != Integer.MAX_VALUE) {
-                int symmetricTop = minVisTop - trayInsetPx;
-                if (stackScrollY > 0) {
-                    // Keep scrim top glued 1:1 to 16dp above the first visible card when returning from
-                    // scrolled notification shade to QQS so it never jumps higher then drops back down.
-                    if (symmetricTop > currentTop) {
-                        return symmetricTop;
-                    }
-                    return currentTop;
-                } else if (symmetricTop > baseTrayTop) {
-                    return symmetricTop;
-                }
-            }
-            if (stackScrollY <= 0 && baseTrayTop > currentTop) {
-                return baseTrayTop;
-            }
+            return minVisTop == Integer.MAX_VALUE ? baseTrayTop : Math.max(baseTrayTop, minVisTop - trayInsetPx);
         } catch (Throwable ignored) {
         }
         return currentTop;
@@ -738,7 +723,6 @@ final class NotificationStackScrim {
         this.splitStackSuppressed = false;
         this.paintedTop = 0;
         this.rawTop = 0;
-        this.lastStackScrollY = 0;
         this.shape.rewind();
         this.bounds.setEmpty();
         if (wasActive) {

@@ -1,5 +1,7 @@
 # ColorOS Native
 
+[简体中文](README.zh-CN.md)
+
 Native Android 17 Material 3 Expressive UI restoration and system-wide typography engine for ColorOS 17, built on Modern Xposed (`libxposed` API 102).
 
 ## Features
@@ -15,7 +17,7 @@ Native Android 17 Material 3 Expressive UI restoration and system-wide typograph
 ### Quick Settings & Notifications
 - **Android 17 Quick Settings**: Compose Quick Settings panel with hardware frosted backdrop blur, 120 Hz fling physics, and expandable inline detail sheets for Internet, Bluetooth, Audio Output, Modes, Flashlight, and Privacy.
 - **Material 3 Expressive Notification Cards**: Grouped `28dp` / `4dp` joined notification cards across the Notification Shade, flat unstacked Lockscreen list, and Heads-Up Banners, with magnetic swipe dismiss, M3 action pills, and dynamic overflow `NotificationShelf`.
-- **Native Lockscreen Media & Waveform Seekbar**: Stock Android 17 Compose media player on the Lockscreen with an optional animated squiggly waveform progress bar.
+- **Native Lockscreen Media & Waveform Seekbar**: Stock Android 17 Compose media player on the Lockscreen with an optional animated squiggly waveform progress bar and support for switching between multiple audio sources left and right.
 - **Notification Channel Sheet & Bubbles**: Stock Android long-press notification channel controls and framework conversation bubble support.
 
 ### System Interaction & Charging
@@ -74,4 +76,4 @@ Thanks to the following open-source projects for their ideas and inspiration:
 
 ## License
 
-Released under the [GNU General Public License v3.0](LICENSE).
+Released under the [GNU General Public License v3.0](https://www.gnu.org/licenses/gpl-3.0.html).
