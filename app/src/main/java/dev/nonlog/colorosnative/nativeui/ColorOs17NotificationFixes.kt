@@ -502,6 +502,10 @@ internal object ColorOs17NotificationFixes {
     @Volatile private var latestLsAnimatingToExpand: Boolean = false
     @Volatile private var latestLsAnimatingToCollapse: Boolean = false
 
+    // Use the same 2dp tolerance during layout, shelf packing and live clipping.
+    private fun keyguardRowBottomLimit(border: Float, density: Float): Float =
+        border + (2f * density).roundToInt()
+
     private fun setLockscreenCenterState(
         active: Boolean,
         expanding: Boolean,
@@ -1522,6 +1526,7 @@ internal object ColorOs17NotificationFixes {
                                 val activeKeyguardClip = latestLsAnimatingToCollapse || (!latestLsAnimatingToExpand && !latestLsCenterActive)
                                 if (list != null && bottomBorder > 100f && activeKeyguardClip) {
                                     var visibleCardCount = 0
+                                    var rowBottomLimit = bottomBorder
                                     for (item in list) {
                                         val view = item as? View ?: continue
                                         val simple = cachedSimpleName(view.javaClass)
@@ -1533,17 +1538,21 @@ internal object ColorOs17NotificationFixes {
                                             setViewStateAlpha(vs, 0f)
                                             continue
                                         }
+                                        if (!isExpandableRowFast(view)) continue
                                         val hiddenField = findFieldInHierarchy(vs.javaClass, "hidden")
                                         if (hiddenField?.getBoolean(vs) == true) continue
+                                        if (visibleCardCount++ == 0) {
+                                            rowBottomLimit = keyguardRowBottomLimit(bottomBorder, view.resources.displayMetrics.density)
+                                            continue
+                                        }
                                         val yTrans = (cachedPublicMethod(vs.javaClass, "getYTranslation", 0)
                                             ?.invoke(vs) as? Number)?.toFloat() ?: 0f
                                         val h = (findFieldInHierarchy(vs.javaClass, "height")?.getInt(vs) ?: view.height).toFloat()
-                                        if (visibleCardCount > 0 && (yTrans + h) > bottomBorder) {
+                                        if (yTrans + h > rowBottomLimit) {
+                                            // This is only a target state. Live clipping releases the blur once hidden.
                                             hiddenField?.setBoolean(vs, true)
                                             setViewStateAlpha(vs, 0f)
-                                            AospPanelsBridge.releaseCardBlur(view)
                                         }
-                                        visibleCardCount++
                                     }
                                 }
                             }
@@ -3481,11 +3490,10 @@ internal object ColorOs17NotificationFixes {
 
                 fun computeLiveKeyguardCutoff(shelf: View, nssl: ViewGroup): Float {
                     val d = shelf.resources.displayMetrics.density
-                    val borderSlack = (2f * d + 0.5f).toInt().toFloat()
                     val screenH = (if (nssl.height > 400) nssl.height else shelf.resources.displayMetrics.heightPixels).toFloat()
                     val bottomShortcutTop = screenH - (132f * d + 0.5f).toInt().toFloat()
                     val cutoffBottom = latestKeyguardBottomBorder
-                    return if (cutoffBottom > 200f) minOf(cutoffBottom + borderSlack, bottomShortcutTop) else bottomShortcutTop
+                    return if (cutoffBottom > 200f) minOf(keyguardRowBottomLimit(cutoffBottom, d), bottomShortcutTop) else bottomShortcutTop
                 }
 
                 fun applyLiveKeyguardRowClipping(shelf: View, nssl: ViewGroup): Float {
@@ -3576,7 +3584,7 @@ internal object ColorOs17NotificationFixes {
                         val d = shelf.resources.displayMetrics.density
                         val minVisH = (20f * d + 0.5f).toInt()
                         val cutoffBottom = latestKeyguardBottomBorder
-                        val borderSlack = (2f * d + 0.5f).toInt().toFloat()
+                        val rowBottomLimit = keyguardRowBottomLimit(cutoffBottom, d)
                         val screenH = (if (nssl.height > 400) nssl.height else shelf.resources.displayMetrics.heightPixels).toFloat()
                         val bottomShortcutTop = screenH - (132f * d + 0.5f).toInt().toFloat()
                         var visibleCount = 0
@@ -3618,7 +3626,7 @@ internal object ColorOs17NotificationFixes {
                                     (screenH > 400f && (rY + minVisH) >= bottomShortcutTop)
                                 )
                             val exceedsBorder = firstCardPushedToCapsuleZone ||
-                                (visibleCount > 0 && cutoffBottom > 200f && (rY + rH) > (cutoffBottom + borderSlack)) ||
+                                (visibleCount > 0 && cutoffBottom > 200f && (rY + rH) > rowBottomLimit) ||
                                 (screenH > 400f && (rY + rH) > bottomShortcutTop)
                             if (exceedsBorder) hitBorderOverflow = true
                             // Never suppress a non-gone Aggregate_SilentSection row in-place before hitBorderOverflow:
