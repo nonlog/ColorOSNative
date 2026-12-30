@@ -840,6 +840,7 @@ object AospPanelsBridge {
     @Volatile private var activeSwipedRowRef: WeakReference<View>? = null
     @Volatile private var magneticDetachedRowRef: WeakReference<View>? = null
     @Volatile private var magneticManagerBound: Boolean = false
+    private val outerCornerLatchedRows = Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap<View, Boolean>()))
     @Volatile private var statBatteryTransXMethod: Method? = null
     @Volatile private var statBatteryTransXResolved = false
 
@@ -1328,15 +1329,43 @@ object AospPanelsBridge {
         return absTx > 6f * row.resources.displayMetrics.density
     }
 
+    /**
+     * True whenever a row has any non-trivial horizontal swipe / magnetic translation (including
+     * magnetic spring settling and inner-layout translation that bypasses ENR.setTranslation).
+     * Used by group-sync alpha recovery branches so they never fight a swiping row's alpha/ViewState.
+     */
+    @JvmStatic
+    fun isRowHorizMoving(row: View?): Boolean {
+        if (row == null) return false
+        return abs(row.translationX) > 0.5f || abs(computeInnerContentSwipeTx(row)) > 0.5f
+    }
+
+    /** Visual horizontal offset of the row surface (row translationX when dismissing by row tx, else inner swipe tx). */
+    @JvmStatic
+    fun getRowVisualTranslationX(row: View?): Float {
+        if (row == null) return 0f
+        val rowTx = row.translationX
+        return if (abs(rowTx) > 0.01f) rowTx else computeInnerContentSwipeTx(row)
+    }
+
     @JvmStatic
     fun shouldForceSwipedOuterCorners(row: View?): Boolean {
         if (row == null) return false
-        if (row === magneticDetachedRowRef?.get()) return true
+        val density = row.resources.displayMetrics.density
         val absTx = maxOf(abs(computeInnerContentSwipeTx(row)), abs(row.translationX))
-        if (absTx < 1f) return false
-        // Native Android 17 keeps 4dp connected seams throughout magnetic adsorption (PULLING, visual <= 36dp)
-        // and only transitions to 24dp outer rounded corners once detached (>= 72dp detach threshold or DETACHED state).
-        return absTx >= 72f * row.resources.displayMetrics.density
+        val isDetached = row === magneticDetachedRowRef?.get() || absTx >= 72f * density
+        if (isDetached) {
+            outerCornerLatchedRows.add(row)
+            return true
+        }
+        // Hysteresis matching native magnetic re-attach threshold (56dp): once detached, keep outer
+        // rounded corners throughout spring-back until translation drops below 56dp. Prevents 4dp <-> 24dp
+        // corner flips while the magnetic state flips DETACHED -> PULLING during the return animation.
+        if (outerCornerLatchedRows.contains(row)) {
+            if (absTx >= 56f * density) return true
+            outerCornerLatchedRows.remove(row)
+        }
+        return false
     }
 
     @Volatile

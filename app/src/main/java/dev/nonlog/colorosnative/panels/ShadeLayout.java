@@ -30,12 +30,14 @@ final class ShadeLayout {
     final CombinedMedia media;
     private boolean open;
     private float qsExpansion;
-    private Method readHeaderSize;
+    private Object cachedComposer;
+    private View cachedComposerLocalView;
     private final PanelRuntime runtime;
     float shadeExpansion;
     final CombinedTouch touch;
     private Method viewAlpha;
     private Method viewMotion;
+    private Method readHeaderSize;
     private Method writeHeaderSize;
     final NotificationCards cards = new NotificationCards();
     final NotificationStackScrim notificationScrim = new NotificationStackScrim();
@@ -88,6 +90,8 @@ final class ShadeLayout {
         this.selected.clear();
         this.decor.clear();
         this.model.clear();
+        this.cachedComposer = null;
+        this.cachedComposerLocalView = null;
         this.open = false;
         this.lockedShade = false;
         if (!AospPanelsBridge.isLockscreenNotificationCardsEnabled()) {
@@ -152,7 +156,7 @@ final class ShadeLayout {
             }
             try {
                 this.headerSize = this.runtime.type("androidx.compose.runtime.SnapshotStateKt").getMethod("mutableStateOf$default", Object.class).invoke(null, 0L);
-                this.readHeaderSize = this.runtime.type("androidx.compose.runtime.State").getMethod("getValue", new Class[0]);
+                this.readHeaderSize = this.runtime.type("androidx.compose.runtime.State").getMethod("getValue");
                 this.writeHeaderSize = this.runtime.type("androidx.compose.runtime.MutableState").getMethod("setValue", Object.class);
             } catch (Exception e4) {
                 warn(e4);
@@ -174,7 +178,7 @@ final class ShadeLayout {
             Class<?> clsType2 = this.runtime.type("androidx.compose.runtime.Composer");
             this.consume = clsType2.getMethod("consume", this.runtime.type("androidx.compose.runtime.CompositionLocal"));
             this.localView = this.runtime.type("androidx.compose.ui.platform.AndroidCompositionLocals_androidKt").getMethod("getLocalView", new Class[0]).invoke(null, Reflect.EMPTY_ARGS);
-            this.runtime.module.hook(this.runtime.type("androidx.compose.ui.res.PrimitiveResources_androidKt").getMethod("dimensionResource", Integer.TYPE, clsType2, Integer.TYPE)).setId("native-panels:shade-tile-dimensions").intercept(new XposedInterface.Hooker() {
+            this.runtime.module.hook(this.runtime.type("androidx.compose.ui.res.PrimitiveResources_androidKt").getMethod("dimensionResource", Integer.TYPE, clsType2, Integer.TYPE)).setId("native-panels:shade-tile-dimensions").setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(new XposedInterface.Hooker() {
                 public final Object intercept(XposedInterface.Chain chain) throws Throwable {
                     return lambda$install$6(chain);
                 }
@@ -283,14 +287,11 @@ final class ShadeLayout {
     }
 
     public /* synthetic */ Object lambda$install$4(XposedInterface.Chain chain) throws Throwable {
-        Method method;
         int iIntValue = ((Integer) chain.proceed()).intValue();
         ShadeDecor shadeDecor = this.decor.get();
         if (shadeDecor != null && chain.getThisObject() == this.model.get()) {
-            Object obj = this.headerSize;
-            if (obj != null && (method = this.readHeaderSize) != null) {
-                method.invoke(obj, Reflect.EMPTY_ARGS);
-            }
+            // Header height derives from laid-out Views; reading Compose state here forced extra state reads
+            // during measure without consuming the value.
             boolean zSplitLayout = shadeDecor.splitLayout();
             if (this.measuringExpanded) {
                 // QuickSettingsElement puts this spacer inside verticalScroll, above the panel.
@@ -375,29 +376,60 @@ final class ShadeLayout {
             return Float.valueOf(fFloatValue);
         }
         this.measuringStackedGrid = false;
-        ShadeDecor shadeDecorCompositionOwner = compositionOwner(chain.getArg(0));
+        ShadeDecor shadeDecor = this.decor.get();
+        if (shadeDecor == null || shadeDecor.splitLayout()) {
+            return Float.valueOf(fFloatValue);
+        }
+        Object composer = chain.getArg(0);
+        View hostView = localViewOf(composer);
+        if (hostView == null || !isDescendantOf(hostView, shadeDecor.frame)) {
+            return Float.valueOf(fFloatValue);
+        }
         Object obj = this.model.get();
-        if (shadeDecorCompositionOwner != null && !shadeDecorCompositionOwner.splitLayout() && obj != null && ((Boolean) method.invoke(obj, Reflect.EMPTY_ARGS)).booleanValue()) {
+        if (obj != null && ((Boolean) method.invoke(obj, Reflect.EMPTY_ARGS)).booleanValue()) {
             fFloatValue = Math.min(fFloatValue, 8.0f);
         }
         return Float.valueOf(fFloatValue);
     }
 
-    private boolean ownsComposition(ShadeDecor shadeDecor, Object obj) {
+    private View localViewOf(Object composer) {
+        if (composer == null || this.consume == null) {
+            return null;
+        }
+        // A Compose composition passes the same Composer instance through every composable call;
+        // resolve its LocalView once instead of invoking CompositionLocal.consume per dimension.
+        if (composer == this.cachedComposer && this.cachedComposerLocalView != null) {
+            return this.cachedComposerLocalView;
+        }
         try {
-            View view = (View) this.consume.invoke(obj, this.localView);
-            while (view != null) {
-                if (view == shadeDecor.frame) {
-                    return true;
-                }
-                Object parent = view.getParent();
-                view = parent instanceof View ? (View) parent : null;
+            View localView = (View) this.consume.invoke(composer, this.localView);
+            if (localView != null) {
+                this.cachedComposer = composer;
+                this.cachedComposerLocalView = localView;
             }
-            return false;
-        } catch (Exception e) {
-            warn(e);
+            return localView;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private boolean isDescendantOf(View view, View ancestor) {
+        while (view != null) {
+            if (view == ancestor) {
+                return true;
+            }
+            Object parent = view.getParent();
+            view = parent instanceof View ? (View) parent : null;
+        }
+        return false;
+    }
+
+    private boolean ownsComposition(ShadeDecor shadeDecor, Object obj) {
+        if (shadeDecor == null || obj == null) {
             return false;
         }
+        View localView = localViewOf(obj);
+        return localView != null && isDescendantOf(localView, shadeDecor.frame);
     }
 
     private void installSlider(Class<?> cls) throws Exception {
@@ -442,55 +474,46 @@ final class ShadeLayout {
 
     public /* synthetic */ Object lambda$installSlider$12(Method method, Method method2, Method method3, XposedInterface.Chain chain) throws Throwable {
         ShadeDecor shadeDecor = this.brightnessBox.get();
-        ShadeDecor shadeDecorCompositionOwner = compositionOwner(chain.getArg(4));
+        Object composer = chain.getArg(4);
+        ShadeDecor shadeDecorCompositionOwner = compositionOwner(composer);
         if (shadeDecorCompositionOwner != null) {
             shadeDecorCompositionOwner.slider = chain.getArg(0);
             shadeDecorCompositionOwner.preview.attachState(method, method2, method3);
         }
-        this.brightnessBox.set(shadeDecorCompositionOwner);
-        if (shadeDecorCompositionOwner != null) {
+        boolean changedBox = shadeDecor != shadeDecorCompositionOwner;
+        if (changedBox) {
+            if (shadeDecorCompositionOwner == null) {
+                this.brightnessBox.remove();
+            } else {
+                this.brightnessBox.set(shadeDecorCompositionOwner);
+            }
+        }
+        Object[] array = null;
+        if (shadeDecorCompositionOwner != null && this.lockMotion != null) {
             try {
-                if (this.lockMotion != null) {
-                    Object[] array = chain.getArgs().toArray();
-                    int iIntValue = ((Integer) array[6]).intValue();
-                    try {
-                        array[1] = this.lockMotion.sliderModifier((iIntValue & 2) != 0 ? null : array[1]);
-                        array[5] = Integer.valueOf(((Integer) array[5]).intValue() & (-113));
-                        array[6] = Integer.valueOf(iIntValue & (-3));
-                        Object objProceed = chain.proceed(array);
-                        if (shadeDecor == null) {
-                            this.brightnessBox.remove();
-                            return objProceed;
-                        }
-                        this.brightnessBox.set(shadeDecor);
-                        return objProceed;
-                    } catch (Exception e) {
-                        warn(e);
-                        Object objProceed2 = chain.proceed();
-                        if (shadeDecor == null) {
-                            this.brightnessBox.remove();
-                        } else {
-                            this.brightnessBox.set(shadeDecor);
-                        }
-                        return objProceed2;
-                    }
-                }
-            } catch (Throwable th) {
+                array = chain.getArgs().toArray();
+                int iIntValue = ((Integer) array[6]).intValue();
+                Object modifier = array[1];
+                Object adjusted = this.lockMotion.sliderModifier((iIntValue & 2) != 0 ? null : modifier);
+                array[1] = adjusted;
+                array[5] = Integer.valueOf(((Integer) array[5]).intValue() & (-113));
+                array[6] = Integer.valueOf(iIntValue & (-3));
+            } catch (Exception e) {
+                warn(e);
+                array = null;
+            }
+        }
+        try {
+            return array != null ? chain.proceed(array) : chain.proceed();
+        } finally {
+            if (changedBox) {
                 if (shadeDecor == null) {
                     this.brightnessBox.remove();
                 } else {
                     this.brightnessBox.set(shadeDecor);
                 }
-                throw th;
             }
         }
-        Object objProceed3 = chain.proceed();
-        if (shadeDecor == null) {
-            this.brightnessBox.remove();
-            return objProceed3;
-        }
-        this.brightnessBox.set(shadeDecor);
-        return objProceed3;
     }
 
     public /* synthetic */ Object lambda$installSlider$13(XposedInterface.Chain chain) throws Throwable {

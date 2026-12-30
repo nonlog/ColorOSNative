@@ -33,6 +33,8 @@ final class NotificationStackScrim {
     private View layer;
     private int maxTop;
     private Field minHeight;
+    private Field notificationStackControllerField;
+    private Method stackControllerGetViewMethod;
     private int minTop;
     private View nativeScrim;
     private int paintedTop;
@@ -55,8 +57,16 @@ final class NotificationStackScrim {
     private boolean ownScrollYResolved;
     private Field nsslTopPaddingField;
     private boolean nsslTopPaddingResolved;
-    private Method clipTopAmountMethod;
-    private boolean clipTopAmountResolved;
+    private final java.util.WeakHashMap<Class<?>, ClipTopAccessor> clipTopAccessorCache = new java.util.WeakHashMap<>();
+    private static final class ClipTopAccessor {
+        final Method method;
+        final Field field;
+
+        ClipTopAccessor(Method method, Field field) {
+            this.method = method;
+            this.field = field;
+        }
+    }
     private Field nsslPinnedField;
     private Field nsslHeadsUpAwayField;
     private Method nsslHeadsUpTransition;
@@ -169,6 +179,7 @@ final class NotificationStackScrim {
 
     public /* synthetic */ Object lambda$install$1(XposedInterface.Chain chain) throws Throwable {
         View view = (View) chain.getThisObject();
+        SplitShadeChrome.Surface surface = this.splitLayer;
         if (this.effectiveSplit && !AospPanelsBridge.isRowOnKeyguard(view)) {
             if (ShadePullMotion.splitContentAlpha(AospPanelsBridge.currentShadeExpansionFraction()) <= 0.0f
                     && !isHeadsUpActiveOnStack(view)) {
@@ -176,12 +187,11 @@ final class NotificationStackScrim {
                 return null;
             }
         }
-        SplitShadeChrome.Surface surface = this.splitLayer;
         if (surface != null && surface.forList(view)) {
             Canvas canvas = (Canvas) chain.getArg(0);
             int iSave = canvas.save();
             try {
-                this.splitLayer.clipRows(canvas);
+                surface.clipRows(canvas);
                 return chain.proceed();
             } finally {
                 canvas.restoreToCount(iSave);
@@ -303,6 +313,11 @@ final class NotificationStackScrim {
             hide();
             this.stack = null;
         }
+        if (obj != this.controller) {
+            this.notificationStackControllerField = null;
+            this.stackControllerGetViewMethod = null;
+            this.ownScrollYResolved = false;
+        }
         this.controller = obj;
         this.splitShade = z;
     }
@@ -347,15 +362,23 @@ final class NotificationStackScrim {
 
     private void ensureStack(View view) {
         View view2 = this.stack;
-        if (view2 == null || !view2.isAttachedToWindow() || this.stack.getRootView() != view.getRootView()) {
+        if (view2 == null || !view2.isAttachedToWindow() || view2.getRootView() != view.getRootView()) {
             this.stack = null;
             try {
-                Object obj = Reflect.field(this.controller.getClass(), "mNotificationStackScrollLayoutController").get(this.controller);
-                Object objInvoke = obj == null ? null : Reflect.method(obj.getClass(), "getView").invoke(obj, Reflect.EMPTY_ARGS);
-                if (objInvoke instanceof View) {
-                    View view3 = (View) objInvoke;
-                    if (view3.getRootView() == view.getRootView()) {
-                        this.stack = view3;
+                if (this.notificationStackControllerField == null) {
+                    this.notificationStackControllerField = Reflect.field(this.controller.getClass(), "mNotificationStackScrollLayoutController");
+                }
+                Object obj = this.notificationStackControllerField.get(this.controller);
+                if (obj != null) {
+                    if (this.stackControllerGetViewMethod == null || !this.stackControllerGetViewMethod.getDeclaringClass().isInstance(obj)) {
+                        this.stackControllerGetViewMethod = Reflect.method(obj.getClass(), "getView");
+                    }
+                    Object objInvoke = this.stackControllerGetViewMethod.invoke(obj, Reflect.EMPTY_ARGS);
+                    if (objInvoke instanceof View) {
+                        View view3 = (View) objInvoke;
+                        if (view3.getRootView() == view.getRootView()) {
+                            this.stack = view3;
+                        }
                     }
                 }
             } catch (Exception unused) {
@@ -366,7 +389,26 @@ final class NotificationStackScrim {
                 }
                 this.stack = this.stackId != 0 ? view.getRootView().findViewById(this.stackId) : null;
             }
+            if (this.stack != null) {
+                this.ownScrollYResolved = false;
+            }
         }
+    }
+
+    private int readStackScrollY(View stackView) {
+        try {
+            if (!this.ownScrollYResolved) {
+                this.ownScrollYResolved = true;
+                this.ownScrollYMethod = stackView.getClass().getMethod("getOwnScrollY");
+            }
+            Object scVal = this.ownScrollYMethod != null ? this.ownScrollYMethod.invoke(stackView, Reflect.EMPTY_ARGS) : Integer.valueOf(stackView.getScrollY());
+            if (scVal instanceof Number) {
+                return Math.max(0, ((Number) scVal).intValue());
+            }
+        } catch (Throwable ignored) {
+            this.ownScrollYMethod = null;
+        }
+        return Math.max(0, stackView.getScrollY());
     }
 
     private void updateColumn(View view, int i) throws ReflectiveOperationException {
@@ -428,9 +470,9 @@ final class NotificationStackScrim {
             if (this.splitLayer != null) {
                 releaseColumn();
             }
-            View view4 = this.panel;
-            View viewFindViewById = null;
-            if (view4 == null || !view4.isAttachedToWindow() || this.panel.getRootView() != view.getRootView()) {
+        View view4 = this.panel;
+        View viewFindViewById = null;
+        if (view4 == null || !view4.isAttachedToWindow() || view4.getRootView() != view.getRootView()) {
                 hide();
                 View view5 = view;
                 while (view5 != null && !this.panelType.isInstance(view5)) {
@@ -448,9 +490,8 @@ final class NotificationStackScrim {
                 }
             }
             View view6 = this.layer;
-            View view7 = (view6 == null || !view6.isAttachedToWindow() || this.layer.getRootView() != view.getRootView() || this.layer.getWidth() <= 0 || this.layer.getHeight() <= 0) ? this.panel : this.layer;
-            View view8 = this.panel;
-            if (view7 == view8 && !view8.isShown()) {
+            View view7 = (view6 == null || !view6.isAttachedToWindow() || view6.getRootView() != view.getRootView() || view6.getWidth() <= 0 || view6.getHeight() <= 0) ? this.panel : this.layer;
+            if (view7 == this.panel && !view7.isShown()) {
                 hide();
                 return;
             }
@@ -475,25 +516,7 @@ final class NotificationStackScrim {
             ensureStack(view);
             Field field = this.minHeight;
             int i2 = field == null ? 0 : field.getInt(this.controller);
-            int stackScrollY = 0;
-            if (this.stack != null) {
-                try {
-                    if (!this.ownScrollYResolved) {
-                        this.ownScrollYResolved = true;
-                        try {
-                            this.ownScrollYMethod = this.stack.getClass().getMethod("getOwnScrollY", new Class[0]);
-                        } catch (NoSuchMethodException ignored2) {
-                            this.ownScrollYMethod = null;
-                        }
-                    }
-                    Object scVal = this.ownScrollYMethod != null ? this.ownScrollYMethod.invoke(this.stack, EMPTY_ARGS) : Integer.valueOf(this.stack.getScrollY());
-                    if (scVal instanceof Number) {
-                        stackScrollY = Math.max(0, ((Number) scVal).intValue());
-                    }
-                } catch (Throwable ignored) {
-                    stackScrollY = Math.max(0, this.stack.getScrollY());
-                }
-            }
+            int stackScrollY = this.stack != null ? readStackScrollY(this.stack) : 0;
             if (rect != null && !rect.isEmpty() && (view3 = this.nativeScrim) != null) {
                 view3.getLocationInWindow(this.scrimPos);
                 int i3 = this.scrimPos[0] - this.hostPos[0];
@@ -610,7 +633,16 @@ final class NotificationStackScrim {
             int sCount = stackGroup.getChildCount();
             for (int idx = 0; idx < sCount; idx++) {
                 View child = stackGroup.getChildAt(idx);
-                if (child == null || child.getVisibility() != View.VISIBLE || child.getAlpha() <= 0.01f || child.getHeight() <= 0) {
+                if (child == null || child.getVisibility() != View.VISIBLE || child.getAlpha() <= 0.01f) {
+                    continue;
+                }
+                int childHeight = child.getHeight();
+                if (childHeight <= 0) {
+                    continue;
+                }
+                int childScreenTop = stackWinTop + Math.round(child.getY());
+                int visBottom = childScreenTop + childHeight;
+                if (visBottom <= stackWinTop + 10) {
                     continue;
                 }
                 Class<?> childCls = child.getClass();
@@ -635,45 +667,14 @@ final class NotificationStackScrim {
                 if (kind == 0) {
                     continue;
                 }
-                boolean isHeader = (kind == 2);
-                int clipTop = 0;
-                try {
-                    if (!this.clipTopAmountResolved) {
-                        Class<?> curCls = child.getClass();
-                        while (curCls != null && curCls != View.class) {
-                            try {
-                                Method m = curCls.getDeclaredMethod("getClipTopAmount");
-                                m.setAccessible(true);
-                                this.clipTopAmountMethod = m;
-                            } catch (NoSuchMethodException ignoredStep) {
-                            }
-                            curCls = curCls.getSuperclass();
-                        }
-                        if (this.clipTopAmountMethod == null) {
-                            this.clipTopAmountMethod = child.getClass().getMethod("getClipTopAmount");
-                        }
-                        this.clipTopAmountResolved = true;
-                    }
-                    if (this.clipTopAmountMethod != null) {
-                        Object cv = this.clipTopAmountMethod.invoke(child, Reflect.EMPTY_ARGS);
-                        if (cv instanceof Number) {
-                            clipTop = Math.max(0, ((Number) cv).intValue());
-                        }
-                    }
-                } catch (Throwable ignoredClip) {
-                }
-                if (clipTop >= child.getHeight() - 4) {
-                    continue;
-                }
-                int childScreenTop = stackWinTop + Math.round(child.getY());
-                int visBottom = childScreenTop + child.getHeight();
-                if (visBottom <= stackWinTop + 10) {
+                int clipTop = readClipTopAmount(child, childCls);
+                if (clipTop >= childHeight - 4) {
                     continue;
                 }
                 int visTop = childScreenTop + clipTop;
                 if (visTop < minVisTop) {
                     minVisTop = visTop;
-                    firstIsHeader = isHeader;
+                    firstIsHeader = kind == 2;
                 }
             }
             int trayInsetPx = Math.round((firstIsHeader ? 8.0f : 16.0f) * density);
@@ -682,6 +683,42 @@ final class NotificationStackScrim {
         } catch (Throwable ignored) {
         }
         return currentTop;
+    }
+
+    private int readClipTopAmount(View child, Class<?> childCls) {
+        ClipTopAccessor accessor;
+        synchronized (this.clipTopAccessorCache) {
+            accessor = this.clipTopAccessorCache.get(childCls);
+            if (accessor == null) {
+                Method m = null;
+                Field f = null;
+                for (Class<?> curCls = childCls; curCls != null && curCls != View.class; curCls = curCls.getSuperclass()) {
+                    try {
+                        m = curCls.getDeclaredMethod("getClipTopAmount");
+                        m.setAccessible(true);
+                        break;
+                    } catch (NoSuchMethodException ignoredStep) {
+                    }
+                }
+                if (m == null) {
+                    try {
+                        m = childCls.getMethod("getClipTopAmount");
+                    } catch (NoSuchMethodException ignoredPublic) {
+                    }
+                }
+                accessor = new ClipTopAccessor(m, f);
+                this.clipTopAccessorCache.put(childCls, accessor);
+            }
+        }
+        if (accessor.method == null) {
+            return 0;
+        }
+        try {
+            Object cv = accessor.method.invoke(child, Reflect.EMPTY_ARGS);
+            return cv instanceof Number ? Math.max(0, ((Number) cv).intValue()) : 0;
+        } catch (Throwable ignoredClip) {
+            return 0;
+        }
     }
 
     private static float topRadius(WindowInsets windowInsets, boolean z, float f) {
@@ -759,6 +796,14 @@ final class NotificationStackScrim {
         this.splitShade = false;
         this.effectiveSplit = false;
         this.controller = null;
+        this.notificationStackControllerField = null;
+        this.stackControllerGetViewMethod = null;
+        this.ownScrollYMethod = null;
+        this.ownScrollYResolved = false;
+        this.nativeScrimSearched = false;
+        synchronized (this.clipTopAccessorCache) {
+            this.clipTopAccessorCache.clear();
+        }
         if (view != null) {
             ViewParent parent = view.getParent();
             if (parent instanceof ViewGroup) {

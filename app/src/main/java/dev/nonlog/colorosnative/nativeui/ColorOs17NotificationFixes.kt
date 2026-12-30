@@ -130,28 +130,8 @@ internal object ColorOs17NotificationFixes {
         return customCls?.isInstance(view) ?: view.javaClass.name.endsWith("CustomRow")
     }
 
-    // P0-3 single-owner whole-row swipe fade factor (never paired with setContentAlpha to avoid alpha^2 split)
-    private val swipeFadeFactor = Collections.synchronizedMap(WeakHashMap<View, Float>())
-
-    private fun applySwipeFadeFactor(row: View, offsetPx: Float, canBeDismissed: Boolean) {
-        val absTx = abs(offsetPx)
-        if (!canBeDismissed || absTx <= 0.5f) {
-            val prev = swipeFadeFactor.remove(row)
-            if (prev != null && row.alpha != 1f) {
-                row.alpha = 1f
-            }
-            return
-        }
-        val colW = (row.width.takeIf { it > 0 }
-            ?: row.measuredWidth.takeIf { it > 0 }
-            ?: dp(row, 328f)).toFloat()
-        val frac = (absTx / colW).coerceIn(0f, 1f)
-        val fade = (1f - (frac / 0.6f).coerceIn(0f, 1f))
-        swipeFadeFactor[row] = fade
-        if (abs(row.alpha - fade) > 0.002f) {
-            row.alpha = fade
-        }
-    }
+    // SwipeHelper owns dismissal alpha. Only track clipping while the gesture settles.
+    private val swipeClipReleasedRows = Collections.synchronizedMap(WeakHashMap<View, Boolean>())
 
     private fun isGroupChildRemovedOrDismissedFlag(ch: View): Boolean {
         val removed = runCatching { findFieldInHierarchy(ch.javaClass, "mRemoved")?.getBoolean(ch) == true }.getOrDefault(false)
@@ -2567,15 +2547,9 @@ internal object ColorOs17NotificationFixes {
                     return false
                 }
 
-                fun isQsCoveringNotificationStack(nssl: View?, ambient: Any? = null): Boolean {
-                    if (AospPanelsBridge.isFullQsOrEditorCoveringNotifications() ||
+                fun isQsCoveringNotificationStack(): Boolean =
+                    AospPanelsBridge.isFullQsOrEditorCoveringNotifications() ||
                         AospPanelsBridge.shouldSuppressNotificationStackDraw()
-                    ) {
-                        return true
-                    }
-                    if (isNsslInSplitShade(nssl, ambient)) return false
-                    return AospPanelsBridge.currentQsExpansionFraction() > 0.15f
-                }
 
                 fun resolveUnlockedStackBottomMargin(
                     nssl: View?,
@@ -2632,7 +2606,8 @@ internal object ColorOs17NotificationFixes {
                     if (isNsslInSplitShade(nssl, ambient)) {
                         return liveTopPad.coerceAtLeast(0f)
                     }
-                    if (AospPanelsBridge.currentShadeExpansionFraction() >= 0.99f &&
+                    if (!AospPanelsBridge.isShadePullingDown() &&
+                        AospPanelsBridge.currentShadeExpansionFraction() >= 0.99f &&
                         AospPanelsBridge.currentQsExpansionFraction() <= 0.02f &&
                         liveTopPad > 80f * density
                     ) {
@@ -4061,33 +4036,9 @@ internal object ColorOs17NotificationFixes {
                                 AospPanelsBridge.isNotificationCardsEnabled() &&
                                 !isShelfOnKeyguard(shelf)
                             ) {
-                                if (AospPanelsBridge.isFullQsOrEditorCoveringNotifications() ||
-                                    (!AospPanelsBridge.isSplitShadeActive() && AospPanelsBridge.isMidQsExpansion() && AospPanelsBridge.currentQsExpansionFraction() > 0.18f)
-                                ) {
-                                    val noUnlockedShelf = unlockedShelfOverflowActive[shelf] != true
-                                    if (noUnlockedShelf ||
-                                        AospPanelsBridge.isFullQsOrEditorCoveringNotifications() ||
-                                        (!AospPanelsBridge.isSplitShadeActive() && AospPanelsBridge.currentQsExpansionFraction() >= 0.45f)
-                                    ) {
-                                        if (shelf.visibility == View.VISIBLE) shelf.visibility = View.INVISIBLE
-                                        if (shelf.alpha != 0f) shelf.alpha = 0f
-                                    }
-                                    if (noUnlockedShelf && setClipBottomMethod != null) {
-                                        val nssl = shelf.parent as? ViewGroup
-                                        if (nssl != null) {
-                                            for (i in 0 until nssl.childCount) {
-                                                val child = nssl.getChildAt(i) ?: continue
-                                                if (child.visibility == View.GONE || child === shelf) continue
-                                                if (!isExpandableRowFast(child)) continue
-                                                val curClip = (runCatching { getClipBottomMethod?.invoke(child) as? Number }.getOrNull())?.toInt() ?: 0
-                                                if (curClip > 0) runCatching { setClipBottomMethod.invoke(child, 0) }
-                                                val rvs = runCatching { getViewStateMethod?.invoke(child) }.getOrNull()
-                                                if (rvs != null && vsClipBottomField != null && runCatching { vsClipBottomField.getInt(rvs) }.getOrDefault(0) > 0) {
-                                                    runCatching { vsClipBottomField.setInt(rvs, 0) }
-                                                }
-                                            }
-                                        }
-                                    }
+                                if (isQsCoveringNotificationStack()) {
+                                    if (shelf.visibility == View.VISIBLE) shelf.visibility = View.INVISIBLE
+                                    if (shelf.alpha != 0f) shelf.alpha = 0f
                                     return@let
                                 }
                                 syncShelfHorizontalAlignment(
@@ -4110,8 +4061,7 @@ internal object ColorOs17NotificationFixes {
                                 val shelfFade = computeUnlockedShelfFade(shadeExp)
                                 val hasShelfOverflow = allowOverflow &&
                                     packedCount > 0 &&
-                                    countRenderableShelfIcons(shelf) > 0 &&
-                                    !isQsCoveringNotificationStack(shelf.parent as? View)
+                                    countRenderableShelfIcons(shelf) > 0
                                 if (!hasShelfOverflow) {
                                     val iconsGroup = runCatching { shelfIconsField?.get(shelf) as? ViewGroup }.getOrNull()
                                     clearPackedShelfIcons(shelf, iconsGroup, shelfVs)
@@ -4411,7 +4361,7 @@ internal object ColorOs17NotificationFixes {
                                         if (unlockedShelfOverflowActive[shelf] != true ||
                                             computeUnlockedShelfFade(AospPanelsBridge.currentShadeExpansionFraction()) <= 0.01f ||
                                             countRenderableShelfIcons(shelf) == 0 ||
-                                            isQsCoveringNotificationStack(shelf.parent as? View)
+                                            isQsCoveringNotificationStack()
                                         ) {
                                             if (shelf.visibility == View.VISIBLE) shelf.visibility = View.INVISIBLE
                                             if (shelf.alpha > 0f) shelf.alpha = 0f
@@ -4437,9 +4387,9 @@ internal object ColorOs17NotificationFixes {
                                 val ambient = chain.getArg(1) ?: return@Hooker null
                                 ensureAmbientFields(ambient)
                                 if (ambSbStateField?.getInt(ambient) == 0 &&
-                                    ambExpansionChangingField?.getBoolean(ambient) == true &&
                                     AospPanelsBridge.isCombinedQsEnabled() && !AospPanelsBridge.isSplitShadeActive() &&
-                                    AospPanelsBridge.currentQsExpansionFraction() <= 0.02f
+                                    (ambExpansionChangingField?.getBoolean(ambient) == true ||
+                                        AospPanelsBridge.currentQsExpansionFraction() > 0f)
                                 ) {
                                     // NSSL's next pass zeros row alpha below its provisional, shrinking shelf.
                                     // Defer that cutoff to afterResetViewStates, which places the shelf and
@@ -4579,10 +4529,7 @@ internal object ColorOs17NotificationFixes {
                                     val shadeExp = AospPanelsBridge.currentShadeExpansionFraction()
                                     val qsExp = AospPanelsBridge.currentQsExpansionFraction()
                                     val shelfFade = computeUnlockedShelfFade(shadeExp)
-                                    val qsCovering = isQsCoveringNotificationStack(nssl, ambient)
-                                    if (qsCovering && (AospPanelsBridge.isFullQsOrEditorCoveringNotifications() ||
-                                            (qsExp >= 0.55f && !isNsslInSplitShade(nssl, ambient)))
-                                    ) {
+                                    if (isQsCoveringNotificationStack()) {
                                         for (i in 0 until nssl.childCount) {
                                             val child = nssl.getChildAt(i) ?: continue
                                             if (cachedSimpleName(child.javaClass).endsWith("NotificationShelf")) {
@@ -4594,21 +4541,13 @@ internal object ColorOs17NotificationFixes {
                                                     runCatching { vsHiddenField?.setBoolean(svs, true) }
                                                     setViewStateAlpha(svs, 0f)
                                                 }
-                                            } else if (isExpandableRowFast(child) && child.visibility != View.GONE) {
-                                                val rvs = getViewStateMethod?.invoke(child)
-                                                if (rvs != null && vsClipBottomField != null && runCatching { vsClipBottomField.getInt(rvs) }.getOrDefault(0) > 0) {
-                                                    runCatching { vsClipBottomField.setInt(rvs, 0) }
-                                                }
-                                                if (setClipBottomMethod != null) {
-                                                    val curClip = (runCatching { getClipBottomMethod?.invoke(child) as? Number }.getOrNull())?.toInt() ?: 0
-                                                    if (curClip > 0) runCatching { setClipBottomMethod.invoke(child, 0) }
-                                                }
+                                                break
                                             }
                                         }
                                         return@runCatching
                                     }
                                     val effMargin = resolveUnlockedStackBottomMargin(nssl, ambient, cachedMarginBottom, cachedDensity)
-                                    val rawOverflow = !qsCovering && doesUnlockedStackOverflow(nssl, ambient, absStackEnd, 0, tol)
+                                    val rawOverflow = doesUnlockedStackOverflow(nssl, ambient, absStackEnd, 0, tol)
                                     val targetShelfH = dp(nssl, 48f)
                                     val maxShelfTop = (absStackEnd - effMargin) - targetShelfH
                                     val liveTopPad = runCatching {
@@ -4625,16 +4564,13 @@ internal object ColorOs17NotificationFixes {
                                         } else null
                                     }.getOrNull() ?: liveTopPad
                                     val restingRelShelfTop = (maxShelfTop - baseTopPad).coerceAtLeast(dp(nssl, 120f).toFloat())
-                                    // Match marble AOSP NotificationStackScrollLayout.java:694-705:
-                                    // - At rest (shadeExp >= 0.99f), NotificationShelf stays anchored to maxShelfTop unless a
-                                    //   hidden trailing SectionHeader (e.g., "Silent" whose rows are all in shelf) would leave
-                                    //   a ~280px blank gap above the shelf, in which case compact smoothly to stableVisibleBottom.
-                                    // - During pull-down / swipe-up collapse (shadeExp < 0.99f), NotificationShelf translates rigidly 1:1 with liveStackY.
-                                    // - During Lockscreen -> Locked Shade drag-down (latestLsAnimatingToExpand), smoothly lerp Y and width from Lockscreen pill!
-                                    val stackLockedShelfTop = if (shadeExp >= 0.99f && !latestLsAnimatingToExpand) {
-                                        maxShelfTop
-                                    } else {
-                                        (liveStackY + restingRelShelfTop).coerceIn(dp(nssl, 48f).toFloat(), maxShelfTop)
+                                    // During QQS ↔ QS the padding moves all rows down. Move the clip edge
+                                    // and shelf by that same distance, even after they leave the viewport.
+                                    val stackLockedShelfTop = when {
+                                        qsExp > 0f && !isNsslInSplitShade(nssl, ambient) && !latestLsAnimatingToExpand ->
+                                            maxShelfTop + (liveTopPad - baseTopPad).coerceAtLeast(0f)
+                                        shadeExp >= 0.99f && !latestLsAnimatingToExpand -> maxShelfTop
+                                        else -> (liveStackY + restingRelShelfTop).coerceIn(dp(nssl, 48f).toFloat(), maxShelfTop)
                                     }
                                     val liveShelfTop = if (latestLsAnimatingToExpand && lastKgShelfCompactW > 0 && lastKgShelfTargetY > 0f) {
                                         val t = aospStandardInterpolator.getInterpolation(latestLsCenterFraction.coerceIn(0f, 1f))
@@ -6252,7 +6188,7 @@ internal object ColorOs17NotificationFixes {
                         }.getOrNull()) ?: ch.height).coerceAtLeast(0)
                         val chFullH = maxOf(chAh, ch.height).coerceAtLeast(1)
                         val chY = ch.translationY
-                        val swipingHoriz = abs(ch.translationX) > dp(ch, 2f) || AospPanelsBridge.shouldForceSwipedOuterCorners(ch)
+                        val swipingHoriz = abs(ch.translationX) > dp(ch, 2f) || AospPanelsBridge.isRowHorizMoving(ch) || AospPanelsBridge.shouldForceSwipedOuterCorners(ch)
                         val vs = runCatching { cachedPublicMethod(ch.javaClass, "getViewState", 0)?.invoke(ch) }.getOrNull()
                         val curCt = (runCatching {
                             (cachedPublicMethod(ch.javaClass, "getClipTopAmount", 0)?.invoke(ch) as? Number)?.toInt()
@@ -6477,7 +6413,7 @@ internal object ColorOs17NotificationFixes {
                                 if (firstEligibleChild == null) firstEligibleChild = childRow
                                 abortViewStateAlphaAnimator(childRow)
                                 if (childRow.visibility != View.VISIBLE) childRow.visibility = View.VISIBLE
-                                if (childRow.alpha < 0.99f && !AospPanelsBridge.shouldForceSwipedOuterCorners(childRow)) {
+                                if (childRow.alpha < 0.99f && !AospPanelsBridge.shouldForceSwipedOuterCorners(childRow) && !AospPanelsBridge.isRowHorizMoving(childRow)) {
                                     childRow.alpha = 1f
                                 }
                             }
@@ -6654,7 +6590,7 @@ internal object ColorOs17NotificationFixes {
                                         val childRow = c as? View ?: return@forEach
                                         if (isGroupChildRemovedOrDismissedFlag(childRow)) return@forEach
                                         if (AospPanelsBridge.shouldForceSwipedOuterCorners(childRow)) return@forEach
-                                        if (abs(childRow.translationX) > dp(childRow, 2f)) return@forEach
+                                        if (abs(childRow.translationX) > dp(childRow, 2f) || AospPanelsBridge.isRowHorizMoving(childRow)) return@forEach
                                         val vs = runCatching { cachedPublicMethod(childRow.javaClass, "getViewState", 0)?.invoke(childRow) }.getOrNull()
                                         val targetAlpha = vs?.let { runCatching { findFieldInHierarchy(it.javaClass, "mAlpha")?.getFloat(it) }.getOrNull() } ?: 1f
                                         val targetHidden = vs?.let { runCatching { findFieldInHierarchy(it.javaClass, "hidden")?.getBoolean(it) == true }.getOrNull() } ?: false
@@ -6688,7 +6624,7 @@ internal object ColorOs17NotificationFixes {
                                                 val childRow = c as? View ?: return@forEach
                                                 if (isGroupChildRemovedOrDismissedFlag(childRow)) return@forEach
                                                 if (AospPanelsBridge.shouldForceSwipedOuterCorners(childRow)) return@forEach
-                                                if (abs(childRow.translationX) > dp(childRow, 2f)) return@forEach
+                                                if (abs(childRow.translationX) > dp(childRow, 2f) || AospPanelsBridge.isRowHorizMoving(childRow)) return@forEach
                                                 val vs = runCatching { cachedPublicMethod(childRow.javaClass, "getViewState", 0)?.invoke(childRow) }.getOrNull()
                                                 val targetAlpha = vs?.let { runCatching { findFieldInHierarchy(it.javaClass, "mAlpha")?.getFloat(it) }.getOrNull() } ?: 1f
                                                 val targetHidden = vs?.let { runCatching { findFieldInHierarchy(it.javaClass, "hidden")?.getBoolean(it) == true }.getOrNull() } ?: false
@@ -8888,9 +8824,6 @@ internal object ColorOs17NotificationFixes {
                         ModuleRuntime.hookFast("panels:cos17-gemini-child-conv-icon:${childStateMethod.name}", childStateMethod, XposedInterface.Hooker { chain ->
                             val res = chain.proceed()
                             val row = chain.thisObject as? View
-                            if (!isSetChildFlag && row != null && abs(row.translationX) <= 0.5f) {
-                                applySwipeFadeFactor(row, 0f, true)
-                            }
                             syncGeminiConversationChildIconVisibility(row)
                             if (isSetChildFlag && row != null && AospPanelsBridge.isNotificationCardsEnabled()) {
                                 val isChildNow = (chain.getArg(0) as? Boolean)
@@ -9204,7 +9137,7 @@ internal object ColorOs17NotificationFixes {
                                                             }
                                                         }
                                                         if (childRow.visibility == View.INVISIBLE) childRow.visibility = View.VISIBLE
-                                                        if (abs(childRow.translationX) <= dp(container, 2f) && childRow.alpha < 0.99f) {
+                                                        if (abs(childRow.translationX) <= dp(container, 2f) && !AospPanelsBridge.isRowHorizMoving(childRow) && childRow.alpha < 0.99f) {
                                                             childRow.alpha = 1f
                                                         }
                                                         if (singleLineView != null && (singleLineView.visibility != View.VISIBLE || singleLineView.alpha < 0.99f)) {
@@ -9326,10 +9259,14 @@ internal object ColorOs17NotificationFixes {
                                                         } else {
                                                             uVsYField?.setFloat(vs, curCardY)
                                                         }
-                                                        val swipeMul = swipeFadeFactor[childRow] ?: 1f
-                                                        uVsAlphaField?.setFloat(vs, swipeMul)
+                                                        // Never overwrite native ViewState.mAlpha with custom swipe fade factors during horizontal drag.
+                                                        val nativeVsAlpha = vs?.let { runCatching { findFieldInHierarchy(it.javaClass, "mAlpha")?.getFloat(it) }.getOrNull() } ?: 1f
+                                                        if (collapsingCards && !AospPanelsBridge.isRowHorizMoving(childRow) &&
+                                                            !isGroupChildRemovedOrDismissedFlag(childRow) && nativeVsAlpha < 0.99f) {
+                                                            uVsAlphaField?.setFloat(vs, 1f)
+                                                        }
                                                         uVsHiddenField?.setBoolean(vs, false)
-                                                        if (expanded && !collapsingCards && swipeMul > 0.05f && abs(childRow.translationX) <= dp(container, 2f)) {
+                                                        if (expanded && !collapsingCards && nativeVsAlpha > 0.05f && abs(childRow.translationX) <= dp(container, 2f)) {
                                                             if (childRow.visibility == View.INVISIBLE) childRow.visibility = View.VISIBLE
                                                         }
                                                         if (effH > 0) {
@@ -9858,28 +9795,6 @@ internal object ColorOs17NotificationFixes {
                 rowClass.getMethod("getShowingLayout").apply { isAccessible = true }
             }.getOrNull()
 
-            // P0-3 single-owner swipe fade: ColorOS 17 SwipeHelper skips fade because getHasOplusLogic()==true.
-            // Apply uniform whole-row AOSP swipe fade (1 - clamp(|offset|/(0.6*W), 0, 1)) using SwipeHelper's
-            // exact offset and canBeDismissed flag (never calling setContentAlpha alongside row.alpha).
-            Reflect.findClassIfExists("com.android.systemui.SwipeHelper", loader)?.declaredMethods?.firstOrNull {
-                it.name == "updateSwipeProgressFromOffset" && it.parameterCount == 3 &&
-                    it.parameterTypes[1] == Float::class.javaPrimitiveType &&
-                    it.parameterTypes[2] == Boolean::class.javaPrimitiveType
-            }?.let { swipeProgMethod ->
-                ModuleRuntime.hookFast("panels:cos17-swipe-aosp-fade", swipeProgMethod, XposedInterface.Hooker { chain ->
-                    val res = chain.proceed()
-                    if (AospPanelsBridge.isNotificationCardsEnabled()) {
-                        val view = chain.getArg(0) as? View
-                        if (view != null && rowClass.isInstance(view)) {
-                            val offset = (chain.getArg(1) as? Number)?.toFloat() ?: 0f
-                            val canDismiss = (chain.getArg(2) as? Boolean) ?: false
-                            applySwipeFadeFactor(view, offset, canDismiss)
-                        }
-                    }
-                    res
-                })
-            }
-
             listOf(
                 "com.android.systemui.SwipeHelper",
                 "com.android.systemui.statusbar.notification.stack.NotificationSwipeHelper",
@@ -10045,19 +9960,12 @@ internal object ColorOs17NotificationFixes {
 
                 val showingLayout = runCatching { getShowingLayoutMethod?.invoke(row) as? View }.getOrNull()
                 val stack = findNotificationStack(row)
-                val effectiveTx = if (usesRowTx) row.translationX else rawTx
                 val absTx = maxOf(abs(rawTx), abs(row.translationX))
-                val swiping = absTx > 0.5f
-
-                // Keep magnetic fling / setTranslation / resetTranslation synchronized with single swipeFadeFactor
-                if (!swiping) {
-                    applySwipeFadeFactor(row, 0f, true)
-                } else {
-                    val canDismiss = runCatching {
-                        cachedPublicMethod(row.javaClass, "canViewBeDismissed", 0)?.invoke(row) as? Boolean
-                    }.getOrNull() ?: (swipeFadeFactor.containsKey(row) || isGroupChildRemovedOrDismissedFlag(row))
-                    applySwipeFadeFactor(row, effectiveTx, canDismiss)
-                }
+                // Hysteresis on swipe clip release so micro magnetic oscillation near 0 never toggles
+                // clipToOutline / clipBounds / clipChildren back and forth (which flickers corner clipping).
+                val releaseThreshold = 1f * row.resources.displayMetrics.density
+                val swiping = absTx > releaseThreshold || (swipeClipReleasedRows[row] == true && absTx > 0.5f)
+                if (swiping) swipeClipReleasedRows[row] = true else swipeClipReleasedRows.remove(row)
 
                 if (absTx <= 2f * row.resources.displayMetrics.density) {
                     groupChildClearedSlotTriggered.remove(row)

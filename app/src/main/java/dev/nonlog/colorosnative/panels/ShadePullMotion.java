@@ -45,7 +45,12 @@ final class ShadePullMotion {
     private Field transition;
     private Pane rowPass = Pane.STOCK;
     private int openingScrollBefore = -1;
-    private WeakReference<View> normalized = new WeakReference<>(null);
+    private View normalizedView;
+    private Object cachedPaneController;
+    private Object cachedPaneArg;
+    private Pane cachedPane = Pane.STOCK;
+    private long paneCacheNs;
+    private View paneCacheView;
 
     enum Pane {
         STOCK,
@@ -236,7 +241,28 @@ final class ShadePullMotion {
     }
 
     private Pane pane(Object obj, Object obj2) throws ReflectiveOperationException {
-        if (this.headsUp == null || obj == null || this.bar.getInt(obj) != 0 || this.dozing.getBoolean(obj) || !this.policy.getBoolean(obj) || this.transition.getFloat(obj) > 0.0f || !this.runtime.combinedQs.layout.acceptsPullMotion(this.fragment.get(obj))) {
+        long now = System.nanoTime();
+        // Coalesce identical per-frame pane queries from isInPanelAnimation / getNotificationAlpha / view-alpha hooks
+        // within the same frame pass; pane decisions still re-read every frame and for every new view.
+        if (obj != null && obj == this.cachedPaneController && now - this.paneCacheNs < 2000000L
+                && obj2 == this.cachedPaneArg) {
+            return this.cachedPane;
+        }
+        Pane result = computePane(obj, obj2);
+        this.cachedPaneController = obj;
+        this.paneCacheView = obj2 instanceof View ? (View) obj2 : null;
+        this.cachedPane = result;
+        this.paneCacheNs = now;
+        return result;
+    }
+
+    private Pane computePane(Object obj, Object obj2) throws ReflectiveOperationException {
+        if (this.headsUp == null || obj == null) {
+            return Pane.STOCK;
+        }
+        // Order cheap direct field reads before fragment lookup + isCustomizing reflection in acceptsPullMotion.
+        if (this.bar.getInt(obj) != 0 || this.dozing.getBoolean(obj)
+                || !this.policy.getBoolean(obj) || this.transition.getFloat(obj) > 0.0f) {
             return Pane.STOCK;
         }
         Object obj3 = this.listController.get(obj);
@@ -248,7 +274,12 @@ final class ShadePullMotion {
             return Pane.STOCK;
         }
         Object obj4 = objInvoke == null ? null : this.panel.get(objInvoke);
-        if (obj4 == null || this.bouncer.getBoolean(obj4) || this.fromHeadsUp.getBoolean(obj4) || this.pinned.getBoolean(objInvoke) || this.headsUpAway.getBoolean(objInvoke) || ((Boolean) this.headsUp.invoke(objInvoke, Reflect.EMPTY_ARGS)).booleanValue()) {
+        if (obj4 == null || this.bouncer.getBoolean(obj4) || this.fromHeadsUp.getBoolean(obj4)
+                || this.pinned.getBoolean(objInvoke) || this.headsUpAway.getBoolean(objInvoke)
+                || ((Boolean) this.headsUp.invoke(objInvoke, Reflect.EMPTY_ARGS)).booleanValue()) {
+            return Pane.STOCK;
+        }
+        if (!this.runtime.combinedQs.layout.acceptsPullMotion(this.fragment.get(obj))) {
             return Pane.STOCK;
         }
         return this.split.getBoolean(obj) ? Pane.SPLIT : Pane.PORTRAIT;
@@ -436,19 +467,29 @@ final class ShadePullMotion {
         if (!this.rowsReady) {
             return chain.proceed();
         }
-        Pane pane = this.rowPass;
         View view = (View) chain.getThisObject();
+        Pane paneListPane = listPane(view);
+        if (paneListPane == Pane.STOCK) {
+            if (this.normalizedView == view) {
+                this.normalizedView = null;
+            }
+            return chain.proceed();
+        }
+        Pane pane = this.rowPass;
+        this.rowPass = paneListPane;
         try {
-            Pane paneListPane = listPane(view);
-            this.rowPass = paneListPane;
-            if (paneListPane == Pane.STOCK) {
-                if (this.normalized.get() == view) {
-                    this.normalized.clear();
-                }
-            } else if (this.normalized.get() != view && field.get(view) != null) {
-                Object obj = field2.get(this.listExtension.get(view));
-                if (((Boolean) method.invoke(obj, view)).booleanValue()) {
-                    method2.invoke(obj, view, "Combined shade pull");
+            if (this.normalizedView != view && field.get(view) != null) {
+                Object ext = this.listExtension.get(view);
+                if (ext != null) {
+                    Object obj = field2.get(ext);
+                    if (obj != null) {
+                        try {
+                            if (((Boolean) method.invoke(obj, view)).booleanValue()) {
+                                method2.invoke(obj, view, "Combined shade pull");
+                            }
+                        } catch (Exception unused) {
+                        }
+                    }
                 }
                 if (view.getScaleX() != 1.0f) {
                     view.setScaleX(1.0f);
@@ -457,7 +498,7 @@ final class ShadePullMotion {
                     view.setScaleY(1.0f);
                 }
                 method3.invoke(field.get(view), Reflect.EMPTY_ARGS);
-                this.normalized = new WeakReference<>(view);
+                this.normalizedView = view;
             }
             return chain.proceed();
         } finally {

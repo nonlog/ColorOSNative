@@ -122,6 +122,30 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
     private final Rect controlBounds = new Rect();
     private final Map<ImageButton, ButtonColors> buttons = new WeakHashMap();
     private final int[] location = new int[2];
+    private int cachedHeaderHeight = -1;
+    private int cachedHeaderLineMax = -1;
+    private int cachedHeaderTop = Integer.MIN_VALUE;
+    private float cachedHeaderDensity = -1.0f;
+    private int cachedExpandedClockHeight = -1;
+    private int cachedExpandedClockLine = -1;
+    private int cachedExpandedClockTop = Integer.MIN_VALUE;
+    private float cachedExpandedClockDensity = -1.0f;
+    private int cachedExpandedHeight = -1;
+    private int cachedExpandedHeightHdr = -1;
+    private int cachedExpandedHeightClockH = -1;
+    private int cachedExpandedHeightClockLine = -1;
+    private int cachedExpandedHeightBatLine = -1;
+    private int cachedExpandedHeightTop = Integer.MIN_VALUE;
+    private float cachedExpandedHeightDensity = -1.0f;
+    private boolean cachedExpandedHeightSplit = false;
+    private int headerChildCountCache = -1;
+    private float lastHeaderChildAlpha = Float.NaN;
+    private NumberFormat percentFormat;
+    private Locale percentFormatLocale;
+    private int lastBatteryLevel = -1;
+    private int lastBatteryScale = -1;
+    private float cachedDateTextWidth = -1.0f;
+    private CharSequence cachedDateText;
     private final ContentObserver observer = new ContentObserver(new Handler(Looper.getMainLooper())) {
         @Override // android.database.ContentObserver
         public void onChange(boolean z) {
@@ -395,10 +419,19 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
 
     int headerHeight() {
         float density = this.context.getResources().getDisplayMetrics().density;
+        int lineMax = Math.max(this.clock.getLineHeight(), this.battery.getLineHeight());
+        if (this.cachedHeaderHeight >= 0 && this.cachedHeaderTop == this.top
+                && this.cachedHeaderLineMax == lineMax && this.cachedHeaderDensity == density) {
+            return this.cachedHeaderHeight;
+        }
         int iMax = Math.max(this.top, Math.round(36.0f * density));
-        int iMax2 = Math.max(this.clock.getLineHeight(), this.battery.getLineHeight());
         int iDp = Math.round(8.0f * density);
-        return Math.max(iMax, iMax2 + iDp) + iDp;
+        int result = Math.max(iMax, lineMax + iDp) + iDp;
+        this.cachedHeaderHeight = result;
+        this.cachedHeaderTop = this.top;
+        this.cachedHeaderLineMax = lineMax;
+        this.cachedHeaderDensity = density;
+        return result;
     }
 
     int gridHeaderHeight() {
@@ -441,16 +474,48 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
 
     private int expandedClockHeight() {
         float density = this.context.getResources().getDisplayMetrics().density;
-        return Math.max(Math.round(44.0f * density), this.expandedClock.getLineHeight() + Math.round(6.0f * density));
+        int line = this.expandedClock.getLineHeight();
+        if (this.cachedExpandedClockHeight >= 0 && this.cachedExpandedClockLine == line
+                && this.cachedExpandedClockTop == this.top && this.cachedExpandedClockDensity == density) {
+            return this.cachedExpandedClockHeight;
+        }
+        int result = Math.max(Math.round(44.0f * density), line + Math.round(6.0f * density));
+        this.cachedExpandedClockHeight = result;
+        this.cachedExpandedClockLine = line;
+        this.cachedExpandedClockTop = this.top;
+        this.cachedExpandedClockDensity = density;
+        return result;
     }
 
     private int expandedHeight(int hdrH) {
-        if (splitLayout()) {
+        boolean isSplit = splitLayout();
+        if (isSplit) {
             return hdrH;
         }
         float density = this.context.getResources().getDisplayMetrics().density;
-        int dateRowH = Math.max(Math.round(28.0f * density), Math.max(this.clock.getLineHeight(), this.battery.getLineHeight()) + Math.round(12.0f * density));
-        return Math.max(hdrH, this.top + expandedClockHeight() + dateRowH);
+        int clockLine = this.clock.getLineHeight();
+        int batLine = this.battery.getLineHeight();
+        int clockH = expandedClockHeight();
+        if (this.cachedExpandedHeight >= 0 && this.cachedExpandedHeightHdr == hdrH
+                && this.cachedExpandedHeightClockH == clockH
+                && this.cachedExpandedHeightClockLine == clockLine
+                && this.cachedExpandedHeightBatLine == batLine
+                && this.cachedExpandedHeightTop == this.top
+                && this.cachedExpandedHeightDensity == density
+                && !this.cachedExpandedHeightSplit) {
+            return this.cachedExpandedHeight;
+        }
+        int dateRowH = Math.max(Math.round(28.0f * density), Math.max(clockLine, batLine) + Math.round(12.0f * density));
+        int result = Math.max(hdrH, this.top + clockH + dateRowH);
+        this.cachedExpandedHeight = result;
+        this.cachedExpandedHeightHdr = hdrH;
+        this.cachedExpandedHeightClockH = clockH;
+        this.cachedExpandedHeightClockLine = clockLine;
+        this.cachedExpandedHeightBatLine = batLine;
+        this.cachedExpandedHeightTop = this.top;
+        this.cachedExpandedHeightDensity = density;
+        this.cachedExpandedHeightSplit = false;
+        return result;
     }
 
     void expansion(float f) {
@@ -576,14 +641,14 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
             f3 = isSplit ? 0.0f : this.fraction;
         }
         float density = this.context.getResources().getDisplayMetrics().density;
-        int hdrH = headerHeight();
-        int iExpandedHeight = expandedHeight(hdrH) - hdrH;
         float fChromeAlpha = LockscreenQsMotion.chromeAlpha(f) * this.editExitAlpha;
         if (fChromeAlpha <= 0.005f) {
             if (this.header.getVisibility() != 4) this.header.setVisibility(4);
             if (this.expandedClock.getVisibility() != 4) this.expandedClock.setVisibility(4);
             return;
         }
+        int hdrH = headerHeight();
+        int iExpandedHeight = expandedHeight(hdrH) - hdrH;
         if (this.header.getVisibility() != 0) this.header.setVisibility(0);
         PanelRuntime panelRuntime = this.runtime;
         if (panelRuntime != null && (!this.actionsBound || this.clockGraph != panelRuntime.graph)) {
@@ -615,11 +680,16 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
         if (this.date.getAlpha() != dateAlpha) this.date.setAlpha(dateAlpha);
         int dateVis = dateAlpha <= 0.005f ? 4 : 0;
         if (this.date.getVisibility() != dateVis) this.date.setVisibility(dateVis);
-        for (int ci = 0; ci < this.header.getChildCount(); ci++) {
-            View hdrChild = this.header.getChildAt(ci);
-            if (hdrChild != this.clock && hdrChild != this.date && hdrChild.getAlpha() != dateAlpha) {
-                hdrChild.setAlpha(dateAlpha);
+        if (dateAlpha != this.lastHeaderChildAlpha || this.header.getChildCount() != this.headerChildCountCache) {
+            int childCount = this.header.getChildCount();
+            for (int ci = 0; ci < childCount; ci++) {
+                View hdrChild = this.header.getChildAt(ci);
+                if (hdrChild != this.clock && hdrChild != this.date && hdrChild.getAlpha() != dateAlpha) {
+                    hdrChild.setAlpha(dateAlpha);
+                }
             }
+            this.lastHeaderChildAlpha = dateAlpha;
+            this.headerChildCountCache = childCount;
         }
         clockTarget(this.date, z && dateAlpha > 0.20f);
         int dateA11y = dateAlpha > 0.20f ? 1 : 2;
@@ -742,8 +812,11 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
 
     int dateTextHitWidth(TextView textView) {
         CharSequence text = textView.getText();
-        float measured = (text == null || text.length() == 0) ? 0.0f : textView.getPaint().measureText(text, 0, text.length());
-        int target = Math.max(dp(48.0f), ((int) Math.ceil(measured)) + dp(16.0f));
+        if (text != this.cachedDateText || this.cachedDateTextWidth < 0.0f) {
+            this.cachedDateText = text;
+            this.cachedDateTextWidth = (text == null || text.length() == 0) ? 0.0f : textView.getPaint().measureText(text, 0, text.length());
+        }
+        int target = Math.max(dp(48.0f), ((int) Math.ceil(this.cachedDateTextWidth)) + dp(16.0f));
         return textView.getWidth() > 0 ? Math.min(textView.getWidth(), target) : target;
     }
 
@@ -1188,7 +1261,21 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
     public void updateBattery(Intent intent) {
         int intExtra = intent.getIntExtra("level", -1);
         int intExtra2 = intent.getIntExtra("scale", 0);
-        this.battery.setText((intExtra < 0 || intExtra2 <= 0) ? "" : NumberFormat.getPercentInstance(this.locale).format(((double) intExtra) / ((double) intExtra2)));
+        if (intExtra == this.lastBatteryLevel && intExtra2 == this.lastBatteryScale &&
+                Objects.equals(this.percentFormatLocale, this.locale)) {
+            return;
+        }
+        this.lastBatteryLevel = intExtra;
+        this.lastBatteryScale = intExtra2;
+        if (intExtra < 0 || intExtra2 <= 0) {
+            this.battery.setText("");
+            return;
+        }
+        if (this.percentFormat == null || !Objects.equals(this.percentFormatLocale, this.locale)) {
+            this.percentFormat = NumberFormat.getPercentInstance(this.locale);
+            this.percentFormatLocale = this.locale;
+        }
+        this.battery.setText(this.percentFormat.format(((double) intExtra) / ((double) intExtra2)));
     }
 
     private void enableBrightness(boolean z) {
@@ -1379,7 +1466,7 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
             } else {
                 this.layout.notificationScrim.update(this.frame, this.layout.shadeExpansion, this.fraction);
             }
-            boolean zEnabled = this.runtime.enabled("notification_cards");
+            boolean zEnabled = AospPanelsBridge.isNotificationCardsEnabled();
             this.layout.cards.setEnabled(zEnabled);
             if (((this.lockedShade || zIsEditing) && !AospPanelsBridge.isLockscreenNotificationCardsEnabled()) || this.preview.visible() || !zEnabled) {
                 this.layout.cards.clear();

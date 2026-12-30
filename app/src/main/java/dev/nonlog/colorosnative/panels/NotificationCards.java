@@ -773,7 +773,12 @@ final class NotificationCards {
         cardCardForBackground.prepareNativeBlur();
         float origTop = ((Float) chain.getArg(0)).floatValue();
         float origBottom = ((Float) chain.getArg(JOIN_TOP)).floatValue();
-        cardCardForBackground.captureNativeCorners(origTop, origBottom);
+        // Only capture baseline native radii when we do not already own the corners; otherwise system
+        // roundness animations (DISMISS_ANIMATION) would overwrite originalTop/originalBottom with
+        // transient interpolated values and cause radius jumps on release/restore.
+        if (!cardCardForBackground.nativeCornersOwned) {
+            cardCardForBackground.captureNativeCorners(origTop, origBottom);
+        }
         try {
             zCanTintBackground = ((this.enabled && this.shadeRoot != null && cardCardForBackground.row.getRootView() == this.shadeRoot) ? true : false) & canTintBackground(cardCardForBackground.row);
             if (zCanTintBackground) {
@@ -2091,6 +2096,8 @@ final class NotificationCards {
                 // mixing live vs target coordinates into asymmetric 4dp-against-24dp seams.
                 this.stackTop = this.row.getY();
                 this.stackBottom = this.stackTop + iIntValue;
+                // Include horizontal swipe / magnetic translation so horizontally displaced child cards
+                // stop sharing a 4dp inner-radius seam and transition smoothly to 24dp outer corners.
                 this.stackX = this.row.getLeft();
                 return iIntValue > Math.max(0, this.topClip) + Math.max(0, this.bottomClip);
             } catch (Exception unused) {
@@ -2234,11 +2241,13 @@ final class NotificationCards {
 
         void updateCorners(long j) throws ReflectiveOperationException {
             float[] fArr = (float[]) NotificationCards.this.corners.get(this.bg);
-            if (!this.nativeCornersOwned || fArr[0] != this.appliedTop || fArr[4] != this.appliedBottom) {
+            if (!this.nativeCornersOwned) {
                 captureNativeCorners(fArr[0], fArr[4]);
-                this.nativeCornersOwned = false;
-                clearNativeClipOwnership();
             }
+            // Do NOT drop nativeCornersOwned / clearNativeClipOwnership when system roundness updates
+            // mCornerRadii behind our back. Doing so alternates getClipPath() between card.radii and the
+            // system's animated roundness radius on successive frames. Instead keep ownership and let
+            // applyNativeCorners() restore bg radii to card.radii below.
             resolveCorners(j);
             if (!NotificationCards.this.canTintBackground(this.row)) {
                 releaseCorners();
@@ -2260,7 +2269,9 @@ final class NotificationCards {
             if (this.nativeCornersOwned) {
                 float f = this.appliedTop;
                 float[] fArr = this.radii;
-                if (f == fArr[0] && this.appliedBottom == fArr[4]) {
+                float[] bgRadii = (float[]) NotificationCards.this.corners.get(this.bg);
+                if (f == fArr[0] && this.appliedBottom == fArr[4]
+                        && bgRadii[0] == f && bgRadii[4] == this.appliedBottom) {
                     return;
                 }
             }
