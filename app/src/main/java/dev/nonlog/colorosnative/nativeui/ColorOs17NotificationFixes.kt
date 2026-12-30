@@ -1736,7 +1736,7 @@ internal object ColorOs17NotificationFixes {
                 }
 
                 var ambSbStateField: Field? = null
-                var ambExpFracField: Field? = null
+                var ambExpansionChangingField: Field? = null
                 var ambQsExpFracField: Field? = null
                 var ambScrollYField: Field? = null
                 var ambTopPadField: Field? = null
@@ -1751,7 +1751,7 @@ internal object ColorOs17NotificationFixes {
                     if (ambFieldsResolved) return
                     val cls = ambient.javaClass
                     ambSbStateField = findFieldInHierarchy(cls, "mStatusBarState")
-                    ambExpFracField = findFieldInHierarchy(cls, "mExpansionFraction")
+                    ambExpansionChangingField = findFieldInHierarchy(cls, "mExpansionChanging")
                     ambQsExpFracField = findFieldInHierarchy(cls, "mQsExpansionFraction")
                     ambScrollYField = findFieldInHierarchy(cls, "mScrollY")
                     ambTopPadField = findFieldInHierarchy(cls, "mTopPadding")
@@ -4433,10 +4433,21 @@ internal object ColorOs17NotificationFixes {
                             it.name == "updateShelfStateForStackedNotification" && it.parameterCount == 3
                         }?.let { method ->
                             ModuleRuntime.hookFast("panels:cos17-shelf-no-stacked-clobber", method, XposedInterface.Hooker { chain ->
-                                if (AospPanelsBridge.isNotificationCardsEnabled()) {
-                                    return@Hooker null
+                                if (!AospPanelsBridge.isNotificationCardsEnabled()) return@Hooker chain.proceed()
+                                val ambient = chain.getArg(1) ?: return@Hooker null
+                                ensureAmbientFields(ambient)
+                                if (ambSbStateField?.getInt(ambient) == 0 &&
+                                    ambExpansionChangingField?.getBoolean(ambient) == true &&
+                                    AospPanelsBridge.isCombinedQsEnabled() && !AospPanelsBridge.isSplitShadeActive() &&
+                                    AospPanelsBridge.currentQsExpansionFraction() <= 0.02f
+                                ) {
+                                    // NSSL's next pass zeros row alpha below its provisional, shrinking shelf.
+                                    // Defer that cutoff to afterResetViewStates, which places the shelf and
+                                    // clips rows together. Only change the pending state, not the live view.
+                                    val state = getViewStateMethod?.invoke(chain.getArg(0))
+                                    if (state != null) vsHiddenField?.setBoolean(state, true)
                                 }
-                                chain.proceed()
+                                null
                             })
                         }
                         stackedExCls.declaredMethods.firstOrNull {
