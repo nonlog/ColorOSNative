@@ -3834,18 +3834,17 @@ internal object ColorOs17NotificationFixes {
                             val rGone = (rvs?.let { runCatching { vsGoneField?.getBoolean(it) }.getOrNull() }) ?: (child.visibility == View.GONE)
                             if (rGone) continue
                             val rY = (rvs?.let { runCatching { vsYField?.getFloat(it) }.getOrNull() }) ?: child.translationY
-                            val rH = (runCatching {
-                                (intrinsicM?.invoke(child) as? Number)?.toInt()
-                            }.getOrNull() ?: (rvs?.let { runCatching { vsHeightField?.getInt(it) }.getOrNull() }) ?: child.height).coerceAtLeast(0)
+                            // Hidden rows use the wider entry band regardless of their intrinsic height.
+                            if (rY < shelfTop - enter160 && rY + enter46 < shelfTop - tol) continue
                             val rHidden = (rvs?.let { runCatching { vsHiddenField?.getBoolean(it) }.getOrNull() })
                                 ?: (child.visibility == View.INVISIBLE || child.alpha <= 0.05f)
-                            // Match marble NotificationShelf.java:214-247: a card's icon enters NotificationShelf
-                            // when NotificationShelf covers the card's header/icon transformation target (~46dp),
-                            // NEVER duplicating the icon while the card's own header icon is clearly visible above the shelf!
-                            val iconEnterOffset = minOf(enter46, (rH * 0.55f).toInt()).coerceAtLeast(enter24)
-                            val entersShelf = (rH > 0 && rY + iconEnterOffset >= shelfTop - tol) ||
-                                (rHidden && rY >= shelfTop - enter160)
-                            if (!entersShelf) continue
+                            if (!rHidden || rY < shelfTop - enter160) {
+                                if (rY + enter46 < shelfTop - tol) continue
+                                val rH = runCatching { (intrinsicM?.invoke(child) as? Number)?.toInt() }.getOrNull()
+                                    ?: (rvs?.let { runCatching { vsHeightField?.getInt(it) }.getOrNull() }) ?: child.height
+                                val iconEnterOffset = minOf(enter46, (rH * 0.55f).toInt()).coerceAtLeast(enter24)
+                                if (rH <= 0 || rY + iconEnterOffset < shelfTop - tol) continue
+                            }
                             overflowCandidates.add(rY to child)
                         }
                         if (overflowCandidates.isEmpty()) {
@@ -3854,28 +3853,6 @@ internal object ColorOs17NotificationFixes {
                         }
                         if (overflowCandidates.size > 1) {
                             overflowCandidates.sortWith(PAIR_FIRST_FLOAT_COMPARATOR)
-                        }
-                        var firstOverflowRow: View? = null
-                        val overflowIcons = shelfOverflowScratch.apply { clear() }
-                        val nonAmbientOverflowIcons = shelfNonAmbientScratch.apply { clear() }
-                        val ambientOverflowIcons = shelfAmbientScratch.apply { clear() }
-                        for ((_, child) in overflowCandidates) {
-                            if (firstOverflowRow == null) firstOverflowRow = child
-                            forEachUnpackedRow(child) { uRow ->
-                                val shelfIcon = resolvePackedShelfCloneIcon(uRow, shelf.context) ?: return@forEachUnpackedRow
-                                if (!overflowIcons.contains(shelfIcon)) {
-                                    overflowIcons.add(shelfIcon)
-                                    if (isRowAmbientMinimized(uRow)) {
-                                        ambientOverflowIcons.add(shelfIcon)
-                                    } else {
-                                        nonAmbientOverflowIcons.add(shelfIcon)
-                                    }
-                                }
-                            }
-                        }
-                        if (overflowIcons.isEmpty()) {
-                            clearPackedShelfIcons(shelf, iconsGroup, shelfVs)
-                            return@runCatching 0
                         }
                         val iconSize = (22f * density).roundToInt()
                         val iconGap = 0
@@ -3888,15 +3865,32 @@ internal object ColorOs17NotificationFixes {
                             ?: (nssl.width - (32f * density).roundToInt()).takeIf { it > min120 }
                             ?: (328f * density).roundToInt()
                         val maxSlots = ((pillWidth - padH * 2) / iconSize.coerceAtLeast(1)).coerceIn(4, 16)
-                        val (shownIcons, showDot) = selectAospShelfIconsAndDot(
-                            nonAmbientIcons = nonAmbientOverflowIcons,
-                            ambientIcons = ambientOverflowIcons,
-                            maxSlots = maxSlots,
-                        )
+                        val firstOverflowRow = overflowCandidates.first().second
+                        val ordered = ArrayList<View>(maxSlots)
+                        var showDot = false
+                        for ((_, child) in overflowCandidates) {
+                            forEachUnpackedRow(child) { uRow ->
+                                if (showDot && ordered.size >= maxSlots - 1) return@forEachUnpackedRow
+                                val icon = resolvePackedShelfCloneIcon(uRow, shelf.context) ?: return@forEachUnpackedRow
+                                if (ordered.contains(icon)) return@forEachUnpackedRow
+                                // Ambient entries only contribute a dot, never displace a later alerting icon.
+                                if (ordered.size == maxSlots || isRowAmbientMinimized(uRow)) {
+                                    showDot = true
+                                } else {
+                                    ordered.add(icon)
+                                }
+                            }
+                            if (showDot && ordered.size >= maxSlots - 1) break
+                        }
+                        if (ordered.isEmpty() && !showDot) {
+                            clearPackedShelfIcons(shelf, iconsGroup, shelfVs)
+                            return@runCatching 0
+                        }
                         val dotView = getOrCreateOverflowDot(iconsGroup, shelf)
-                        val ordered = ArrayList<View>(shownIcons.size + (if (showDot) 1 else 0))
-                        ordered.addAll(shownIcons)
-                        if (showDot) ordered.add(dotView)
+                        if (showDot) {
+                            if (ordered.size == maxSlots) ordered.removeAt(ordered.lastIndex)
+                            ordered.add(dotView)
+                        }
                         for (idx in iconsGroup.childCount - 1 downTo 0) {
                             val existing = iconsGroup.getChildAt(idx) ?: continue
                             if (!ordered.contains(existing)) {
@@ -3927,7 +3921,7 @@ internal object ColorOs17NotificationFixes {
                         runCatching { shelfSetHasStableMethod?.invoke(shelf, true) }
                         shelfPackedPlans[iconsGroup] = PackedShelfPlan(ordered, dotView, padH, iconSize, iconGap, dotSize, shelfH)
                         applyPackedShelfLayout(iconsGroup)
-                        overflowIcons.size
+                        ordered.size
                     }.getOrDefault(0)
                 }
 

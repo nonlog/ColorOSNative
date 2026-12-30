@@ -617,15 +617,20 @@ final class NotificationCards {
                     this.shadeRoot.postInvalidateOnAnimation();
                 }
                 Card card2 = this.rows.get(view);
-                if (card2 == null && this.enabled && !this.updatingInDraw) {
+                if (card2 == null && this.enabled && !this.updatingInDraw && view.isShown()
+                        && AospPanelsBridge.effectiveWindowAlpha(view) > 0.01f) {
+                    // A collapsed child may never own a card. Don't scan every sibling on each draw miss.
                     this.updatingInDraw = true;
                     try {
-                        update(this.shadeRoot);
-                    } catch (Throwable ignored) {
+                        card2 = bindRow(view, null, AospPanelsBridge.isMidQsExpansion());
+                        if (card2 != null) {
+                            updateJoinedCorners();
+                        }
+                    } catch (Exception e) {
+                        this.problem = e.toString();
                     } finally {
                         this.updatingInDraw = false;
                     }
-                    card2 = this.rows.get(view);
                 }
                 if (card2 != null) {
                     this.boundPasses += JOIN_TOP;
@@ -1147,17 +1152,115 @@ final class NotificationCards {
         return resources.getIdentifier(str, "id", "android");
     }
 
+    private static final class RowStats {
+        int restricted, common, other, templates, modified;
+
+        void reset() {
+            restricted = common = other = templates = modified = 0;
+        }
+    }
+
+    private final RowStats rowStats = new RowStats();
+
+    private Card bindRow(View next, RowStats stats, boolean midQsAnim) throws ReflectiveOperationException {
+        Card existing = this.rows.get(next);
+        boolean isRestr = restricted(next);
+        if (isRestr && !canTintBackground(next) && !isExpandedGroupSummaryForJoin(next)) {
+            if (existing != null) {
+                existing.wasRestricted = true;
+            }
+            if (stats != null) stats.restricted++;
+            return null;
+        }
+        Surface surfaceForRow = surfaceForRow(next, existing);
+        this.seenSurfaces.add(surfaceForRow);
+        int rowTint = this.color;
+        if (surfaceForRow == Surface.COLORIZED) {
+            int ct = this.currentTint == null ? 0 : ((Integer) this.currentTint.invoke(next, EMPTY_ARGS)).intValue();
+            if (ct == 0) {
+                if (stats != null) stats.restricted++;
+                return null;
+            }
+            rowTint = ct;
+        } else if (surfaceForRow != Surface.CALL && !surfaceForRow.usesShadeBackground()) {
+            if (stats != null) stats.other++;
+        }
+        if (stats != null) stats.common++;
+        View bgView = (View) this.background.get(next);
+        if (bgView == null) {
+            return null;
+        }
+        View smallTpl = null;
+        View largeTpl = null;
+        boolean isSummary = false;
+        boolean isChild = false;
+        if (existing != null && existing.bg == bgView && midQsAnim) {
+            smallTpl = existing.small;
+            largeTpl = existing.large;
+            isSummary = existing.cachedIsSummary;
+            isChild = existing.cachedIsChild;
+        } else {
+            isSummary = (Boolean) this.groupSummary.invoke(next, EMPTY_ARGS);
+            isChild = (Boolean) this.groupChild.invoke(next, EMPTY_ARGS);
+            Object priv = (surfaceForRow == Surface.STANDARD && !isSummary && !isChild)
+                    ? this.privateLayout.invoke(next, EMPTY_ARGS) : null;
+            if (priv != null) {
+                try {
+                    View cRoot = (View) this.contracted.invoke(priv, EMPTY_ARGS);
+                    View eRoot = (View) this.expanded.invoke(priv, EMPTY_ARGS);
+                    if (existing != null && existing.bg == bgView
+                            && existing.cachedTemplatesReady
+                            && existing.cachedContractedRoot == cRoot
+                            && existing.cachedExpandedRoot == eRoot) {
+                        smallTpl = existing.small;
+                        largeTpl = existing.large;
+                    } else {
+                        smallTpl = findTemplate(cRoot, true);
+                        largeTpl = findTemplate(eRoot, false);
+                        if (existing != null && existing.bg == bgView) {
+                            existing.cachedContractedRoot = cRoot;
+                            existing.cachedExpandedRoot = eRoot;
+                            existing.cachedTemplatesReady = true;
+                        }
+                    }
+                } catch (Exception eTpl) {
+                    this.problem = eTpl.toString();
+                }
+            }
+        }
+        if (existing != null && existing.bg != bgView) {
+            remove(existing);
+            this.rows.remove(next);
+            existing = null;
+        }
+        if (existing == null) {
+            existing = new Card(next, bgView);
+            this.rows.put(next, existing);
+            this.bgToCard.put(bgView, existing);
+            next.invalidate();
+        } else if (existing.wasRestricted && !isRestr) {
+            existing.wasRestricted = false;
+            if (next.willNotDraw()) {
+                next.setWillNotDraw(false);
+            }
+            next.invalidate();
+            bgView.invalidate();
+        }
+        existing.wasRestricted = isRestr;
+        existing.cachedIsSummary = isSummary;
+        existing.cachedIsChild = isChild;
+        existing.present = true;
+        existing.update(surfaceForRow, smallTpl, largeTpl, rowTint);
+        if (stats != null) {
+            if (smallTpl != null || largeTpl != null) stats.templates++;
+            for (Inset ins : existing.insets) {
+                if (ins.owned) stats.modified++;
+            }
+        }
+        return existing;
+    }
+
     void update(View view) {
-        Iterator<View> it;
-        int i;
-        View view2;
-        Object obj;
-        View view3;
-        View viewFindTemplate;
-        Card card;
-        Card card2;
-        Iterator<Inset> it2;
-        Object objInvoke;
         if (this.ready && this.enabled) {
             try {
                 if (this.shadeRoot != view.getRootView()) {
@@ -1205,113 +1308,21 @@ final class NotificationCards {
                 }
                 this.problem = "";
                 AospPanelsBridge.pruneHiddenSurfaceBlurs();
-                int i4 = 0, i5 = 0, i6 = 0, i7 = 0, i8 = 0, i9 = 0, i10 = 0;
+                int matched = 0, visible = 0;
+                this.rowStats.reset();
+                boolean midQsAnim = AospPanelsBridge.isMidQsExpansion();
                 for (View next : this.attached) {
                     if (!next.isAttachedToWindow() || next.getRootView() != this.shadeRoot) {
                         continue;
                     }
-                    i4++;
+                    matched++;
                     if (!next.isShown() || AospPanelsBridge.effectiveWindowAlpha(next) <= 0.01f) {
                         AospPanelsBridge.releaseCardBlur(next);
                         continue;
                     }
-                    i5++;
+                    visible++;
                     try {
-                        Card existing = this.rows.get(next);
-                        boolean isRestr = restricted(next);
-                        if (isRestr && !canTintBackground(next) && !isExpandedGroupSummaryForJoin(next)) {
-                            if (existing != null) {
-                                existing.wasRestricted = true;
-                            }
-                            i6++;
-                            continue;
-                        }
-                        Surface surfaceForRow = surfaceForRow(next, existing);
-                        this.seenSurfaces.add(surfaceForRow);
-                        int rowTint = this.color;
-                        if (surfaceForRow == Surface.COLORIZED) {
-                            int ct = this.currentTint == null ? 0 : ((Integer) this.currentTint.invoke(next, EMPTY_ARGS)).intValue();
-                            if (ct == 0) {
-                                i6++;
-                                continue;
-                            }
-                            rowTint = ct;
-                        } else if (surfaceForRow != Surface.CALL && !surfaceForRow.usesShadeBackground()) {
-                            i8++;
-                        }
-                        i7++;
-                        View bgView = (View) this.background.get(next);
-                        if (bgView == null) {
-                            continue;
-                        }
-                        View smallTpl = null;
-                        View largeTpl = null;
-                        boolean midQsAnim = AospPanelsBridge.isMidQsExpansion();
-                        boolean isSummary = false;
-                        boolean isChild = false;
-                        if (existing != null && existing.bg == bgView && midQsAnim) {
-                            smallTpl = existing.small;
-                            largeTpl = existing.large;
-                            isSummary = existing.cachedIsSummary;
-                            isChild = existing.cachedIsChild;
-                        } else {
-                            isSummary = ((Boolean) this.groupSummary.invoke(next, EMPTY_ARGS)).booleanValue();
-                            isChild = ((Boolean) this.groupChild.invoke(next, EMPTY_ARGS)).booleanValue();
-                            Object priv = (surfaceForRow == Surface.STANDARD && !isSummary && !isChild)
-                                    ? this.privateLayout.invoke(next, EMPTY_ARGS) : null;
-                            if (priv != null) {
-                                try {
-                                    View cRoot = (View) this.contracted.invoke(priv, EMPTY_ARGS);
-                                    View eRoot = (View) this.expanded.invoke(priv, EMPTY_ARGS);
-                                    if (existing != null && existing.bg == bgView
-                                            && existing.cachedTemplatesReady
-                                            && existing.cachedContractedRoot == cRoot
-                                            && existing.cachedExpandedRoot == eRoot) {
-                                        smallTpl = existing.small;
-                                        largeTpl = existing.large;
-                                    } else {
-                                        smallTpl = findTemplate(cRoot, true);
-                                        largeTpl = findTemplate(eRoot, false);
-                                        if (existing != null && existing.bg == bgView) {
-                                            existing.cachedContractedRoot = cRoot;
-                                            existing.cachedExpandedRoot = eRoot;
-                                            existing.cachedTemplatesReady = true;
-                                        }
-                                    }
-                                } catch (Exception eTpl) {
-                                    this.problem = eTpl.toString();
-                                }
-                            }
-                        }
-                        if (existing != null && existing.bg != bgView) {
-                            remove(existing);
-                            this.rows.remove(next);
-                            existing = null;
-                        }
-                        if (existing == null) {
-                            existing = new Card(next, bgView);
-                            this.rows.put(next, existing);
-                            this.bgToCard.put(bgView, existing);
-                            next.invalidate();
-                        } else if (existing.wasRestricted && !isRestr) {
-                            existing.wasRestricted = false;
-                            if (next.willNotDraw()) {
-                                next.setWillNotDraw(false);
-                            }
-                            next.invalidate();
-                            bgView.invalidate();
-                        }
-                        existing.wasRestricted = isRestr;
-                        existing.cachedIsSummary = isSummary;
-                        existing.cachedIsChild = isChild;
-                        existing.present = true;
-                        existing.update(surfaceForRow, smallTpl, largeTpl, rowTint);
-                        if (smallTpl != null || largeTpl != null) {
-                            i9++;
-                        }
-                        for (Inset ins : existing.insets) {
-                            if (ins.owned) i10++;
-                        }
+                        bindRow(next, this.rowStats, midQsAnim);
                     } catch (Exception eRow) {
                         this.problem = eRow.toString();
                     }
@@ -1325,14 +1336,14 @@ final class NotificationCards {
                     }
                 }
                 updateJoinedCorners();
-                this.matchedPeak = Math.max(this.matchedPeak, i4);
-                this.visiblePeak = Math.max(this.visiblePeak, i5);
+                this.matchedPeak = Math.max(this.matchedPeak, matched);
+                this.visiblePeak = Math.max(this.visiblePeak, visible);
                 this.lastCount = Math.max(this.lastCount, this.rows.size());
-                this.commonRows = Math.max(this.commonRows, i7);
-                this.restrictedRows = Math.max(this.restrictedRows, i6);
-                this.otherStyles = Math.max(this.otherStyles, i8);
-                this.lastTemplates = Math.max(this.lastTemplates, i9);
-                this.lastModified = Math.max(this.lastModified, i10);
+                this.commonRows = Math.max(this.commonRows, this.rowStats.common);
+                this.restrictedRows = Math.max(this.restrictedRows, this.rowStats.restricted);
+                this.otherStyles = Math.max(this.otherStyles, this.rowStats.other);
+                this.lastTemplates = Math.max(this.lastTemplates, this.rowStats.templates);
+                this.lastModified = Math.max(this.lastModified, this.rowStats.modified);
             } catch (RuntimeException e4) {
                 clear();
                 this.problem = e4.toString();
