@@ -290,8 +290,10 @@ final class ShadeLayout {
         int iIntValue = ((Integer) chain.proceed()).intValue();
         ShadeDecor shadeDecor = this.decor.get();
         if (shadeDecor != null && chain.getThisObject() == this.model.get()) {
-            // Header height derives from laid-out Views; reading Compose state here forced extra state reads
-            // during measure without consuming the value.
+            // Subscribe the composing spacer to post-layout changes, including split header reparenting.
+            if (this.headerSize != null && this.readHeaderSize != null) {
+                this.readHeaderSize.invoke(this.headerSize, Reflect.EMPTY_ARGS);
+            }
             boolean zSplitLayout = shadeDecor.splitLayout();
             if (this.measuringExpanded) {
                 // QuickSettingsElement puts this spacer inside verticalScroll, above the panel.

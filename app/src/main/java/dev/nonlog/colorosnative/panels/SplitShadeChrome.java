@@ -22,6 +22,8 @@ final class SplitShadeChrome {
     private View header;
     private boolean hidBattery;
     private boolean hidIcons;
+    private View carrierText;
+    private boolean hidCarrierText;
     private boolean hidPrivacyGroup;
     private View icons;
     private long retryAfter;
@@ -286,6 +288,7 @@ final class SplitShadeChrome {
                 if (viewNamed == null) {
                     return;
                 }
+                this.carrierText = named(viewNamed, "qs_carrier_text");
                 View viewNamed2 = named(viewNamed, "batteryRemainingIcon");
                 this.battery = viewNamed2;
                 View viewNamed3 = viewNamed2 == null ? named(this.header, "shade_header_system_icons") : null;
@@ -294,6 +297,7 @@ final class SplitShadeChrome {
                     this.icons = named(this.header, "statusIcons");
                 }
             }
+            this.hidCarrierText = suppress(this.carrierText, this.hidCarrierText);
             this.hidIcons = suppress(this.icons, this.hidIcons);
             this.hidBattery = suppress(this.battery, this.hidBattery);
         }
@@ -335,6 +339,11 @@ final class SplitShadeChrome {
         if (this.hidBattery && (view = this.battery) != null && view.getVisibility() == 4) {
             this.battery.setVisibility(0);
         }
+        if (this.hidCarrierText && this.carrierText != null && this.carrierText.getVisibility() == View.INVISIBLE) {
+            this.carrierText.setVisibility(View.VISIBLE);
+        }
+        this.hidCarrierText = false;
+        this.carrierText = null;
         syncPrivacy(false);
         this.header = null;
         this.battery = null;
