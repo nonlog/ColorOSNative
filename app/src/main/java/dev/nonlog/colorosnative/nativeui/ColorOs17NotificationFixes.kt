@@ -2405,6 +2405,21 @@ internal object ColorOs17NotificationFixes {
                         it.parameterTypes[0] == Int::class.javaPrimitiveType
                 }
                 val getClipBottomMethod = expandableViewClass?.let { cachedPublicMethod(it, "getClipBottomAmount", 0) }
+                val rowActualHeight = expandableViewClass?.let { cachedPublicMethod(it, "getActualHeight", 0) }
+
+                fun hideShelfRow(row: View, height: Int, targetHidden: Boolean) {
+                    val wasFaded = shelfFadedSliverRows.put(row, true) == true
+                    val wasTransparent = row.alpha == 0f
+                    if (!wasTransparent) row.alpha = 0f
+                    if (height <= 0 || setClipBottomMethod == null) return
+                    // A repeated nonzero clip traverses the entire group on ColorOS. Only skip it
+                    // while both the live and target positions remain fully behind the shelf.
+                    if (wasFaded && wasTransparent && targetHidden) {
+                        val current = runCatching { getClipBottomMethod?.invoke(row) }.getOrNull()
+                        if (current == height) return
+                    }
+                    runCatching { setClipBottomMethod.invoke(row, height) }
+                }
                 val viewStateClass = Reflect.findClassIfExists(
                     "com.android.systemui.statusbar.notification.stack.ViewState",
                     loader
@@ -4128,7 +4143,8 @@ internal object ColorOs17NotificationFixes {
                                             val rY = (rvs?.let { runCatching { vsYField?.getFloat(it) }.getOrNull() }) ?: row.translationY
                                             val rH = ((rvs?.let { runCatching { vsHeightField?.getInt(it) }.getOrNull() }) ?: row.height).coerceAtLeast(0)
                                             val liveY = row.translationY
-                                            val liveH = ((runCatching { (cachedPublicMethod(row.javaClass, "getActualHeight", 0)?.invoke(row) as? Number)?.toInt() }.getOrNull()) ?: rH).coerceAtLeast(0)
+                                            val liveH = (runCatching { (rowActualHeight?.invoke(row) as? Number)?.toInt() }
+                                                .getOrNull() ?: rH).coerceAtLeast(0)
                                             if (rY >= suppressCutoff) {
                                                 if (rvs != null) {
                                                     runCatching { vsHiddenField?.setBoolean(rvs, true) }
@@ -4146,11 +4162,7 @@ internal object ColorOs17NotificationFixes {
                                                 }
                                             }
                                             if (liveY >= suppressCutoff) {
-                                                shelfFadedSliverRows[row] = true
-                                                if (row.alpha != 0f) row.alpha = 0f
-                                                if (setClipBottomMethod != null && liveH > 0) {
-                                                    runCatching { setClipBottomMethod.invoke(row, liveH) }
-                                                }
+                                                hideShelfRow(row, liveH, rY >= suppressCutoff)
                                             } else {
                                                 if (shelfFadedSliverRows.remove(row) == true) {
                                                     val restoreAlpha = if (shadeExp >= 0.98f) 1f else shelfFade.coerceAtLeast(0.01f)
@@ -4793,24 +4805,25 @@ internal object ColorOs17NotificationFixes {
                                                     val rY = (rvs?.let { vsYField?.getFloat(it) } ?: rowChild.translationY)
                                                     val rH = ((rvs?.let { vsHeightField?.getInt(it) } ?: rowChild.height)).coerceAtLeast(0)
                                                     val liveY = rowChild.translationY
-                                                    val liveH = ((runCatching { (cachedPublicMethod(rowChild.javaClass, "getActualHeight", 0)?.invoke(rowChild) as? Number)?.toInt() }.getOrNull()) ?: rH).coerceAtLeast(0)
-                                                    val dismissed = runCatching {
+                                                    val liveH = (runCatching { (rowActualHeight?.invoke(rowChild) as? Number)?.toInt() }
+                                                        .getOrNull() ?: rH).coerceAtLeast(0)
+                                                    val restoring = rY < suppressCutoff || liveY < suppressCutoff
+                                                    val dismissed = restoring && runCatching {
                                                         findFieldInHierarchy(rowChild.javaClass, "mDismissed")?.getBoolean(rowChild) == true
                                                     }.getOrDefault(false)
-                                                    val removed = runCatching {
+                                                    val removed = restoring && runCatching {
                                                         findFieldInHierarchy(rowChild.javaClass, "mRemoved")?.getBoolean(rowChild) == true
                                                     }.getOrDefault(false)
                                                     val restoreAlpha = if (shadeExp >= 0.98f) 1f else shelfFade
-                                                    val rvsInShelf = rvs?.let { runCatching { vsInShelfField?.getBoolean(it) == true }.getOrDefault(false) } ?: false
-                                                    val rowInShelf = runCatching { rowInShelfField?.getBoolean(rowChild) == true }.getOrDefault(false)
-                                                    val hadShelfFlag = shelfFadedSliverRows.containsKey(rowChild)
+                                                    val rvsInShelf = restoring && rvs != null && runCatching { vsInShelfField?.getBoolean(rvs) == true }.getOrDefault(false)
+                                                    val rowInShelf = restoring && runCatching { rowInShelfField?.getBoolean(rowChild) == true }.getOrDefault(false)
                                                     if (rY >= suppressCutoff) {
                                                         if (rvs != null) {
                                                             vsHiddenField?.setBoolean(rvs, true)
                                                             setViewStateAlpha(rvs, 0f)
                                                         }
                                                     } else {
-                                                        if (!dismissed && !removed && (hadShelfFlag || rvsInShelf || rowInShelf)) {
+                                                        if (!dismissed && !removed && (shelfFadedSliverRows.containsKey(rowChild) || rvsInShelf || rowInShelf)) {
                                                             if (rowInShelf) runCatching { rowInShelfField?.setBoolean(rowChild, false) }
                                                             if (rvs != null) {
                                                                 runCatching { vsInShelfField?.setBoolean(rvs, false) }
@@ -4826,11 +4839,7 @@ internal object ColorOs17NotificationFixes {
                                                         }
                                                     }
                                                     if (liveY >= suppressCutoff) {
-                                                        shelfFadedSliverRows[rowChild] = true
-                                                        if (rowChild.alpha != 0f) rowChild.alpha = 0f
-                                                        if (setClipBottomMethod != null && liveH > 0) {
-                                                            runCatching { setClipBottomMethod.invoke(rowChild, liveH) }
-                                                        }
+                                                        hideShelfRow(rowChild, liveH, rY >= suppressCutoff)
                                                     } else {
                                                         val wasFadedByUs = shelfFadedSliverRows.remove(rowChild) == true
                                                         if (!dismissed && !removed && (wasFadedByUs || rvsInShelf || rowInShelf)) {
@@ -6136,6 +6145,8 @@ internal object ColorOs17NotificationFixes {
                         ?: (runCatching { nccContainingField?.get(container) as? View }.getOrNull())
                         ?: (getObjectFieldInHierarchy(container, "mContainingNotification") as? View)
                         ?: return
+                    val attached = nccAttachedFieldForClip?.get(container) as? List<*> ?: return
+                    if (attached.isEmpty()) return
                     if (isHeadsUpRow(sumRow)) return
                     if (!reflowChecked && isExpandedGroupDismissReflow(sumRow, container)) return
                     val sumAh = (runCatching {
@@ -6149,7 +6160,6 @@ internal object ColorOs17NotificationFixes {
                     val isExp = runCatching { nccExpandedField?.getBoolean(container) == true }.getOrDefault(false)
                     val isCollapsingCards = AospPanelsBridge.isGroupCollapsingWithCards(sumRow)
                     val isPendingExpand = pendingExpandedSurfaceHandoff[container] == true || AospPanelsBridge.isGroupPendingExpandedHandoff(sumRow)
-                    val attached = nccAttachedFieldForClip?.get(container) as? List<*> ?: return
                     if (!isExp && isCollapsingCards) {
                         var activeCount = 0
                         var firstActiveAh = 0
