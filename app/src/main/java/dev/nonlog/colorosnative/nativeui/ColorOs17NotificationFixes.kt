@@ -6190,19 +6190,32 @@ internal object ColorOs17NotificationFixes {
                     }
                     val gapPx = dp(container, 2f)
                     val clipSiblings = isExp || isCollapsingCards
-                    // Keep child 0 top unclipped as it glides 50 -> 44dp; only clip overlapping lower siblings.
-                    var prevMinTop = 0f
+                    // When the expanded/collapsing 48dp group header card is visible, clip child 0 below
+                    // headerBottom + gapPx so translucent child 0 never overlaps the header card (white stripe).
+                    val hdrBottom = if (clipSiblings) {
+                        val hdr = (runCatching { nccGroupHeaderField?.get(container) as? View }.getOrNull())
+                        if (hdr != null && hdr.visibility == View.VISIBLE && hdr.alpha > 0.05f) {
+                            val maxHdrH = dp(container, 48f)
+                            val h = (hdr.bottom - hdr.top).coerceIn(0, maxHdrH)
+                            (if (h > 0) h else maxHdrH) + gapPx
+                        } else 0
+                    } else 0
+                    var prevMinTop = hdrBottom.toFloat()
                     var collapsedSlotIdx = 0
                     for (c in attached) {
                         val ch = c as? View ?: continue
                         if (ch.visibility == View.GONE || isGroupChildRemovedOrDismissedFlag(ch)) continue
                         val curCollapsedSlot = collapsedSlotIdx++
+                        val chY = ch.translationY
+                        val fullyClipped = chY >= availH - 1f
+                        // Collapsed non-preview children already invisible & below availH need no per-frame reflection.
+                        if (!clipSiblings && curCollapsedSlot >= 2 && fullyClipped && ch.visibility == View.INVISIBLE) {
+                            continue
+                        }
                         val chAh = ((runCatching {
                             (rowGetActualHeightMethod?.invoke(ch) as? Number)?.toInt()
                         }.getOrNull()) ?: ch.height).coerceAtLeast(0)
                         val chFullH = maxOf(chAh, ch.height).coerceAtLeast(1)
-                        val chY = ch.translationY
-                        val fullyClipped = chY >= availH - 1f
                         // Stable collapsed previews need swipe state only when changing alpha or visibility.
                         val checkSwipe = clipSiblings || (if (fullyClipped) curCollapsedSlot >= 2 && ch.visibility == View.VISIBLE
                             else curCollapsedSlot < 2 && ch.alpha < 0.99f)
