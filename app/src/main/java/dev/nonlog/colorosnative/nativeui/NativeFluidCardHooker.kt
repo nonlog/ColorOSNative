@@ -74,7 +74,9 @@ internal object NativeFluidCardHooker {
         if (!AospPanelsBridge.isNotificationCardsEnabled() || content === host || content !is ViewGroup) return false
         if (content.childCount == 0) return false
         val media = content.findViewWithRole("MediaPlayerCardPageRootView") != null
-        val modular = content.findViewWithRole("ModularCenterCommonLayout") != null
+        val controls = content.findViewWithRole("MultiButtonsType1Layout")
+        val split = controls != null && content.findViewWithRole("MirrorSplitLayout") != null
+        val modular = split || content.findViewWithRole("ModularCenterCommonLayout") != null
         val page = content.findViewWithRole("PageBackgroundView")
         if (!media && !modular && page == null) return false
         val res = host.resources
@@ -97,6 +99,14 @@ internal object NativeFluidCardHooker {
         content.outlineProvider = ViewOutlineProvider.BACKGROUND
         content.clipToOutline = true
         page?.alpha = 0f
+        if (split && controls != null) {
+            // Use a tonal action well, keeping each original button's enabled state,
+            // microphone status, touch target and stop/abort semantics intact.
+            controls.background = GradientDrawable().apply {
+                cornerRadius = 21f * unit
+                setColor(context.getColor(android.R.color.system_neutral2_800))
+            }
+        }
         fun style(v: View, inherited: String) {
             val id = if (v.id ushr 24 != 0 && v.id != View.NO_ID) {
                 runCatching { v.resources.getResourceEntryName(v.id) }.getOrDefault("")
@@ -112,7 +122,11 @@ internal object NativeFluidCardHooker {
                     }
                     "content_primary", "content_secondary", "content_text_a", "content_text_b", "tv_time", "tv_duration" -> v.setTextColor(secondary)
                     else -> if (modular && v.javaClass.simpleName == "SimpleMarqueeView") {
-                        v.setTextColor(if (v.textSize >= 15 * unit) primary else secondary)
+                        v.setTextColor(if (split || v.textSize >= 15 * unit) primary else secondary)
+                        if (split) {
+                            v.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                            v.fontFeatureSettings = "tnum"
+                        }
                     }
                 }
             }
@@ -120,7 +134,7 @@ internal object NativeFluidCardHooker {
             if (v is ViewGroup) for (i in 0 until v.childCount) style(v.getChildAt(i), role)
         }
         style(content, "")
-        HookLog.i(TAG, "Styled ${if (media) "media" else if (modular) "modular" else "activity"} on ${host.javaClass.simpleName}")
+        HookLog.i(TAG, "Styled ${if (media) "media" else if (split) "multi-action" else if (modular) "modular" else "activity"} on ${host.javaClass.simpleName}")
         return true
     }
 
