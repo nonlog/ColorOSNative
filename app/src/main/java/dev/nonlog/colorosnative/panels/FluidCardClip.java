@@ -111,7 +111,7 @@ final class FluidCardClip {
 
     void invalidateIfRow(View view) {
         Class<?> cls = this.rowType;
-        if (cls == null || !cls.isInstance(view)) {
+        if (cls == null || !cls.isInstance(view) || this.clipped.contains(view)) {
             return;
         }
         view.invalidate();

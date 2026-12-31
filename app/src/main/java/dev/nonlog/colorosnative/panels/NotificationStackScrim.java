@@ -57,15 +57,15 @@ final class NotificationStackScrim {
     private boolean ownScrollYResolved;
     private Field nsslTopPaddingField;
     private boolean nsslTopPaddingResolved;
-    private final java.util.WeakHashMap<Class<?>, ClipTopAccessor> clipTopAccessorCache = new java.util.WeakHashMap<>();
-    private static final class ClipTopAccessor {
-        final Method method;
-        final Field field;
-
-        ClipTopAccessor(Method method, Field field) {
-            this.method = method;
-            this.field = field;
+    private final java.util.WeakHashMap<Class<?>, Method> actualHeightMethodCache = new java.util.WeakHashMap<>();
+    private static final Method NO_ACTUAL_HEIGHT_METHOD;
+    static {
+        Method sentinel = null;
+        try {
+            sentinel = Object.class.getMethod("hashCode");
+        } catch (NoSuchMethodException ignored) {
         }
+        NO_ACTUAL_HEIGHT_METHOD = sentinel;
     }
     private Field nsslPinnedField;
     private Field nsslHeadsUpAwayField;
@@ -623,11 +623,9 @@ final class NotificationStackScrim {
                 }
             } catch (Throwable ignoredPad) {
             }
-            // Shelf updates reset and reapply each row's clipTopAmount. Once scrolled,
-            // follow the viewport, even when a partially clipped row or a header redraws.
-            if (stackScrollY > 0) {
-                return Math.max(currentTop, stackWinTop + nsslTopPad - stackScrollY);
-            }
+            int viewportTop = nsslTopPad > 0
+                    ? Math.max(currentTop, stackWinTop + nsslTopPad - stackScrollY)
+                    : currentTop;
             int minVisTop = Integer.MAX_VALUE;
             boolean firstIsHeader = false;
             int sCount = stackGroup.getChildCount();
@@ -638,11 +636,6 @@ final class NotificationStackScrim {
                 }
                 int childHeight = child.getHeight();
                 if (childHeight <= 0) {
-                    continue;
-                }
-                int childScreenTop = stackWinTop + Math.round(child.getY());
-                int visBottom = childScreenTop + childHeight;
-                if (visBottom <= stackWinTop + 10) {
                     continue;
                 }
                 Class<?> childCls = child.getClass();
@@ -667,58 +660,54 @@ final class NotificationStackScrim {
                 if (kind == 0) {
                     continue;
                 }
-                int clipTop = readClipTopAmount(child, childCls);
-                if (clipTop >= childHeight - 4) {
+                int effectiveHeight = readEffectiveHeight(child, childCls, childHeight);
+                if (effectiveHeight <= 0) {
                     continue;
                 }
-                int visTop = childScreenTop + clipTop;
-                if (visTop < minVisTop) {
-                    minVisTop = visTop;
+                int childScreenTop = stackWinTop + Math.round(child.getY());
+                int visBottom = childScreenTop + effectiveHeight;
+                if (visBottom <= viewportTop + 4) {
+                    continue;
+                }
+                if (childScreenTop < minVisTop) {
+                    minVisTop = childScreenTop;
                     firstIsHeader = kind == 2;
                 }
             }
             int trayInsetPx = Math.round((firstIsHeader ? 8.0f : 16.0f) * density);
-            int baseTrayTop = nsslTopPad > 0 ? Math.max(currentTop, stackWinTop + nsslTopPad) : currentTop;
-            return minVisTop == Integer.MAX_VALUE ? baseTrayTop : Math.max(baseTrayTop, minVisTop - trayInsetPx);
+            return minVisTop == Integer.MAX_VALUE ? viewportTop : Math.max(viewportTop, minVisTop - trayInsetPx);
         } catch (Throwable ignored) {
         }
         return currentTop;
     }
 
-    private int readClipTopAmount(View child, Class<?> childCls) {
-        ClipTopAccessor accessor;
-        synchronized (this.clipTopAccessorCache) {
-            accessor = this.clipTopAccessorCache.get(childCls);
-            if (accessor == null) {
-                Method m = null;
-                Field f = null;
-                for (Class<?> curCls = childCls; curCls != null && curCls != View.class; curCls = curCls.getSuperclass()) {
-                    try {
-                        m = curCls.getDeclaredMethod("getClipTopAmount");
-                        m.setAccessible(true);
-                        break;
-                    } catch (NoSuchMethodException ignoredStep) {
-                    }
+    private int readEffectiveHeight(View child, Class<?> childCls, int layoutHeight) {
+        Method m;
+        synchronized (this.actualHeightMethodCache) {
+            m = this.actualHeightMethodCache.get(childCls);
+            if (m == null) {
+                try {
+                    m = childCls.getMethod("getActualHeight");
+                } catch (NoSuchMethodException ignoredPublic) {
+                    m = NO_ACTUAL_HEIGHT_METHOD;
                 }
-                if (m == null) {
-                    try {
-                        m = childCls.getMethod("getClipTopAmount");
-                    } catch (NoSuchMethodException ignoredPublic) {
-                    }
-                }
-                accessor = new ClipTopAccessor(m, f);
-                this.clipTopAccessorCache.put(childCls, accessor);
+                this.actualHeightMethodCache.put(childCls, m);
             }
         }
-        if (accessor.method == null) {
-            return 0;
+        if (m == NO_ACTUAL_HEIGHT_METHOD || m == null) {
+            return layoutHeight;
         }
         try {
-            Object cv = accessor.method.invoke(child, Reflect.EMPTY_ARGS);
-            return cv instanceof Number ? Math.max(0, ((Number) cv).intValue()) : 0;
-        } catch (Throwable ignoredClip) {
-            return 0;
+            Object v = m.invoke(child, Reflect.EMPTY_ARGS);
+            if (v instanceof Number) {
+                int ah = ((Number) v).intValue();
+                if (ah > 0) {
+                    return Math.min(layoutHeight, ah);
+                }
+            }
+        } catch (Throwable ignoredAh) {
         }
+        return layoutHeight;
     }
 
     private static float topRadius(WindowInsets windowInsets, boolean z, float f) {

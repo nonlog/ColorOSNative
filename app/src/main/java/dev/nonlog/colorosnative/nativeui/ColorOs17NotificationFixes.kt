@@ -6326,6 +6326,7 @@ internal object ColorOs17NotificationFixes {
                 }
                 if (!isExpandedGroupDismissReflow(summaryRow, container)) {
                     runCatching { cachedPublicMethod(container.javaClass, "updateChildrenClipping", 0)?.invoke(container) }
+                    enforceGroupChildrenBottomClip(container, summaryRow, reflowChecked = true)
                 }
                 syncExpandedGroupHeaderCardSurface(container)
                 if (summaryRow != null) {
@@ -6438,17 +6439,10 @@ internal object ColorOs17NotificationFixes {
                                 firstEligibleChild = childRow
                             }
                         }
-                        // Atomic surface handoff (Invariant B2.1): keep SINGLELINE + unified summaryRow
-                        // until child visible height reaches >= 48dp so children never stack as black ghost text.
-                        val readyChild = firstEligibleChild
-                        if (readyChild != null && isChildSurfaceGeometryReady(readyChild)) {
-                            commitExpandedGroupSurfaces(container, summaryRow, attached, groupHeaderView)
-                        } else {
-                            pendingExpandedSurfaceHandoff[container] = true
-                            AospPanelsBridge.setGroupPendingExpandedHandoff(summaryRow, true)
-                            syncExpandedGroupHeaderCardSurface(container)
-                            enforceGroupChildrenBottomClip(container, summaryRow)
-                        }
+                        // Hand off immediately to individual opaque child cards + header card so
+                        // expanding never stretches a blank collapsed summary card for 250-320ms.
+                        // enforceGroupChildrenBottomClip clips lower children until availH reveals them.
+                        commitExpandedGroupSurfaces(container, summaryRow, attached, groupHeaderView)
                     } else {
                         pendingExpandedSurfaceHandoff.remove(container)
                         AospPanelsBridge.setGroupPendingExpandedHandoff(summaryRow, false)
@@ -8716,6 +8710,19 @@ internal object ColorOs17NotificationFixes {
                             }
                         } else {
                             if (activeNonDismissed >= 2) {
+                                val sumAhNow = if (summaryRow != null) {
+                                    (runCatching { (cachedPublicMethod(summaryRow.javaClass, "getActualHeight", 0)?.invoke(summaryRow) as? Number)?.toInt() }.getOrNull()) ?: summaryRow.height
+                                } else 0
+                                val collapsedHNow = (runCatching {
+                                    (cachedPublicMethod(container.javaClass, "getCollapsedHeight", 0)?.invoke(container) as? Number)?.toInt()
+                                }.getOrNull()) ?: 0
+                                if (AospPanelsBridge.isGroupCollapsingWithCards(summaryRow) &&
+                                    collapsedHNow > 0 &&
+                                    sumAhNow > collapsedHNow + dp(container, 12f)
+                                ) {
+                                    // Height collapse animation is still running; let setActualHeight / clip finalize at collapsedH.
+                                    return@runCatching
+                                }
                                 groupCollapseSurfaceFinalizer?.invoke(container)
                             } else {
                                 if (summaryRow != null) {
