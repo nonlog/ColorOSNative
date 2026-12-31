@@ -24,6 +24,7 @@ internal object NativeLiveUpdateHooker {
     private const val BASE = "com.oplus.systemui.statusbar."
 
     fun hook(loader: ClassLoader) {
+        NativeFluidCardHooker.install(loader)
         runCatching { Session(loader).install() }
             .onFailure { HookLog.w(TAG, "Native Live Update routing unavailable; retaining stock", it) }
     }
@@ -97,6 +98,7 @@ internal object NativeLiveUpdateHooker {
         private fun active() = ready && ModuleRuntime.getBool(PrefKeys.NATIVE_LIVE_UPDATE, false)
         private fun cosFallback() = ModuleRuntime.getBool(PrefKeys.NATIVE_LIVE_UPDATE_COS_FALLBACK, true)
         private fun suppressCosContainer() = active() && (!cosFallback() || nativeChipActive)
+
 
         private fun schedule() {
             main.removeCallbacks(refresh)

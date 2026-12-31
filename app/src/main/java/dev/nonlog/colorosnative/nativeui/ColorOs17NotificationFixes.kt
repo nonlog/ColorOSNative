@@ -6187,16 +6187,10 @@ internal object ColorOs17NotificationFixes {
                     val isPendingExpand = pendingExpandedSurfaceHandoff[container] == true || AospPanelsBridge.isGroupPendingExpandedHandoff(sumRow)
                     if (!isExp && isCollapsingCards) {
                         var activeCount = 0
-                        var firstActiveAh = 0
                         for (c in attached) {
                             val ch = c as? View ?: continue
                             if (!isGroupChildRemovedOrDismissedFlag(ch)) {
                                 activeCount++
-                                if (firstActiveAh == 0) {
-                                    firstActiveAh = ((runCatching {
-                                        (rowGetActualHeightMethod?.invoke(ch) as? Number)?.toInt()
-                                    }.getOrNull()) ?: ch.height).coerceAtLeast(0)
-                                }
                             }
                         }
                         val collapsedH = (runCatching {
@@ -6214,9 +6208,8 @@ internal object ColorOs17NotificationFixes {
                     val hdrBottom = if (clipSiblings) {
                         val hdr = (runCatching { nccGroupHeaderField?.get(container) as? View }.getOrNull())
                         if (hdr != null && hdr.visibility == View.VISIBLE && hdr.alpha > 0.05f) {
-                            val maxHdrH = dp(container, 48f)
-                            val h = (hdr.bottom - hdr.top).coerceIn(0, maxHdrH)
-                            (if (h > 0) h else maxHdrH) + gapPx
+                            val h = hdr.height.takeIf { it > 0 } ?: dp(container, 48f)
+                            kotlin.math.ceil(hdr.y + h).toInt() + gapPx
                         } else 0
                     } else 0
                     var prevMinTop = hdrBottom.toFloat()
@@ -6225,7 +6218,7 @@ internal object ColorOs17NotificationFixes {
                         val ch = c as? View ?: continue
                         if (ch.visibility == View.GONE || isGroupChildRemovedOrDismissedFlag(ch)) continue
                         val curCollapsedSlot = collapsedSlotIdx++
-                        val chY = ch.translationY
+                        val chY = ch.y
                         val fullyClipped = chY >= availH - 1f
                         // Collapsed non-preview children already invisible & below availH need no per-frame reflection.
                         if (!clipSiblings && curCollapsedSlot >= 2 && fullyClipped && ch.visibility == View.INVISIBLE) {
@@ -6457,23 +6450,11 @@ internal object ColorOs17NotificationFixes {
                     if (nowExpanded) {
                         AospPanelsBridge.setGroupCollapsingWithCards(summaryRow, false)
                         if (summaryRow != null) dismissReflowActive.remove(summaryRow)
-                        val totalChildren = attached?.size ?: 0
-                        if (groupHeaderView != null) {
-                            groupHeaderView.translationZ = (totalChildren + 1) * 0.01f
-                        }
-                        var firstEligibleChild: View? = null
-                        attached?.forEachIndexed { idx, c ->
-                            val childRow = c as? View ?: return@forEachIndexed
+                        attached?.forEach { c ->
+                            val childRow = c as? View ?: return@forEach
                             AospPanelsBridge.clearRowTouchAndRipple(childRow)
                             invalidateRowResetPassCache(childRow)
-                            childRow.translationZ = (totalChildren - idx).coerceAtLeast(1) * 0.01f
-                            if (firstEligibleChild == null && !isGroupChildRemovedOrDismissedFlag(childRow)) {
-                                firstEligibleChild = childRow
-                            }
                         }
-                        // Hand off immediately to individual opaque child cards + header card so
-                        // expanding never stretches a blank collapsed summary card for 250-320ms.
-                        // enforceGroupChildrenBottomClip clips lower children until availH reveals them.
                         commitExpandedGroupSurfaces(container, summaryRow, attached, groupHeaderView)
                     } else {
                         pendingExpandedSurfaceHandoff.remove(container)
@@ -6557,6 +6538,44 @@ internal object ColorOs17NotificationFixes {
                         }
                     }
                 }
+            }
+
+            // The ROM disables clipChildren and can union a child's expanded rect into
+            // mChildClipPath. Constrain that pass in parent coordinates so cached child
+            // display lists (including text and blur) cannot spill into the next row.
+            nccClass?.declaredMethods?.firstOrNull {
+                it.name == "drawChild" && it.parameterCount == 3 && it.parameterTypes[0] == Canvas::class.java
+            }?.let { drawChild ->
+                ModuleRuntime.hookFast("panels:group-live-bounds", drawChild, XposedInterface.Hooker { chain ->
+                    val child = chain.getArg(1) as? View ?: return@Hooker chain.proceed()
+                    if (!rowClass.isInstance(child) || !AospPanelsBridge.isNotificationCardsEnabled()) {
+                        return@Hooker chain.proceed()
+                    }
+                    val container = chain.thisObject as View
+                    val summary = nccContainingField?.get(container) as? View ?: return@Hooker chain.proceed()
+                    if (nccExpandedField?.getBoolean(container) != true && !AospPanelsBridge.isGroupCollapsingWithCards(summary)) {
+                        return@Hooker chain.proceed()
+                    }
+                    if (isHeadsUpRow(summary) || AospPanelsBridge.isRowHorizMoving(child) ||
+                        AospPanelsBridge.shouldForceSwipedOuterCorners(child) || isGroupChildRemovedOrDismissedFlag(child)
+                    ) return@Hooker chain.proceed()
+                    val height = (rowGetActualHeightMethod?.invoke(summary) as? Int) ?: return@Hooker chain.proceed()
+                    val childHeight = (rowGetActualHeightMethod?.invoke(child) as? Int) ?: return@Hooker chain.proceed()
+                    val bottom = height - (nccClipBottomFieldForClip?.getInt(container) ?: 0) - container.y
+                    val top = child.y + ((rowGetClipTop?.invoke(child) as? Int) ?: 0)
+                    val end = minOf(bottom, child.y + childHeight)
+                    if (end <= top) return@Hooker false
+                    if (top <= child.y && end >= child.y + child.height) return@Hooker chain.proceed()
+                    val canvas = chain.getArg(0) as Canvas
+                    val saved = canvas.save()
+                    try {
+                        if (canvas.clipRect(-container.width.toFloat(), top, 2f * container.width, end)) {
+                            chain.proceed()
+                        } else false
+                    } finally {
+                        canvas.restoreToCount(saved)
+                    }
+                })
             }
 
             listOfNotNull(
@@ -10269,10 +10288,6 @@ internal object ColorOs17NotificationFixes {
             val roundnessField = ctrlClass.getDeclaredField("mNotificationRoundnessManager").apply { isAccessible = true }
             val loggerField = ctrlClass.getDeclaredField("mLogger").apply { isAccessible = true }
 
-            val msdlImplClass = Reflect.findClassIfExists(
-                "com.google.android.msdl.domain.MSDLPlayerImpl",
-                loader
-            )
             val msdlPlayerFieldOnMag = runCatching {
                 magImplClass.getDeclaredField("msdlPlayer").apply { isAccessible = true }
             }.getOrNull()
@@ -10282,166 +10297,44 @@ internal object ColorOs17NotificationFixes {
                     .setUsage(VibrationAttributes.USAGE_TOUCH)
                     .build()
             }.getOrNull()
-            val touchPipelinedAttrs = runCatching {
-                VibrationAttributes.Builder()
-                    .setUsage(VibrationAttributes.USAGE_TOUCH)
-                    .setFlags(8, 8) // VibrationAttributes.FLAG_PIPELINED_EFFECT
-                    .build()
-            }.getOrNull() ?: touchImmediateAttrs
 
-            var cachedVibCapsFor: Vibrator? = null
-            var cachedSupportsClick = false
-            var cachedSupportsLowTick = false
-            var cachedSupportsTick = false
-            var cachedHasAmpCtrl = false
-            var cachedPropsCls: Class<*>? = null
-            var cachedScaleField: Field? = null
-            var cachedScaleGetter: Method? = null
-            var cachedAttrsGetter: Method? = null
-            var lastContinuousVibMs = 0L
-
-            fun ensureVibCaps(v: Vibrator) {
-                if (v === cachedVibCapsFor) return
-                cachedSupportsClick = Build.VERSION.SDK_INT >= 30 && runCatching {
-                    v.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_CLICK)
-                }.getOrDefault(false)
-                cachedSupportsLowTick = Build.VERSION.SDK_INT >= 31 && runCatching {
-                    v.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_LOW_TICK)
-                }.getOrDefault(false)
-                cachedSupportsTick = Build.VERSION.SDK_INT >= 30 && runCatching {
-                    v.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_TICK)
-                }.getOrDefault(false)
-                cachedHasAmpCtrl = runCatching { v.hasAmplitudeControl() }.getOrDefault(false)
-                cachedVibCapsFor = v
-            }
-
-            fun readRawScale(props: Any?): Float {
-                if (props == null) return 0f
-                val cls = props.javaClass
-                if (cls !== cachedPropsCls) {
-                    cachedScaleField = findFieldInHierarchy(cls, "scale")
-                    cachedScaleGetter = cls.methods.firstOrNull { it.name == "getScale" && it.parameterCount == 0 }
-                        ?.apply { isAccessible = true }
-                    cachedAttrsGetter = cls.methods.firstOrNull { it.name == "getVibrationAttributes" && it.parameterCount == 0 }
-                        ?.apply { isAccessible = true }
-                    cachedPropsCls = cls
-                }
-                cachedScaleField?.let { f -> runCatching { return f.getFloat(props) } }
-                cachedScaleGetter?.let { m -> runCatching { (m.invoke(props) as? Number)?.toFloat()?.let { return it } } }
-                return 0f
-            }
-
-            fun readVibAttrs(props: Any?, fallback: VibrationAttributes?): VibrationAttributes? {
-                if (props != null) {
-                    cachedAttrsGetter?.let { m ->
-                        runCatching { (m.invoke(props) as? VibrationAttributes)?.let { return it } }
+            // Only this manager's player is wrapped. A held drag should be silent; keep the
+            // physical click when the row crosses the detach or reattach threshold.
+            fun createMsdlProxy(ctx: Context): Any {
+                val vibrator = ctx.getSystemService(Vibrator::class.java)
+                val click by lazy(LazyThreadSafetyMode.NONE) {
+                    if (vibrator?.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_CLICK) == true) {
+                        VibrationEffect.startComposition()
+                            .addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, 0.72f)
+                            .compose()
+                    } else {
+                        VibrationEffect.createPredefined(VibrationEffect.EFFECT_CLICK)
                     }
                 }
-                return fallback
-            }
-
-            fun dispatchVibrate(v: Vibrator, eff: VibrationEffect, attrs: VibrationAttributes?) {
-                if (attrs != null && Build.VERSION.SDK_INT >= 33) {
-                    v.vibrate(eff, attrs)
-                } else {
-                    v.vibrate(eff)
-                }
-            }
-
-            fun playMagneticTokenHaptic(vibrator: Vibrator?, tokenName: String, props: Any?): Boolean {
-                if (vibrator == null || !AospPanelsBridge.isNotificationCardsEnabled()) return false
-                return when (tokenName) {
-                    "SWIPE_THRESHOLD_INDICATOR" -> {
-                        runCatching {
-                            ensureVibCaps(vibrator)
-                            // Guard 42ms after detach/re-attach click so the 35ms CLICK completes crisply
-                            // before continuous magnetic ticks resume on the next VSync after <56dp re-adsorption.
-                            lastContinuousVibMs = SystemClock.uptimeMillis()
-                            val eff = if (cachedSupportsClick) {
-                                VibrationEffect.startComposition()
-                                    .addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, 0.72f)
-                                    .compose()
-                            } else {
-                                VibrationEffect.createPredefined(VibrationEffect.EFFECT_CLICK)
-                            }
-                            dispatchVibrate(vibrator, eff, touchImmediateAttrs)
-                        }
-                        true
-                    }
-                    "DRAG_INDICATOR_CONTINUOUS" -> {
-                        runCatching {
-                            ensureVibCaps(vibrator)
-                            val rawScale = readRawScale(props)
-                            // Dismissible notifications span rawScale = 0.0002f..0.0609f across 0..72dp
-                            // (and up to ~0.16f on non-dismissible rubber-band rows), matching marble's 0.00..0.06 scale.
-                            if (rawScale > 0.0001f) {
-                                if (cachedSupportsLowTick) {
-                                    val s = rawScale.coerceIn(0.005f, 1.0f)
-                                    val comp = VibrationEffect.startComposition()
-                                    repeat(5) {
-                                        comp.addPrimitive(VibrationEffect.Composition.PRIMITIVE_LOW_TICK, s)
-                                    }
-                                    dispatchVibrate(vibrator, comp.compose(), readVibAttrs(props, touchPipelinedAttrs))
-                                } else if (cachedSupportsTick) {
-                                    val s = (rawScale * 0.85f).coerceIn(0.005f, 1.0f)
-                                    val comp = VibrationEffect.startComposition()
-                                    repeat(5) {
-                                        comp.addPrimitive(VibrationEffect.Composition.PRIMITIVE_TICK, s)
-                                    }
-                                    dispatchVibrate(vibrator, comp.compose(), readVibAttrs(props, touchPipelinedAttrs))
-                                } else if (cachedHasAmpCtrl) {
-                                    // On ColorOS 17 OP12 (supportedPrimitives=[]), VibratorManagerServiceExtImpl translates
-                                    // an 8ms amplitude-scaled one-shot StepSegment into OplusPrebakedSegment{mEffectId=68,
-                                    // mWaveformId=7, mDuration=30} (~39ms total hardware duration), fitting cleanly inside
-                                    // MagneticNotificationRowManagerImpl's 60ms cadence with zero ignored_for_ongoing drops.
-                                    val nowMs = SystemClock.uptimeMillis()
-                                    if (nowMs - lastContinuousVibMs >= 42L) {
-                                        lastContinuousVibMs = nowMs
-                                        val norm = (rawScale / 0.061f).coerceIn(0f, 1.35f)
-                                        val amp = (58f + sqrt(norm) * 136f).roundToInt().coerceIn(58, 215)
-                                        val eff = VibrationEffect.createOneShot(8L, amp)
-                                        dispatchVibrate(vibrator, eff, touchImmediateAttrs)
-                                    }
-                                } else {
-                                    val nowMs = SystemClock.uptimeMillis()
-                                    if (nowMs - lastContinuousVibMs >= 45L) {
-                                        lastContinuousVibMs = nowMs
-                                        dispatchVibrate(
-                                            vibrator,
-                                            VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK),
-                                            touchImmediateAttrs,
-                                        )
+                return Proxy.newProxyInstance(loader, arrayOf(msdlInterface)) { proxy, method, args ->
+                    when (method.name) {
+                        "playToken" -> {
+                            if (args?.getOrNull(0)?.toString() == "SWIPE_THRESHOLD_INDICATOR" &&
+                                vibrator != null && AospPanelsBridge.isNotificationCardsEnabled()
+                            ) {
+                                runCatching {
+                                    if (touchImmediateAttrs != null && Build.VERSION.SDK_INT >= 33) {
+                                        vibrator.vibrate(click, touchImmediateAttrs)
+                                    } else {
+                                        vibrator.vibrate(click)
                                     }
                                 }
                             }
-                        }
-                        true
-                    }
-                    else -> false
-                }
-            }
-
-            fun createMsdlProxy(ctx: Context): Any {
-                val vibrator = runCatching { ctx.getSystemService(Vibrator::class.java) }.getOrNull()
-                return Proxy.newProxyInstance(loader, arrayOf(msdlInterface)) { _, method, args ->
-                    when (method.name) {
-                        "playToken" -> {
-                            val tokenName = args?.getOrNull(0)?.toString().orEmpty()
-                            playMagneticTokenHaptic(vibrator, tokenName, args?.getOrNull(1))
                             null
                         }
                         "getHistory" -> emptyList<Any>()
-                        "hashCode" -> System.identityHashCode(this)
-                        "equals" -> false
+                        "hashCode" -> System.identityHashCode(proxy)
+                        "equals" -> proxy === args?.getOrNull(0)
                         "toString" -> "ColorOSNativeMSDLPlayer"
                         else -> null
                     }
                 }
             }
-
-            // Intercept stock MSDLPlayerImpl.playToken directly as well: on ColorOS 17 OP12, Dagger injects a real
-            // MagneticNotificationRowManagerImpl bound to Google's MSDLPlayerImpl, whose DRAG_INDICATOR_CONTINUOUS
-            // token has no fallback when supportedPrimitives=[] and frequencyProfile=NaN.
             magImplClass.declaredMethods.filter {
                 it.name == "pullTargets" || it.name == "setMagneticRowTranslation" || it.name == "setCurrentState"
             }.forEach { deoptimizeSafe(it) }
@@ -10487,32 +10380,6 @@ internal object ColorOs17NotificationFixes {
                     AospPanelsBridge.setMagneticDetachedRow(null)
                     chain.proceed()
                 })
-            }
-
-            if (msdlImplClass != null) {
-                val implVibField = findFieldInHierarchy(msdlImplClass, "vibrator")
-                msdlImplClass.declaredMethods.filter {
-                    it.name == "playToken" && it.parameterCount == 2
-                }.forEach { playMethod ->
-                    ModuleRuntime.hookFast("panels:cos17-msdl-play-token", playMethod, XposedInterface.Hooker { chain ->
-                        if (!AospPanelsBridge.isNotificationCardsEnabled()) {
-                            return@Hooker chain.proceed()
-                        }
-                        val tokenName = chain.getArg(0)?.toString().orEmpty()
-                        if (tokenName != "DRAG_INDICATOR_CONTINUOUS" && tokenName != "SWIPE_THRESHOLD_INDICATOR") {
-                            return@Hooker chain.proceed()
-                        }
-                        val self = chain.thisObject
-                        val vib = (self?.let { runCatching { implVibField?.get(it) as? Vibrator }.getOrNull() })
-                            ?: runCatching {
-                                AospPanelsBridge.hostApplicationContext()?.getSystemService(Vibrator::class.java)
-                            }.getOrNull()
-                        if (playMagneticTokenHaptic(vib, tokenName, chain.getArg(1))) {
-                            return@Hooker null
-                        }
-                        chain.proceed()
-                    })
-                }
             }
 
             fun createSystemClockInstance(): Any {

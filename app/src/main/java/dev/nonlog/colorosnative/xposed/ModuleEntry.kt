@@ -7,6 +7,7 @@ import dev.nonlog.colorosnative.font.SystemFontReplacementHooks
 import dev.nonlog.colorosnative.nativeui.AospPanelsHooker
 import dev.nonlog.colorosnative.nativeui.AospVolumeHooker
 import dev.nonlog.colorosnative.nativeui.C16StackedSignalHooker
+import dev.nonlog.colorosnative.nativeui.NativeAppUpdateHooker
 import dev.nonlog.colorosnative.nativeui.NativeBackGestureHooker
 import dev.nonlog.colorosnative.nativeui.NativeChargingHooker
 import dev.nonlog.colorosnative.nativeui.NativeClipboardHooker
@@ -16,6 +17,7 @@ import dev.nonlog.colorosnative.nativeui.NativeLiveUpdateHooker
 import dev.nonlog.colorosnative.nativeui.NativeNetworkTypeFontHooker
 import dev.nonlog.colorosnative.nativeui.NativeNotifyIconHooker
 import dev.nonlog.colorosnative.nativeui.NativePowerMenuHooker
+import dev.nonlog.colorosnative.nativeui.NativeUsbDialogHooker
 import dev.nonlog.colorosnative.nativeui.NativeSettingsHooker
 import dev.nonlog.colorosnative.nativeui.NativeSharesheetHooker
 import dev.nonlog.colorosnative.nativeui.NativeStatusBarClockFontHooker
@@ -74,6 +76,8 @@ class ModuleEntry : XposedModule() {
                 AospVolumeHooker.hook(loader)
                 NativeBackGestureHooker.hook(loader)
                 NativeLiveUpdateHooker.hook(loader)
+                NativeAppUpdateHooker.hook(loader)
+                NativeUsbDialogHooker.hook(loader)
                 NativeClipboardHooker.hook(loader)
                 NativeChargingHooker.hook(loader)
             }
