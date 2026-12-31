@@ -2151,9 +2151,9 @@ final class NotificationCards {
             }
             int iRound = NotificationCards.this.drawableAlpha.getInt(this.bg);
             if (z2) {
-                int baseAlpha = (iRound > 0 && this.bg.getVisibility() == 0) ? iRound : 255;
-                float bgAlpha = (this.bg.getVisibility() == 0 && this.bg.getAlpha() > 0.0f) ? this.bg.getAlpha() : 1.0f;
-                iRound = Math.round(baseAlpha * bgAlpha);
+                // Row-level fade is controlled by ExpandableNotificationRow.alpha; never dim card fill
+                // independently of text when OEM dismiss/reflow temporarily lowers mBackgroundNormal alpha.
+                iRound = 255;
             } else if (iRound <= 0 || this.bg.getVisibility() != 0) {
                 iRound = 255;
             }
