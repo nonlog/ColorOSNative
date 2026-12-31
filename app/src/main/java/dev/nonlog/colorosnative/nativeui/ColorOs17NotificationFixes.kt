@@ -6562,10 +6562,39 @@ internal object ColorOs17NotificationFixes {
                     val height = (rowGetActualHeightMethod?.invoke(summary) as? Int) ?: return@Hooker chain.proceed()
                     val childHeight = (rowGetActualHeightMethod?.invoke(child) as? Int) ?: return@Hooker chain.proceed()
                     val bottom = height - (nccClipBottomFieldForClip?.getInt(container) ?: 0) - container.y
-                    val top = child.y + ((rowGetClipTop?.invoke(child) as? Int) ?: 0)
-                    val end = minOf(bottom, child.y + childHeight)
+                    val y = child.y
+                    val end = minOf(bottom, y + childHeight)
+                    var top = y + ((rowGetClipTop?.invoke(child) as? Int) ?: 0)
                     if (end <= top) return@Hooker false
-                    if (top <= child.y && end >= child.y + child.height) return@Hooker chain.proceed()
+
+                    // During expansion the property animator starts every child at the two
+                    // compact preview slots. Reserve readable space in attachment order even
+                    // before the ROM has grown each child to its full height. Never change
+                    // child translations: the original animator still owns the end positions.
+                    val gap = dp(container, 2f)
+                    val minRow = dp(container, 56f)
+                    val header = nccGroupHeaderField?.get(container) as? View
+                    var edge = if (header != null && header.visibility == View.VISIBLE && header.alpha > 0.05f) {
+                        header.y + header.height + gap
+                    } else 0f
+                    val siblings = nccAttachedFieldForClip?.get(container) as? List<*>
+                    if (siblings != null && (AospPanelsBridge.isGroupCollapsingWithCards(summary) ||
+                        isGroupTransitioning(summary, container) || y < edge + (minRow + gap) * siblings.indexOf(child))
+                    ) {
+                        for (index in siblings.indices) {
+                            val earlier = siblings[index] as? View ?: continue
+                            if (earlier === child) break
+                            if (earlier.visibility != View.VISIBLE || earlier.alpha <= 0.01f ||
+                                isGroupChildRemovedOrDismissedFlag(earlier) || AospPanelsBridge.isRowHorizMoving(earlier)
+                            ) continue
+                            val h = (rowGetActualHeightMethod?.invoke(earlier) as? Int) ?: 0
+                            edge = maxOf(edge, earlier.y) + maxOf(minRow, h) + gap
+                            if (edge >= end) return@Hooker false
+                        }
+                    }
+                    top = maxOf(top, edge)
+                    if (end - top < dp(container, 8f)) return@Hooker false
+                    if (top <= y && end >= y + child.height) return@Hooker chain.proceed()
                     val canvas = chain.getArg(0) as Canvas
                     val saved = canvas.save()
                     try {
