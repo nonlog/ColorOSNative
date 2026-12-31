@@ -2406,6 +2406,12 @@ internal object ColorOs17NotificationFixes {
                 }
                 val getClipBottomMethod = expandableViewClass?.let { cachedPublicMethod(it, "getClipBottomAmount", 0) }
                 val rowActualHeight = expandableViewClass?.let { cachedPublicMethod(it, "getActualHeight", 0) }
+                val shelfRowClass = Reflect.findClassIfExists(
+                    "com.android.systemui.statusbar.notification.row.ExpandableNotificationRow",
+                    loader
+                )
+                val shelfRowDismissedField = shelfRowClass?.let { findFieldInHierarchy(it, "mDismissed") }
+                val shelfRowRemovedField = shelfRowClass?.let { findFieldInHierarchy(it, "mRemoved") }
 
                 fun hideShelfRow(row: View, height: Int, targetHidden: Boolean) {
                     val wasFaded = shelfFadedSliverRows.put(row, true) == true
@@ -4679,10 +4685,10 @@ internal object ColorOs17NotificationFixes {
                                             }
                                         } else if (rawOverflow && !blockedByHiddenHeader && isCustomOrExpandableRowFast(child) && child.visibility != View.GONE) {
                                             val dismissed = runCatching {
-                                                findFieldInHierarchy(child.javaClass, "mDismissed")?.getBoolean(child) == true
+                                                (shelfRowDismissedField ?: findFieldInHierarchy(child.javaClass, "mDismissed"))?.getBoolean(child) == true
                                             }.getOrDefault(false)
                                             val removed = runCatching {
-                                                findFieldInHierarchy(child.javaClass, "mRemoved")?.getBoolean(child) == true
+                                                (shelfRowRemovedField ?: findFieldInHierarchy(child.javaClass, "mRemoved"))?.getBoolean(child) == true
                                             }.getOrDefault(false)
                                             if (dismissed || removed) continue
                                             val rvs = getViewStateMethod?.invoke(child)
@@ -4812,10 +4818,10 @@ internal object ColorOs17NotificationFixes {
                                                         .getOrNull() ?: rH).coerceAtLeast(0)
                                                     val restoring = rY < suppressCutoff || liveY < suppressCutoff
                                                     val dismissed = restoring && runCatching {
-                                                        findFieldInHierarchy(rowChild.javaClass, "mDismissed")?.getBoolean(rowChild) == true
+                                                        (shelfRowDismissedField ?: findFieldInHierarchy(rowChild.javaClass, "mDismissed"))?.getBoolean(rowChild) == true
                                                     }.getOrDefault(false)
                                                     val removed = restoring && runCatching {
-                                                        findFieldInHierarchy(rowChild.javaClass, "mRemoved")?.getBoolean(rowChild) == true
+                                                        (shelfRowRemovedField ?: findFieldInHierarchy(rowChild.javaClass, "mRemoved"))?.getBoolean(rowChild) == true
                                                     }.getOrDefault(false)
                                                     val restoreAlpha = if (shadeExp >= 0.98f) 1f else shelfFade
                                                     val rvsInShelf = restoring && rvs != null && runCatching { vsInShelfField?.getBoolean(rvs) == true }.getOrDefault(false)
@@ -5152,10 +5158,34 @@ internal object ColorOs17NotificationFixes {
             var rowExMethodResolved = false
 
             fun isHeadsUpRow(row: View): Boolean {
-                if (runCatching { isHeadsUpStateMethod?.invoke(row) as? Boolean == true }.getOrDefault(false)) return true
-                if (runCatching { isHeadsUpField?.getBoolean(row) == true }.getOrDefault(false)) return true
-                if (runCatching { isPinnedField?.getBoolean(row) == true }.getOrDefault(false)) return true
-                if (runCatching { headsUpAnimAwayField?.getBoolean(row) == true }.getOrDefault(false)) return true
+                // ExpandableNotificationRow.isHeadsUpState() is (mIsHeadsUp || mHeadsupDisappearRunning).
+                // Read primitive fields directly to avoid per-frame JNI Method.invoke + Boolean boxing.
+                if (isHeadsUpField != null && headsUpAnimAwayField != null) {
+                    if (runCatching { isHeadsUpField.getBoolean(row) }.getOrDefault(false)) return true
+                    if (runCatching { headsUpAnimAwayField.getBoolean(row) }.getOrDefault(false)) return true
+                } else {
+                    if (runCatching { isHeadsUpStateMethod?.invoke(row) as? Boolean == true }.getOrDefault(false)) return true
+                    if (runCatching { isHeadsUpField?.getBoolean(row) == true }.getOrDefault(false)) return true
+                    if (runCatching { headsUpAnimAwayField?.getBoolean(row) == true }.getOrDefault(false)) return true
+                }
+                if (isPinnedField != null && runCatching { isPinnedField.getBoolean(row) }.getOrDefault(false)) return true
+                // Rows directly inside NSSL (or inside a group container hosted by NSSL) are not in HeadsUpContainerWindow.
+                var p = row.parent
+                if (p != null && nsslClassForHun?.isInstance(p) == true) return false
+                var inNssl = false
+                while (p is View) {
+                    if (headsUpLayoutClass != null) {
+                        if (headsUpLayoutClass.isInstance(p)) return true
+                    } else if (p.javaClass.name.endsWith("HeadsUpLayout")) {
+                        return true
+                    }
+                    if (nsslClassForHun?.isInstance(p) == true) {
+                        inNssl = true
+                        break
+                    }
+                    p = p.parent
+                }
+                if (inNssl) return false
                 val rowEx = runCatching { rowExField?.get(row) }.getOrNull()
                 if (rowEx != null) {
                     if (!rowExMethodResolved) {
@@ -5165,17 +5195,6 @@ internal object ColorOs17NotificationFixes {
                     if (runCatching { rowExIsHeadsUpMethod?.invoke(rowEx) as? Boolean == true }.getOrDefault(false)) {
                         return true
                     }
-                }
-                var p = row.parent
-                if (p != null && nsslClassForHun?.isInstance(p) == true) return false
-                while (p is View) {
-                    if (headsUpLayoutClass != null) {
-                        if (headsUpLayoutClass.isInstance(p)) return true
-                    } else if (p.javaClass.name.endsWith("HeadsUpLayout")) {
-                        return true
-                    }
-                    if (nsslClassForHun?.isInstance(p) == true) return false
-                    p = p.parent
                 }
                 return false
             }
@@ -13115,7 +13134,6 @@ internal object ColorOs17NotificationFixes {
                         (it.name == "isSupportMediaSeedlingOnNotification" || it.name == "hasVisibleOplusSeedlingCard") &&
                             it.returnType == Boolean::class.javaPrimitiveType
                     }.forEach { method ->
-                        deoptimizeSafe(method)
                         ModuleRuntime.hookFast("panels:cos17-suppress-media-seedling:${method.name}", method, XposedInterface.Hooker { chain ->
                             if (AospPanelsBridge.isPanelFeatureEnabled("media")) false else chain.proceed()
                         })
@@ -13123,7 +13141,6 @@ internal object ColorOs17NotificationFixes {
                     seedlingExClass.declaredMethods.firstOrNull {
                         it.name == "setMediaSeedlingItemRowVisibility" && it.parameterCount == 1
                     }?.let { method ->
-                        deoptimizeSafe(method)
                         ModuleRuntime.hookFast("panels:cos17-suppress-media-seedling-vis", method, XposedInterface.Hooker { chain ->
                             if (AospPanelsBridge.isPanelFeatureEnabled("media") && chain.getArg(0) != false) {
                                 chain.proceed(FALSE_ONE_ARG)
@@ -13141,7 +13158,6 @@ internal object ColorOs17NotificationFixes {
             )?.declaredMethods?.firstOrNull {
                 it.name == "setMediaControllerVisibility" && it.parameterCount == 1
             }?.let { method ->
-                deoptimizeSafe(method)
                 ModuleRuntime.hookFast("panels:cos17-suppress-custom-media-row", method, XposedInterface.Hooker { chain ->
                     if (AospPanelsBridge.isPanelFeatureEnabled("media") && chain.getArg(0) != false) {
                         chain.proceed(FALSE_ONE_ARG)
@@ -13157,7 +13173,6 @@ internal object ColorOs17NotificationFixes {
             )?.declaredMethods?.firstOrNull {
                 it.name == "setUmsSeedlingShowOnLockScreen" && it.parameterCount == 1
             }?.let { method ->
-                deoptimizeSafe(method)
                 ModuleRuntime.hookFast("panels:cos17-suppress-ums-ls-media", method, XposedInterface.Hooker { chain ->
                     if (AospPanelsBridge.isPanelFeatureEnabled("media") && chain.getArg(0) != false) {
                         chain.proceed(FALSE_ONE_ARG)
@@ -13181,7 +13196,6 @@ internal object ColorOs17NotificationFixes {
                 mediaRepoCls?.declaredMethods?.firstOrNull {
                     it.name == "getAllowMediaOnLockscreen" && it.parameterCount == 0
                 }?.let { allowLsMethod ->
-                    deoptimizeSafe(allowLsMethod)
                     ModuleRuntime.hookFast("panels:cos17-media-repo-allow-ls", allowLsMethod, XposedInterface.Hooker { chain ->
                         if (!AospPanelsBridge.isPanelFeatureEnabled("media")) return@Hooker chain.proceed()
                         val res = chain.proceed()
@@ -13209,7 +13223,6 @@ internal object ColorOs17NotificationFixes {
                     mediaVmCls.declaredMethods.firstOrNull {
                         it.name == "isCarouselVisible" && it.parameterCount == 0
                     }?.let { isVisMethod ->
-                        deoptimizeSafe(isVisMethod)
                         ModuleRuntime.hookFast("panels:cos17-media-vm-carousel-vis", isVisMethod, XposedInterface.Hooker { chain ->
                             val vm = chain.thisObject
                             if (vm != null) {
@@ -13391,7 +13404,6 @@ internal object ColorOs17NotificationFixes {
                 kgMediaClass.declaredMethods.firstOrNull {
                     it.name == "reattachHostView" && it.parameterCount == 0
                 }?.let { method ->
-                    deoptimizeSafe(method)
                     ModuleRuntime.hookFast("panels:cos17-kg-media-reattach", method, XposedInterface.Hooker { chain ->
                         val ctrl = chain.thisObject ?: return@Hooker chain.proceed()
                         trackedControllers.add(ctrl)
@@ -13406,7 +13418,6 @@ internal object ColorOs17NotificationFixes {
 
                 val zeroFArg = arrayOf<Any?>(0f)
                 setFullShadeProgressMethod?.let { method ->
-                    deoptimizeSafe(method)
                     ModuleRuntime.hookFast("panels:cos17-kg-media-fullshade-prog", method, XposedInterface.Hooker { chain ->
                         if (AospPanelsBridge.isPanelFeatureEnabled("media")) {
                             val ctrl = chain.thisObject
@@ -13429,7 +13440,6 @@ internal object ColorOs17NotificationFixes {
                         it.name == "setUseSplitShade" ||
                         it.name == "refreshMediaPosition"
                 }.forEach { method ->
-                    deoptimizeSafe(method)
                     val isRefresh = method.name == "refreshMediaPosition"
                     ModuleRuntime.hookFast("panels:cos17-kg-media:${method.name}", method, XposedInterface.Hooker { chain ->
                         val ctrl = chain.thisObject
@@ -13578,7 +13588,6 @@ internal object ColorOs17NotificationFixes {
                 kgMediaClass.declaredMethods.firstOrNull {
                     it.name == "isWithinMediaViewBounds" && it.parameterCount == 2
                 }?.let { method ->
-                    deoptimizeSafe(method)
                     val tmpMediaLoc = IntArray(2)
                     val getVisMethod = cachedPublicMethod(kgMediaClass, "getVisible", 0)
                     val useSplitField = findFieldInHierarchy(kgMediaClass, "useSplitShade")

@@ -3489,10 +3489,18 @@ object AospPanelsBridge {
         return (marginDp * density).roundToInt()
     }
 
+    @Volatile
+    private var lastStatusBarInsetDensity: Float = 0f
+
     private fun captureLiveStatusBarSideInsets(host: View, trailPx: Int) {
         val res = host.resources
         if (res.configuration.orientation != Configuration.ORIENTATION_PORTRAIT) return
         val density = res.displayMetrics.density
+        // Once portrait start/end insets are captured for this density, skip per-frame 120Hz tree walks.
+        if (statusBarPortraitStartPx > 0 && statusBarPortraitEndPx > 0 && lastStatusBarInsetDensity == density) {
+            return
+        }
+        lastStatusBarInsetDensity = density
         val minPx = (12f * density).roundToInt()
         val maxPx = (48f * density).roundToInt()
         if (sbContentsId < 0) {
