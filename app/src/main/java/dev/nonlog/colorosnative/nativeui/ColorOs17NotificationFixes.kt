@@ -7909,7 +7909,6 @@ internal object ColorOs17NotificationFixes {
                                     }
                                 } else {
                                     if (!isUserSwiping && !isExp && isCollapsingCards && activeSurvivorCount >= 2) {
-                                        }
                                         val collapsedH = (runCatching {
                                             (cachedPublicMethod(container.javaClass, "getCollapsedHeight", 0)?.invoke(container) as? Number)?.toInt()
                                         }.getOrNull()) ?: 0
