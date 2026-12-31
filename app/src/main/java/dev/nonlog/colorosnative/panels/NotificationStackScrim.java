@@ -790,8 +790,8 @@ final class NotificationStackScrim {
         this.ownScrollYMethod = null;
         this.ownScrollYResolved = false;
         this.nativeScrimSearched = false;
-        synchronized (this.clipTopAccessorCache) {
-            this.clipTopAccessorCache.clear();
+        synchronized (this.actualHeightMethodCache) {
+            this.actualHeightMethodCache.clear();
         }
         if (view != null) {
             ViewParent parent = view.getParent();
