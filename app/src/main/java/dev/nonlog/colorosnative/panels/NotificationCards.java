@@ -615,7 +615,8 @@ final class NotificationCards {
         float gap = Math.round(2f * row.getResources().getDisplayMetrics().density);
         for (int j = stack.indexOfChild(row) + 1; j < stack.getChildCount(); j++) {
             View next = stack.getChildAt(j);
-            if (!this.rowType.isInstance(next) || next.getVisibility() != View.VISIBLE || next.getAlpha() <= 0.01f
+            if ((!this.rowType.isInstance(next) && !"SectionHeaderView".equals(next.getClass().getSimpleName()))
+                    || next.getVisibility() != View.VISIBLE || next.getAlpha() <= 0.01f
                     || next.getY() <= row.getY() || AospPanelsBridge.isRowHorizMoving(next)) continue;
             limit = Math.min(limit, next.getY() - row.getY() - gap);
             break;

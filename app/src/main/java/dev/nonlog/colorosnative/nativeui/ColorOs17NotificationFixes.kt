@@ -910,6 +910,11 @@ internal object ColorOs17NotificationFixes {
     private val rowExAnimMethodCache = ConcurrentHashMap<Class<*>, Method>()
     private val containerSwipingFieldCache = ConcurrentHashMap<Class<*>, Field>()
 
+    // Swap to the two compact previews when there is no longer room for a
+    // 48dp header, a 2dp seam and one readable expanded notification.
+    private fun groupHandoffHeight(view: View, collapsed: Int): Int =
+        maxOf(collapsed + dp(view, 12f), dp(view, 48f + 2f + 64f))
+
     private fun isGroupTransitioning(summaryRow: View?, container: View?): Boolean {
         if (summaryRow != null) {
             val rowCls = summaryRow.javaClass
@@ -6196,7 +6201,7 @@ internal object ColorOs17NotificationFixes {
                         val collapsedH = (runCatching {
                             (cachedPublicMethod(container.javaClass, "getCollapsedHeight", 0)?.invoke(container) as? Number)?.toInt()
                         }.getOrNull()) ?: 0
-                        if (activeCount >= 2 && collapsedH > 0 && sumAh <= collapsedH + dp(container, 4f)) {
+                        if (activeCount >= 2 && collapsedH > 0 && sumAh <= groupHandoffHeight(container, collapsedH)) {
                             groupCollapseSurfaceFinalizer?.invoke(container)
                             return
                         }
@@ -6495,7 +6500,7 @@ internal object ColorOs17NotificationFixes {
                             nsslAnimEnabled &&
                             activeChildCount >= 2 &&
                             collapsedH > 0 &&
-                            curSummaryH > collapsedH + dp(container, 12f)
+                            curSummaryH > groupHandoffHeight(container, collapsedH)
                         if (ungroupingSingleSurvivor || keepExpandedCardsDuringCollapse) {
                             AospPanelsBridge.setGroupCollapsingWithCards(summaryRow, true)
                             if (ungroupingSingleSurvivor) {
@@ -6660,7 +6665,7 @@ internal object ColorOs17NotificationFixes {
                                             anyCardBgPre ||
                                             runCatching { findFieldInHierarchy(sumRowPre.javaClass, "mShowNoBackground")?.getBoolean(sumRowPre) == true }.getOrDefault(false)
                                         val singleUngroupPre = summaryCardlessPre && activeCntPre == 1
-                                        val multiCollapsePre = nsslAnimPre && activeCntPre >= 2 && collapsedHPre > 0 && curSumHPre > collapsedHPre + dp(ncc, 12f)
+                                        val multiCollapsePre = nsslAnimPre && activeCntPre >= 2 && collapsedHPre > 0 && curSumHPre > groupHandoffHeight(ncc, collapsedHPre)
                                         if (singleUngroupPre || multiCollapsePre) {
                                             AospPanelsBridge.setGroupCollapsingWithCards(sumRowPre, true)
                                         }
@@ -7904,21 +7909,11 @@ internal object ColorOs17NotificationFixes {
                                     }
                                 } else {
                                     if (!isUserSwiping && !isExp && isCollapsingCards && activeSurvivorCount >= 2) {
-                                        val attachedCheck = runCatching { nccAttachedFieldForClip?.get(container) as? List<*> }.getOrNull()
-                                        var firstActiveAh = 0
-                                        if (attachedCheck != null) {
-                                            for (c in attachedCheck) {
-                                                val ch = c as? View ?: continue
-                                                if (!isGroupChildRemovedOrDismissedFlag(ch)) {
-                                                    firstActiveAh = ((runCatching { (rowActualHeightMethod?.invoke(ch) as? Number)?.toInt() }.getOrNull()) ?: ch.height).coerceAtLeast(0)
-                                                    break
-                                                }
-                                            }
                                         }
                                         val collapsedH = (runCatching {
                                             (cachedPublicMethod(container.javaClass, "getCollapsedHeight", 0)?.invoke(container) as? Number)?.toInt()
                                         }.getOrNull()) ?: 0
-                                        if (collapsedH > 0 && actualH != null && actualH <= collapsedH + dp(row, 4f)) {
+                                        if (collapsedH > 0 && actualH != null && actualH <= groupHandoffHeight(row, collapsedH)) {
                                             finalizeCollapsedGroupSurfacesNow(container)
                                         } else {
                                             runCatching { nccUpdateClippingMethod?.invoke(container) }
@@ -8777,7 +8772,7 @@ internal object ColorOs17NotificationFixes {
                                 }.getOrNull()) ?: 0
                                 if (AospPanelsBridge.isGroupCollapsingWithCards(summaryRow) &&
                                     collapsedHNow > 0 &&
-                                    sumAhNow > collapsedHNow + dp(container, 12f)
+                                    sumAhNow > groupHandoffHeight(container, collapsedHNow)
                                 ) {
                                     // Height collapse animation is still running; let setActualHeight / clip finalize at collapsedH.
                                     return@runCatching
