@@ -602,44 +602,13 @@ final class NotificationCards {
         }
     }
 
-    // Height and translation animate independently. During a group change the next
-    // live row is the hard bottom edge, even if the summary already has its target height.
-    private int clipMovingGroup(View row, Canvas canvas) throws ReflectiveOperationException {
-        if (!this.enabled || this.childrenContainerType == null || this.childrenContainerType.isInstance(row.getParent()) || !(row.getParent() instanceof ViewGroup)
-                || !Boolean.TRUE.equals(this.groupSummary.invoke(row, EMPTY_ARGS))
-                || !(isGroupTransitionActive(row) || AospPanelsBridge.isGroupCollapsingWithCards(row))) {
-            return 0;
-        }
-        ViewGroup stack = (ViewGroup) row.getParent();
-        float limit = ((Number) this.actualHeight.invoke(row, EMPTY_ARGS)).intValue();
-        float gap = Math.round(2f * row.getResources().getDisplayMetrics().density);
-        for (int j = stack.indexOfChild(row) + 1; j < stack.getChildCount(); j++) {
-            View next = stack.getChildAt(j);
-            if ((!this.rowType.isInstance(next) && !"SectionHeaderView".equals(next.getClass().getSimpleName()))
-                    || next.getVisibility() != View.VISIBLE || next.getAlpha() <= 0.01f
-                    || next.getY() <= row.getY() || AospPanelsBridge.isRowHorizMoving(next)) continue;
-            limit = Math.min(limit, next.getY() - row.getY() - gap);
-            break;
-        }
-        if (limit <= 0 || limit >= row.getHeight()) return 0;
-        int save = canvas.save();
-        canvas.clipRect(-row.getWidth(), 0f, 2f * row.getWidth(), limit);
-        return save;
-    }
-
     public /* synthetic */ Object lambda$install$4(XposedInterface.Chain chain) throws Throwable {
         View view = (View) chain.getThisObject();
         Canvas canvas = (Canvas) chain.getArg(0);
-        int clipSave = 0;
         Card card = this.paintedRow;
         this.paintedRow = null;
         try {
             if (this.shadeRoot != null && view.getRootView() == this.shadeRoot) {
-                try {
-                    clipSave = clipMovingGroup(view, canvas);
-                } catch (ReflectiveOperationException ex) {
-                    this.problem = ex.toString();
-                }
                 this.rowDraws += JOIN_TOP;
                 if (this.attached.add(view)) {
                     this.shadeRoot.postInvalidateOnAnimation();
@@ -677,7 +646,6 @@ final class NotificationCards {
             }
             return chain.proceed();
         } finally {
-            if (clipSave != 0) canvas.restoreToCount(clipSave);
             this.paintedRow = card;
         }
     }

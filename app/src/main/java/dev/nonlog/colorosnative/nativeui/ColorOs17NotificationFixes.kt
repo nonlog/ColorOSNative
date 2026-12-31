@@ -5789,6 +5789,49 @@ internal object ColorOs17NotificationFixes {
                 "com.android.systemui.statusbar.notification.stack.NotificationChildrenContainer",
                 loader
             )
+            // A child RenderNode can be reused without dispatchDraw while the stack moves
+            // it. Apply the live boundary from the stack, never bake a moving neighbour's
+            // coordinates into a row display list. Do not interfere with swipe/launch paths.
+            nsslClassForHun?.let { stackClass ->
+                val animating = findFieldInHierarchy(stackClass, "mAnimationRunning") ?: return@let
+                val launching = findFieldInHierarchy(stackClass, "mLaunchingNotification")
+                val draw = stackClass.declaredMethods.firstOrNull {
+                    it.name == "drawChild" && it.parameterCount == 3 && it.parameterTypes[0] == Canvas::class.java
+                } ?: return@let
+                ModuleRuntime.hookFast("panels:stack-moving-row-bounds", draw, XposedInterface.Hooker { chain ->
+                    val stack = chain.thisObject as ViewGroup
+                    if (!animating.getBoolean(stack) || launching?.getBoolean(stack) == true ||
+                        !AospPanelsBridge.isNotificationCardsEnabled()
+                    ) return@Hooker chain.proceed()
+                    val row = chain.getArg(1) as View
+                    if (!rowClass.isInstance(row) || row.parent !== stack || row.translationX != 0f ||
+                        AospPanelsBridge.isRowHorizMoving(row) || isGroupChildRemovedOrDismissedFlag(row) ||
+                        isHeadsUpField?.getBoolean(row) == true
+                    ) return@Hooker chain.proceed()
+                    val y = row.y
+                    val gap = dp(row, 2f)
+                    val bottom = y + ((rowGetActualHeightMethod?.invoke(row) as? Int) ?: row.height)
+                    for (index in stack.indexOfChild(row) + 1 until stack.childCount) {
+                        val next = stack.getChildAt(index)
+                        if (next.visibility != View.VISIBLE || next.alpha <= 0.01f || next.translationX != 0f) continue
+                        if (!rowClass.isInstance(next) && next.javaClass.simpleName != "SectionHeaderView") continue
+                        val limit = next.y - gap
+                        if (limit >= bottom) break
+                        if (limit <= y + gap) return@Hooker false
+                        val canvas = chain.getArg(0) as Canvas
+                        val save = canvas.save()
+                        try {
+                            return@Hooker if (canvas.clipRect(-stack.width.toFloat(), y, 2f * stack.width, limit)) {
+                                chain.proceed()
+                            } else false
+                        } finally {
+                            canvas.restoreToCount(save)
+                        }
+                    }
+                    chain.proceed()
+                })
+            }
+
             val nccExpandedField = nccClass?.let { findFieldInHierarchy(it, "mChildrenExpanded") }
             val nccContainingField = nccClass?.let { findFieldInHierarchy(it, "mContainingNotification") }
             val nccUserSwipingField = nccClass?.let { findFieldInHierarchy(it, "mIsUserSwipingToExpandRow") }
@@ -6192,16 +6235,25 @@ internal object ColorOs17NotificationFixes {
                     val isPendingExpand = pendingExpandedSurfaceHandoff[container] == true || AospPanelsBridge.isGroupPendingExpandedHandoff(sumRow)
                     if (!isExp && isCollapsingCards) {
                         var activeCount = 0
+                        var firstTop = 0f
+                        var compactSlots = false
                         for (c in attached) {
                             val ch = c as? View ?: continue
                             if (!isGroupChildRemovedOrDismissedFlag(ch)) {
                                 activeCount++
+                                if (activeCount == 1) firstTop = ch.y
+                                if (activeCount == 2) {
+                                    compactSlots = ch.y - firstTop <= dp(container, 32f)
+                                    break
+                                }
                             }
                         }
                         val collapsedH = (runCatching {
                             (cachedPublicMethod(container.javaClass, "getCollapsedHeight", 0)?.invoke(container) as? Number)?.toInt()
                         }.getOrNull()) ?: 0
-                        if (activeCount >= 2 && collapsedH > 0 && sumAh <= groupHandoffHeight(container, collapsedH)) {
+                        if (activeCount >= 2 && collapsedH > 0 &&
+                            (sumAh <= groupHandoffHeight(container, collapsedH) || compactSlots)
+                        ) {
                             groupCollapseSurfaceFinalizer?.invoke(container)
                             return
                         }
