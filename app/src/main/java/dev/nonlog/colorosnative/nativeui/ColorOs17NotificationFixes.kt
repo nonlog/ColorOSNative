@@ -6956,27 +6956,6 @@ internal object ColorOs17NotificationFixes {
                         null
                     })
                 }
-
-                grpClass.declaredMethods.filter {
-                    it.name == "layoutHeader"
-                }.forEach { method ->
-                    ModuleRuntime.hookFast("panels:cos17-group-layout-hdr-clamp:${method.parameterCount}", method, XposedInterface.Hooker { chain ->
-                        val res = chain.proceed()
-                        if (AospPanelsBridge.isNotificationCardsEnabled()) {
-                            runCatching {
-                                val hdr = chain.args.firstOrNull { it is View } as? View
-                                    ?: (wrapperField?.get(chain.thisObject)?.let { getObjectFieldInHierarchy(it, "mView") as? View })
-                                if (hdr != null) {
-                                    val maxH = dp(hdr, 48f)
-                                    if (hdr.bottom - hdr.top > maxH) {
-                                        hdr.bottom = hdr.top + maxH
-                                    }
-                                }
-                            }
-                        }
-                        res
-                    })
-                }
             }
 
             Reflect.findClassIfExists(

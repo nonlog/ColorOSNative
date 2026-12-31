@@ -37,18 +37,9 @@ internal object NativeFluidCardHooker {
         }.onFailure { HookLog.w(TAG, "Plugin binding unavailable", it) }
         runCatching {
             val row = Reflect.findClass("com.oplus.systemui.statusbar.notification.customcard.OplusCustomRow", loader)
-            val bind = row.declaredMethods.first { it.name == "setEntry" && it.parameterCount == 1 }
-            val custom = bind.parameterTypes[0].getMethod("getCustomView")
-            ModuleRuntime.hookMethod(bind, object : MethodHook() {
-                override fun after(param: Param) {
-                    val host = param.thisObject as? View ?: return
-                    val entry = param.args[0] ?: return
-                    runCatching {
-                        val content = custom.invoke(entry) as? View ?: return
-                        apply(host, content)
-                    }.onFailure { HookLog.w(TAG, "Custom card skipped", it) }
-                }
-            })
+            val entry = row.getMethod("getEntry")
+            val custom = entry.returnType.getMethod("getCustomView")
+            observeContent(row) { host -> entry.invoke(host)?.let { custom.invoke(it) as? View } }
         }.onFailure { HookLog.w(TAG, "Notification binding unavailable", it) }
     }
 
@@ -57,20 +48,26 @@ internal object NativeFluidCardHooker {
         val type = Reflect.findClass(PLUGIN_CARD, loader)
         if (type in installed) return
         val getContent = type.getMethod("getContentView")
-        val layout = type.getDeclaredMethod("onLayout", Boolean::class.javaPrimitiveType,
+        observeContent(type) { host -> getContent.invoke(host) as? View }
+        installed.add(type)
+        HookLog.i(TAG, "Connected floating live cards")
+    }
+
+    // Both hosts bind the entry before the dynamic template is attached. Resolve it
+    // after layout, then stop touching that subtree until it is replaced.
+    private fun observeContent(type: Class<*>, contentView: (View) -> View?) {
+        val layout = type.getDeclaredMethod("onLayout", java.lang.Boolean.TYPE,
             Integer.TYPE, Integer.TYPE, Integer.TYPE, Integer.TYPE)
         ModuleRuntime.hookMethod(layout, object : MethodHook() {
             override fun after(param: Param) {
                 val host = param.thisObject as? ViewGroup ?: return
                 runCatching {
-                    val content = getContent.invoke(host) as? View ?: return
+                    val content = contentView(host) ?: return
                     if (contentByHost[host]?.get() === content) return
                     if (apply(host, content)) contentByHost[host] = WeakReference(content)
-                }.onFailure { HookLog.w(TAG, "Floating card skipped", it) }
+                }.onFailure { HookLog.w(TAG, "Live card skipped", it) }
             }
         })
-        installed.add(type)
-        HookLog.i(TAG, "Connected floating live cards")
     }
 
     private fun apply(host: View, content: View): Boolean {
