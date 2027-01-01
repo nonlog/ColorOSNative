@@ -381,18 +381,21 @@ internal object NativeFluidMedia {
             super.onDetachedFromWindow()
         }
 
+        private fun paletteCtx(): Context = AospPanelsBridge.hostApplicationContext() ?: context
+
         fun refreshTheme() {
+            val pCtx = paletteCtx()
             val containerColor = runCatching {
-                context.getColor(android.R.color.system_accent1_100)
+                pCtx.getColor(android.R.color.system_accent1_100)
             }.getOrDefault(0xFFE4EEEC.toInt())
             val onContainerColor = runCatching {
-                context.getColor(android.R.color.system_accent1_900)
+                pCtx.getColor(android.R.color.system_accent1_900)
             }.getOrDefault(0xFF0E1F1C.toInt())
             val fallbackStart = runCatching {
-                context.getColor(android.R.color.system_neutral1_800)
+                pCtx.getColor(android.R.color.system_neutral1_800)
             }.getOrDefault(0xFF232B2A.toInt())
             val fallbackEnd = runCatching {
-                context.getColor(android.R.color.system_neutral1_900)
+                pCtx.getColor(android.R.color.system_neutral1_900)
             }.getOrDefault(0xFF141818.toInt())
 
             artBgView.setFallbackColors(fallbackStart, fallbackEnd)
@@ -470,7 +473,7 @@ internal object NativeFluidMedia {
             if (force || playing != lastPlaying) {
                 lastPlaying = playing
                 val onContainerColor = runCatching {
-                    context.getColor(android.R.color.system_accent1_900)
+                    paletteCtx().getColor(android.R.color.system_accent1_900)
                 }.getOrDefault(0xFF0E1F1C.toInt())
                 updatePlayPauseGlyph(playing, onContainerColor)
             }
@@ -509,7 +512,7 @@ internal object NativeFluidMedia {
                     lastOutputLabel = label
                     outputLabelView.text = label
                     val onContainerColor = runCatching {
-                        context.getColor(android.R.color.system_accent1_900)
+                        paletteCtx().getColor(android.R.color.system_accent1_900)
                     }.getOrDefault(0xFF0E1F1C.toInt())
                     outputIconView.setImageDrawable(
                         MediaVectorDrawable(

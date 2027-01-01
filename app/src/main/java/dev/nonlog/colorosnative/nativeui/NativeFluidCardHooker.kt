@@ -60,9 +60,16 @@ internal object NativeFluidCardHooker {
     private data class StyledState(
         val content: WeakReference<View>,
         val night: Boolean,
+        val onKeyguard: Boolean,
         val surfaceColor: Int,
         val accentColor: Int,
     )
+
+    // Seedling plugin views carry the plugin APK's Context, which lacks dynamic Monet overlays
+    // (returning Material baseline purple for system_accent1_*). Always read dynamic palette
+    // tokens from SystemUI's host context.
+    private fun themeContext(view: View): Context =
+        AospPanelsBridge.hostApplicationContext() ?: view.context
 
     private val installed = mutableSetOf<Class<*>>()
     private val progressHooked = mutableSetOf<Class<*>>()
@@ -130,23 +137,31 @@ internal object NativeFluidCardHooker {
                 val host = param.thisObject as? ViewGroup ?: return
                 runCatching {
                     val content = contentView(host) ?: return
-                    val ctx = host.context
+                    val ctx = themeContext(host)
                     val night = isNightMode(ctx)
+                    val onKeyguard = host.javaClass.simpleName == "OplusCustomRow" &&
+                        AospPanelsBridge.isRowOnKeyguard(host)
                     val surfaceColor = resolveUnifiedCardSurface(host, night)
                     val accentColor = ctx.getColor(if (night) android.R.color.system_accent1_200 else android.R.color.system_accent1_600)
                     val prev = stateByHost[host]
                     if (prev != null &&
                         prev.content.get() === content &&
                         prev.night == night &&
+                        prev.onKeyguard == onKeyguard &&
                         prev.surfaceColor == surfaceColor &&
                         prev.accentColor == accentColor
                     ) {
-                        // Keep custombackgroundNormal hidden if OEM updateResource touched it
+                        // Keep custombackgroundNormal hidden & lockscreen blur geometry synced
                         suppressCustomRowOuterBg(host, content)
+                        if (host.javaClass.simpleName == "OplusCustomRow" &&
+                            content.findViewWithRole("MediaPlayerCardPageRootView") == null
+                        ) {
+                            AospPanelsBridge.applyCustomRowSurface(host, content, 24f * host.resources.displayMetrics.density)
+                        }
                         return
                     }
                     if (apply(host, content, night, surfaceColor, accentColor)) {
-                        stateByHost[host] = StyledState(WeakReference(content), night, surfaceColor, accentColor)
+                        stateByHost[host] = StyledState(WeakReference(content), night, onKeyguard, surfaceColor, accentColor)
                     }
                 }.onFailure { HookLog.w(TAG, "Live card skipped", it) }
             }
@@ -157,15 +172,16 @@ internal object NativeFluidCardHooker {
         (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
 
     private fun resolveUnifiedCardSurface(host: View, night: Boolean): Int {
+        val ctx = themeContext(host)
         // OplusCustomRow sits directly in the notification shade / lockscreen stack: match
         // ExpandableNotificationRow's exact frosted or opaque surface color.
         if (host.javaClass.simpleName == "OplusCustomRow") {
             return runCatching { AospPanelsBridge.resolveCardColorForRow(host) }
                 .getOrElse {
-                    host.context.getColor(if (night) android.R.color.system_neutral1_900 else android.R.color.system_neutral1_50)
+                    ctx.getColor(if (night) android.R.color.system_neutral1_900 else android.R.color.system_neutral1_50)
                 }
         }
-        return host.context.getColor(if (night) android.R.color.system_neutral1_900 else android.R.color.system_neutral1_50)
+        return ctx.getColor(if (night) android.R.color.system_neutral1_900 else android.R.color.system_neutral1_50)
     }
 
     private fun suppressCustomRowOuterBg(host: ViewGroup, content: View? = null) {
@@ -226,13 +242,18 @@ internal object NativeFluidCardHooker {
         suppressCustomRowOuterBg(host, content)
 
         val radius = 24f * density
+        val paletteCtx = themeContext(host)
         if (host.javaClass.simpleName == "CardView") {
             host.background = null
             host.foreground = null
         }
-        content.background = GradientDrawable().apply {
-            cornerRadius = radius
-            setColor(surfaceColor)
+        if (host.javaClass.simpleName == "OplusCustomRow") {
+            AospPanelsBridge.applyCustomRowSurface(host, content, radius)
+        } else {
+            content.background = GradientDrawable().apply {
+                cornerRadius = radius
+                setColor(surfaceColor)
+            }
         }
         content.outlineProvider = ViewOutlineProvider.BACKGROUND
         content.clipToOutline = true
@@ -241,25 +262,26 @@ internal object NativeFluidCardHooker {
         // 2. Modular cards (Flashlight, etc.): replace photorealistic ColorOS dark brick with
         //    an AOSP notification facade matching the shade's Light/Dark frosted surface.
         if (modularCenter != null && controls == null) {
-            attachOrUpdateFlashlightFacade(content, modularCenter, night)
+            attachOrUpdateFlashlightFacade(paletteCtx, content, modularCenter, night)
             HookLog.i(TAG, "Styled AOSP modular on ${host.javaClass.simpleName} (night=$night)")
             return true
         }
 
         // 3. Multi-action cards (Screen Recorder, etc.): Light/Dark unified surface + M3 tonal pills
         if (mirrorSplit != null && controls != null) {
-            styleRecorderCard(host.context, content, mirrorSplit, controls, night, density)
+            styleRecorderCard(paletteCtx, content, mirrorSplit, controls, night, density)
             HookLog.i(TAG, "Styled AOSP multi-action on ${host.javaClass.simpleName} (night=$night)")
             return true
         }
 
         // 4. Generic live activity / Progress cards (fallback if a third-party app remains in Fluid Cloud)
-        styleGenericActivityCard(host.context, content, night, accentColor, density)
+        styleGenericActivityCard(paletteCtx, content, night, accentColor, density)
         HookLog.i(TAG, "Styled AOSP activity on ${host.javaClass.simpleName} (night=$night)")
         return true
     }
 
     private fun attachOrUpdateFlashlightFacade(
+        paletteCtx: Context,
         content: ViewGroup,
         modularCenter: ViewGroup,
         night: Boolean,
@@ -298,7 +320,7 @@ internal object NativeFluidCardHooker {
             container.addView(overlay, lp)
         }
         overlay.bringToFront()
-        overlay.applyStyle(night)
+        overlay.applyStyle(paletteCtx, night)
         overlay.syncFromSource()
     }
 
@@ -461,7 +483,7 @@ internal object NativeFluidCardHooker {
     }
 
     private fun applyMonetProgressTint(view: View) {
-        val ctx = view.context
+        val ctx = themeContext(view)
         val night = isNightMode(ctx)
         val accent = ctx.getColor(if (night) android.R.color.system_accent1_200 else android.R.color.system_accent1_600)
         val highlight = ctx.getColor(if (night) android.R.color.system_accent1_100 else android.R.color.system_accent1_200)
@@ -636,15 +658,15 @@ internal object NativeFluidCardHooker {
             super.onDetachedFromWindow()
         }
 
-        fun applyStyle(night: Boolean) {
+        fun applyStyle(paletteCtx: Context, night: Boolean) {
             // Card surface is already drawn on content; keep overlay transparent so frosted card shows cleanly.
             background = null
-            val primary = context.getColor(if (night) android.R.color.system_neutral1_50 else android.R.color.system_neutral1_900)
-            val secondary = context.getColor(if (night) android.R.color.system_neutral2_200 else android.R.color.system_neutral2_700)
-            val badgeFill = context.getColor(if (night) android.R.color.system_accent1_200 else android.R.color.system_accent1_600)
-            val badgeFg = if (night) context.getColor(android.R.color.system_accent1_900) else Color.WHITE
-            val btnFill = context.getColor(if (night) android.R.color.system_neutral2_700 else android.R.color.system_accent2_100)
-            val btnFg = context.getColor(if (night) android.R.color.system_neutral1_50 else android.R.color.system_accent1_800)
+            val primary = paletteCtx.getColor(if (night) android.R.color.system_neutral1_50 else android.R.color.system_neutral1_900)
+            val secondary = paletteCtx.getColor(if (night) android.R.color.system_neutral2_200 else android.R.color.system_neutral2_700)
+            val badgeFill = paletteCtx.getColor(if (night) android.R.color.system_accent1_200 else android.R.color.system_accent1_600)
+            val badgeFg = if (night) paletteCtx.getColor(android.R.color.system_accent1_900) else Color.WHITE
+            val btnFill = paletteCtx.getColor(if (night) android.R.color.system_neutral2_700 else android.R.color.system_accent2_100)
+            val btnFg = paletteCtx.getColor(if (night) android.R.color.system_neutral1_50 else android.R.color.system_accent1_800)
             val ripple = if (night) 0x33FFFFFF else 0x22000000
 
             iconBadgeBg.setColor(badgeFill)

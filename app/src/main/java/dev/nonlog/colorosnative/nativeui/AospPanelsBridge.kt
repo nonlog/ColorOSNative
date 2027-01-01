@@ -749,6 +749,7 @@ object AospPanelsBridge {
     private val blurCardEntries = Collections.synchronizedMap(WeakHashMap<View, CardBlurCompositeDrawable>())
     private val shelfBlurEntries = Collections.synchronizedMap(WeakHashMap<View, FrostedBlurGradientDrawable>())
     private val expandedHeaderBlurEntries = Collections.synchronizedMap(WeakHashMap<View, FrostedBlurGradientDrawable>())
+    private val customRowBlurEntries = Collections.synchronizedMap(WeakHashMap<View, FrostedBlurGradientDrawable>())
     private val hunBlurEntries = Collections.synchronizedMap(WeakHashMap<View, FrostedBlurGradientDrawable>())
     private val backdropBlurEntries = Collections.synchronizedMap(WeakHashMap<View, ShadeBackdropBlurEntry>())
     @Volatile private var hunBgCornerRadiiField: Field? = null
@@ -1950,7 +1951,86 @@ object AospPanelsBridge {
 
     @JvmStatic
     fun resolveCardColorForRow(row: View): Int =
-        resolveCardColorForSurface(row.context, isRowOnKeyguard(row))
+        resolveCardColorForSurface(hostApplicationContext() ?: row.context, isRowOnKeyguard(row))
+
+    internal fun releaseCustomRowBlurSurface(content: View) {
+        customRowBlurEntries.remove(content)?.let { old ->
+            runCatching { content.removeOnAttachStateChangeListener(old.attachListener) }
+            runCatching { old.release() }
+        }
+    }
+
+    /**
+     * Applies the exact same frosted Lockscreen `BackgroundBlurDrawable` (`preferAospBlur = true`)
+     * or Shade surface used by `ExpandableNotificationRow` onto an `OplusCustomRow` content root.
+     */
+    internal fun applyCustomRowSurface(row: View, content: View, radiusPx: Float) {
+        val ctx = hostApplicationContext() ?: row.context
+        val onKg = isRowOnKeyguard(row)
+        val wantKgBlur = onKg &&
+            !cachedDozingState &&
+            row.visibility == View.VISIBLE &&
+            row.isShown &&
+            isLockscreenCardTransparencyEnabled() &&
+            isCrossWindowBlurActive(ctx) &&
+            row.isAttachedToWindow &&
+            content.isAttachedToWindow &&
+            effectiveWindowAlpha(row) > 0.01f
+
+        if (wantKgBlur) {
+            ensureBlurDrawableHandles()
+            val vri = runCatching { getViewRootImplMethod?.invoke(content) }.getOrNull()
+                ?: runCatching { getViewRootImplMethod?.invoke(row) }.getOrNull()
+            var entry = customRowBlurEntries[content]
+            if (entry != null && entry.viewRoot !== vri) {
+                releaseCustomRowBlurSurface(content)
+                entry = null
+            }
+            if (entry == null && vri != null) {
+                val created = createManagedBlurDrawable(content, vri, preferAospBlur = true)
+                if (created != null) {
+                    val listener = object : View.OnAttachStateChangeListener {
+                        override fun onViewAttachedToWindow(v: View) {}
+                        override fun onViewDetachedFromWindow(v: View) {
+                            releaseCustomRowBlurSurface(v)
+                        }
+                    }
+                    content.addOnAttachStateChangeListener(listener)
+                    val base = GradientDrawable().apply { cornerRadius = radiusPx }
+                    entry = FrostedBlurGradientDrawable(vri, created.first, created.second, base, listener)
+                    customRowBlurEntries[content] = entry
+                }
+            }
+            if (entry != null) {
+                if (entry.hostViewRef?.get() !== content) {
+                    entry.hostViewRef = WeakReference(content)
+                }
+                entry.applyManagedStyle(
+                    blurRadiusPx = cardBlurRadiusPx(ctx),
+                    fillColor = resolveFrostedCardTintColor(ctx, onKeyguard = true),
+                    radiusPx = radiusPx,
+                    blurLayerOpacity = effectiveWindowAlpha(row).coerceIn(0f, 1f),
+                )
+                if (content.background !== entry) {
+                    content.background = entry
+                }
+                return
+            }
+        }
+
+        releaseCustomRowBlurSurface(content)
+        val surfaceColor = resolveCardColorForSurface(ctx, onKg)
+        val cur = content.background as? GradientDrawable
+        if (cur != null && cur !is FrostedBlurGradientDrawable) {
+            cur.cornerRadius = radiusPx
+            if (cur.color?.defaultColor != surfaceColor) cur.setColor(surfaceColor)
+        } else {
+            content.background = GradientDrawable().apply {
+                cornerRadius = radiusPx
+                setColor(surfaceColor)
+            }
+        }
+    }
 
     @JvmStatic
     fun resolveNotificationCardColor(context: Context, colorResId: Int): Int =
@@ -2550,7 +2630,7 @@ object AospPanelsBridge {
 
     @JvmStatic
     fun pruneHiddenSurfaceBlurs() {
-        if (blurCardEntries.isEmpty() && shelfBlurEntries.isEmpty() && expandedHeaderBlurEntries.isEmpty()) return
+        if (blurCardEntries.isEmpty() && shelfBlurEntries.isEmpty() && expandedHeaderBlurEntries.isEmpty() && customRowBlurEntries.isEmpty()) return
         val now = SystemClock.uptimeMillis()
         if (now - lastPruneHiddenBlursMs < 80L) return
         lastPruneHiddenBlursMs = now
@@ -2578,6 +2658,14 @@ object AospPanelsBridge {
                 }
             }
         }
+        if (customRowBlurEntries.isNotEmpty()) {
+            val customs = synchronized(customRowBlurEntries) { customRowBlurEntries.keys.toList() }
+            for (c in customs) {
+                if (!c.isAttachedToWindow || !c.isShown || c.visibility != View.VISIBLE || !isRowOnKeyguard(c) || effectiveWindowAlpha(c) <= 0.01f) {
+                    releaseCustomRowBlurSurface(c)
+                }
+            }
+        }
     }
 
     @JvmStatic
@@ -2598,6 +2686,12 @@ object AospPanelsBridge {
         for (hdr in headers) {
             if (!isRowOnKeyguard(hdr) || effectiveWindowAlpha(hdr) <= 0.01f) {
                 releaseExpandedGroupHeaderSurface(hdr)
+            }
+        }
+        val customs = synchronized(customRowBlurEntries) { customRowBlurEntries.keys.toList() }
+        for (c in customs) {
+            if (!isRowOnKeyguard(c) || effectiveWindowAlpha(c) <= 0.01f) {
+                releaseCustomRowBlurSurface(c)
             }
         }
     }
