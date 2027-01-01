@@ -20,10 +20,14 @@ import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
+import android.graphics.BitmapFactory
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
+import android.media.MediaMetadata
+import android.media.session.MediaController
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState as AndroidPlaybackState
+import android.net.Uri
 import android.os.SystemClock
 import android.text.TextUtils
 import android.util.TypedValue
@@ -57,12 +61,21 @@ internal object NativeFluidMedia {
     fun attachOrUpdate(content: ViewGroup, density: Float): Boolean {
         val mediaRoot = findBySimpleName(content, "MediaPlayerCardPageRootView") as? ViewGroup ?: return false
         val radius = 28f * density
+        val targetHeightPx = (176f * density).roundToInt() // Matches AOSP 17 QS media card (704px @ 640dpi)
         val outline = NativeFluidCardHooker.roundRectOutline(radius)
         content.background = null
         content.foreground = null
-        // Clear any intermediate wrapper outlines (e.g. SingleCardPage SmoothRoundRect) between CardView and mediaRoot
+        // Match QS media card height (176dp) and unify circular M3 outlines across CardView wrappers
+        enforceHeight(mediaRoot, targetHeightPx)
         var cur: View? = mediaRoot
         while (cur != null) {
+            if (cur !== mediaRoot) {
+                val lp = cur.layoutParams
+                if (lp != null && lp.height > 0 && lp.height < targetHeightPx) {
+                    lp.height = ViewGroup.LayoutParams.WRAP_CONTENT
+                    cur.layoutParams = lp
+                }
+            }
             if (cur === mediaRoot || cur === content || cur.javaClass.simpleName == "CardView") {
                 if (cur !== mediaRoot) {
                     cur.background = null
@@ -110,6 +123,17 @@ internal object NativeFluidMedia {
         overlay.refreshTheme()
         overlay.syncFromSource(force = true)
         return true
+    }
+
+    private fun enforceHeight(view: View, targetHeightPx: Int) {
+        if (view.minimumHeight != targetHeightPx) {
+            view.minimumHeight = targetHeightPx
+        }
+        val lp = view.layoutParams
+        if (lp != null && lp.height != targetHeightPx) {
+            lp.height = targetHeightPx
+            view.layoutParams = lp
+        }
     }
 
     private fun findBySimpleName(root: View, simpleName: String): View? {
@@ -202,8 +226,13 @@ internal object NativeFluidMedia {
         private var lastOutputLabel: String? = null
         private var lastSecondaryVisible: Boolean? = null
         private var lastSecondaryDrawable: Drawable? = null
+        private var lastHighResBitmap: Bitmap? = null
+        private var lastHighResKey: String? = null
+        private var lastHighResUri: String? = null
+        private var lastHighResCheckMs: Long = 0L
         private var syncQueued = false
 
+        private val targetHeightPx = (176f * d).roundToInt()
         private val mediaOutline = NativeFluidCardHooker.roundRectOutline(28f * d)
 
         private val preDrawListener = ViewTreeObserver.OnPreDrawListener {
@@ -226,6 +255,7 @@ internal object NativeFluidMedia {
         }
 
         private fun enforceAncestorChrome() {
+            enforceHeight(sourceRoot, targetHeightPx)
             if (sourceRoot.outlineProvider !== mediaOutline) {
                 sourceRoot.outlineProvider = mediaOutline
                 sourceRoot.clipToOutline = true
@@ -275,10 +305,10 @@ internal object NativeFluidMedia {
             artBgView = FullArtBackdropView(context)
             addView(artBgView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
 
-            // 2. Foreground column (matches Android 17 MediaKt CardForegroundContent proportions)
+            // 2. Foreground column (matches Android 17 MediaKt 176dp CardForegroundContent proportions)
             val contentCol = LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
-                setPadding(dp(16f), dp(12f), dp(16f), dp(8f))
+                setPadding(dp(16f), dp(14f), dp(16f), dp(12f))
             }
             addView(contentCol, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
 
@@ -312,16 +342,16 @@ internal object NativeFluidMedia {
             outputChip = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(10f), dp(4f), dp(12f), dp(4f))
+                setPadding(dp(10f), dp(5f), dp(12f), dp(5f))
                 isClickable = true
                 isFocusable = true
-                addView(outputIconView, LinearLayout.LayoutParams(dp(14f), dp(14f)).apply {
+                addView(outputIconView, LinearLayout.LayoutParams(dp(15f), dp(15f)).apply {
                     marginEnd = dp(5f)
                 })
                 addView(outputLabelView, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
                 setOnClickListener { fireClick(srcBtnRight) }
             }
-            headerRow.addView(outputChip, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, dp(26f)))
+            headerRow.addView(outputChip, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, dp(28f)))
             contentCol.addView(headerRow, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
             // 2b. Middle Row: Title + Artist (left) & M3 Expressive 72x48dp Play/Pause (right)
@@ -372,9 +402,9 @@ internal object NativeFluidMedia {
                     postDelayed({ if (isAttachedToWindow) syncFromSource(force = true) }, 260L)
                 }
             }
-            middleRow.addView(playPauseBtn, LinearLayout.LayoutParams(dp(66f), dp(44f)))
+            middleRow.addView(playPauseBtn, LinearLayout.LayoutParams(dp(70f), dp(48f)))
             contentCol.addView(middleRow, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f).apply {
-                topMargin = dp(4f)
+                topMargin = dp(6f)
             })
 
             // 2c. Bottom Row: Prev | Squiggly SeekBar | Next | Optional Secondary Action
@@ -398,16 +428,16 @@ internal object NativeFluidMedia {
                 forwardSeekTouch(seekEvent)
             }
 
-            transportRow.addView(prevBtn, LinearLayout.LayoutParams(dp(38f), dp(38f)))
-            transportRow.addView(seekBarView, LinearLayout.LayoutParams(0, dp(34f), 1f).apply {
+            transportRow.addView(prevBtn, LinearLayout.LayoutParams(dp(40f), dp(40f)))
+            transportRow.addView(seekBarView, LinearLayout.LayoutParams(0, dp(36f), 1f).apply {
                 marginStart = dp(4f)
                 marginEnd = dp(4f)
             })
-            transportRow.addView(nextBtn, LinearLayout.LayoutParams(dp(38f), dp(38f)))
-            transportRow.addView(secondaryBtn, LinearLayout.LayoutParams(dp(38f), dp(38f)).apply {
+            transportRow.addView(nextBtn, LinearLayout.LayoutParams(dp(40f), dp(40f)))
+            transportRow.addView(secondaryBtn, LinearLayout.LayoutParams(dp(40f), dp(40f)).apply {
                 marginStart = dp(4f)
             })
-            contentCol.addView(transportRow, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(38f)))
+            contentCol.addView(transportRow, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(42f)))
 
             // Tapping the card opens the media player app (same as tapping album art / header)
             setOnClickListener {
@@ -513,13 +543,15 @@ internal object NativeFluidMedia {
                 artistView.visibility = if (artist.isNullOrEmpty()) View.GONE else View.VISIBLE
             }
 
-            // 2. Album art bitmap / drawable
-            val bmp = readAlbumBitmap(srcAlbumArt)
-            val artDrw = if (bmp == null) findFirstDrawable(srcAlbumArt) else null
-            if (force || bmp !== lastArtBitmap || artDrw !== lastArtDrawable) {
-                lastArtBitmap = bmp
+            // 2. Album art bitmap / drawable — prefer full-res MediaMetadata artwork over ColorOS's small thumbnail
+            val thumbBmp = readAlbumBitmap(srcAlbumArt)
+            val hiResBmp = resolveHighResAlbumBitmap(title?.toString(), artist?.toString(), force)
+            val chosenBmp = pickSharperBitmap(hiResBmp, thumbBmp)
+            val artDrw = if (chosenBmp == null) findFirstDrawable(srcAlbumArt) else null
+            if (force || chosenBmp !== lastArtBitmap || artDrw !== lastArtDrawable) {
+                lastArtBitmap = chosenBmp
                 lastArtDrawable = artDrw
-                artBgView.setArt(bmp, artDrw)
+                artBgView.setArt(chosenBmp, artDrw)
             }
 
             // 3. Top-left app icon
@@ -610,6 +642,112 @@ internal object NativeFluidMedia {
             return active(a) ?: active(b)
                 ?: a?.text?.takeIf { it.isNotBlank() }
                 ?: b?.text?.takeIf { it.isNotBlank() }
+        }
+
+        private fun pickSharperBitmap(a: Bitmap?, b: Bitmap?): Bitmap? {
+            val validA = a?.takeIf { !it.isRecycled && it.width > 0 && it.height > 0 }
+            val validB = b?.takeIf { !it.isRecycled && it.width > 0 && it.height > 0 }
+            if (validA == null) return validB
+            if (validB == null) return validA
+            val areaA = validA.width.toLong() * validA.height.toLong()
+            val areaB = validB.width.toLong() * validB.height.toLong()
+            return if (areaA >= areaB) validA else validB
+        }
+
+        private fun resolveHighResAlbumBitmap(title: String?, artist: String?, force: Boolean): Bitmap? {
+            val key = "${title.orEmpty().trim()}|${artist.orEmpty().trim()}"
+            val now = SystemClock.uptimeMillis()
+            val cached = lastHighResBitmap?.takeIf { !it.isRecycled && it.width > 0 }
+            if (!force && key == lastHighResKey && cached != null && now - lastHighResCheckMs < 1500L) {
+                return cached
+            }
+            if (!force && key == lastHighResKey && now - lastHighResCheckMs < 1200L) {
+                return cached
+            }
+            lastHighResCheckMs = now
+            val meta = findMatchingSessionMetadata(title, artist) ?: return cached
+            val direct = pickSharperBitmap(
+                pickSharperBitmap(
+                    meta.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART),
+                    meta.getBitmap(MediaMetadata.METADATA_KEY_ART),
+                ),
+                meta.description?.iconBitmap,
+            )
+            if (direct != null) {
+                lastHighResKey = key
+                lastHighResUri = null
+                lastHighResBitmap = direct
+                return direct
+            }
+            val uriStr = meta.getString(MediaMetadata.METADATA_KEY_ALBUM_ART_URI)
+                ?: meta.getString(MediaMetadata.METADATA_KEY_ART_URI)
+                ?: meta.getString(MediaMetadata.METADATA_KEY_DISPLAY_ICON_URI)
+            if (!uriStr.isNullOrBlank() && (uriStr != lastHighResUri || key != lastHighResKey || cached == null)) {
+                lastHighResKey = key
+                lastHighResUri = uriStr
+                decodeArtUriAsync(uriStr, key)
+            }
+            return lastHighResBitmap?.takeIf { !it.isRecycled && it.width > 0 }
+        }
+
+        private fun findMatchingSessionMetadata(title: String?, artist: String?): MediaMetadata? {
+            val ctx = paletteCtx()
+            val controllers: List<MediaController> = runCatching {
+                val msm = ctx.getSystemService(MediaSessionManager::class.java) ?: return@runCatching emptyList()
+                msm.getActiveSessions(null).orEmpty()
+            }.getOrDefault(emptyList())
+            if (controllers.isEmpty()) return null
+
+            val normTitle = title?.trim()?.lowercase().orEmpty()
+            val normArtist = artist?.trim()?.lowercase().orEmpty()
+            var best: MediaMetadata? = null
+            var bestScore = Int.MIN_VALUE
+            for (c in controllers) {
+                val m = c.metadata ?: continue
+                var score = 0
+                val mt = m.getString(MediaMetadata.METADATA_KEY_TITLE)?.trim()?.lowercase().orEmpty()
+                val ma = (m.getString(MediaMetadata.METADATA_KEY_ARTIST)
+                    ?: m.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST))?.trim()?.lowercase().orEmpty()
+                if (normTitle.isNotEmpty() && mt == normTitle) score += 100
+                else if (normTitle.isNotEmpty() && mt.isNotEmpty() && (mt.contains(normTitle) || normTitle.contains(mt))) score += 50
+                if (normArtist.isNotEmpty() && ma == normArtist) score += 40
+                else if (normArtist.isNotEmpty() && ma.isNotEmpty() && (ma.contains(normArtist) || normArtist.contains(ma))) score += 20
+                if (c.playbackState?.state == AndroidPlaybackState.STATE_PLAYING) score += 15
+                if (m.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART) != null ||
+                    m.getBitmap(MediaMetadata.METADATA_KEY_ART) != null
+                ) score += 10
+                if (score > bestScore) {
+                    bestScore = score
+                    best = m
+                }
+            }
+            return best
+        }
+
+        private fun decodeArtUriAsync(uriStr: String, key: String) {
+            val appCtx = paletteCtx().applicationContext ?: paletteCtx()
+            Thread {
+                val decoded = runCatching {
+                    val uri = Uri.parse(uriStr)
+                    if (uri.scheme != "content" && uri.scheme != "file") return@runCatching null
+                    appCtx.contentResolver.openInputStream(uri)?.use { stream ->
+                        BitmapFactory.decodeStream(stream)
+                    }
+                }.getOrNull()
+                if (decoded != null && !decoded.isRecycled && decoded.width > 0 && decoded.height > 0) {
+                    post {
+                        if (isAttachedToWindow && lastHighResKey == key && lastHighResUri == uriStr) {
+                            lastHighResBitmap = decoded
+                            lastArtBitmap = decoded
+                            lastArtDrawable = null
+                            artBgView.setArt(decoded, null)
+                        }
+                    }
+                }
+            }.apply {
+                isDaemon = true
+                name = "CN-FluidArtDecode"
+            }.start()
         }
 
         private fun readAlbumBitmap(view: View?): Bitmap? {
