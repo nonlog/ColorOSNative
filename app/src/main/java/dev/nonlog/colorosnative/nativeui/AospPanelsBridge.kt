@@ -4103,6 +4103,8 @@ object AospPanelsBridge {
     @JvmStatic
     fun onRuntimeAttached(runtime: Any, combinedQs: Any, notificationCards: Any, app: Application) {
         hostAppRef = WeakReference(app)
+        runCatching { ShadeMotionHistory.install(app) }
+            .onFailure { HookLog.w(TAG, "Shade motion recorder unavailable", it) }
         runCatching {
             val cardsClass = notificationCards.javaClass
             cardsSetEnabled = cardsClass.getDeclaredMethod("setEnabled", Boolean::class.javaPrimitiveType).apply {
@@ -4280,6 +4282,7 @@ object AospPanelsBridge {
         val prev = currentQsExpansion
         val prevAuth = lockedQsExpansionAuthoritative
         currentQsExpansion = clamped
+        ShadeMotionHistory.changed(currentShadeExpansionFraction, clamped, lockedShade)
         val nowAuth = isCombinedQsEnabled() && (lockedShade || shadeDecorCurrentlyOpen)
         lockedQsExpansionAuthoritative = nowAuth
         setLockedQsUdfpsSuppress(lockedShade && isInteractiveNow() && clamped > 0.02f)
@@ -4401,7 +4404,11 @@ object AospPanelsBridge {
 
     @JvmStatic
     fun reportShadeExpansionFraction(fraction: Float) {
-        currentShadeExpansionFraction = fraction.coerceIn(0f, 1f)
+        val next = fraction.coerceIn(0f, 1f)
+        if (currentShadeExpansionFraction != next) {
+            currentShadeExpansionFraction = next
+            ShadeMotionHistory.changed(next, currentQsExpansion)
+        }
     }
 
     @JvmStatic

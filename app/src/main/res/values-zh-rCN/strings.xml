@@ -6,6 +6,11 @@
     <!-- Navigation & Top Bar -->
     <string name="nav_native_ui">原生界面</string>
     <string name="nav_system_fonts">系统字体</string>
+    <string name="shade_report">保存卡顿日志</string>
+    <string name="shade_report_saving">正在保存…</string>
+    <string name="shade_report_saved">已保存控制中心日志 · %1$s</string>
+    <string name="shade_report_partial">已保存部分日志 · %1$s，请检查 Root 权限和模块状态</string>
+    <string name="shade_report_failed">日志保存失败，请检查存储空间和模块状态</string>
     <string name="action_restart_menu">快捷重启</string>
     <string name="action_restart_systemui">重启系统界面 (SystemUI)</string>
     <string name="action_restart_systemui_short">重启界面</string>

@@ -6,6 +6,11 @@
     <!-- Navigation & Top Bar -->
     <string name="nav_native_ui">Native UI</string>
     <string name="nav_system_fonts">Typography</string>
+    <string name="shade_report">Save lag log</string>
+    <string name="shade_report_saving">Saving…</string>
+    <string name="shade_report_saved">Quick Settings log saved · %1$s</string>
+    <string name="shade_report_partial">Partial log saved · %1$s. Check root and module access.</string>
+    <string name="shade_report_failed">Could not save log. Check storage and module access.</string>
     <string name="action_restart_menu">Restart options</string>
     <string name="action_restart_systemui">Restart SystemUI</string>
     <string name="action_restart_systemui_short">Restart SystemUI</string>

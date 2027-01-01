@@ -1,0 +1,137 @@
+package dev.nonlog.colorosnative.nativeui
+
+import android.app.Activity
+import android.app.Application
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.Build
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.Looper
+import android.os.Process
+import android.os.SystemClock
+import android.view.Choreographer
+import dev.nonlog.colorosnative.debug.ShadeReport
+
+/** Main-thread progress and frame callbacks, with a watchdog active only during shade motion. */
+internal object ShadeMotionHistory : Choreographer.FrameCallback {
+    private const val SETTLE_MS = 120L
+    private const val STALL_MS = 64L
+    private val main = Looper.getMainLooper().thread
+    private lateinit var worker: Handler
+    private var start = 0L
+    private var startWall = 0L
+    private var lastChange = 0L
+    private var initialShade = 0f
+    private var initialQs = 0f
+    private var shade = 0f
+    private var qs = 0f
+    private var locked = false
+    private var frames = 0
+    private var gaps = 0
+    private var peak = 0L
+    private var peakAt = 0L
+    private var cpuStart = 0L
+    @Volatile private var heartbeat = 0L
+
+    // Only the worker touches history. Cap both age and size, including stack samples.
+    private val history = ArrayDeque<Pair<Long, String>>()
+    private var lastSample = 0L
+    private var watchdogPending = false
+
+    fun install(app: Application) {
+        if (::worker.isInitialized) return
+        val handler = Handler(HandlerThread("CN-ShadeHistory", Process.THREAD_PRIORITY_BACKGROUND).apply { start() }.looper)
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                if (intent.action != ShadeReport.ACTION || !isOrderedBroadcast) return
+                val cutoff = SystemClock.elapsedRealtime() - ShadeReport.WINDOW_MS
+                val report = buildString {
+                    appendLine("SystemUI pid=${Process.myPid()} active=${heartbeat != 0L}")
+                    for ((time, line) in history) if (time >= cutoff) appendLine(line)
+                }
+                setResult(Activity.RESULT_OK, report, null)
+            }
+        }
+        val flags = if (Build.VERSION.SDK_INT >= 33) Context.RECEIVER_EXPORTED else 0
+        app.registerReceiver(receiver, IntentFilter(ShadeReport.ACTION), ShadeReport.PERMISSION, handler, flags)
+        worker = handler
+    }
+
+    private fun record(line: String) {
+        if (history.size == 64) history.removeFirst()
+        history.addLast(SystemClock.elapsedRealtime() to line)
+    }
+
+    private val watchdog = object : Runnable {
+        override fun run() {
+            val tick = heartbeat
+            if (tick == 0L) {
+                watchdogPending = false
+                return
+            }
+            val now = SystemClock.uptimeMillis()
+            if (now - tick >= STALL_MS && now - lastSample >= 500L) {
+                val trace = main.stackTrace
+                if (heartbeat == tick) {
+                    lastSample = now
+                    val stack = trace.take(18).joinToString(" <- ") { "${it.className}.${it.methodName}:${it.lineNumber}" }
+                    record("${System.currentTimeMillis()} mainGapMs=${now - tick} ${stack.take(1800)}")
+                }
+            }
+            worker.postDelayed(this, STALL_MS / 2)
+        }
+    }
+
+    fun changed(panel: Float, grid: Float, lockedShade: Boolean = locked) {
+        if (!::worker.isInitialized || Thread.currentThread() !== main) return
+        locked = lockedShade
+        if (panel == shade && grid == qs) return
+        val now = SystemClock.uptimeMillis()
+        if (heartbeat == 0L) {
+            start = now
+            startWall = System.currentTimeMillis()
+            cpuStart = SystemClock.currentThreadTimeMillis()
+            initialShade = shade
+            initialQs = qs
+            frames = 0
+            gaps = 0
+            peak = 0L
+            peakAt = 0L
+            heartbeat = now
+            worker.post {
+                if (!watchdogPending) {
+                    watchdogPending = true
+                    worker.postDelayed(watchdog, STALL_MS)
+                }
+            }
+            Choreographer.getInstance().postFrameCallback(this)
+        }
+        lastChange = now
+        shade = panel
+        qs = grid
+    }
+
+    override fun doFrame(frameTimeNanos: Long) {
+        val now = SystemClock.uptimeMillis()
+        val gap = now - heartbeat
+        frames++
+        if (gap > 24) gaps++
+        if (gap > peak) {
+            peak = gap
+            peakAt = now - start
+        }
+        if (now - lastChange < SETTLE_MS) {
+            heartbeat = now
+            Choreographer.getInstance().postFrameCallback(this)
+            return
+        }
+        heartbeat = 0L
+        val summary = "$startWall uptimeMs=$start shade=$initialShade->$shade qs=$initialQs->$qs lockedShade=$locked " +
+            "motionMs=${lastChange - start} observedMs=${now - start} frames=$frames gapsOver24ms=$gaps " +
+            "peakGapMs=$peak peakEndOffsetMs=$peakAt mainCpuMs=${SystemClock.currentThreadTimeMillis() - cpuStart}"
+        worker.post { record(summary) }
+    }
+}
