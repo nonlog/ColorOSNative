@@ -206,6 +206,10 @@ internal object NativeFluidCardHooker {
         // 1. Media card (floating SeedlingCard or custom row): full AOSP Android 17 full-art facade
         if (content.findViewWithRole("MediaPlayerCardPageRootView") != null) {
             suppressCustomRowOuterBg(host, content)
+            if (host.javaClass.simpleName == "CardView") {
+                host.background = null
+                host.foreground = null
+            }
             if (NativeFluidMedia.attachOrUpdate(content, density)) {
                 HookLog.i(TAG, "Styled AOSP full-art media on ${host.javaClass.simpleName}")
                 return true
@@ -222,6 +226,10 @@ internal object NativeFluidCardHooker {
         suppressCustomRowOuterBg(host, content)
 
         val radius = 24f * density
+        if (host.javaClass.simpleName == "CardView") {
+            host.background = null
+            host.foreground = null
+        }
         content.background = GradientDrawable().apply {
             cornerRadius = radius
             setColor(surfaceColor)
@@ -413,7 +421,8 @@ internal object NativeFluidCardHooker {
                 }
             }
 
-            // Fix white-on-white assist / app icons in Light mode (e.g., Tern's white bird icon)
+            // Fix white-on-white assist / app icons in Light mode (e.g., Tern's white bird icon
+            // inside IconLabelView#component_label -> CustomLottieView).
             if (v is ImageView && !night && (
                     role == "component_pic" ||
                         role == "component_label" ||
@@ -422,13 +431,15 @@ internal object NativeFluidCardHooker {
                         role == "img_secondary"
                     )
             ) {
-                if (isLikelyWhiteIcon(v)) {
-                    v.colorFilter = PorterDuffColorFilter(iconBadgeFg, PorterDuff.Mode.SRC_IN)
-                    val pad = (6f * density).roundToInt()
-                    v.setPadding(pad, pad, pad, pad)
-                    v.background = GradientDrawable().apply {
-                        shape = GradientDrawable.OVAL
-                        setColor(iconBadgeFill)
+                if (v.visibility == View.VISIBLE && (v.drawable != null || v.width > 0)) {
+                    if (isLikelyWhiteIcon(v) || role == "component_label") {
+                        v.colorFilter = PorterDuffColorFilter(iconBadgeFg, PorterDuff.Mode.SRC_IN)
+                        val pad = (5f * density).roundToInt()
+                        v.setPadding(pad, pad, pad, pad)
+                        v.background = GradientDrawable().apply {
+                            shape = GradientDrawable.OVAL
+                            setColor(iconBadgeFill)
+                        }
                     }
                 }
             }
@@ -453,11 +464,20 @@ internal object NativeFluidCardHooker {
         val ctx = view.context
         val night = isNightMode(ctx)
         val accent = ctx.getColor(if (night) android.R.color.system_accent1_200 else android.R.color.system_accent1_600)
+        val highlight = ctx.getColor(if (night) android.R.color.system_accent1_100 else android.R.color.system_accent1_200)
+        runCatching { Reflect.callMethod(view, "setIndeterminateColor", accent) }
+        runCatching { Reflect.callMethod(view, "setSegmentsFallbackColor", accent) }
+        // NotificationProgressSubView caches its indeterminate RadialGradient into a Bitmap field
+        // and reads f21434g / f21425F; clear any cached Bitmap field so it redraws with the Monet color.
         runCatching {
-            Reflect.callMethod(view, "setIndeterminateColor", accent)
-        }
-        runCatching {
-            Reflect.callMethod(view, "setSegmentsFallbackColor", accent)
+            for (f in view.javaClass.declaredFields) {
+                f.isAccessible = true
+                if (f.type == Bitmap::class.java) {
+                    (f.get(view) as? Bitmap)?.let { f.set(view, null) }
+                } else if (f.name == "f21425F" && f.type == Int::class.javaPrimitiveType) {
+                    f.setInt(view, highlight)
+                }
+            }
         }
         view.invalidate()
     }
