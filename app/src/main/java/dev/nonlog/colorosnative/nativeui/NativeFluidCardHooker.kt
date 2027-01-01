@@ -53,6 +53,7 @@ import kotlin.math.roundToInt
 internal object NativeFluidCardHooker {
     private const val TAG = "ColorOSNative-FluidCard"
     private const val PLUGIN_CARD = "com.oplus.systemui.plugins.seedling.card.ui.view.CardView"
+    private const val PLUGIN_CARD_BG = "com.oplus.systemui.plugins.seedling.card.ui.view.CardBackgroundView"
     private const val NOTIF_PROGRESS_SUB = "com.oplus.systemui.plugins.shared.template.component.view.NotificationProgressSubView"
     private const val CUSTOM_PROGRESS_SUB = "com.oplus.systemui.plugins.shared.template.component.view.ProgressBarSubView"
     private const val FLASHLIGHT_OVERLAY_TAG = "colorosnative_aosp_flashlight_overlay"
@@ -73,6 +74,7 @@ internal object NativeFluidCardHooker {
 
     private val installed = mutableSetOf<Class<*>>()
     private val progressHooked = mutableSetOf<Class<*>>()
+    private val bgHooked = mutableSetOf<Class<*>>()
     private val stateByHost = WeakHashMap<View, StyledState>()
 
     fun install(loader: ClassLoader) {
@@ -103,8 +105,58 @@ internal object NativeFluidCardHooker {
             installed.add(type)
             HookLog.i(TAG, "Connected floating live cards")
         }
+        hookPluginCardBackground(loader)
         hookPluginProgressViews(loader)
     }
+
+    private fun hookPluginCardBackground(loader: ClassLoader) {
+        val bgCls = Reflect.findClassIfExists(PLUGIN_CARD_BG, loader) ?: return
+        if (bgCls in bgHooked) return
+        bgHooked.add(bgCls)
+        // CardView.setAlpha() calls CardBackgroundView.setBlurRadiusFollowAlpha(f), which
+        // re-enables SurfaceFlinger's BackgroundBlurDrawable behind our styled AOSP card.
+        bgCls.declaredMethods.firstOrNull {
+            it.name == "setBlurRadiusFollowAlpha" && it.parameterCount == 1
+        }?.let { m ->
+            ModuleRuntime.hookMethod(m, object : MethodHook() {
+                override fun before(param: Param) {
+                    val bgView = param.thisObject as? View ?: return
+                    val parent = bgView.parent as? ViewGroup ?: return
+                    if (AospPanelsBridge.isNotificationCardsEnabled() && stateByHost.containsKey(parent)) {
+                        disableFloatingCardBgView(bgView)
+                        param.result = null
+                    }
+                }
+            })
+        }
+    }
+
+    internal fun disableFloatingCardBgView(v: View) {
+        if (v.background != null) v.background = null
+        // Zero out any Oplus ViewRootManager blur radius so SurfaceFlinger drops the blur region.
+        runCatching {
+            for (f in v.javaClass.declaredFields) {
+                if (f.type.simpleName == "ViewRootManager") {
+                    f.isAccessible = true
+                    val vrm = f.get(v) ?: continue
+                    runCatching { Reflect.callMethod(vrm, "setBlurRadius", 0) }
+                }
+            }
+        }
+        if (v.visibility != View.GONE) v.visibility = View.GONE
+        if (v.alpha != 0f) v.alpha = 0f
+    }
+
+    internal fun roundRectOutline(radiusPx: Float): ViewOutlineProvider =
+        object : ViewOutlineProvider() {
+            override fun getOutline(view: View, outline: android.graphics.Outline) {
+                val w = view.width
+                val h = view.height
+                if (w > 0 && h > 0) {
+                    outline.setRoundRect(0, 0, w, h, radiusPx.coerceAtMost(min(w, h) * 0.5f))
+                }
+            }
+        }
 
     private fun hookPluginProgressViews(loader: ClassLoader) {
         for (fqcn in listOf(NOTIF_PROGRESS_SUB, CUSTOM_PROGRESS_SUB)) {
@@ -151,12 +203,14 @@ internal object NativeFluidCardHooker {
                         prev.surfaceColor == surfaceColor &&
                         prev.accentColor == accentColor
                     ) {
-                        // Keep custombackgroundNormal hidden & lockscreen blur geometry synced
+                        // Keep custombackgroundNormal / floating CardBackgroundView hidden & outlines synced
                         suppressCustomRowOuterBg(host, content)
-                        if (host.javaClass.simpleName == "OplusCustomRow" &&
-                            content.findViewWithRole("MediaPlayerCardPageRootView") == null
-                        ) {
+                        val isMedia = content.findViewWithRole("MediaPlayerCardPageRootView") != null
+                        if (host.javaClass.simpleName == "OplusCustomRow" && !isMedia) {
                             AospPanelsBridge.applyCustomRowSurface(host, content, 24f * host.resources.displayMetrics.density)
+                        } else if (host.javaClass.simpleName == "CardView") {
+                            val r = (if (isMedia) 28f else 24f) * host.resources.displayMetrics.density
+                            enforceFloatingCardOutlines(host, content, r)
                         }
                         return
                     }
@@ -195,14 +249,46 @@ internal object NativeFluidCardHooker {
                 }
             }
         } else if (hostSimple == "CardView" && content != null) {
-            // Suppress ColorOS floating CardView blur/gradient backdrop behind our full-bleed card
+            // Completely neutralize ColorOS CardBackgroundView (SurfaceFlinger BackgroundBlurDrawable)
+            // and CardGradientOverlayView; View.setAlpha(0f) alone does NOT remove hardware blur regions.
             for (i in 0 until host.childCount) {
                 val child = host.getChildAt(i)
                 if (child !== content && !isAncestorOf(child, content)) {
-                    if (child.alpha != 0f) child.alpha = 0f
+                    val simple = child.javaClass.simpleName
+                    if (simple == "CardBackgroundView" || simple == "CardGradientOverlayView") {
+                        disableFloatingCardBgView(child)
+                    } else {
+                        if (child.background != null) child.background = null
+                        if (child.visibility != View.GONE) child.visibility = View.GONE
+                        if (child.alpha != 0f) child.alpha = 0f
+                    }
                 }
             }
         }
+    }
+
+    internal fun enforceFloatingCardOutlines(host: ViewGroup, content: View, radiusPx: Float) {
+        if (host.background != null) host.background = null
+        if (host.foreground != null) host.foreground = null
+        if (content.foreground != null) content.foreground = null
+        // Override ColorOS SmoothRoundRect (bg1, weight=3.0f) on both CardView and content so
+        // shadow, clipping, and inner card share the exact same circular M3 corner radius.
+        val hostTag = host.getTag(0x7f0e0001) as? Pair<*, *>
+        val outline = if (hostTag != null && hostTag.first == radiusPx && hostTag.second is ViewOutlineProvider) {
+            hostTag.second as ViewOutlineProvider
+        } else {
+            roundRectOutline(radiusPx).also { host.setTag(0x7f0e0001, radiusPx to it) }
+        }
+        if (host.outlineProvider !== outline) {
+            host.outlineProvider = outline
+            host.invalidateOutline()
+        }
+        if (!host.clipToOutline) host.clipToOutline = true
+        if (content.outlineProvider !== outline) {
+            content.outlineProvider = outline
+            content.invalidateOutline()
+        }
+        if (!content.clipToOutline) content.clipToOutline = true
     }
 
     private fun isAncestorOf(candidate: View, target: View): Boolean {
@@ -223,8 +309,9 @@ internal object NativeFluidCardHooker {
         if (content.findViewWithRole("MediaPlayerCardPageRootView") != null) {
             suppressCustomRowOuterBg(host, content)
             if (host.javaClass.simpleName == "CardView") {
-                host.background = null
-                host.foreground = null
+                enforceFloatingCardOutlines(host, content, 28f * density)
+            } else {
+                content.foreground = null
             }
             if (NativeFluidMedia.attachOrUpdate(content, density)) {
                 HookLog.i(TAG, "Styled AOSP full-art media on ${host.javaClass.simpleName}")
@@ -243,20 +330,25 @@ internal object NativeFluidCardHooker {
 
         val radius = 24f * density
         val paletteCtx = themeContext(host)
+        content.foreground = null
         if (host.javaClass.simpleName == "CardView") {
-            host.background = null
-            host.foreground = null
-        }
-        if (host.javaClass.simpleName == "OplusCustomRow") {
+            content.background = GradientDrawable().apply {
+                cornerRadius = radius
+                setColor(surfaceColor)
+            }
+            enforceFloatingCardOutlines(host, content, radius)
+        } else if (host.javaClass.simpleName == "OplusCustomRow") {
             AospPanelsBridge.applyCustomRowSurface(host, content, radius)
+            content.outlineProvider = ViewOutlineProvider.BACKGROUND
+            content.clipToOutline = true
         } else {
             content.background = GradientDrawable().apply {
                 cornerRadius = radius
                 setColor(surfaceColor)
             }
+            content.outlineProvider = ViewOutlineProvider.BACKGROUND
+            content.clipToOutline = true
         }
-        content.outlineProvider = ViewOutlineProvider.BACKGROUND
-        content.clipToOutline = true
         page?.alpha = 0f
 
         // 2. Modular cards (Flashlight, etc.): replace photorealistic ColorOS dark brick with

@@ -57,12 +57,32 @@ internal object NativeFluidMedia {
     fun attachOrUpdate(content: ViewGroup, density: Float): Boolean {
         val mediaRoot = findBySimpleName(content, "MediaPlayerCardPageRootView") as? ViewGroup ?: return false
         val radius = 28f * density
+        val outline = NativeFluidCardHooker.roundRectOutline(radius)
         content.background = null
+        content.foreground = null
+        // Clear any intermediate wrapper outlines (e.g. SingleCardPage SmoothRoundRect) between CardView and mediaRoot
+        var cur: View? = mediaRoot
+        while (cur != null) {
+            if (cur === mediaRoot || cur === content || cur.javaClass.simpleName == "CardView") {
+                if (cur !== mediaRoot) {
+                    cur.background = null
+                    cur.foreground = null
+                }
+                cur.outlineProvider = outline
+                cur.clipToOutline = true
+                cur.invalidateOutline()
+            } else {
+                cur.outlineProvider = ViewOutlineProvider.BOUNDS
+                cur.clipToOutline = false
+            }
+            if (cur.javaClass.simpleName == "CardView") break
+            cur = cur.parent as? View
+        }
         mediaRoot.background = GradientDrawable().apply {
             cornerRadius = radius
-            setColor(content.context.getColor(android.R.color.system_neutral1_900))
+            setColor((AospPanelsBridge.hostApplicationContext() ?: content.context).getColor(android.R.color.system_neutral1_900))
         }
-        mediaRoot.outlineProvider = ViewOutlineProvider.BACKGROUND
+        mediaRoot.outlineProvider = outline
         mediaRoot.clipToOutline = true
 
         var overlay = mediaRoot.findViewWithTag<AospFloatingMediaOverlay>(OVERLAY_TAG)
@@ -184,12 +204,17 @@ internal object NativeFluidMedia {
         private var lastSecondaryDrawable: Drawable? = null
         private var syncQueued = false
 
+        private val mediaOutline = NativeFluidCardHooker.roundRectOutline(28f * d)
+
         private val preDrawListener = ViewTreeObserver.OnPreDrawListener {
             // Re-hide any newly re-animated ColorOS child alpha
             for (i in 0 until sourceRoot.childCount) {
                 val c = sourceRoot.getChildAt(i)
                 if (c !== this && c.alpha != 0f) c.alpha = 0f
             }
+            // Enforce consistent 28dp circular outline & suppress CardBackgroundView hardware blur
+            // in case ColorOS's async SingleCardPage flow or CardView animation re-applies SmoothRoundRect/blur.
+            enforceAncestorChrome()
             if (!syncQueued) {
                 syncQueued = true
                 post {
@@ -200,10 +225,50 @@ internal object NativeFluidMedia {
             true
         }
 
+        private fun enforceAncestorChrome() {
+            if (sourceRoot.outlineProvider !== mediaOutline) {
+                sourceRoot.outlineProvider = mediaOutline
+                sourceRoot.clipToOutline = true
+                sourceRoot.invalidateOutline()
+            }
+            var cur = sourceRoot.parent as? ViewGroup
+            var depth = 0
+            while (cur != null && depth < 6) {
+                val simple = cur.javaClass.simpleName
+                if (simple == "CardView") {
+                    for (i in 0 until cur.childCount) {
+                        val sibling = cur.getChildAt(i)
+                        val sibName = sibling.javaClass.simpleName
+                        if (sibName == "CardBackgroundView" || sibName == "CardGradientOverlayView") {
+                            if (sibling.visibility != View.GONE || sibling.background != null || sibling.alpha != 0f) {
+                                NativeFluidCardHooker.disableFloatingCardBgView(sibling)
+                            }
+                        }
+                    }
+                    if (cur.background != null) cur.background = null
+                    if (cur.foreground != null) cur.foreground = null
+                    if (cur.outlineProvider !== mediaOutline) {
+                        cur.outlineProvider = mediaOutline
+                        cur.invalidateOutline()
+                    }
+                    if (!cur.clipToOutline) cur.clipToOutline = true
+                    break
+                } else {
+                    if (cur.foreground != null) cur.foreground = null
+                    if (cur.clipToOutline && cur.outlineProvider !== mediaOutline) {
+                        cur.outlineProvider = mediaOutline
+                        cur.invalidateOutline()
+                    }
+                }
+                cur = cur.parent as? ViewGroup
+                depth++
+            }
+        }
+
         init {
             isClickable = true
             isFocusable = true
-            outlineProvider = ViewOutlineProvider.BACKGROUND
+            outlineProvider = mediaOutline
             clipToOutline = true
 
             // 1. Full-bleed album art + AOSP dark gradient scrim
@@ -213,7 +278,7 @@ internal object NativeFluidMedia {
             // 2. Foreground column (matches Android 17 MediaKt CardForegroundContent proportions)
             val contentCol = LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
-                setPadding(dp(16f), dp(14f), dp(16f), dp(10f))
+                setPadding(dp(16f), dp(12f), dp(16f), dp(8f))
             }
             addView(contentCol, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
 
@@ -247,16 +312,16 @@ internal object NativeFluidMedia {
             outputChip = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(10f), dp(5f), dp(12f), dp(5f))
+                setPadding(dp(10f), dp(4f), dp(12f), dp(4f))
                 isClickable = true
                 isFocusable = true
-                addView(outputIconView, LinearLayout.LayoutParams(dp(15f), dp(15f)).apply {
+                addView(outputIconView, LinearLayout.LayoutParams(dp(14f), dp(14f)).apply {
                     marginEnd = dp(5f)
                 })
                 addView(outputLabelView, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
                 setOnClickListener { fireClick(srcBtnRight) }
             }
-            headerRow.addView(outputChip, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, dp(28f)))
+            headerRow.addView(outputChip, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, dp(26f)))
             contentCol.addView(headerRow, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
             // 2b. Middle Row: Title + Artist (left) & M3 Expressive 72x48dp Play/Pause (right)
@@ -307,8 +372,10 @@ internal object NativeFluidMedia {
                     postDelayed({ if (isAttachedToWindow) syncFromSource(force = true) }, 260L)
                 }
             }
-            middleRow.addView(playPauseBtn, LinearLayout.LayoutParams(dp(70f), dp(48f)))
-            contentCol.addView(middleRow, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
+            middleRow.addView(playPauseBtn, LinearLayout.LayoutParams(dp(66f), dp(44f)))
+            contentCol.addView(middleRow, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f).apply {
+                topMargin = dp(4f)
+            })
 
             // 2c. Bottom Row: Prev | Squiggly SeekBar | Next | Optional Secondary Action
             val transportRow = LinearLayout(context).apply {
@@ -331,16 +398,16 @@ internal object NativeFluidMedia {
                 forwardSeekTouch(seekEvent)
             }
 
-            transportRow.addView(prevBtn, LinearLayout.LayoutParams(dp(40f), dp(40f)))
-            transportRow.addView(seekBarView, LinearLayout.LayoutParams(0, dp(36f), 1f).apply {
+            transportRow.addView(prevBtn, LinearLayout.LayoutParams(dp(38f), dp(38f)))
+            transportRow.addView(seekBarView, LinearLayout.LayoutParams(0, dp(34f), 1f).apply {
                 marginStart = dp(4f)
                 marginEnd = dp(4f)
             })
-            transportRow.addView(nextBtn, LinearLayout.LayoutParams(dp(40f), dp(40f)))
-            transportRow.addView(secondaryBtn, LinearLayout.LayoutParams(dp(40f), dp(40f)).apply {
+            transportRow.addView(nextBtn, LinearLayout.LayoutParams(dp(38f), dp(38f)))
+            transportRow.addView(secondaryBtn, LinearLayout.LayoutParams(dp(38f), dp(38f)).apply {
                 marginStart = dp(4f)
             })
-            contentCol.addView(transportRow, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(42f)))
+            contentCol.addView(transportRow, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(38f)))
 
             // Tapping the card opens the media player app (same as tapping album art / header)
             setOnClickListener {
