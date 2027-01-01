@@ -1177,7 +1177,6 @@ internal object ColorOs17NotificationFixes {
                                 }
                                 geminiSingleRowHeaderSyncer?.invoke(row)
                                 hunContrastSyncer?.invoke(row, true)
-                                syncRowTimestampDividers(row)
                             }
                             return@Hooker out
                         }
@@ -1189,7 +1188,6 @@ internal object ColorOs17NotificationFixes {
                         }
                         geminiSingleRowHeaderSyncer?.invoke(row)
                         hunContrastSyncer?.invoke(row, true)
-                        syncRowTimestampDividers(row)
                     }
                     out
                 })
@@ -1209,11 +1207,10 @@ internal object ColorOs17NotificationFixes {
                         } else {
                             modeNormalLight
                         }
-                        if (target != null && chain.thisObject != null && applyColorModeForRowMethod != null) {
-                            runCatching { applyColorModeForRowMethod.invoke(chain.thisObject, row, target) }
-                        }
-                        hunContrastSyncer?.invoke(row, true)
-                        syncRowTimestampDividers(row)
+                        // applyColorModeForRow already normalizes every bound template.
+                        val applied = target != null && chain.thisObject != null && applyColorModeForRowMethod != null &&
+                            runCatching { applyColorModeForRowMethod.invoke(chain.thisObject, row, target) }.isSuccess
+                        if (!applied) hunContrastSyncer?.invoke(row, true)
                     }
                     out
                 })
@@ -1227,7 +1224,6 @@ internal object ColorOs17NotificationFixes {
                     if (AospPanelsBridge.isNotificationCardsEnabled()) {
                         (chain.getArg(0) as? View)?.let { row ->
                             hunContrastSyncer?.invoke(row, true)
-                            syncRowTimestampDividers(row)
                         }
                     }
                     out
@@ -7657,16 +7653,20 @@ internal object ColorOs17NotificationFixes {
                         val res = chain.proceed()
                         val child = chain.getArg(0) as? View
                         styleActionsInTree(child)
-                        if (child != null) {
+                        val row = (chain.thisObject as? View)?.let { findOwningRow(it) }
+                        if (row != null && child != null && AospPanelsBridge.isNotificationCardsEnabled() && !isNotificationColorized(row)) {
+                            // One setter changes one template. Do not rescan every sibling and
+                            // every grouped child once for each contracted/expanded/HUN bind.
+                            val dark = (row.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+                                Configuration.UI_MODE_NIGHT_YES
+                            normalizeHunSubtreeTextContrast(child, row, dark)
+                        } else if (child != null) {
                             smartReplyStylist?.invoke(child)
                             expandButtonStylist?.invoke(child)
                         }
-                        (chain.thisObject as? View)?.let { cv ->
-                            findOwningRow(cv)?.let { row ->
-                                syncHunContentContrast(row, true)
-                                geminiSingleRowHeaderSyncer?.invoke(row)
-                                styleHunRowAndBackground(row)
-                            }
+                        if (row != null) {
+                            geminiSingleRowHeaderSyncer?.invoke(row)
+                            styleHunRowAndBackground(row)
                         }
                         res
                     })
@@ -10930,11 +10930,7 @@ internal object ColorOs17NotificationFixes {
     }
 
     private val RELATIVE_EN_REGEX = Regex(
-        """^\s*(\d+)\s*(?:m|min|mins|minute|minutes|h|hr|hrs|hour|hours|d|day|days)(?:\.)?\s*ago\s*$""",
-        RegexOption.IGNORE_CASE,
-    )
-    private val RELATIVE_EN_UNIT_REGEX = Regex(
-        """^\s*(\d+)\s*([mhd])""",
+        """^(\d+)\s*(m(?:ins?|inutes?)?|h(?:rs?|ours?)?|days?|d)\.?\s*ago$""",
         RegexOption.IGNORE_CASE,
     )
     private val RELATIVE_ZH_REGEX = Regex(
@@ -10998,14 +10994,14 @@ internal object ColorOs17NotificationFixes {
             return if (isZh) "刚刚" else "now"
         }
         if (raw == "刚刚") return "刚刚"
-        if (RELATIVE_EN_REGEX.matches(raw)) {
-            val unitMatch = RELATIVE_EN_UNIT_REGEX.find(raw) ?: return null
-            val num = unitMatch.groupValues[1]
-            val unit = unitMatch.groupValues[2].lowercase()
-            return "$num$unit"
+        // Already compact times and absolute dates never need an ICU matcher.
+        if (raw.endsWith("ago", ignoreCase = true)) {
+            val match = RELATIVE_EN_REGEX.matchEntire(raw) ?: return null
+            return match.groupValues[1] + match.groupValues[2][0].lowercaseChar()
         }
-        RELATIVE_ZH_REGEX.matchEntire(raw)?.let { m ->
-            return "${m.groupValues[1]}${m.groupValues[2]}"
+        if (raw.endsWith('前')) {
+            val match = RELATIVE_ZH_REGEX.matchEntire(raw) ?: return null
+            return match.groupValues[1] + match.groupValues[2]
         }
         return null
     }
@@ -11489,18 +11485,21 @@ internal object ColorOs17NotificationFixes {
                 if (dividerTv.includeFontPadding != timeTv.includeFontPadding) {
                     dividerTv.includeFontPadding = timeTv.includeFontPadding
                 }
-                dividerTv.setPaddingRelative(0, timeTv.paddingTop, 0, timeTv.paddingBottom)
-                dividerTv.setTextColor(timeTv.currentTextColor)
-                dividerTv.setTextSize(TypedValue.COMPLEX_UNIT_PX, timeTv.textSize)
-                dividerTv.typeface = timeTv.typeface
-                applyCompactTimeIfPossible(timeTv)
+                if (dividerTv.paddingTop != timeTv.paddingTop || dividerTv.paddingBottom != timeTv.paddingBottom) {
+                    dividerTv.setPaddingRelative(0, timeTv.paddingTop, 0, timeTv.paddingBottom)
+                }
+                if (dividerTv.currentTextColor != timeTv.currentTextColor) dividerTv.setTextColor(timeTv.currentTextColor)
+                if (dividerTv.textSize != timeTv.textSize) dividerTv.setTextSize(TypedValue.COMPLEX_UNIT_PX, timeTv.textSize)
+                if (dividerTv.typeface !== timeTv.typeface) dividerTv.typeface = timeTv.typeface
                 val hasRecordedTime = (recordedDateTimeMillis[timeTv] ?: 0L) > 0L
                 val shouldShow = timeTv.visibility == View.VISIBLE && (!timeTv.text.isNullOrBlank() || hasRecordedTime)
                 val targetVis = if (shouldShow) View.VISIBLE else View.GONE
                 if (dividerTv.visibility != targetVis) {
                     dividerTv.visibility = targetVis
                 }
+                // DateTimeView.update and the watcher own subsequent changes, not onMeasure.
                 if (watchedTimeViews[timeTv] != true) {
+                    applyCompactTimeIfPossible(timeTv)
                     watchedTimeViews[timeTv] = true
                     timeTv.addTextChangedListener(object : TextWatcher {
                         override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
@@ -11580,16 +11579,18 @@ internal object ColorOs17NotificationFixes {
                             }
                         }
 
-                        val pad4 = dp(topLine, 4f)
+                        val existing = topLineBindings[topLine]
+                        if (existing?.timeTv === timeTv && existing.dividerTv === dividerTv &&
+                            timeTv.parent === topLine && dividerTv.parent === topLine &&
+                            topLine.indexOfChild(dividerTv) + 1 == topLine.indexOfChild(timeTv)
+                        ) {
+                            bindDividerStyleAndWatcher(dividerTv, timeTv, topLine)
+                            return@runCatching
+                        }
                         val divLp = ViewGroup.MarginLayoutParams(
                             ViewGroup.LayoutParams.WRAP_CONTENT,
                             ViewGroup.LayoutParams.WRAP_CONTENT,
-                        ).apply {
-                            leftMargin = pad4
-                            rightMargin = pad4
-                            marginStart = pad4
-                            marginEnd = pad4
-                        }
+                        )
 
                         if (timeTv.parent !== topLine) {
                             (timeTv.parent as? ViewGroup)?.removeView(timeTv)
@@ -11627,7 +11628,6 @@ internal object ColorOs17NotificationFixes {
                     // ConversationLayout / MessagingLayout / NotificationHeaderView branch (e.g. Gemini, Gmail, Messages)
                     val convRoot = fallbackRoot ?: return@runCatching
                     val timeTv = convRoot.findViewById<View>(timeId) as? TextView ?: return@runCatching
-                    applyCompactTimeIfPossible(timeTv)
                     val timeParent = timeTv.parent as? ViewGroup ?: return@runCatching
                     var dividerTv = timeParent.findViewWithTag<View>("cosnative_time_divider") as? TextView
                         ?: (if (dividerId != 0) timeParent.findViewById<View>(dividerId) as? TextView else null)
@@ -11684,7 +11684,8 @@ internal object ColorOs17NotificationFixes {
                             dividerTv = created
                         }
                     }
-                    dividerTv?.let { bindDividerStyleAndWatcher(it, timeTv, timeParent) }
+                    if (dividerTv != null) bindDividerStyleAndWatcher(dividerTv, timeTv, timeParent)
+                    else applyCompactTimeIfPossible(timeTv)
                 }
             }
 
@@ -11711,7 +11712,11 @@ internal object ColorOs17NotificationFixes {
 
             fun styleExpandButtonTarget(rootOrButton: View) {
                 if (!AospPanelsBridge.isNotificationCardsEnabled()) return
-                syncInlineTimestampInContainer(rootOrButton)
+                // Button setters run repeatedly during RemoteViews inflation. Bind from the
+                // template root or top-line measure, never walk back up from each setter.
+                if (!rootOrButton.javaClass.name.endsWith("NotificationExpandButton")) {
+                    syncInlineTimestampInContainer(rootOrButton)
+                }
                 runCatching {
                     val ids = resIds(rootOrButton.resources)
                     val pillId = ids.expandPill

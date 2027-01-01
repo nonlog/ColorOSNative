@@ -90,8 +90,8 @@
     <string name="pref_live_update_mode_hybrid_hint">无原生胶囊激活时，自动回退显示 ColorOS 媒体、热点与国内应用流体云</string>
     <string name="pref_live_update_mode_pure_hint">彻底隐藏 ColorOS 流体云，仅保留 AOSP 状态栏实时胶囊</string>
 
-    <string name="pref_notify_icon_title">状态栏单色通知图标</string>
-    <string name="pref_notify_icon_summary">状态栏左侧采用原生单色通知小图标（重启后生效）</string>
+    <string name="pref_notify_icon_title">原生通知图标</string>
+    <string name="pref_notify_icon_summary">状态栏用单色小图标，通知卡片用应用图标或主题色圆底图标（重启后生效）</string>
 
     <!-- Quick Settings & Notifications -->
     <string name="pref_aosp_qs_title">原生 AOSP 控制中心</string>

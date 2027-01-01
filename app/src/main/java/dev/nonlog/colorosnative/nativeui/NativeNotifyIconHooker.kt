@@ -118,6 +118,8 @@ internal object NativeNotifyIconHooker {
                     })) count++
             }
         }
+        runCatching { NativeRowIcons.hook(loader) }
+            .onFailure { HookLog.w(TAG, "Notification row icon hooks unavailable", it) }
         HookLog.i(TAG, "SystemUI native notify icon hooks installed: $count")
     }
 

@@ -90,8 +90,8 @@
     <string name="pref_live_update_mode_hybrid_hint">Shows ColorOS Fluid Cloud for media, hotspot &amp; domestic apps when no native chip is active</string>
     <string name="pref_live_update_mode_pure_hint">Completely hides ColorOS Fluid Cloud in favor of AOSP status bar chips</string>
 
-    <string name="pref_notify_icon_title">Monochrome Notification Icons</string>
-    <string name="pref_notify_icon_summary">Tinted AOSP status bar small icons (requires reboot)</string>
+    <string name="pref_notify_icon_title">Native notification icons</string>
+    <string name="pref_notify_icon_summary">Monochrome status bar icons, app icons or themed circles on notification cards (requires reboot)</string>
 
     <!-- Quick Settings & Notifications -->
     <string name="pref_aosp_qs_title">AOSP Quick Settings</string>
