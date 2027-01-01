@@ -5,6 +5,7 @@ import android.content.res.Configuration
 import android.content.res.Resources
 import android.graphics.Color
 import android.graphics.PorterDuff
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.service.notification.StatusBarNotification
 import android.view.View
@@ -44,6 +45,13 @@ internal object NativeRowIcons {
         val iconField = wrapper.getDeclaredField("mIcon").apply { isAccessible = true }
         val appIcon = rowIcon.getDeclaredField("mAppIcon").apply { isAccessible = true }
         val target = headerLoad.getDeclaredField("\$this_apply").apply { isAccessible = true }
+        val groupLoad = Reflect.findClassIfExists(
+            "com.oplus.systemui.notification.row.oplusgroup.OplusNotificationGroupExtImpl\$updateGroupSummaryIcon\$1", loader
+        )
+        val groupTarget = groupLoad?.getDeclaredField("\$summaryIcon")?.apply { isAccessible = true }
+        val groupRow = groupLoad?.getDeclaredField("\$row")?.apply { isAccessible = true }
+        val getPrivate = Reflect.findClassIfExists(ROW + "ExpandableNotificationRow", loader)?.getMethod("getPrivateLayout")
+        val getContracted = getPrivate?.returnType?.getMethod("getContractedChild")
         val hasIcon = provider.getMethod("packageHasAppIcon", StatusBarNotification::class.java, Context::class.java)
         val select = provider.getMethod("shouldShowAppIcon", StatusBarNotification::class.java, Context::class.java)
         val roundness = ex.getDeclaredMethod("updateIconRoundness", Boolean::class.javaPrimitiveType)
@@ -62,6 +70,24 @@ internal object NativeRowIcons {
             if (headerLoad.isInstance(request) && enabled()) {
                 val image = icon(target.get(request))
                 if (image != null && appIcon.get(image) != null) return@Hooker null
+            }
+            if (groupLoad?.isInstance(request) == true && enabled()) {
+                // The separate summary RemoteViews may lack an icon provider. Reuse the
+                // summary row's own selection, never a child's icon or a second PM lookup.
+                val image = groupTarget?.get(request) as? ImageView ?: return@Hooker chain.proceed()
+                if (!rowIcon.isInstance(image)) return@Hooker chain.proceed()
+                val drawable = appIcon.get(image) as? Drawable ?: run {
+                    val row = groupRow?.get(request) ?: return@Hooker chain.proceed()
+                    val content = getPrivate?.invoke(row) ?: return@Hooker chain.proceed()
+                    val contracted = getContracted?.invoke(content) as? View ?: return@Hooker chain.proceed()
+                    val source = contracted.findViewById<View>(android.R.id.icon)
+                    if (!rowIcon.isInstance(source)) return@Hooker chain.proceed()
+                    appIcon.get(source) as? Drawable ?: return@Hooker chain.proceed()
+                }
+                val copy = drawable.constantState?.newDrawable(image.resources)?.mutate()
+                    ?: return@Hooker chain.proceed()
+                style(image, false)
+                return@Hooker copy
             }
             chain.proceed()
         })
