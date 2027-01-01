@@ -88,7 +88,7 @@ final class FluidCardClip {
         if (right <= left || iMin <= top) {
             return null;
         }
-        float fMax = view.getResources().getDisplayMetrics().density * 28.0f;
+        float fMax = view.getResources().getDisplayMetrics().density * 24.0f;
         if (view.getOutlineProvider() != null) {
             this.outline.setEmpty();
             view.getOutlineProvider().getOutline(view, this.outline);

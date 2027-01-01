@@ -398,6 +398,30 @@ internal object NativeLiveUpdateHooker {
             return isGenuineNativeChipEntry(entry)
         }
 
+        // Standard Android 16/17 ProgressStyle / Promoted ongoing notifications (e.g. Tern)
+        // have full native notification layouts. When AOSP Notification Cards is on and ColorOS
+        // Fluid Cloud status bar capsules remain enabled, keep only bit 1 (status bar capsule)
+        // and let the notification shade/lockscreen render the genuine AOSP notification row.
+        private fun shouldUseAospShadeRowForLiveAlert(entry: Any?): Boolean {
+            if (entry == null || !AospPanelsBridge.isNotificationCardsEnabled()) return false
+            val sbn = runCatching {
+                Reflect.callMethod(entry, "getSbn") as? StatusBarNotification
+            }.getOrNull() ?: return false
+            val notif = sbn.notification ?: return false
+            val extras = notif.extras
+            // Respect OEM/third-party apps explicitly providing a ColorOS-only Fluid Cloud config
+            // when they are not using standard Android ProgressStyle.
+            val template = extras?.getString(Notification.EXTRA_TEMPLATE).orEmpty()
+            val isStandardProgress = template.contains("ProgressStyle") || template.contains("MetricStyle")
+            if (isStandardProgress) return true
+            val hasOplusConfig = !extras?.getString("oplusLiveAlertAppConfig").isNullOrEmpty()
+            if (hasOplusConfig) return false
+            val isPromoted = (notif.flags and 262144) != 0 ||
+                runCatching { (isPromotedOngoingMethod?.invoke(notif) as? Boolean) == true }.getOrDefault(false) ||
+                extras?.getBoolean("android.requestPromotedOngoing", false) == true
+            return isPromoted && !isDialerOrCallSbn(sbn, notif)
+        }
+
         fun install() {
             val filter = filtersType.getDeclaredMethod("filterEntry", entryType)
             val live = repoType.getDeclaredMethod("isLiveAlert", entryType, Boolean::class.javaPrimitiveType)
@@ -471,12 +495,27 @@ internal object NativeLiveUpdateHooker {
                 override fun before(param: Param) {
                     if (shouldInterceptEntry(param.args.getOrNull(0))) param.result = 0
                 }
+
+                override fun after(param: Param) {
+                    val flags = (param.result as? Int) ?: return
+                    if ((flags and 6) != 0 && !shouldInterceptEntry(param.args.getOrNull(0)) &&
+                        shouldUseAospShadeRowForLiveAlert(param.args.getOrNull(0))
+                    ) {
+                        // Strip shade (bit 2) and lockscreen/AoD custom card (bit 4); retain status bar capsule (bit 1).
+                        param.result = flags and 1
+                    }
+                }
             })
             listOf(live, has, hun).forEach { m ->
                 ModuleRuntime.hookMethod(m, object : MethodHook() {
                     override fun before(param: Param) {
                         param.thisObject?.let { repository = WeakReference(it) }
-                        if (shouldInterceptEntry(param.args.getOrNull(0))) param.result = false
+                        val entry = param.args.getOrNull(0)
+                        if (shouldInterceptEntry(entry)) {
+                            param.result = false
+                        } else if (m === live && shouldUseAospShadeRowForLiveAlert(entry)) {
+                            param.result = false
+                        }
                     }
                 })
             }
