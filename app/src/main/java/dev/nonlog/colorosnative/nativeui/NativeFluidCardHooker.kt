@@ -1,5 +1,6 @@
 package dev.nonlog.colorosnative.nativeui
 
+import android.app.Notification
 import android.content.Context
 import android.content.res.ColorStateList
 import android.content.res.Configuration
@@ -17,6 +18,8 @@ import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
+import android.media.session.MediaSession
+import android.service.notification.StatusBarNotification
 import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
@@ -34,6 +37,7 @@ import dev.nonlog.colorosnative.xposed.MethodHook
 import dev.nonlog.colorosnative.xposed.ModuleRuntime
 import dev.nonlog.colorosnative.xposed.Reflect
 import java.lang.ref.WeakReference
+import java.util.Collections
 import java.util.WeakHashMap
 import kotlin.math.max
 import kotlin.math.min
@@ -60,6 +64,8 @@ internal object NativeFluidCardHooker {
 
     private data class StyledState(
         val content: WeakReference<View>,
+        val template: WeakReference<View>,
+        val mediaToken: MediaSession.Token?,
         val night: Boolean,
         val onKeyguard: Boolean,
         val surfaceColor: Int,
@@ -72,10 +78,17 @@ internal object NativeFluidCardHooker {
     private fun themeContext(view: View): Context =
         AospPanelsBridge.hostApplicationContext() ?: view.context
 
-    private val installed = mutableSetOf<Class<*>>()
-    private val progressHooked = mutableSetOf<Class<*>>()
-    private val bgHooked = mutableSetOf<Class<*>>()
+    private val installed = Collections.newSetFromMap(WeakHashMap<Class<*>, Boolean>())
+    private val progressHooked = Collections.newSetFromMap(WeakHashMap<Class<*>, Boolean>())
+    private val bgHooked = Collections.newSetFromMap(WeakHashMap<Class<*>, Boolean>())
     private val stateByHost = WeakHashMap<View, StyledState>()
+    private val releaseState = object : View.OnAttachStateChangeListener {
+        override fun onViewAttachedToWindow(v: View) = Unit
+        override fun onViewDetachedFromWindow(v: View) {
+            stateByHost.remove(v)
+            v.removeOnAttachStateChangeListener(this)
+        }
+    }
 
     fun install(loader: ClassLoader) {
         runCatching {
@@ -92,7 +105,13 @@ internal object NativeFluidCardHooker {
             val row = Reflect.findClass("com.oplus.systemui.statusbar.notification.customcard.OplusCustomRow", loader)
             val entry = row.getMethod("getEntry")
             val custom = entry.returnType.getMethod("getCustomView")
-            observeContent(row) { host -> entry.invoke(host)?.let { custom.invoke(it) as? View } }
+            val getSbn = runCatching { entry.returnType.getMethod("getSbn") }.getOrNull()
+            observeContent(row, mediaToken = { host ->
+                runCatching {
+                    val sbn = getSbn?.invoke(entry.invoke(host)) as? StatusBarNotification
+                    sbn?.notification?.extras?.getParcelable(Notification.EXTRA_MEDIA_SESSION, MediaSession.Token::class.java)
+                }.getOrNull()
+            }) { host -> entry.invoke(host)?.let { custom.invoke(it) as? View } }
         }.onFailure { HookLog.w(TAG, "Notification binding unavailable", it) }
     }
 
@@ -123,7 +142,10 @@ internal object NativeFluidCardHooker {
                     val bgView = param.thisObject as? View ?: return
                     val parent = bgView.parent as? ViewGroup ?: return
                     if (AospPanelsBridge.isNotificationCardsEnabled() && stateByHost.containsKey(parent)) {
-                        disableFloatingCardBgView(bgView)
+                        // Suppress the original setter even when there is nothing left to reset.
+                        if (bgView.background != null || bgView.visibility != View.GONE || bgView.alpha != 0f) {
+                            disableFloatingCardBgView(bgView)
+                        }
                         param.result = null
                     }
                 }
@@ -147,16 +169,17 @@ internal object NativeFluidCardHooker {
         if (v.alpha != 0f) v.alpha = 0f
     }
 
-    internal fun roundRectOutline(radiusPx: Float): ViewOutlineProvider =
-        object : ViewOutlineProvider() {
-            override fun getOutline(view: View, outline: android.graphics.Outline) {
-                val w = view.width
-                val h = view.height
-                if (w > 0 && h > 0) {
-                    outline.setRoundRect(0, 0, w, h, radiusPx.coerceAtMost(min(w, h) * 0.5f))
-                }
+    private class CardOutline(val radiusPx: Float) : ViewOutlineProvider() {
+        override fun getOutline(view: View, outline: android.graphics.Outline) {
+            val w = view.width
+            val h = view.height
+            if (w > 0 && h > 0) {
+                outline.setRoundRect(0, 0, w, h, radiusPx.coerceAtMost(min(w, h) * 0.5f))
             }
         }
+    }
+
+    internal fun roundRectOutline(radiusPx: Float): ViewOutlineProvider = CardOutline(radiusPx)
 
     private fun hookPluginProgressViews(loader: ClassLoader) {
         for (fqcn in listOf(NOTIF_PROGRESS_SUB, CUSTOM_PROGRESS_SUB)) {
@@ -175,7 +198,11 @@ internal object NativeFluidCardHooker {
         }
     }
 
-    private fun observeContent(type: Class<*>, contentView: (View) -> View?) {
+    private fun observeContent(
+        type: Class<*>,
+        mediaToken: (View) -> MediaSession.Token? = { null },
+        contentView: (View) -> View?,
+    ) {
         val layout = type.getDeclaredMethod(
             "onLayout",
             java.lang.Boolean.TYPE,
@@ -188,7 +215,9 @@ internal object NativeFluidCardHooker {
             override fun after(param: Param) {
                 val host = param.thisObject as? ViewGroup ?: return
                 runCatching {
-                    val content = contentView(host) ?: return
+                    if (!AospPanelsBridge.isNotificationCardsEnabled()) return
+                    val content = contentView(host) as? ViewGroup ?: return
+                    if (content === host || content.childCount == 0) return
                     val ctx = themeContext(host)
                     val night = isNightMode(ctx)
                     val onKeyguard = host.javaClass.simpleName == "OplusCustomRow" &&
@@ -196,8 +225,22 @@ internal object NativeFluidCardHooker {
                     val surfaceColor = resolveUnifiedCardSurface(host, night)
                     val accentColor = ctx.getColor(if (night) android.R.color.system_accent1_200 else android.R.color.system_accent1_600)
                     val prev = stateByHost[host]
-                    if (prev != null &&
-                        prev.content.get() === content &&
+                    val template = prev?.template?.get()
+                    val sameTemplate = prev?.content?.get() === content && template != null &&
+                        (template === content || isAncestorOf(content, template))
+                    val mediaRoot = (if (sameTemplate) {
+                        template?.takeIf { it.javaClass.simpleName == "MediaPlayerCardPageRootView" }
+                    } else {
+                        if (prev != null) {
+                            val overlay = content.findViewWithTag<AospFlashlightCardOverlay>(FLASHLIGHT_OVERLAY_TAG)
+                            if (overlay != null && !isAncestorOf(content, overlay.modularSource)) {
+                                (overlay.parent as? ViewGroup)?.removeView(overlay)
+                            }
+                        }
+                        content.findViewWithRole("MediaPlayerCardPageRootView")
+                    }) as? ViewGroup
+                    val token = if (mediaRoot != null) mediaToken(host) else null
+                    if (sameTemplate && prev != null && prev.mediaToken == token &&
                         prev.night == night &&
                         prev.onKeyguard == onKeyguard &&
                         prev.surfaceColor == surfaceColor &&
@@ -205,7 +248,7 @@ internal object NativeFluidCardHooker {
                     ) {
                         // Keep custombackgroundNormal / floating CardBackgroundView hidden & outlines synced
                         suppressCustomRowOuterBg(host, content)
-                        val isMedia = content.findViewWithRole("MediaPlayerCardPageRootView") != null
+                        val isMedia = mediaRoot != null
                         if (host.javaClass.simpleName == "OplusCustomRow" && !isMedia) {
                             AospPanelsBridge.applyCustomRowSurface(host, content, 24f * host.resources.displayMetrics.density)
                         } else if (host.javaClass.simpleName == "CardView") {
@@ -214,9 +257,11 @@ internal object NativeFluidCardHooker {
                         }
                         return
                     }
-                    if (apply(host, content, night, surfaceColor, accentColor)) {
-                        stateByHost[host] = StyledState(WeakReference(content), night, onKeyguard, surfaceColor, accentColor)
-                    }
+                    val anchor = apply(host, content, mediaRoot, token, night, surfaceColor, accentColor) ?: return
+                    if (prev == null) host.addOnAttachStateChangeListener(releaseState)
+                    stateByHost[host] = StyledState(
+                        WeakReference(content), WeakReference(anchor), token, night, onKeyguard, surfaceColor, accentColor,
+                    )
                 }.onFailure { HookLog.w(TAG, "Live card skipped", it) }
             }
         })
@@ -256,7 +301,9 @@ internal object NativeFluidCardHooker {
                 if (child !== content && !isAncestorOf(child, content)) {
                     val simple = child.javaClass.simpleName
                     if (simple == "CardBackgroundView" || simple == "CardGradientOverlayView") {
-                        disableFloatingCardBgView(child)
+                        if (child.visibility != View.GONE || child.background != null || child.alpha != 0f) {
+                            disableFloatingCardBgView(child)
+                        }
                     } else {
                         if (child.background != null) child.background = null
                         if (child.visibility != View.GONE) child.visibility = View.GONE
@@ -273,12 +320,8 @@ internal object NativeFluidCardHooker {
         if (content.foreground != null) content.foreground = null
         // Override ColorOS SmoothRoundRect (bg1, weight=3.0f) on both CardView and content so
         // shadow, clipping, and inner card share the exact same circular M3 corner radius.
-        val hostTag = host.getTag(0x7f0e0001) as? Pair<*, *>
-        val outline = if (hostTag != null && hostTag.first == radiusPx && hostTag.second is ViewOutlineProvider) {
-            hostTag.second as ViewOutlineProvider
-        } else {
-            roundRectOutline(radiusPx).also { host.setTag(0x7f0e0001, radiusPx to it) }
-        }
+        val outline = (host.outlineProvider as? CardOutline)?.takeIf { it.radiusPx == radiusPx }
+            ?: roundRectOutline(radiusPx)
         if (host.outlineProvider !== outline) {
             host.outlineProvider = outline
             host.invalidateOutline()
@@ -300,23 +343,28 @@ internal object NativeFluidCardHooker {
         return false
     }
 
-    private fun apply(host: ViewGroup, content: View, night: Boolean, surfaceColor: Int, accentColor: Int): Boolean {
-        if (!AospPanelsBridge.isNotificationCardsEnabled() || content === host || content !is ViewGroup) return false
-        if (content.childCount == 0) return false
+    private fun apply(
+        host: ViewGroup,
+        content: ViewGroup,
+        mediaRoot: ViewGroup?,
+        token: MediaSession.Token?,
+        night: Boolean,
+        surfaceColor: Int,
+        accentColor: Int,
+    ): View? {
         val density = host.resources.displayMetrics.density
 
         // 1. Media card (floating SeedlingCard or custom row): full AOSP Android 17 full-art facade
-        if (content.findViewWithRole("MediaPlayerCardPageRootView") != null) {
+        if (mediaRoot != null) {
             suppressCustomRowOuterBg(host, content)
             if (host.javaClass.simpleName == "CardView") {
                 enforceFloatingCardOutlines(host, content, 28f * density)
             } else {
                 content.foreground = null
             }
-            if (NativeFluidMedia.attachOrUpdate(content, density)) {
-                HookLog.i(TAG, "Styled AOSP full-art media on ${host.javaClass.simpleName}")
-                return true
-            }
+            NativeFluidMedia.attachOrUpdate(content, mediaRoot, density, token)
+            HookLog.i(TAG, "Styled AOSP full-art media on ${host.javaClass.simpleName}")
+            return mediaRoot
         }
 
         val controls = content.findViewWithRole("MultiButtonsType1Layout") as? ViewGroup
@@ -324,7 +372,7 @@ internal object NativeFluidCardHooker {
         val modularCenter = content.findViewWithRole("ModularCenterCommonLayout") as? ViewGroup
         val page = content.findViewWithRole("PageBackgroundView")
 
-        if (controls == null && modularCenter == null && page == null) return false
+        val template = controls ?: modularCenter ?: page ?: return null
 
         suppressCustomRowOuterBg(host, content)
 
@@ -356,20 +404,20 @@ internal object NativeFluidCardHooker {
         if (modularCenter != null && controls == null) {
             attachOrUpdateFlashlightFacade(paletteCtx, content, modularCenter, night)
             HookLog.i(TAG, "Styled AOSP modular on ${host.javaClass.simpleName} (night=$night)")
-            return true
+            return modularCenter
         }
 
         // 3. Multi-action cards (Screen Recorder, etc.): Light/Dark unified surface + M3 tonal pills
         if (mirrorSplit != null && controls != null) {
             styleRecorderCard(paletteCtx, content, mirrorSplit, controls, night, density)
             HookLog.i(TAG, "Styled AOSP multi-action on ${host.javaClass.simpleName} (night=$night)")
-            return true
+            return controls
         }
 
         // 4. Generic live activity / Progress cards (fallback if a third-party app remains in Fluid Cloud)
         styleGenericActivityCard(paletteCtx, content, night, accentColor, density)
         HookLog.i(TAG, "Styled AOSP activity on ${host.javaClass.simpleName} (night=$night)")
-        return true
+        return template
     }
 
     private fun attachOrUpdateFlashlightFacade(
@@ -382,9 +430,13 @@ internal object NativeFluidCardHooker {
         // child spans 100% of the card) or fall back to any enclosing FrameLayout.
         val wrapper = modularCenter.parent?.parent as? ViewGroup
         val topFrame = wrapper?.let { w ->
-            (w.childCount - 1 downTo 0)
-                .map { w.getChildAt(it) }
-                .firstOrNull { it is FrameLayout && it.visibility == View.VISIBLE } as? FrameLayout
+            for (i in w.childCount - 1 downTo 0) {
+                val child = w.getChildAt(i)
+                if (child is FrameLayout && child !is AospFlashlightCardOverlay && child.visibility == View.VISIBLE) {
+                    return@let child
+                }
+            }
+            null
         }
         val container: ViewGroup = topFrame
             ?: (wrapper as? FrameLayout)
@@ -393,7 +445,12 @@ internal object NativeFluidCardHooker {
 
         // Hide the original photorealistic ColorOS modular tree visually while keeping it live
         modularCenter.alpha = 0f
-        var overlay = container.findViewWithTag<AospFlashlightCardOverlay>(FLASHLIGHT_OVERLAY_TAG)
+        modularCenter.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        var overlay = content.findViewWithTag<AospFlashlightCardOverlay>(FLASHLIGHT_OVERLAY_TAG)
+        if (overlay != null && (overlay.modularSource !== modularCenter || overlay.parent !== container)) {
+            (overlay.parent as? ViewGroup)?.removeView(overlay)
+            overlay = null
+        }
         if (overlay == null) {
             overlay = AospFlashlightCardOverlay(container.context, modularCenter).apply {
                 tag = FLASHLIGHT_OVERLAY_TAG
@@ -413,7 +470,7 @@ internal object NativeFluidCardHooker {
         }
         overlay.bringToFront()
         overlay.applyStyle(paletteCtx, night)
-        overlay.syncFromSource()
+        overlay.refreshLabels()
     }
 
     private fun styleRecorderCard(
@@ -656,7 +713,7 @@ internal object NativeFluidCardHooker {
      */
     private class AospFlashlightCardOverlay(
         context: Context,
-        private val modularSource: ViewGroup,
+        val modularSource: ViewGroup,
     ) : FrameLayout(context) {
         private val d = context.resources.displayMetrics.density
         private fun dp(v: Float): Int = (v * d).roundToInt()
@@ -668,18 +725,15 @@ internal object NativeFluidCardHooker {
         private val actionBg = GradientDrawable().apply { shape = GradientDrawable.OVAL }
         private val actionBtn: FrameLayout
         private val actionIcon: ImageView
-        private var lastTexts: Pair<String, String>? = null
-        private var syncPending = false
-
+        private val labels = ArrayList<TextView>(4)
+        private var lastFirst: String? = null
+        private var lastSecond: String? = null
+        private val layout = ViewTreeObserver.OnGlobalLayoutListener { refreshLabels() }
         private val preDraw = ViewTreeObserver.OnPreDrawListener {
             if (modularSource.alpha != 0f) modularSource.alpha = 0f
-            if (!syncPending) {
-                syncPending = true
-                post {
-                    syncPending = false
-                    if (isAttachedToWindow) syncFromSource()
-                }
-            }
+            // ColorOS can change the timer or switch a pair of labels without requesting layout.
+            // Read the small cached set in that case; never walk or post on every frame.
+            if (isShown) syncFromSource()
             true
         }
 
@@ -733,7 +787,7 @@ internal object NativeFluidCardHooker {
                 addView(actionIcon, LayoutParams(dp(20f), dp(20f), Gravity.CENTER))
                 setOnClickListener { triggerOriginalTrailingButton() }
             }
-            row.addView(actionBtn, LinearLayout.LayoutParams(dp(42f), dp(42f)))
+            row.addView(actionBtn, LinearLayout.LayoutParams(dp(48f), dp(48f)))
 
             isClickable = true
             setOnClickListener { triggerOriginalTrailingButton() }
@@ -741,12 +795,15 @@ internal object NativeFluidCardHooker {
 
         override fun onAttachedToWindow() {
             super.onAttachedToWindow()
-            modularSource.viewTreeObserver.addOnPreDrawListener(preDraw)
-            syncFromSource()
+            viewTreeObserver.addOnGlobalLayoutListener(layout)
+            viewTreeObserver.addOnPreDrawListener(preDraw)
+            refreshLabels()
         }
 
         override fun onDetachedFromWindow() {
-            modularSource.viewTreeObserver.removeOnPreDrawListener(preDraw)
+            viewTreeObserver.removeOnGlobalLayoutListener(layout)
+            viewTreeObserver.removeOnPreDrawListener(preDraw)
+            labels.clear()
             super.onDetachedFromWindow()
         }
 
@@ -768,40 +825,41 @@ internal object NativeFluidCardHooker {
             actionBg.setColor(btnFill)
             actionBtn.background = RippleDrawable(ColorStateList.valueOf(ripple), actionBg, null)
             actionIcon.setImageDrawable(AospFlashlightGlyph(AospFlashlightGlyph.Kind.POWER, btnFg))
+            actionBtn.contentDescription = if (resources.configuration.locales[0]?.language == "zh") "切换手电筒" else "Toggle flashlight"
         }
 
-        fun syncFromSource() {
-            val texts = mutableListOf<String>()
-            collectViews(modularSource) { v ->
-                if (v is TextView && v.visibility == View.VISIBLE) {
-                    val t = v.text?.toString()?.trim().orEmpty()
-                    if (t.isNotEmpty() && t !in texts) texts.add(t)
+        fun refreshLabels() {
+            labels.clear()
+            collectViews(modularSource) { if (it is TextView) labels.add(it) }
+            syncFromSource()
+        }
+
+        private fun syncFromSource() {
+            var first: CharSequence? = null
+            var second: CharSequence? = null
+            for (i in labels.indices) {
+                val label = labels[i]
+                if (label.visibility != View.VISIBLE) continue
+                val text = label.text
+                if (text.isNullOrBlank()) continue
+                if (first == null) {
+                    first = text
+                } else if (!TextUtils.equals(first, text)) {
+                    second = text
+                    break
                 }
             }
-            val (title, subtitle) = when {
-                texts.size >= 2 -> {
-                    val first = texts[0]
-                    val second = texts[1]
-                    // ColorOS puts state ("On"/"已开启") on row 1 and feature ("Torch"/"手电筒") on row 2.
-                    // AOSP notifications put the feature/app name as the primary title and state as body text.
-                    val firstIsState = first.equals("On", ignoreCase = true) ||
-                        first.equals("Off", ignoreCase = true) ||
-                        first.contains("已开启") ||
-                        first.contains("开启")
-                    if (firstIsState) second to first else first to second
-                }
-                texts.size == 1 -> texts[0] to ""
-                else -> {
-                    val isZh = context.resources.configuration.locales[0]?.language == "zh"
-                    if (isZh) "手电筒" to "已开启" else "Flashlight" to "On"
-                }
-            }
-            val pair = title to subtitle
-            if (pair == lastTexts) return
-            lastTexts = pair
-            titleView.text = title
-            subtitleView.text = subtitle
-            subtitleView.visibility = if (subtitle.isEmpty()) View.GONE else View.VISIBLE
+            if (TextUtils.equals(lastFirst, first) && TextUtils.equals(lastSecond, second) && titleView.text.isNotEmpty()) return
+            lastFirst = first?.toString()
+            lastSecond = second?.toString()
+            val zh = resources.configuration.locales[0]?.language == "zh"
+            val a = lastFirst?.trim() ?: if (zh) "手电筒" else "Flashlight"
+            val b = lastSecond?.trim() ?: if (first != null) "" else if (zh) "已开启" else "On"
+            // ColorOS may put the state first, while notification titles name the feature.
+            val swap = b.isNotEmpty() && (a.equals("On", true) || a.equals("Off", true) || a.contains("开启") || a.contains("关闭"))
+            titleView.text = if (swap) b else a
+            subtitleView.text = if (swap) a else b
+            subtitleView.visibility = if (b.isEmpty()) View.GONE else View.VISIBLE
         }
 
         private fun triggerOriginalTrailingButton() {

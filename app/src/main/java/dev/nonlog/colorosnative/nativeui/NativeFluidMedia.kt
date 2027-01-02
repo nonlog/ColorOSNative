@@ -6,6 +6,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ColorFilter
+import android.graphics.ImageDecoder
 import android.graphics.LinearGradient
 import android.graphics.Matrix
 import android.graphics.Paint
@@ -20,14 +21,19 @@ import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
-import android.graphics.BitmapFactory
+import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.media.MediaMetadata
 import android.media.session.MediaController
+import android.media.session.MediaSession
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState as AndroidPlaybackState
 import android.net.Uri
+import android.os.Bundle
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.Looper
 import android.os.SystemClock
 import android.text.TextUtils
 import android.util.TypedValue
@@ -37,6 +43,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
 import android.view.ViewTreeObserver
+import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -45,6 +52,9 @@ import android.widget.TextView
 import dev.nonlog.colorosnative.xposed.Reflect
 import java.lang.reflect.Field
 import java.lang.reflect.Method
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -58,8 +68,7 @@ import kotlin.math.roundToInt
 internal object NativeFluidMedia {
     private const val OVERLAY_TAG = "colorosnative_aosp_media_overlay"
 
-    fun attachOrUpdate(content: ViewGroup, density: Float): Boolean {
-        val mediaRoot = findBySimpleName(content, "MediaPlayerCardPageRootView") as? ViewGroup ?: return false
+    fun attachOrUpdate(content: ViewGroup, mediaRoot: ViewGroup, density: Float, token: MediaSession.Token?) {
         val radius = 28f * density
         val targetHeightPx = (176f * density).roundToInt() // Matches AOSP 17 QS media card (704px @ 640dpi)
         val outline = NativeFluidCardHooker.roundRectOutline(radius)
@@ -105,10 +114,11 @@ internal object NativeFluidMedia {
             val child = mediaRoot.getChildAt(i)
             if (child !== overlay) {
                 child.alpha = 0f
+                child.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
             }
         }
         if (overlay == null) {
-            overlay = AospFloatingMediaOverlay(mediaRoot.context, mediaRoot).apply {
+            overlay = AospFloatingMediaOverlay(mediaRoot.context, mediaRoot, token).apply {
                 tag = OVERLAY_TAG
             }
             mediaRoot.addView(
@@ -118,11 +128,10 @@ internal object NativeFluidMedia {
                     ViewGroup.LayoutParams.MATCH_PARENT,
                 ),
             )
+        } else {
+            if (mediaRoot.getChildAt(mediaRoot.childCount - 1) !== overlay) overlay.bringToFront()
+            overlay.bind(token)
         }
-        overlay.bringToFront()
-        overlay.refreshTheme()
-        overlay.syncFromSource(force = true)
-        return true
     }
 
     private fun enforceHeight(view: View, targetHeightPx: Int) {
@@ -136,27 +145,210 @@ internal object NativeFluidMedia {
         }
     }
 
-    private fun findBySimpleName(root: View, simpleName: String): View? {
-        if (root.javaClass.simpleName == simpleName) return root
-        if (root is ViewGroup) {
-            for (i in 0 until root.childCount) {
-                findBySimpleName(root.getChildAt(i), simpleName)?.let { return it }
-            }
-        }
-        return null
+    private val main = Handler(Looper.getMainLooper())
+    private val overlays = mutableSetOf<AospFloatingMediaOverlay>()
+    private var monitor: SessionMonitor? = null
+
+    private data class ArtKey(
+        val token: MediaSession.Token,
+        val mediaId: String?,
+        val title: String,
+        val artist: String,
+        val album: String?,
+        val uri: String?,
+    )
+
+    private data class Session(
+        val key: ArtKey,
+        val displayTitle: String?,
+        val subtitle: String?,
+        val bitmap: Bitmap?,
+        val playing: Boolean,
+    ) {
+        fun matches(title: String, artist: String): Boolean =
+            title.isNotEmpty() && (key.title.equals(title, true) || displayTitle.equals(title, true)) &&
+                (artist.isEmpty() || key.artist.equals(artist, true) || subtitle.equals(artist, true) ||
+                    (key.artist.isEmpty() && subtitle.isNullOrEmpty()))
     }
 
-    private fun findByEntryName(root: View, entryName: String): View? {
-        if (root.id != View.NO_ID && (root.id ushr 24) != 0) {
-            val name = runCatching { root.resources.getResourceEntryName(root.id) }.getOrNull()
-            if (name == entryName) return root
+    // All controller calls and listener registration run on one looper, never on a drawing path.
+    // A shade row and a floating card share the same subscriptions until the last overlay detaches.
+    private class SessionMonitor(private val context: Context) {
+        private val thread = HandlerThread("CN-FluidSessions").apply { start() }
+        private val worker = Handler(thread.looper)
+        private val entries = mutableMapOf<MediaSession.Token, Entry>()
+        private var manager: MediaSessionManager? = null
+        private var audio: AudioManager? = null
+        private var closed = false
+        private val changes = MediaSessionManager.OnActiveSessionsChangedListener { controllers ->
+            if (!closed) updateControllers(controllers.orEmpty())
         }
-        if (root is ViewGroup) {
-            for (i in 0 until root.childCount) {
-                findByEntryName(root.getChildAt(i), entryName)?.let { return it }
+        private val devices = object : AudioDeviceCallback() {
+            override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) = updateOutput()
+            override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>) = updateOutput()
+        }
+        // Published and read only on the main looper.
+        var sessions: List<Session> = emptyList()
+            private set
+        var output: Pair<Boolean, String>? = null
+            private set
+
+        fun start() {
+            worker.post {
+                manager = context.getSystemService(MediaSessionManager::class.java)
+                manager?.let { service ->
+                    runCatching { service.addOnActiveSessionsChangedListener(changes, null, worker) }
+                    updateControllers(runCatching { service.getActiveSessions(null) }.getOrNull().orEmpty())
+                }
+                audio = context.getSystemService(AudioManager::class.java)
+                runCatching { audio?.registerAudioDeviceCallback(devices, worker) }.onFailure { updateOutput() }
             }
         }
-        return null
+
+        fun stop() {
+            worker.post {
+                closed = true
+                runCatching { manager?.removeOnActiveSessionsChangedListener(changes) }
+                runCatching { audio?.unregisterAudioDeviceCallback(devices) }
+                entries.values.forEach { it.release() }
+                entries.clear()
+                thread.quitSafely()
+            }
+        }
+
+        private fun updateOutput() {
+            if (closed) return
+            val result = resolveActiveAudioOutput(context)
+            main.post {
+                if (monitor === this && output != result) {
+                    output = result
+                    overlays.forEach { it.updateOutput(result) }
+                }
+            }
+        }
+
+        private inner class Entry(private val controller: MediaController) : MediaController.Callback() {
+            private val token = controller.sessionToken
+            var session: Session
+                private set
+
+            init {
+                runCatching { controller.registerCallback(this, worker) }
+                val playing = runCatching { controller.playbackState?.state }.getOrNull() == AndroidPlaybackState.STATE_PLAYING
+                session = snapshot(runCatching { controller.metadata }.getOrNull(), playing)
+            }
+
+            fun release() {
+                runCatching { controller.unregisterCallback(this) }
+            }
+
+            private fun snapshot(meta: MediaMetadata?, playing: Boolean): Session {
+                fun text(key: String) = meta?.getString(key)?.trim()?.takeIf { it.isNotEmpty() }
+                val displayTitle = text(MediaMetadata.METADATA_KEY_DISPLAY_TITLE)
+                val subtitle = text(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE)
+                val key = ArtKey(
+                    token, text(MediaMetadata.METADATA_KEY_MEDIA_ID),
+                    text(MediaMetadata.METADATA_KEY_TITLE) ?: displayTitle.orEmpty(),
+                    text(MediaMetadata.METADATA_KEY_ARTIST) ?: text(MediaMetadata.METADATA_KEY_ALBUM_ARTIST) ?: subtitle.orEmpty(),
+                    text(MediaMetadata.METADATA_KEY_ALBUM),
+                    text(MediaMetadata.METADATA_KEY_ALBUM_ART_URI) ?: text(MediaMetadata.METADATA_KEY_ART_URI)
+                        ?: text(MediaMetadata.METADATA_KEY_DISPLAY_ICON_URI),
+                )
+                val bitmap = pickSharperBitmap(
+                    pickSharperBitmap(meta?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART), meta?.getBitmap(MediaMetadata.METADATA_KEY_ART)),
+                    meta?.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON),
+                )
+                return Session(key, displayTitle, subtitle, bitmap, playing)
+            }
+
+            override fun onMetadataChanged(metadata: MediaMetadata?) {
+                if (entries[token] !== this) return
+                session = snapshot(metadata, session.playing)
+                publish()
+            }
+
+            override fun onPlaybackStateChanged(state: AndroidPlaybackState?) {
+                val current = session
+                val playing = state?.state == AndroidPlaybackState.STATE_PLAYING
+                if (entries[token] !== this || current.playing == playing) return
+                session = current.copy(playing = playing)
+                publish()
+            }
+
+            override fun onSessionDestroyed() {
+                if (entries[token] !== this) return
+                entries.remove(token)
+                release()
+                publish()
+            }
+        }
+
+        private fun updateControllers(controllers: List<MediaController>) {
+            val iterator = entries.iterator()
+            while (iterator.hasNext()) {
+                val entry = iterator.next()
+                if (controllers.none { it.sessionToken == entry.key }) {
+                    iterator.remove()
+                    entry.value.release()
+                }
+            }
+            for (controller in controllers) entries.getOrPut(controller.sessionToken) { Entry(controller) }
+            publish()
+        }
+
+        private fun publish() {
+            val snapshot = entries.values.map { it.session }
+            main.post {
+                if (monitor !== this || sessions == snapshot) return@post
+                sessions = snapshot
+                overlays.forEach { it.syncFromSource(force = false) }
+            }
+        }
+    }
+
+    private val decoder = ThreadPoolExecutor(
+        1, 1, 20L, TimeUnit.SECONDS, LinkedBlockingQueue<Runnable>(),
+        java.util.concurrent.ThreadFactory { work -> Thread(work, "CN-FluidArtDecode").apply { isDaemon = true } },
+    ).apply { allowCoreThreadTimeOut(true) }
+    private val pending = mutableMapOf<ArtKey, Decode>()
+
+    // Only the main thread owns subscribers. Removing the last one invalidates even A -> B -> A
+    // with an identical URI, without retaining a detached overlay in the worker's message queue.
+    private class Decode(val key: ArtKey, val context: Context, val width: Int, val height: Int) : Runnable {
+        val subscribers = mutableSetOf<AospFloatingMediaOverlay>()
+
+        fun unsubscribe(view: AospFloatingMediaOverlay) {
+            if (subscribers.remove(view) && subscribers.isEmpty()) {
+                pending.remove(key)
+                decoder.remove(this)
+            }
+        }
+
+        override fun run() {
+            val bitmap = runCatching {
+                val uri = Uri.parse(key.uri ?: return@runCatching null)
+                if (uri.scheme != "content" && uri.scheme != "file") return@runCatching null
+                val source = ImageDecoder.createSource(context.contentResolver, uri)
+                ImageDecoder.decodeBitmap(source) { image, info, _ ->
+                    val w = info.size.width
+                    val h = info.size.height
+                    val cropScale = max(width.toFloat() / w, height.toFloat() / h)
+                    val scale = minOf(1f, cropScale, 2048f / max(w, h))
+                    if (scale < 1f) image.setTargetSize(max(1, (w * scale).roundToInt()), max(1, (h * scale).roundToInt()))
+                }
+            }.getOrNull()
+            main.post {
+                if (pending[key] !== this) return@post
+                pending.remove(key)
+                for (view in subscribers) view.onDecoded(this, bitmap)
+            }
+        }
+    }
+
+    private fun pickSharperBitmap(a: Bitmap?, b: Bitmap?): Bitmap? {
+        if (a == null || a.isRecycled) return b?.takeUnless { it.isRecycled }
+        if (b == null || b.isRecycled) return a
+        return if (a.width.toLong() * a.height >= b.width.toLong() * b.height) a else b
     }
 
     private fun fireClick(primary: View?, fallback: View? = null) {
@@ -171,6 +363,7 @@ internal object NativeFluidMedia {
     private class AospFloatingMediaOverlay(
         context: Context,
         private val sourceRoot: ViewGroup,
+        private var boundToken: MediaSession.Token?,
     ) : FrameLayout(context) {
         private val d = context.resources.displayMetrics.density
         private fun dp(v: Float): Int = (v * d).roundToInt()
@@ -215,41 +408,53 @@ internal object NativeFluidMedia {
         private val seekBarView: AospSquigglySeekBarView
 
         // Change tracking to avoid redundant allocations on preDraw
-        private var lastTitle: CharSequence? = null
-        private var lastArtist: CharSequence? = null
+        private var lastTitle: String? = null
+        private var lastArtist: String? = null
         private var lastPlaying: Boolean? = null
         private var lastArtBitmap: Bitmap? = null
         private var lastArtDrawable: Drawable? = null
         private var lastAppDrawable: Drawable? = null
-        private var lastAudioCheckMs: Long = 0L
-        private var lastOutputIsBt: Boolean? = null
-        private var lastOutputLabel: String? = null
         private var lastSecondaryVisible: Boolean? = null
         private var lastSecondaryDrawable: Drawable? = null
-        private var lastHighResBitmap: Bitmap? = null
-        private var lastHighResKey: String? = null
-        private var lastHighResUri: String? = null
-        private var lastHighResCheckMs: Long = 0L
+        private var snapshots: List<Session>? = null
+        private var selected: Session? = null
+        private var request: Decode? = null
+        private var decodedArt: Bitmap? = null
+        private var triedUri = false
+        private var previousThumb: Bitmap? = null
+        private var previousDrawable: Drawable? = null
+        private var staleThumb: Bitmap? = null
+        private var staleDrawable: Drawable? = null
         private var syncQueued = false
+        private var lastSync = 0L
+        private val sync = Runnable {
+            syncQueued = false
+            if (isAttachedToWindow) syncFromSource(force = false)
+        }
+        private val zh get() = resources.configuration.locales[0]?.language == "zh"
+        private val layoutListener = ViewTreeObserver.OnGlobalLayoutListener {
+            if (sourcesChanged()) resolveSources()
+            enforceAncestorChrome()
+        }
 
         private val targetHeightPx = (176f * d).roundToInt()
         private val mediaOutline = NativeFluidCardHooker.roundRectOutline(28f * d)
 
         private val preDrawListener = ViewTreeObserver.OnPreDrawListener {
+            if (!isShown) return@OnPreDrawListener true
             // Re-hide any newly re-animated ColorOS child alpha
             for (i in 0 until sourceRoot.childCount) {
                 val c = sourceRoot.getChildAt(i)
                 if (c !== this && c.alpha != 0f) c.alpha = 0f
             }
-            // Enforce consistent 28dp circular outline & suppress CardBackgroundView hardware blur
-            // in case ColorOS's async SingleCardPage flow or CardView animation re-applies SmoothRoundRect/blur.
-            enforceAncestorChrome()
-            if (!syncQueued) {
+            // The waveform invalidates each frame. Queue one trailing update even for the final
+            // paused frame, but clear a previous track immediately when the plugin swaps text.
+            if (!TextUtils.equals(lastTitle, pickActiveText(srcTitleA, srcTitleB)) ||
+                !TextUtils.equals(lastArtist, pickActiveText(srcArtistA, srcArtistB))) {
+                syncFromSource(force = false)
+            } else if (!syncQueued) {
                 syncQueued = true
-                post {
-                    syncQueued = false
-                    if (isAttachedToWindow) syncFromSource(force = false)
-                }
+                postDelayed(sync, (lastSync + 100L - SystemClock.uptimeMillis()).coerceAtLeast(0L))
             }
             true
         }
@@ -308,7 +513,7 @@ internal object NativeFluidMedia {
             // 2. Foreground column (matches Android 17 MediaKt 176dp CardForegroundContent proportions)
             val contentCol = LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
-                setPadding(dp(16f), dp(14f), dp(16f), dp(12f))
+                setPadding(dp(16f), dp(4f), dp(16f), dp(8f))
             }
             addView(contentCol, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
 
@@ -342,16 +547,22 @@ internal object NativeFluidMedia {
             outputChip = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(10f), dp(5f), dp(12f), dp(5f))
-                isClickable = true
-                isFocusable = true
+                setPadding(dp(10f), 0, dp(12f), 0)
+                isDuplicateParentStateEnabled = true
+                importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
                 addView(outputIconView, LinearLayout.LayoutParams(dp(15f), dp(15f)).apply {
                     marginEnd = dp(5f)
                 })
                 addView(outputLabelView, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
-                setOnClickListener { fireClick(srcBtnRight) }
             }
-            headerRow.addView(outputChip, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, dp(28f)))
+            val outputTarget = FrameLayout(context).apply {
+                isFocusable = true
+                minimumWidth = dp(48f)
+                setOnClickListener { fireClick(srcBtnRight) }
+                outputChip.minimumHeight = dp(28f)
+                addView(outputChip, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+            }
+            headerRow.addView(outputTarget, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, dp(48f)))
             contentCol.addView(headerRow, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
             // 2b. Middle Row: Title + Artist (left) & M3 Expressive 72x48dp Play/Pause (right)
@@ -398,14 +609,11 @@ internal object NativeFluidMedia {
                 addView(playPauseIcon, LayoutParams(dp(24f), dp(24f), Gravity.CENTER))
                 setOnClickListener {
                     fireClick(srcBtnPlayPause, srcBtnPlayPauseContainer)
-                    postDelayed({ if (isAttachedToWindow) syncFromSource(force = true) }, 80L)
-                    postDelayed({ if (isAttachedToWindow) syncFromSource(force = true) }, 260L)
+                    scheduleSync(80L)
                 }
             }
             middleRow.addView(playPauseBtn, LinearLayout.LayoutParams(dp(70f), dp(48f)))
-            contentCol.addView(middleRow, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f).apply {
-                topMargin = dp(6f)
-            })
+            contentCol.addView(middleRow, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
 
             // 2c. Bottom Row: Prev | Squiggly SeekBar | Next | Optional Secondary Action
             val transportRow = LinearLayout(context).apply {
@@ -414,44 +622,35 @@ internal object NativeFluidMedia {
             }
             prevBtn = makeTransportButton(MediaVectorDrawable(MediaVectorDrawable.Glyph.PREV, Color.WHITE)) {
                 fireClick(srcBtnPrev, srcBtnPrevContainer)
-                postDelayed({ if (isAttachedToWindow) syncFromSource(force = true) }, 160L)
+                scheduleSync(160L)
             }
             nextBtn = makeTransportButton(MediaVectorDrawable(MediaVectorDrawable.Glyph.NEXT, Color.WHITE)) {
                 fireClick(srcBtnNext, srcBtnNextContainer)
-                postDelayed({ if (isAttachedToWindow) syncFromSource(force = true) }, 160L)
+                scheduleSync(160L)
             }
             secondaryBtn = makeTransportButton(null) {
                 fireClick(srcBtnLeft)
             }.apply { visibility = View.GONE }
 
-            seekBarView = AospSquigglySeekBarView(context) { seekEvent ->
-                forwardSeekTouch(seekEvent)
-            }
+            seekBarView = AospSquigglySeekBarView(context, ::forwardSeekTouch)
 
-            transportRow.addView(prevBtn, LinearLayout.LayoutParams(dp(40f), dp(40f)))
-            transportRow.addView(seekBarView, LinearLayout.LayoutParams(0, dp(36f), 1f).apply {
-                marginStart = dp(4f)
-                marginEnd = dp(4f)
-            })
-            transportRow.addView(nextBtn, LinearLayout.LayoutParams(dp(40f), dp(40f)))
-            transportRow.addView(secondaryBtn, LinearLayout.LayoutParams(dp(40f), dp(40f)).apply {
-                marginStart = dp(4f)
-            })
-            contentCol.addView(transportRow, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(42f)))
+            transportRow.addView(prevBtn, LinearLayout.LayoutParams(dp(48f), dp(48f)))
+            transportRow.addView(seekBarView, LinearLayout.LayoutParams(0, dp(48f), 1f))
+            transportRow.addView(nextBtn, LinearLayout.LayoutParams(dp(48f), dp(48f)))
+            transportRow.addView(secondaryBtn, LinearLayout.LayoutParams(dp(48f), dp(48f)))
+            contentCol.addView(transportRow, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(48f)))
 
             // Tapping the card opens the media player app (same as tapping album art / header)
             setOnClickListener {
                 fireClick(srcAlbumArt, srcHeader)
             }
 
-            resolveSources()
-            refreshTheme()
         }
 
         private fun makeTransportButton(glyph: Drawable?, onClick: () -> Unit): ImageView =
             ImageView(context).apply {
                 scaleType = ImageView.ScaleType.FIT_CENTER
-                val pad = dp(9f)
+                val pad = dp(13f)
                 setPadding(pad, pad, pad, pad)
                 setImageDrawable(glyph)
                 isClickable = true
@@ -467,20 +666,65 @@ internal object NativeFluidMedia {
                 setOnClickListener { onClick() }
             }
 
-        override fun onAttachedToWindow() {
-            super.onAttachedToWindow()
-            sourceRoot.viewTreeObserver.addOnPreDrawListener(preDrawListener)
+        private fun scheduleSync(delay: Long) {
+            removeCallbacks(sync)
+            syncQueued = true
+            postDelayed(sync, delay)
+        }
+
+        fun bind(token: MediaSession.Token?) {
+            if (boundToken != token) {
+                staleThumb = previousThumb
+                staleDrawable = previousDrawable
+                clearRequest()
+            }
+            boundToken = token
+            snapshots = null
+            resolveSources()
+            refreshTheme()
             syncFromSource(force = true)
         }
 
+        override fun onAttachedToWindow() {
+            super.onAttachedToWindow()
+            viewTreeObserver.addOnPreDrawListener(preDrawListener)
+            viewTreeObserver.addOnGlobalLayoutListener(layoutListener)
+            overlays.add(this)
+            if (monitor == null) {
+                monitor = SessionMonitor(paletteCtx().applicationContext ?: paletteCtx()).also { it.start() }
+            }
+            bind(boundToken)
+        }
+
         override fun onDetachedFromWindow() {
-            sourceRoot.viewTreeObserver.removeOnPreDrawListener(preDrawListener)
+            viewTreeObserver.removeOnPreDrawListener(preDrawListener)
+            viewTreeObserver.removeOnGlobalLayoutListener(layoutListener)
+            removeCallbacks(sync)
+            syncQueued = false
+            overlays.remove(this)
+            if (overlays.isEmpty()) {
+                monitor?.stop()
+                monitor = null
+            }
+            clearRequest()
+            snapshots = null
+            selected = null
+            previousThumb = null
+            previousDrawable = null
+            staleThumb = null
+            staleDrawable = null
+            lastArtBitmap = null
+            lastArtDrawable = null
+            artBgView.setArt(null, null)
             super.onDetachedFromWindow()
         }
 
         private fun paletteCtx(): Context = AospPanelsBridge.hostApplicationContext() ?: context
 
-        fun refreshTheme() {
+        private fun refreshTheme() {
+            prevBtn.contentDescription = if (zh) "上一首" else "Previous track"
+            nextBtn.contentDescription = if (zh) "下一首" else "Next track"
+            seekBarView.contentDescription = if (zh) "播放进度" else "Playback position"
             val pCtx = paletteCtx()
             val containerColor = runCatching {
                 pCtx.getColor(android.R.color.system_accent1_100)
@@ -504,55 +748,77 @@ internal object NativeFluidMedia {
             outputChip.background = RippleDrawable(ColorStateList.valueOf(0x28000000), chipBg, null)
             outputLabelView.setTextColor(onContainerColor)
             outputIconView.imageTintList = ColorStateList.valueOf(onContainerColor)
-            val playing = lastPlaying ?: true
-            updatePlayPauseGlyph(playing, onContainerColor)
+            updateOutput(monitor?.output ?: (false to if (zh) "扬声器" else "Speaker"))
+        }
+
+        private val sources = HashMap<String, View>()
+        private val sourceGroups = ArrayList<ViewGroup>()
+        private var groupSizes = IntArray(0)
+
+        private fun sourcesChanged(): Boolean {
+            for (i in sourceGroups.indices) {
+                val group = sourceGroups[i]
+                if (group.childCount != groupSizes[i] || !group.isAttachedToWindow) return true
+            }
+            return sources.values.any { !it.isAttachedToWindow }
         }
 
         private fun resolveSources() {
-            srcAlbumArt = findByEntryName(sourceRoot, "img_album_art")
-            srcAppIcon = findByEntryName(sourceRoot, "img_top_right_icon")
-            srcHeader = findByEntryName(sourceRoot, "header_container")
-            srcTitleA = findByEntryName(sourceRoot, "title_text_a") as? TextView
-            srcTitleB = findByEntryName(sourceRoot, "title_text_b") as? TextView
-            srcArtistA = findByEntryName(sourceRoot, "content_text_a") as? TextView
-            srcArtistB = findByEntryName(sourceRoot, "content_text_b") as? TextView
-            srcSeekBar = findByEntryName(sourceRoot, "seekbar_progress")
-            srcBtnPrev = findByEntryName(sourceRoot, "btn_prev")
-            srcBtnPrevContainer = findByEntryName(sourceRoot, "btn_prev_container")
-            srcBtnPlayPause = findByEntryName(sourceRoot, "btn_play_pause")
-            srcBtnPlayPauseContainer = findByEntryName(sourceRoot, "btn_play_pause_container")
-            srcBtnNext = findByEntryName(sourceRoot, "btn_next")
-            srcBtnNextContainer = findByEntryName(sourceRoot, "btn_next_container")
-            srcBtnLeft = findByEntryName(sourceRoot, "btn_left")
-            srcBtnRight = findByEntryName(sourceRoot, "btn_right")
+            // Resource names belong to the plugin APK. Index one pass per binding, excluding our
+            // own subtree, rather than restarting DFS for each missing optional control.
+            sources.clear()
+            sourceGroups.clear()
+            fun index(view: View) {
+                if (view === this) return
+                if (view.id != View.NO_ID && view.id ushr 24 != 0) {
+                    val name = runCatching { view.resources.getResourceEntryName(view.id) }.getOrNull()
+                    if (name != null) sources.putIfAbsent(name, view)
+                }
+                if (view is ViewGroup) {
+                    sourceGroups.add(view)
+                    for (i in 0 until view.childCount) index(view.getChildAt(i))
+                }
+            }
+            index(sourceRoot)
+            groupSizes = IntArray(sourceGroups.size) { sourceGroups[it].childCount }
+            for (i in 0 until sourceRoot.childCount) {
+                val child = sourceRoot.getChildAt(i)
+                if (child !== this) child.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+            }
+            srcAlbumArt = sources["img_album_art"]
+            srcAppIcon = sources["img_top_right_icon"]
+            srcHeader = sources["header_container"]
+            srcTitleA = sources["title_text_a"] as? TextView
+            srcTitleB = sources["title_text_b"] as? TextView
+            srcArtistA = sources["content_text_a"] as? TextView
+            srcArtistB = sources["content_text_b"] as? TextView
+            srcSeekBar = sources["seekbar_progress"]
+            seekBarView.source = srcSeekBar as? ProgressBar
+            srcBtnPrev = sources["btn_prev"]
+            srcBtnPrevContainer = sources["btn_prev_container"]
+            srcBtnPlayPause = sources["btn_play_pause"]
+            srcBtnPlayPauseContainer = sources["btn_play_pause_container"]
+            srcBtnNext = sources["btn_next"]
+            srcBtnNextContainer = sources["btn_next_container"]
+            srcBtnLeft = sources["btn_left"]
+            srcBtnRight = sources["btn_right"]
+            albumBitmapFieldResolved = false
+            playbackStateMethodResolved = false
         }
 
         fun syncFromSource(force: Boolean) {
-            if (srcAlbumArt == null || srcSeekBar == null) resolveSources()
-
-            // 1. Metadata text
+            lastSync = SystemClock.uptimeMillis()
             val title = pickActiveText(srcTitleA, srcTitleB)
             val artist = pickActiveText(srcArtistA, srcArtistB)
-            if (force || title != lastTitle) {
-                lastTitle = title
+            val changed = !TextUtils.equals(lastTitle, title) || !TextUtils.equals(lastArtist, artist)
+            if (changed || force) {
+                lastTitle = title?.toString()
+                lastArtist = artist?.toString()
                 titleView.text = title
-            }
-            if (force || artist != lastArtist) {
-                lastArtist = artist
                 artistView.text = artist
                 artistView.visibility = if (artist.isNullOrEmpty()) View.GONE else View.VISIBLE
             }
-
-            // 2. Album art bitmap / drawable — prefer full-res MediaMetadata artwork over ColorOS's small thumbnail
-            val thumbBmp = readAlbumBitmap(srcAlbumArt)
-            val hiResBmp = resolveHighResAlbumBitmap(title?.toString(), artist?.toString(), force)
-            val chosenBmp = pickSharperBitmap(hiResBmp, thumbBmp)
-            val artDrw = if (chosenBmp == null) findFirstDrawable(srcAlbumArt) else null
-            if (force || chosenBmp !== lastArtBitmap || artDrw !== lastArtDrawable) {
-                lastArtBitmap = chosenBmp
-                lastArtDrawable = artDrw
-                artBgView.setArt(chosenBmp, artDrw)
-            }
+            syncArt(changed)
 
             // 3. Top-left app icon
             val appDrw = findFirstDrawable(srcAppIcon)
@@ -577,10 +843,10 @@ internal object NativeFluidMedia {
                 updatePlayPauseGlyph(playing, onContainerColor)
             }
             val pb = srcSeekBar as? ProgressBar
-            val maxVal = (pb?.max ?: 100).coerceAtLeast(1)
-            val curVal = (pb?.progress ?: 0).coerceIn(0, maxVal)
+            val minVal = pb?.min ?: 0
+            val span = ((pb?.max ?: 100) - minVal).coerceAtLeast(1)
             seekBarView.updateState(
-                fraction = curVal.toFloat() / maxVal.toFloat(),
+                fraction = ((pb?.progress ?: 0) - minVal).toFloat() / span,
                 playing = playing,
                 wavyEnabled = AospPanelsBridge.isMediaWaveformEnabled(),
             )
@@ -588,6 +854,11 @@ internal object NativeFluidMedia {
             // 5. Secondary action button (e.g. Heart/Favorite if shown by player)
             val secVis = srcBtnLeft != null && srcBtnLeft!!.visibility == View.VISIBLE && srcBtnLeft!!.width > 0
             val secDrw = if (secVis) findFirstDrawable(srcBtnLeft) else null
+            if (secVis) {
+                val label = actionDescription(srcBtnLeft)
+                    ?: if (zh) "更多播放操作" else "Additional playback action"
+                if (!TextUtils.equals(secondaryBtn.contentDescription, label)) secondaryBtn.contentDescription = label
+            }
             if (force || secVis != lastSecondaryVisible || secDrw !== lastSecondaryDrawable) {
                 lastSecondaryVisible = secVis
                 lastSecondaryDrawable = secDrw
@@ -601,29 +872,23 @@ internal object NativeFluidMedia {
                 }
             }
 
-            // 6. Audio output device pill (rate-limited to every 1.2s)
-            val now = SystemClock.uptimeMillis()
-            if (force || now - lastAudioCheckMs > 1200L) {
-                lastAudioCheckMs = now
-                val (isBt, label) = resolveActiveAudioOutput()
-                if (force || isBt != lastOutputIsBt || label != lastOutputLabel) {
-                    lastOutputIsBt = isBt
-                    lastOutputLabel = label
-                    outputLabelView.text = label
-                    val onContainerColor = runCatching {
-                        paletteCtx().getColor(android.R.color.system_accent1_900)
-                    }.getOrDefault(0xFF0E1F1C.toInt())
-                    outputIconView.setImageDrawable(
-                        MediaVectorDrawable(
-                            if (isBt) MediaVectorDrawable.Glyph.HEADPHONES else MediaVectorDrawable.Glyph.SPEAKER,
-                            onContainerColor,
-                        ),
-                    )
-                }
-            }
+        }
+
+        fun updateOutput(output: Pair<Boolean, String>) {
+            val (headphones, label) = output
+            outputLabelView.text = label
+            (outputChip.parent as View).contentDescription = if (zh) "切换音频输出，$label" else "Switch audio output, $label"
+            outputIconView.setImageDrawable(MediaVectorDrawable(
+                if (headphones) MediaVectorDrawable.Glyph.HEADPHONES else MediaVectorDrawable.Glyph.SPEAKER,
+                outputLabelView.currentTextColor,
+            ))
         }
 
         private fun updatePlayPauseGlyph(playing: Boolean, tint: Int) {
+            playPauseBtn.contentDescription = when {
+                playing -> if (zh) "暂停" else "Pause"
+                else -> if (zh) "播放" else "Play"
+            }
             playPauseBg.cornerRadius = (if (playing) 16f else 24f) * d
             playPauseIcon.setImageDrawable(
                 MediaVectorDrawable(
@@ -639,115 +904,91 @@ internal object NativeFluidMedia {
                 val t = tv.text
                 return if (t.isNullOrBlank()) null else t
             }
+            // During the plugin's cross-fade neither label may yet exceed the alpha threshold.
             return active(a) ?: active(b)
-                ?: a?.text?.takeIf { it.isNotBlank() }
-                ?: b?.text?.takeIf { it.isNotBlank() }
+                ?: a?.takeIf { it.visibility == View.VISIBLE }?.text?.takeIf { it.isNotBlank() }
+                ?: b?.takeIf { it.visibility == View.VISIBLE }?.text?.takeIf { it.isNotBlank() }
         }
 
-        private fun pickSharperBitmap(a: Bitmap?, b: Bitmap?): Bitmap? {
-            val validA = a?.takeIf { !it.isRecycled && it.width > 0 && it.height > 0 }
-            val validB = b?.takeIf { !it.isRecycled && it.width > 0 && it.height > 0 }
-            if (validA == null) return validB
-            if (validB == null) return validA
-            val areaA = validA.width.toLong() * validA.height.toLong()
-            val areaB = validB.width.toLong() * validB.height.toLong()
-            return if (areaA >= areaB) validA else validB
-        }
-
-        private fun resolveHighResAlbumBitmap(title: String?, artist: String?, force: Boolean): Bitmap? {
-            val key = "${title.orEmpty().trim()}|${artist.orEmpty().trim()}"
-            val now = SystemClock.uptimeMillis()
-            val cached = lastHighResBitmap?.takeIf { !it.isRecycled && it.width > 0 }
-            if (!force && key == lastHighResKey && cached != null && now - lastHighResCheckMs < 1500L) {
-                return cached
-            }
-            if (!force && key == lastHighResKey && now - lastHighResCheckMs < 1200L) {
-                return cached
-            }
-            lastHighResCheckMs = now
-            val meta = findMatchingSessionMetadata(title, artist) ?: return cached
-            val direct = pickSharperBitmap(
-                pickSharperBitmap(
-                    meta.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART),
-                    meta.getBitmap(MediaMetadata.METADATA_KEY_ART),
-                ),
-                meta.description?.iconBitmap,
-            )
-            if (direct != null) {
-                lastHighResKey = key
-                lastHighResUri = null
-                lastHighResBitmap = direct
-                return direct
-            }
-            val uriStr = meta.getString(MediaMetadata.METADATA_KEY_ALBUM_ART_URI)
-                ?: meta.getString(MediaMetadata.METADATA_KEY_ART_URI)
-                ?: meta.getString(MediaMetadata.METADATA_KEY_DISPLAY_ICON_URI)
-            if (!uriStr.isNullOrBlank() && (uriStr != lastHighResUri || key != lastHighResKey || cached == null)) {
-                lastHighResKey = key
-                lastHighResUri = uriStr
-                decodeArtUriAsync(uriStr, key)
-            }
-            return lastHighResBitmap?.takeIf { !it.isRecycled && it.width > 0 }
-        }
-
-        private fun findMatchingSessionMetadata(title: String?, artist: String?): MediaMetadata? {
-            val ctx = paletteCtx()
-            val controllers: List<MediaController> = runCatching {
-                val msm = ctx.getSystemService(MediaSessionManager::class.java) ?: return@runCatching emptyList()
-                msm.getActiveSessions(null).orEmpty()
-            }.getOrDefault(emptyList())
-            if (controllers.isEmpty()) return null
-
-            val normTitle = title?.trim()?.lowercase().orEmpty()
-            val normArtist = artist?.trim()?.lowercase().orEmpty()
-            var best: MediaMetadata? = null
-            var bestScore = Int.MIN_VALUE
-            for (c in controllers) {
-                val m = c.metadata ?: continue
-                var score = 0
-                val mt = m.getString(MediaMetadata.METADATA_KEY_TITLE)?.trim()?.lowercase().orEmpty()
-                val ma = (m.getString(MediaMetadata.METADATA_KEY_ARTIST)
-                    ?: m.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST))?.trim()?.lowercase().orEmpty()
-                if (normTitle.isNotEmpty() && mt == normTitle) score += 100
-                else if (normTitle.isNotEmpty() && mt.isNotEmpty() && (mt.contains(normTitle) || normTitle.contains(mt))) score += 50
-                if (normArtist.isNotEmpty() && ma == normArtist) score += 40
-                else if (normArtist.isNotEmpty() && ma.isNotEmpty() && (ma.contains(normArtist) || normArtist.contains(ma))) score += 20
-                if (c.playbackState?.state == AndroidPlaybackState.STATE_PLAYING) score += 15
-                if (m.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART) != null ||
-                    m.getBitmap(MediaMetadata.METADATA_KEY_ART) != null
-                ) score += 10
-                if (score > bestScore) {
-                    bestScore = score
-                    best = m
+        private fun matchingSession(sessions: List<Session>): Session? {
+            val title = lastTitle.orEmpty().trim()
+            val artist = lastArtist.orEmpty().trim()
+            var best: Session? = null
+            var ambiguous = false
+            for (session in sessions) {
+                if (boundToken != null && session.key.token != boundToken) continue
+                if (!session.matches(title, artist)) continue
+                val current = best
+                if (current == null || (session.playing && !current.playing)) {
+                    best = session
+                    ambiguous = false
+                } else if (session.playing == current.playing) {
+                    ambiguous = true
                 }
             }
+            // Never prefer an unrelated controller just because it has an image.
+            if (ambiguous || (boundToken == null && best?.playing == false && sessions.any { it.playing })) return null
             return best
         }
 
-        private fun decodeArtUriAsync(uriStr: String, key: String) {
-            val appCtx = paletteCtx().applicationContext ?: paletteCtx()
-            Thread {
-                val decoded = runCatching {
-                    val uri = Uri.parse(uriStr)
-                    if (uri.scheme != "content" && uri.scheme != "file") return@runCatching null
-                    appCtx.contentResolver.openInputStream(uri)?.use { stream ->
-                        BitmapFactory.decodeStream(stream)
-                    }
-                }.getOrNull()
-                if (decoded != null && !decoded.isRecycled && decoded.width > 0 && decoded.height > 0) {
-                    post {
-                        if (isAttachedToWindow && lastHighResKey == key && lastHighResUri == uriStr) {
-                            lastHighResBitmap = decoded
-                            lastArtBitmap = decoded
-                            lastArtDrawable = null
-                            artBgView.setArt(decoded, null)
-                        }
+        private fun clearRequest() {
+            request?.unsubscribe(this)
+            request = null
+            decodedArt = null
+            triedUri = false
+        }
+
+        fun onDecoded(source: Decode, bitmap: Bitmap?) {
+            if (request !== source) return
+            request = null
+            decodedArt = bitmap
+            // Re-read the plugin's live title first: it may have changed since the last pre-draw.
+            syncFromSource(force = false)
+        }
+
+        private fun syncArt(textChanged: Boolean) {
+            val sessions = monitor?.sessions.orEmpty()
+            if (textChanged || snapshots !== sessions) {
+                snapshots = sessions
+                val old = selected
+                selected = matchingSession(sessions)
+                if (textChanged || selected?.key != old?.key) {
+                    clearRequest()
+                    // The plugin can replace its text one frame before its RotatableImageView.
+                    // Do not let the old thumbnail reappear after the high-res image is cleared.
+                    if (textChanged || old != null) {
+                        staleThumb = previousThumb
+                        staleDrawable = previousDrawable
                     }
                 }
-            }.apply {
-                isDaemon = true
-                name = "CN-FluidArtDecode"
-            }.start()
+            }
+            val session = selected
+            val key = session?.key
+            val thumb = readAlbumBitmap(srcAlbumArt)
+            val drawable = if (thumb == null) findFirstDrawable(srcAlbumArt) else null
+            previousThumb = thumb
+            previousDrawable = drawable
+            if (thumb !== staleThumb) staleThumb = null
+            if (drawable !== staleDrawable) staleDrawable = null
+            val direct = pickSharperBitmap(session?.bitmap, if (thumb !== staleThumb) thumb else null)
+            val chosen = pickSharperBitmap(decodedArt, direct)
+            val fallback = if (chosen == null && drawable !== staleDrawable) drawable else null
+            if (chosen !== lastArtBitmap || fallback !== lastArtDrawable) {
+                lastArtBitmap = chosen
+                lastArtDrawable = fallback
+                artBgView.setArt(chosen, fallback)
+            }
+            // triedUri represents both an in-flight and a completed (possibly empty) result.
+            // Neither a play/pause refresh nor a repeated metadata object invalidates it.
+            if (key?.uri == null || triedUri || width <= 0 || height <= 0 || !isShown) return
+            if (direct != null && direct.width >= width && direct.height >= height) return
+            triedUri = true
+            val work = pending[key] ?: Decode(key, paletteCtx().applicationContext ?: paletteCtx(), width, height).also {
+                pending[key] = it
+                decoder.execute(it)
+            }
+            work.subscribers.add(this)
+            request = work
         }
 
         private fun readAlbumBitmap(view: View?): Bitmap? {
@@ -770,6 +1011,15 @@ internal object NativeFluidMedia {
             if (direct != null && !direct.isRecycled && direct.width > 0 && direct.height > 0) return direct
             val iv = view as? ImageView ?: return null
             return (iv.drawable as? BitmapDrawable)?.bitmap?.takeIf { !it.isRecycled && it.width > 0 }
+        }
+
+        private fun actionDescription(view: View?): CharSequence? {
+            if (view == null || view.visibility != View.VISIBLE) return null
+            view.contentDescription?.takeUnless { it.isBlank() }?.let { return it }
+            if (view is ViewGroup) {
+                for (i in 0 until view.childCount) actionDescription(view.getChildAt(i))?.let { return it }
+            }
+            return null
         }
 
         private fun findFirstDrawable(view: View?): Drawable? {
@@ -799,59 +1049,51 @@ internal object NativeFluidMedia {
                 if (stateName == "PLAYING") return true
                 if (stateName == "PAUSED" || stateName == "IDLE") return false
             }
-            return runCatching {
-                val msm = context.getSystemService(MediaSessionManager::class.java)
-                val sessions = msm?.getActiveSessions(null).orEmpty()
-                sessions.any { it.playbackState?.state == AndroidPlaybackState.STATE_PLAYING }
-            }.getOrDefault(AospPanelsBridge.isAnyMediaCurrentlyPlaying())
+            val sessions = snapshots.orEmpty()
+            return selected?.playing ?: if (boundToken != null) {
+                sessions.firstOrNull { it.key.token == boundToken }?.playing == true
+            } else {
+                sessions.singleOrNull()?.playing == true
+            }
         }
 
-        private fun resolveActiveAudioOutput(): Pair<Boolean, String> {
-            return runCatching {
-                val am = context.getSystemService(AudioManager::class.java)
-                val devices = am?.getDevices(AudioManager.GET_DEVICES_OUTPUTS).orEmpty()
-                val bt = devices.firstOrNull {
-                    it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
-                        it.type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
-                        it.type == AudioDeviceInfo.TYPE_BLE_SPEAKER ||
-                        it.type == AudioDeviceInfo.TYPE_HEARING_AID
-                }
-                if (bt != null) {
-                    val name = bt.productName?.toString()?.trim().takeUnless { it.isNullOrEmpty() } ?: "Bluetooth"
-                    return@runCatching true to name
-                }
-                val wired = devices.firstOrNull {
-                    it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
-                        it.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
-                        it.type == AudioDeviceInfo.TYPE_USB_HEADSET
-                }
-                if (wired != null) {
-                    val name = wired.productName?.toString()?.trim().takeUnless { it.isNullOrEmpty() } ?: "Headphones"
-                    return@runCatching true to name
-                }
-                val isZh = context.resources.configuration.locales[0]?.language == "zh"
-                false to if (isZh) "扬声器" else "Speaker"
-            }.getOrDefault(false to "Speaker")
-        }
-
-        private fun forwardSeekTouch(event: MotionEvent) {
+        private fun forwardSeekTouch(event: MotionEvent, fraction: Float) {
             val orig = srcSeekBar ?: return
-            if (orig.width <= 0 || orig.height <= 0 || seekBarView.width <= 0) return
-            val frac = (event.x / seekBarView.width.toFloat()).coerceIn(0f, 1f)
+            if (orig.width <= 0 || orig.height <= 0) return
             val usable = (orig.width - orig.paddingLeft - orig.paddingRight).coerceAtLeast(1)
-            val mappedX = orig.paddingLeft + frac * usable
-            val mappedY = orig.height * 0.5f
+            val position = if (orig.layoutDirection == LAYOUT_DIRECTION_RTL) 1f - fraction else fraction
             val copy = MotionEvent.obtain(event)
             try {
-                copy.setLocation(mappedX, mappedY)
+                copy.setLocation(orig.paddingLeft + position * usable, orig.height * 0.5f)
                 orig.dispatchTouchEvent(copy)
             } finally {
                 copy.recycle()
             }
             if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
-                postDelayed({ if (isAttachedToWindow) syncFromSource(force = true) }, 120L)
+                scheduleSync(120L)
             }
         }
+    }
+
+    private fun resolveActiveAudioOutput(context: Context): Pair<Boolean, String> {
+        val devices = runCatching {
+            context.getSystemService(AudioManager::class.java)?.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+        }.getOrNull().orEmpty()
+        val bt = devices.firstOrNull {
+            it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP || it.type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
+                it.type == AudioDeviceInfo.TYPE_BLE_SPEAKER || it.type == AudioDeviceInfo.TYPE_HEARING_AID
+        }
+        if (bt != null) return true to (bt.productName?.toString()?.trim()?.takeIf { it.isNotEmpty() } ?: "Bluetooth")
+        val wired = devices.firstOrNull {
+            it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET || it.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
+                it.type == AudioDeviceInfo.TYPE_USB_HEADSET
+        }
+        val zh = context.resources.configuration.locales[0]?.language == "zh"
+        if (wired != null) {
+            val name = wired.productName?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+            return true to (name ?: if (zh) "耳机" else "Headphones")
+        }
+        return false to if (zh) "扬声器" else "Speaker"
     }
 
     /** Full-bleed CENTER_CROP album art with AOSP Android 17 dark scrim gradient. */
@@ -942,8 +1184,44 @@ internal object NativeFluidMedia {
     /** Native AOSP SquigglyProgress-style animated media waveform seekbar. */
     private class AospSquigglySeekBarView(
         context: Context,
-        private val onSeekTouch: (MotionEvent) -> Unit,
+        private val onSeekTouch: (MotionEvent, Float) -> Unit,
     ) : View(context) {
+        var source: ProgressBar? = null
+
+        init {
+            isFocusable = true
+            importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
+        }
+
+        override fun getAccessibilityClassName(): CharSequence = android.widget.SeekBar::class.java.name
+
+        override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+            super.onInitializeAccessibilityNodeInfo(info)
+            val bar = source ?: return
+            if (bar.isIndeterminate || bar.max <= bar.min) return
+            info.rangeInfo = AccessibilityNodeInfo.RangeInfo(
+                AccessibilityNodeInfo.RangeInfo.RANGE_TYPE_INT, bar.min.toFloat(), bar.max.toFloat(), bar.progress.toFloat(),
+            )
+            info.isEnabled = bar.isEnabled
+            if (!bar.isEnabled) return
+            info.isScrollable = true
+            info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_PROGRESS)
+            if (bar.progress < bar.max) info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD)
+            if (bar.progress > bar.min) info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD)
+        }
+
+        override fun performAccessibilityAction(action: Int, arguments: Bundle?): Boolean {
+            if (action == AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_PROGRESS.id ||
+                action == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD || action == AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD) {
+                val bar = source ?: return false
+                if (!bar.isEnabled || bar.isIndeterminate || bar.max <= bar.min) return false
+                if (!bar.performAccessibilityAction(action, arguments)) return false
+                progressFraction = (bar.progress - bar.min).toFloat() / (bar.max - bar.min)
+                invalidate()
+                return true
+            }
+            return super.performAccessibilityAction(action, arguments)
+        }
         private val d = context.resources.displayMetrics.density
         private val wavePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
@@ -978,6 +1256,14 @@ internal object NativeFluidMedia {
         private val thumbH = 16f * d
         private val padX = 6f * d
 
+        override fun onDetachedFromWindow() {
+            removeCallbacks(tick)
+            tracking = false
+            animPosted = false
+            lastFrameMs = 0L
+            super.onDetachedFromWindow()
+        }
+
         private val tick = Runnable {
             animPosted = false
             if (isAttachedToWindow && isShown && isPlaying && wavyEnabled) {
@@ -1001,17 +1287,17 @@ internal object NativeFluidMedia {
                     parent?.requestDisallowInterceptTouchEvent(true)
                     tracking = true
                     updateTouchFraction(event.x)
-                    onSeekTouch(event)
+                    onSeekTouch(event, progressFraction)
                     return true
                 }
                 MotionEvent.ACTION_MOVE -> {
                     updateTouchFraction(event.x)
-                    onSeekTouch(event)
+                    onSeekTouch(event, progressFraction)
                     return true
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     updateTouchFraction(event.x)
-                    onSeekTouch(event)
+                    onSeekTouch(event, progressFraction)
                     tracking = false
                     parent?.requestDisallowInterceptTouchEvent(false)
                     return true

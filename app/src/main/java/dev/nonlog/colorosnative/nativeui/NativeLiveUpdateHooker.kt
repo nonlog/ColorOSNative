@@ -17,6 +17,8 @@ import dev.nonlog.colorosnative.xposed.PrefKeys
 import dev.nonlog.colorosnative.xposed.Reflect
 import io.github.libxposed.api.XposedInterface
 import java.lang.ref.WeakReference
+import java.lang.reflect.Method
+import java.lang.reflect.Modifier
 import java.util.WeakHashMap
 
 internal object NativeLiveUpdateHooker {
@@ -36,6 +38,16 @@ internal object NativeLiveUpdateHooker {
         private val controllerType = Reflect.findClass(BASE + "seeding.CapsulePluginContainerController", loader)
         private val capsuleType = Reflect.findClass(BASE + "seeding.CapsulePluginContainer", loader)
         private val entryType = Reflect.findClass("com.android.systemui.statusbar.notification.collection.NotificationEntry", loader)
+        // Resolve only the instance getter getSbn(): StatusBarNotification. The icon and
+        // promoted-content hooks may receive a different entry class on another ROM.
+        private val sbnGetters = object : ClassValue<Method?>() {
+            override fun computeValue(type: Class<*>): Method? = runCatching {
+                Reflect.findMethodExact(type, "getSbn").takeIf {
+                    !Modifier.isStatic(it.modifiers) && StatusBarNotification::class.java.isAssignableFrom(it.returnType)
+                }
+            }.getOrNull()
+        }
+        private val entrySbnGetter = sbnGetters.get(entryType)
         private val locationType = Reflect.findClass("com.android.systemui.statusbar.phone.StatusBarLocation", loader)
         private val visibilityType = Reflect.findClass("com.android.systemui.statusbar.pipeline.shared.ui.model.VisibilityModel", loader)
         private val binderType = Reflect.findClass("com.android.systemui.statusbar.pipeline.shared.ui.binder.HomeStatusBarViewBinderImpl", loader)
@@ -373,11 +385,13 @@ internal object NativeLiveUpdateHooker {
             return false
         }
 
-        private fun isGenuineNativeChipEntry(entry: Any?): Boolean {
-            if (entry == null) return false
-            val sbn = runCatching {
-                Reflect.callMethod(entry, "getSbn") as? StatusBarNotification
-            }.getOrNull() ?: return false
+        private fun entrySbn(entry: Any?): StatusBarNotification? {
+            if (entry == null) return null
+            val getter = if (entry.javaClass === entryType) entrySbnGetter else sbnGetters.get(entry.javaClass)
+            return runCatching { getter?.invoke(entry) as? StatusBarNotification }.getOrNull()
+        }
+
+        private fun isGenuineNativeChip(sbn: StatusBarNotification): Boolean {
             if (sbn.packageName == "com.oplus.screenrecorder") {
                 scheduleOplusScreenRecordSync()
                 return true
@@ -392,21 +406,25 @@ internal object NativeLiveUpdateHooker {
             return ensureNonCallPromotedFlagIfEligible(sbn, notif)
         }
 
-        private fun shouldInterceptEntry(entry: Any?): Boolean {
-            if (!active()) return false
-            if (!cosFallback()) return true
-            return isGenuineNativeChipEntry(entry)
+        private enum class EntryRoute { STOCK, INTERCEPT, AOSP_ROW }
+
+        private fun entryRoute(entry: Any?, checkShade: Boolean = false): EntryRoute {
+            val enabled = active()
+            if (enabled && !cosFallback()) return EntryRoute.INTERCEPT
+            val useCards = checkShade && AospPanelsBridge.isNotificationCardsEnabled()
+            if (!enabled && !useCards) return EntryRoute.STOCK
+            // Read once per callback, never across callbacks: an entry can be rebound in place.
+            val sbn = entrySbn(entry) ?: return EntryRoute.STOCK
+            if (enabled && isGenuineNativeChip(sbn)) return EntryRoute.INTERCEPT
+            if (useCards && shouldUseAospShadeRowForLiveAlert(sbn)) return EntryRoute.AOSP_ROW
+            return EntryRoute.STOCK
         }
 
         // Standard Android 16/17 ProgressStyle / Promoted ongoing notifications (e.g. Tern)
         // have full native notification layouts. When AOSP Notification Cards is on and ColorOS
         // Fluid Cloud status bar capsules remain enabled, keep only bit 1 (status bar capsule)
         // and let the notification shade/lockscreen render the genuine AOSP notification row.
-        private fun shouldUseAospShadeRowForLiveAlert(entry: Any?): Boolean {
-            if (entry == null || !AospPanelsBridge.isNotificationCardsEnabled()) return false
-            val sbn = runCatching {
-                Reflect.callMethod(entry, "getSbn") as? StatusBarNotification
-            }.getOrNull() ?: return false
+        private fun shouldUseAospShadeRowForLiveAlert(sbn: StatusBarNotification): Boolean {
             val notif = sbn.notification ?: return false
             val extras = notif.extras
             // Respect OEM/third-party apps explicitly providing a ColorOS-only Fluid Cloud config
@@ -493,13 +511,13 @@ internal object NativeLiveUpdateHooker {
 
             ModuleRuntime.hookMethod(filter, object : MethodHook() {
                 override fun before(param: Param) {
-                    if (shouldInterceptEntry(param.args.getOrNull(0))) param.result = 0
+                    if (entryRoute(param.args.getOrNull(0)) == EntryRoute.INTERCEPT) param.result = 0
                 }
 
                 override fun after(param: Param) {
                     val flags = (param.result as? Int) ?: return
-                    if ((flags and 6) != 0 && !shouldInterceptEntry(param.args.getOrNull(0)) &&
-                        shouldUseAospShadeRowForLiveAlert(param.args.getOrNull(0))
+                    if ((flags and 6) != 0 &&
+                        entryRoute(param.args.getOrNull(0), checkShade = true) == EntryRoute.AOSP_ROW
                     ) {
                         // Strip shade (bit 2) and lockscreen/AoD custom card (bit 4); retain status bar capsule (bit 1).
                         param.result = flags and 1
@@ -511,9 +529,7 @@ internal object NativeLiveUpdateHooker {
                     override fun before(param: Param) {
                         param.thisObject?.let { repository = WeakReference(it) }
                         val entry = param.args.getOrNull(0)
-                        if (shouldInterceptEntry(entry)) {
-                            param.result = false
-                        } else if (m === live && shouldUseAospShadeRowForLiveAlert(entry)) {
+                        if (entryRoute(entry, checkShade = m === live) != EntryRoute.STOCK) {
                             param.result = false
                         }
                     }
@@ -727,7 +743,7 @@ internal object NativeLiveUpdateHooker {
                 var cachedGetAreIconsAvailMethod: java.lang.reflect.Method? = null
 
                 fun buildChipIconView(mgr: Any, entry: Any): View? = runCatching {
-                    if (!isGenuineNativeChipEntry(entry)) return@runCatching null
+                    if (!isGenuineNativeChip(entrySbn(entry) ?: return@runCatching null)) return@runCatching null
                     val getIconsM = cachedGetIconsMethod ?: entry.javaClass.getMethod("getIcons").also { cachedGetIconsMethod = it }
                     val icons = getIconsM.invoke(entry) ?: return@runCatching null
                     val getAvailM = cachedGetAreIconsAvailMethod ?: icons.javaClass.getMethod("getAreIconsAvailable").also { cachedGetAreIconsAvailMethod = it }
@@ -777,7 +793,7 @@ internal object NativeLiveUpdateHooker {
                         val entry = chain.args.getOrNull(0) ?: return@Hooker res
                         if (isCreate) {
                             buildChipIconView(mgr, entry)
-                        } else if (isGenuineNativeChipEntry(entry)) {
+                        } else if (isGenuineNativeChip(entrySbn(entry) ?: return@Hooker res)) {
                             val icons = runCatching {
                                 val getIconsM = cachedGetIconsMethod ?: entry.javaClass.getMethod("getIcons").also { cachedGetIconsMethod = it }
                                 getIconsM.invoke(entry)
@@ -960,9 +976,7 @@ internal object NativeLiveUpdateHooker {
                         override fun before(param: Param) {
                             if (!active()) return
                             val entry = param.args.getOrNull(0) ?: return
-                            val sbn = runCatching {
-                                Reflect.callMethod(entry, "getSbn") as? StatusBarNotification
-                            }.getOrNull() ?: return
+                            val sbn = entrySbn(entry) ?: return
                             ensureNonCallPromotedFlagIfEligible(sbn, sbn.notification)
                         }
                     })

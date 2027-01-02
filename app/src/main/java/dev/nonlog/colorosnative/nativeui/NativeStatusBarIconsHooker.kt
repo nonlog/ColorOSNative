@@ -2,6 +2,8 @@ package dev.nonlog.colorosnative.nativeui
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.content.pm.PackageManager
+import android.content.res.AssetManager
 import android.content.res.Resources
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -16,6 +18,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.util.DisplayMetrics
+import android.util.LruCache
 import android.util.TypedValue
 import android.view.View
 import android.view.ViewGroup
@@ -29,6 +32,7 @@ import dev.nonlog.colorosnative.xposed.Reflect
 import io.github.libxposed.api.XposedInterface
 import java.io.File
 import java.io.FileOutputStream
+import java.lang.ref.WeakReference
 import java.lang.reflect.Field
 import java.lang.reflect.Method
 import java.util.Collections
@@ -65,11 +69,24 @@ internal object NativeStatusBarIconsHooker {
     private val dynamicWifiLevels = ConcurrentHashMap<Int, Int>()
     private val internalSetImageResource = ThreadLocal<Boolean>()
 
-    @Volatile private var cachedWifiSignalId: Int = 0
-    @Volatile private var cachedMobileTypeId: Int = 0
-    @Volatile private var cachedMobileSignalId: Int = 0
-    @Volatile private var cachedMobileTypeContainerId: Int = 0
-    @Volatile private var cachedWifiExtraIds: IntArray? = null
+    // Numeric IDs are local to a loaded resource table. Resources can also swap
+    // its AssetManager in place when Android installs a new ResourcesImpl.
+    private class ResourceNames(assets: AssetManager) {
+        val owner = WeakReference(assets)
+        val entries = LruCache<Int, String>(512)
+        @Volatile var systemUiIds: SystemUiIds? = null
+    }
+
+    private val namesByAssets = WeakHashMap<AssetManager, ResourceNames>()
+    @Volatile private var recentNames: ResourceNames? = null
+
+    private fun resourceNames(res: Resources): ResourceNames {
+        val assets = res.assets
+        recentNames?.let { if (it.owner.get() === assets) return it }
+        return synchronized(namesByAssets) {
+            namesByAssets.getOrPut(assets) { ResourceNames(assets) }.also { recentNames = it }
+        }
+    }
 
     private fun iconsEnabled(): Boolean =
         ModuleRuntime.getBool(PrefKeys.AOSP_STATUS_BAR_ICONS, false)
@@ -244,16 +261,14 @@ internal object NativeStatusBarIconsHooker {
 
     @Volatile
     private var cachedSbIconPkgField: Field? = null
-    private val resEntryNameCache = java.util.concurrent.ConcurrentHashMap<Int, String>()
     private val wifiContainerClassCache = java.util.concurrent.ConcurrentHashMap<Class<*>, Boolean>()
     private val REGEX_DIGITS = Regex("(\\d+)")
 
     private fun cachedEntryName(res: Resources, resId: Int): String {
-        resEntryNameCache[resId]?.let { return it }
+        val names = resourceNames(res)
+        names.entries.get(resId)?.let { return it }
         val name = runCatching { res.getResourceEntryName(resId).lowercase() }.getOrNull().orEmpty()
-        if (resEntryNameCache.size < 512) {
-            resEntryNameCache[resId] = name
-        }
+        if (names.owner.get() === res.assets) names.entries.put(resId, name)
         return name
     }
 
@@ -413,7 +428,7 @@ internal object NativeStatusBarIconsHooker {
                         val vm = chain.getArg(1)
                         trackedWifiContainers.add(vg)
                         syncWifiExtras(vg, iconsEnabled())
-                        val wId = wifiSignalId(vg.resources)
+                        val wId = systemUiIds(vg.resources).wifiSignal
                         val iv = (if (wId != 0) vg.findViewById<ImageView>(wId) else null) ?: return@Hooker binding
                         trackedWifiSignals.add(iv)
                         val resId = extractWifiModelResId(vm) ?: (iv.getTag(TAG_LAST_RES_ID) as? Int) ?: 0
@@ -484,8 +499,9 @@ internal object NativeStatusBarIconsHooker {
                 val res = imageView.resources
                 val viewId = imageView.id
 
-                val wifiId = wifiSignalId(res)
-                val mobileTypeId = mobileTypeId(res)
+                val ids = systemUiIds(res)
+                val wifiId = ids.wifiSignal
+                val mobileTypeId = ids.mobileType
                 val isWifiView = wifiId != 0 && viewId == wifiId
                 val isMobileTypeView = viewId != View.NO_ID && viewId == mobileTypeId
                 val isModernSystemSlot = !isWifiView && !isMobileTypeView && hasAncestorOf(imageView, modernSbViewClass)
@@ -559,9 +575,10 @@ internal object NativeStatusBarIconsHooker {
                     return@Hooker chain.proceed()
                 }
                 val res = view.resources ?: return@Hooker chain.proceed()
-                val wId = wifiSignalId(res)
-                val mTypeId = mobileTypeId(res)
-                val extras = wifiExtraIds(res)
+                val ids = systemUiIds(res)
+                val wId = ids.wifiSignal
+                val mTypeId = ids.mobileType
+                val extras = ids.wifiExtras
 
                 if (wId != 0 && viewId == wId) {
                     val resId = (chain.getArg(0) as? Number)?.toInt() ?: 0
@@ -677,7 +694,7 @@ internal object NativeStatusBarIconsHooker {
                 container.setPadding(targetLeft, container.paddingTop, targetRight, container.paddingBottom)
             }
         }
-        val ids = wifiExtraIds(res)
+        val ids = systemUiIds(res).wifiExtras
         for (id in ids) {
             if (id == 0) continue
             val v = container.findViewById<View>(id) ?: continue
@@ -713,12 +730,13 @@ internal object NativeStatusBarIconsHooker {
     private fun syncMobileTypePosition(mobileView: ViewGroup, typeOnLeft: Boolean) {
         runCatching {
             val res = mobileView.resources
-            val sigId = mobileSignalId(res)
+            val ids = systemUiIds(res)
+            val sigId = ids.mobileSignal
             if (sigId == 0) return
             val sigView = mobileView.findViewById<View>(sigId) ?: return
 
-            val typeContainerId = mobileTypeContainerId(res)
-            val typeId = mobileTypeId(res)
+            val typeContainerId = ids.mobileTypeContainer
+            val typeId = ids.mobileType
             val rawTypeView = (if (typeContainerId != 0) mobileView.findViewById<View>(typeContainerId) else null)
                 ?: (if (typeId != 0) mobileView.findViewById<View>(typeId) else null)
                 ?: findOplusMobileTypeView(mobileView, sigView)
@@ -778,13 +796,12 @@ internal object NativeStatusBarIconsHooker {
     }
 
     private fun findOplusMobileTypeView(root: ViewGroup, signalView: View): View? {
-        val res = root.resources
         fun scan(group: ViewGroup): View? {
             for (i in 0 until group.childCount) {
                 val child = group.getChildAt(i) ?: continue
                 if (child === signalView) continue
                 if (isValidResId(child.id)) {
-                    val name = cachedEntryName(res, child.id)
+                    val name = cachedEntryName(child.resources, child.id)
                     if (name.contains("mobile_type") || name.contains("network_type")) {
                         return child
                     }
@@ -985,35 +1002,29 @@ internal object NativeStatusBarIconsHooker {
     private fun isValidResId(id: Int): Boolean =
         id > 0 && (id ushr 24) != 0 && (id ushr 24) != 0xff
 
-    private val cachedAppResources = ConcurrentHashMap<String, Resources>()
-    private val cachedIconEntryNames = ConcurrentHashMap<String, String>()
+    private class AppResources(manager: PackageManager, val resources: Resources) {
+        val owner = WeakReference(manager)
+    }
+    private val cachedAppResources = LruCache<String, AppResources>(128)
 
     private fun resolveIconEntryName(context: Context, icon: Icon?): String {
         if (icon == null || icon.type != Icon.TYPE_RESOURCE) return ""
         val resId = icon.resId
         if (!isValidResId(resId)) return ""
-        val rawPkg = icon.resPackage
-        val pkgKey = if (rawPkg.isNullOrBlank()) context.packageName else rawPkg
-        val cacheKey = "$pkgKey:$resId"
-        cachedIconEntryNames[cacheKey]?.let { return it }
-        return runCatching {
-            val res = if (pkgKey == context.packageName) {
-                context.resources
-            } else {
-                cachedAppResources[pkgKey] ?: context.packageManager.getResourcesForApplication(pkgKey).also {
-                    if (cachedAppResources.size > 128) cachedAppResources.clear()
-                    cachedAppResources[pkgKey] = it
-                }
-            }
-            res.getResourceEntryName(resId).lowercase().also {
-                if (cachedIconEntryNames.size > 1024) cachedIconEntryNames.clear()
-                cachedIconEntryNames[cacheKey] = it
-            }
-        }.getOrDefault("").also {
-            if (it.isEmpty() && cachedIconEntryNames.size < 1024) {
-                cachedIconEntryNames[cacheKey] = ""
-            }
+        val pkg = icon.resPackage
+        if (pkg.isNullOrBlank() || pkg == context.packageName) return cachedEntryName(context.resources, resId)
+        // A package lookup belongs to the caller's user/context. Don't reuse an
+        // application's table across PackageManagers or cache a failed lookup.
+        val manager = context.packageManager
+        val cached = cachedAppResources.get(pkg)
+        val res = if (cached != null && cached.owner.get() === manager) {
+            cached.resources
+        } else {
+            val loaded = runCatching { manager.getResourcesForApplication(pkg) }.getOrNull() ?: return ""
+            cachedAppResources.put(pkg, AppResources(manager, loaded))
+            loaded
         }
+        return cachedEntryName(res, resId)
     }
 
     private fun mapSystemStatusSlot(slot: String, entry: String): String? {
@@ -1326,42 +1337,25 @@ internal object NativeStatusBarIconsHooker {
         }
     }
 
-    private fun wifiSignalId(res: Resources): Int {
-        if (cachedWifiSignalId == 0) {
-            cachedWifiSignalId = res.getIdentifier("wifi_signal", "id", "com.android.systemui")
+    private val wifiExtraNames = arrayOf(
+        "wifi_activity", "wifi_left", "wifi_left_tv", "wifi_inout", "inout_container",
+        "mobile_in", "mobile_out", "mobile_inout", "mobile_activity",
+    )
+
+    private class SystemUiIds(res: Resources) {
+        val wifiSignal = res.getIdentifier("wifi_signal", "id", "com.android.systemui")
+        val mobileType = res.getIdentifier("mobile_type", "id", "com.android.systemui")
+        val mobileSignal = res.getIdentifier("mobile_signal", "id", "com.android.systemui")
+        val mobileTypeContainer = res.getIdentifier("mobile_type_container", "id", "com.android.systemui")
+        val wifiExtras = IntArray(wifiExtraNames.size) { index ->
+            res.getIdentifier(wifiExtraNames[index], "id", "com.android.systemui")
         }
-        return cachedWifiSignalId
     }
 
-    private fun mobileTypeId(res: Resources): Int {
-        if (cachedMobileTypeId == 0) {
-            cachedMobileTypeId = res.getIdentifier("mobile_type", "id", "com.android.systemui")
+    private fun systemUiIds(res: Resources): SystemUiIds {
+        val names = resourceNames(res)
+        return names.systemUiIds ?: SystemUiIds(res).also {
+            if (names.owner.get() === res.assets) names.systemUiIds = it
         }
-        return cachedMobileTypeId
-    }
-
-    private fun mobileSignalId(res: Resources): Int {
-        if (cachedMobileSignalId == 0) {
-            cachedMobileSignalId = res.getIdentifier("mobile_signal", "id", "com.android.systemui")
-        }
-        return cachedMobileSignalId
-    }
-
-    private fun mobileTypeContainerId(res: Resources): Int {
-        if (cachedMobileTypeContainerId == 0) {
-            cachedMobileTypeContainerId = res.getIdentifier("mobile_type_container", "id", "com.android.systemui")
-        }
-        return cachedMobileTypeContainerId
-    }
-
-    private fun wifiExtraIds(res: Resources): IntArray {
-        cachedWifiExtraIds?.let { return it }
-        val names = arrayOf(
-            "wifi_activity", "wifi_left", "wifi_left_tv", "wifi_inout", "inout_container",
-            "mobile_in", "mobile_out", "mobile_inout", "mobile_activity",
-        )
-        return IntArray(names.size) { idx ->
-            res.getIdentifier(names[idx], "id", "com.android.systemui")
-        }.also { cachedWifiExtraIds = it }
     }
 }

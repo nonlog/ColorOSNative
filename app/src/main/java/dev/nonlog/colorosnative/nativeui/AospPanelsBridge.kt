@@ -28,6 +28,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
+import android.os.Trace
 import android.provider.Settings
 import android.text.format.DateFormat
 import android.view.MotionEvent
@@ -754,15 +755,29 @@ object AospPanelsBridge {
     private val backdropBlurEntries = Collections.synchronizedMap(WeakHashMap<View, ShadeBackdropBlurEntry>())
     @Volatile private var hunBgCornerRadiiField: Field? = null
     @Volatile private var hunBgBottomRoundedField: Field? = null
-    private val shadeWindow120State = Collections.synchronizedMap(WeakHashMap<View, Boolean>())
+    private class ShadeWindowRate(window: View) {
+        val view = WeakReference(window)
+        @Volatile var root: WeakReference<Any>? = null
+        var enabled = false
+        var surfaceVoted = false
+        var nextCheckMs = 0L
+        var lastAssertMs = 0L
+    }
+
+    // Only window attachment/detachment changes the snapshot on main. VRI hooks also
+    // run for unrelated windows, so keep their identity check lock- and allocation-free.
+    @Volatile private var shadeWindows = emptyArray<ShadeWindowRate>()
     private val shadeWindowLpModified = Collections.synchronizedMap(WeakHashMap<View, Boolean>())
-    private val activeShadeWindows = Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap<View, Boolean>()))
-    @Volatile private var active120ShadeVriRef: WeakReference<Any>? = null
     @Volatile private var cachedDozingState: Boolean = false
     @Volatile private var lastResolved120ModeId: Int = 0
-    @Volatile private var lastVri120AssertMs: Long = 0L
-    @Volatile private var shadeWindowCtrlRef: WeakReference<Any>? = null
-    @Volatile private var shadeWindowCtrlLpChangedField: Field? = null
+    private var shadeRateChecks = 0L
+    private var shadeRateVotes = 0L
+    private var shadeRateReasserts = 0L
+    private class ShadeController(controller: Any, val lpChanged: Field) {
+        val owner = WeakReference(controller)
+    }
+    // A null key is only used on ROMs where the controller exposes no window root.
+    private val shadeControllers = Collections.synchronizedMap(WeakHashMap<View?, ShadeController>())
     private val trackedCardRows = Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap<View, Boolean>()))
     private val trackedShelves = Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap<View, Boolean>()))
     private val lastRowKeyguardStates = Collections.synchronizedMap(WeakHashMap<View, Boolean>())
@@ -2535,11 +2550,12 @@ object AospPanelsBridge {
                         else -> (rawScaledR / 2) * 2
                     }
                     if (blurAlpha > 2 && radiusPx > 0) {
-                        val geomOrRadiusChanged = !entry.blurActive ||
-                            entry.lastW != w ||
-                            entry.lastH != h ||
-                            entry.lastRadius != radiusPx
-                        if (geomOrRadiusChanged) {
+                        // The AOSP radius is independent of the bounds, corner path and tint.
+                        // Oplus must still validate parameter registration when its radius changes.
+                        val radiusChanged = entry.lastRadius != radiusPx
+                        if (!entry.blurActive || entry.lastW != w || entry.lastH != h ||
+                            !entry.blurDrawable.isVisible || (entry.isOplusPostEffect && radiusChanged)
+                        ) {
                             configureFourCornerBlur(
                                 entry.blurDrawable,
                                 entry.isOplusPostEffect,
@@ -2556,20 +2572,18 @@ object AospPanelsBridge {
                             )
                             entry.lastW = w
                             entry.lastH = h
-                            entry.lastRadius = radiusPx
-                            entry.lastAlpha = blurAlpha
                             entry.blurActive = true
-                        } else if (entry.lastAlpha != blurAlpha) {
-                            // Fast path during 120Hz expand/collapse: update ONLY alpha without rebuilding path/bounds
-                            runCatching {
-                                if (entry.isOplusPostEffect) {
-                                    oplusBlurSetAlphaMethod?.invoke(entry.blurDrawable, blurAlpha)
-                                } else {
-                                    blurSetAlphaMethod?.invoke(entry.blurDrawable, blurAlpha)
-                                }
+                        } else {
+                            if (entry.lastAlpha != blurAlpha) {
+                                val setAlpha = if (entry.isOplusPostEffect) oplusBlurSetAlphaMethod else blurSetAlphaMethod
+                                runCatching { setAlpha?.invoke(entry.blurDrawable, blurAlpha) }
                             }
-                            entry.lastAlpha = blurAlpha
+                            if (radiusChanged) {
+                                runCatching { blurSetRadiusMethod?.invoke(entry.blurDrawable, radiusPx) }
+                            }
                         }
+                        entry.lastRadius = radiusPx
+                        entry.lastAlpha = blurAlpha
                         shadeBackdropBlurCurrentlyActive = true
                         seedBlurDrawableWindowRectIfNeeded(
                             blurDrawable = entry.blurDrawable,
@@ -4168,7 +4182,6 @@ object AospPanelsBridge {
                                     Intent.ACTION_SCREEN_OFF -> {
                                         cachedInteractiveState = false
                                         lastInteractiveCheckMs = SystemClock.uptimeMillis()
-                                        active120ShadeVriRef = null
                                         clearAllShadeWindowFrameRateVotes()
                                         setLockedQsUdfpsSuppress(false)
                                         dev.nonlog.colorosnative.panels.ShadeBackdrop.releaseActiveForScreenOff()
@@ -4178,6 +4191,7 @@ object AospPanelsBridge {
                                         cachedDozingState = false
                                         lastInteractiveCheckMs = SystemClock.uptimeMillis()
                                         forceBlurRectSyncUntilMs = SystemClock.uptimeMillis() + 1200L
+                                        restoreShadeWindowFrameRateVotes()
                                         mainHandler.removeCallbacks(wakeRefreshTask)
                                         wakeRefreshTask.run()
                                         mainHandler.postDelayed(wakeRefreshTask, 90L)
@@ -4455,34 +4469,46 @@ object AospPanelsBridge {
     }
 
     internal fun isShade120GuardActiveFor(vri: Any?): Boolean =
-        vri != null && cachedInteractiveState && !cachedDozingState && vri === active120ShadeVriRef?.get()
+        vri != null && cachedInteractiveState && !cachedDozingState && shadeWindows.any { it.root?.get() === vri }
 
     internal fun onDozingStateChanged(dozing: Boolean) {
         val changed = cachedDozingState != dozing
         cachedDozingState = dozing
         if (dozing) {
-            active120ShadeVriRef = null
             if (Looper.myLooper() == Looper.getMainLooper()) {
                 clearAllShadeWindowFrameRateVotes()
             } else {
-                mainHandler.post { clearAllShadeWindowFrameRateVotes() }
+                mainHandler.post { if (cachedDozingState) clearAllShadeWindowFrameRateVotes() }
             }
         } else if (changed && cachedInteractiveState) {
-            val applyWake = Runnable {
-                val windows = synchronized(activeShadeWindows) { activeShadeWindows.toList() }
-                windows.forEach { w -> if (w.isAttachedToWindow) syncShadeWindowFrameRate(w) }
+            if (Looper.myLooper() == Looper.getMainLooper()) restoreShadeWindowFrameRateVotes()
+            else mainHandler.post { restoreShadeWindowFrameRateVotes() }
+        }
+    }
+
+    private fun restoreShadeWindowFrameRateVotes() {
+        if (!isInteractiveNow()) return
+        for (state in shadeWindows) {
+            val window = state.view.get() ?: continue
+            if (window.isAttachedToWindow) {
+                state.nextCheckMs = 0L
+                syncShadeWindowFrameRate(window)
             }
-            if (Looper.myLooper() == Looper.getMainLooper()) applyWake.run()
-            else mainHandler.post(applyWake)
         }
     }
 
     internal fun clearAllShadeWindowFrameRateVotes() {
-        active120ShadeVriRef = null
-        val windows = synchronized(activeShadeWindows) { activeShadeWindows.toList() }
-        windows.forEach { w ->
-            runCatching { syncShadeWindowFrameRate(w, forceClear = true) }
+        for (state in shadeWindows) {
+            val window = state.view.get() ?: continue
+            runCatching { syncShadeWindowFrameRate(window, forceClear = true) }
         }
+    }
+
+    internal fun onShadeWindowDetached(window: View) {
+        // View.isAttachedToWindow may still be true inside onViewDetachedFromWindow.
+        syncShadeWindowFrameRate(window, forceClear = true)
+        shadeWindowLpModified.remove(window)
+        shadeWindows = shadeWindows.filter { it.view.get()?.let { view -> view !== window } == true }.toTypedArray()
     }
 
     private fun resolve120DisplayModeId(windowView: View?): Int {
@@ -4509,14 +4535,13 @@ object AospPanelsBridge {
 
     private fun stampShadeLayoutParamsFields(
         lp: WindowManager.LayoutParams?,
-        windowView: View?,
         enable120: Boolean,
+        targetModeId: Int = 0,
     ) {
         if (lp == null) return
         ensureBlurDrawableHandles()
         runCatching {
             if (enable120) {
-                val targetModeId = resolve120DisplayModeId(windowView)
                 lpSetPowerSavingsBalancedMethod?.invoke(lp, false)
                 if (targetModeId != 0) {
                     lp.preferredDisplayModeId = targetModeId
@@ -4542,9 +4567,8 @@ object AospPanelsBridge {
         windowView: View?,
         stateDozing: Boolean,
     ) {
-        shadeWindowCtrlRef = WeakReference(controller)
-        if (lpChangedField != null) {
-            shadeWindowCtrlLpChangedField = lpChangedField
+        if (lpChangedField != null && shadeControllers[windowView]?.owner?.get() !== controller) {
+            shadeControllers[windowView] = ShadeController(controller, lpChangedField)
         }
         if (!stateDozing && (!cachedInteractiveState || cachedDozingState)) {
             val ctx = windowView?.context ?: hostApplicationContext()
@@ -4558,31 +4582,43 @@ object AospPanelsBridge {
             cachedInteractiveState &&
             !cachedDozingState &&
             (isCombinedQsEnabled() || isNotificationCardsEnabled())
-        stampShadeLayoutParamsFields(lpChanged, windowView, want120)
-        stampShadeLayoutParamsFields(lp, windowView, want120)
+        val targetModeId = if (want120 && (lpChanged != null || lp != null)) resolve120DisplayModeId(windowView) else 0
+        stampShadeLayoutParamsFields(lpChanged, want120, targetModeId)
+        if (lp !== lpChanged) stampShadeLayoutParamsFields(lp, want120, targetModeId)
         if (windowView != null) {
             shadeWindowLpModified[windowView] = want120
         }
     }
 
-    private fun syncControllerLpChanged(windowView: View?, enable120: Boolean) {
-        val ctrl = shadeWindowCtrlRef?.get() ?: return
-        val field = shadeWindowCtrlLpChangedField ?: return
-        val lpChanged = runCatching { field.get(ctrl) as? WindowManager.LayoutParams }.getOrNull() ?: return
-        stampShadeLayoutParamsFields(lpChanged, windowView, enable120)
+    private fun syncControllerLpChanged(windowView: View, enable120: Boolean, targetModeId: Int = 0) {
+        val binding = shadeControllers[windowView] ?: shadeControllers[null] ?: return
+        val ctrl = binding.owner.get() ?: return
+        val lpChanged = runCatching { binding.lpChanged.get(ctrl) as? WindowManager.LayoutParams }.getOrNull() ?: return
+        stampShadeLayoutParamsFields(lpChanged, enable120, targetModeId)
     }
 
     private fun reassertActiveShadeVri120IfNeeded() {
-        if (!cachedInteractiveState || cachedDozingState) return
-        val vri = active120ShadeVriRef?.get() ?: return
+        if (!isInteractiveNow()) return
         val now = SystemClock.uptimeMillis()
-        val curPref = runCatching { vriPrefRateField?.getFloat(vri) }.getOrNull() ?: 120f
-        val curLast = runCatching { vriLastPrefRateField?.getFloat(vri) }.getOrNull() ?: 120f
-        val curCat = runCatching { vriLastPrefCatField?.getInt(vri) }.getOrNull() ?: 0
-        if (curPref >= 119f && curLast >= 119f && curCat == 0 && now - lastVri120AssertMs < 180L) {
-            return
+        for (state in shadeWindows) {
+            val vri = state.root?.get() ?: continue
+            // Retain immediate correction of conflicting votes during expansion, even
+            // while the heavier window layout / SurfaceControl check is throttled.
+            if (now - state.lastAssertMs < 180L && hasStableShadeRate(vri, missingLastRate = 120f)) continue
+            if (Trace.isEnabled()) Trace.setCounter("COSN shade 120 reasserts", ++shadeRateReasserts)
+            state.lastAssertMs = now
+            assertShadeVri120(vri)
         }
-        lastVri120AssertMs = now
+    }
+
+    private fun hasStableShadeRate(vri: Any, missingLastRate: Float): Boolean {
+        val curPref = runCatching { vriPrefRateField?.getFloat(vri) }.getOrNull() ?: 120f
+        val curLast = runCatching { vriLastPrefRateField?.getFloat(vri) }.getOrNull() ?: missingLastRate
+        val curCat = runCatching { vriLastPrefCatField?.getInt(vri) }.getOrNull() ?: 0
+        return curPref >= 119f && curLast >= 119f && curCat == 0
+    }
+
+    private fun assertShadeVri120(vri: Any) {
         runCatching { vriConflictedField?.setBoolean(vri, false) }
         runCatching { vriCatHighCountField?.setInt(vri, 0) }
         runCatching { vriCatHighHintCountField?.setInt(vri, 0) }
@@ -4613,15 +4649,15 @@ object AospPanelsBridge {
                 (targetModeId != 0 && lp.preferredDisplayModeId != targetModeId) ||
                 lp.preferredRefreshRate < 119f ||
                 curMinRate < 119f
-            syncControllerLpChanged(windowView, true)
+            syncControllerLpChanged(windowView, true, targetModeId)
             if (!needsUpdate) return
             // Avoid synchronous relayoutWindow(params=true) Binder IPC stall mid-gesture if already armed
             if (shadeWindowLpModified[windowView] == true && (isMidQsExpansion() || isShadePullingDown())) {
-                stampShadeLayoutParamsFields(lp, windowView, true)
+                stampShadeLayoutParamsFields(lp, true, targetModeId)
                 return
             }
             runCatching {
-                stampShadeLayoutParamsFields(lp, windowView, true)
+                stampShadeLayoutParamsFields(lp, true, targetModeId)
                 val wm = windowView.context.getSystemService(WindowManager::class.java)
                 wm?.updateViewLayout(windowView, lp)
                 shadeWindowLpModified[windowView] = true
@@ -4636,7 +4672,7 @@ object AospPanelsBridge {
             }
             shadeWindowLpModified[windowView] = false
             runCatching {
-                stampShadeLayoutParamsFields(lp, windowView, false)
+                stampShadeLayoutParamsFields(lp, false)
                 val wm = windowView.context.getSystemService(WindowManager::class.java)
                 wm?.updateViewLayout(windowView, lp)
             }
@@ -4645,10 +4681,11 @@ object AospPanelsBridge {
 
     internal fun syncShadeWindowFrameRate(windowView: View, forceClear: Boolean = false) {
         ensureBlurDrawableHandles()
-        if (windowView.isAttachedToWindow) {
-            activeShadeWindows.add(windowView)
-        } else if (forceClear) {
-            activeShadeWindows.remove(windowView)
+        val attached = windowView.isAttachedToWindow
+        var state = shadeWindows.firstOrNull { it.view.get() === windowView }
+        if (state == null && attached && !forceClear) {
+            state = ShadeWindowRate(windowView)
+            shadeWindows += state
         }
         val now = SystemClock.uptimeMillis()
         val prevInteractive = cachedInteractiveState
@@ -4665,56 +4702,29 @@ object AospPanelsBridge {
         if (!prevInteractive && interactive && isNotificationCardsEnabled()) {
             refreshLockscreenBlurSurfacesOnWake(windowView)
         }
-        val want120 = !forceClear &&
-            interactive &&
-            !cachedDozingState &&
-            (isCombinedQsEnabled() || isNotificationCardsEnabled()) &&
-            windowView.isAttachedToWindow &&
-            windowView.visibility == View.VISIBLE &&
-            windowView.windowVisibility == View.VISIBLE
+        val want120 = interactive && !cachedDozingState && attached &&
+            windowView.visibility == View.VISIBLE && windowView.windowVisibility == View.VISIBLE &&
+            (isCombinedQsEnabled() || isNotificationCardsEnabled())
 
-        val prev = shadeWindow120State[windowView]
-        if (want120 && prev == true && now - lastVri120AssertMs < 150L) {
-            return
-        }
-        val vri = runCatching { getViewRootImplMethod?.invoke(windowView) }.getOrNull()
-        if (want120) {
-            if (vri != null && active120ShadeVriRef?.get() !== vri) {
-                active120ShadeVriRef = WeakReference(vri)
+        if (want120 && state != null) {
+            if (state.enabled && now < state.nextCheckMs) return
+            // Advance even on the stable return. A QS reassert never postpones this check.
+            state.nextCheckMs = now + 150L
+            if (Trace.isEnabled()) Trace.setCounter("COSN shade 120 checks", ++shadeRateChecks)
+            val vri = runCatching { getViewRootImplMethod?.invoke(windowView) }.getOrNull()
+            if (state.root?.get() !== vri) {
+                state.root = vri?.let { WeakReference(it) }
+                state.surfaceVoted = false
             }
             applyShadeWindowLayoutParams120(windowView, enable120 = true)
-            val curVriPref = runCatching {
-                if (vri != null) vriPrefRateField?.getFloat(vri) else null
-            }.getOrNull()
-            val curVriLast = runCatching {
-                if (vri != null) vriLastPrefRateField?.getFloat(vri) else null
-            }.getOrNull()
-            val curVriCat = runCatching {
-                if (vri != null) vriLastPrefCatField?.getInt(vri) else 0
-            }.getOrNull() ?: 0
-            if (prev == true &&
-                (curVriPref == null || curVriPref >= 119f) &&
-                curVriLast != null &&
-                curVriLast >= 119f &&
-                curVriCat == 0
-            ) {
-                return
-            }
-            shadeWindow120State[windowView] = true
-            lastVri120AssertMs = now
+            if (state.enabled && state.surfaceVoted && vri != null && hasStableShadeRate(vri, missingLastRate = 0f)) return
+            state.enabled = true
+            state.surfaceVoted = false
+            state.lastAssertMs = now
+            if (Trace.isEnabled()) Trace.setCounter("COSN shade 120 votes", ++shadeRateVotes)
             runCatching { viewSetRequestedFrameRateMethod?.invoke(windowView, 120.0f) }
             if (vri != null) {
-                runCatching { vriConflictedField?.setBoolean(vri, false) }
-                runCatching { vriCatHighCountField?.setInt(vri, 0) }
-                runCatching { vriCatHighHintCountField?.setInt(vri, 0) }
-                runCatching { vriCatNormalCountField?.setInt(vri, 0) }
-                runCatching { vriCatLowCountField?.setInt(vri, 0) }
-                runCatching { vriPrefCatField?.setInt(vri, 0) }
-                runCatching { vriLastPrefCatField?.setInt(vri, 0) }
-                runCatching { vriSetPrefCatMethod?.invoke(vri, 0) }
-                runCatching { vriSetPrefRateMethod?.invoke(vri, 120.0f) }
-                runCatching { vriPrefRateField?.setFloat(vri, 120.0f) }
-                runCatching { vriLastPrefRateField?.setFloat(vri, 120.0f) }
+                assertShadeVri120(vri)
                 val sc = runCatching { vriGetSurfaceControlMethod?.invoke(vri) as? SurfaceControl }.getOrNull()
                 if (sc != null && sc.isValid) {
                     runCatching {
@@ -4722,17 +4732,18 @@ object AospPanelsBridge {
                         try {
                             tx.setFrameRate(sc, 120.0f, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE)
                             tx.apply()
+                            state.surfaceVoted = true
                         } finally {
                             tx.close()
                         }
                     }
                 }
             }
-        } else if (prev == true || shadeWindowLpModified[windowView] == true || forceClear) {
-            shadeWindow120State[windowView] = false
-            if (vri == null || active120ShadeVriRef?.get() === vri) {
-                active120ShadeVriRef = null
-            }
+        } else if (state?.enabled == true || forceClear || shadeWindowLpModified[windowView] == true) {
+            val vri = runCatching { getViewRootImplMethod?.invoke(windowView) }.getOrNull() ?: state?.root?.get()
+            state?.enabled = false
+            state?.surfaceVoted = false
+            state?.root = null
             applyShadeWindowLayoutParams120(windowView, enable120 = false)
             runCatching { viewSetRequestedFrameRateMethod?.invoke(windowView, -2.0f) }
             if (vri != null) {
@@ -5237,23 +5248,21 @@ internal object AospPanelsHooker {
                     if (windowView.isAttachedToWindow && windowView.visibility == View.VISIBLE) {
                         AospPanelsBridge.driveWindowNotificationCards(windowView)
                     } else {
-                        AospPanelsBridge.syncShadeWindowFrameRate(windowView, forceClear = true)
+                        AospPanelsBridge.syncShadeWindowFrameRate(windowView)
                     }
                     true
                 }
-                windowView.viewTreeObserver.addOnPreDrawListener(preDraw)
+                val observer = windowView.viewTreeObserver
+                observer.addOnPreDrawListener(preDraw)
                 windowView.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
                     override fun onViewAttachedToWindow(v: View) {
                         AospPanelsBridge.syncShadeWindowFrameRate(v)
                     }
                     override fun onViewDetachedFromWindow(v: View) {
+                        v.removeOnAttachStateChangeListener(this)
                         registeredWindows.remove(v)
-                        AospPanelsBridge.syncShadeWindowFrameRate(v, forceClear = true)
-                        runCatching {
-                            if (v.viewTreeObserver.isAlive) {
-                                v.viewTreeObserver.removeOnPreDrawListener(preDraw)
-                            }
-                        }
+                        if (observer.isAlive) observer.removeOnPreDrawListener(preDraw)
+                        AospPanelsBridge.onShadeWindowDetached(v)
                     }
                 })
             }
