@@ -5353,6 +5353,7 @@ internal object ColorOs17NotificationFixes {
                 }
             }
 
+            val studyProgress = ModuleRuntime.skipForStudy("progress")
             fun normalizeHunSubtreeTextContrast(hunRoot: View, isDark: Boolean, accentColor: Int) {
                 val ids = resIds(hunRoot.resources)
                 val primaryColor = if (isDark) 0xFFE1E3E3.toInt() else 0xFF191C1C.toInt()
@@ -5368,6 +5369,13 @@ internal object ColorOs17NotificationFixes {
                         continue
                     }
                     val clsName = v.javaClass.name
+                    if (studyProgress && v is android.widget.ProgressBar && clsName == "com.android.internal.widget.NotificationProgressBar") {
+                        val drawable = v.indeterminateDrawable
+                        android.util.Log.i("CN-FrameStudy", "progress layer=${v.layerType} indeterminate=${v.isIndeterminate} drawable=${drawable?.javaClass?.simpleName} hw=${v.isHardwareAccelerated}")
+                        if (v.isIndeterminate && drawable is android.graphics.drawable.AnimatedVectorDrawable && v.layerType == View.LAYER_TYPE_SOFTWARE) {
+                            v.setLayerType(View.LAYER_TYPE_NONE, null)
+                        }
+                    }
                     if (clsName.endsWith("SmartReplyView") || clsName.endsWith("NotificationExpandButton")) {
                         continue
                     }

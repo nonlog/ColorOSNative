@@ -713,7 +713,7 @@ final class NotificationCards {
             }
         });
         this.overlayDrawMethods.add(method);
-        if (!dev.nonlog.colorosnative.xposed.ModuleRuntime.skipForStudy("notifications")) deoptimizeOverlayMethod(panelRuntime, method);
+        deoptimizeOverlayMethod(panelRuntime, method);
     }
 
     public /* synthetic */ Object lambda$hookOverlayDrawable$7(XposedInterface.Chain chain) throws Throwable {
@@ -953,6 +953,10 @@ final class NotificationCards {
 
     private static void deoptimizeOverlayMethod(PanelRuntime panelRuntime, Method method) {
         if (Modifier.isAbstract(method.getModifiers()) || Modifier.isNative(method.getModifiers())) {
+            return;
+        }
+        if (dev.nonlog.colorosnative.xposed.ModuleRuntime.skipForStudy("clip")) {
+            android.util.Log.i("CN-FrameStudy", "caller=" + method.getName());
             return;
         }
         try {

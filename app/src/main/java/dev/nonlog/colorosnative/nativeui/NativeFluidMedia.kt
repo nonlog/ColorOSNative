@@ -198,6 +198,7 @@ internal object NativeFluidMedia {
                 manager = context.getSystemService(MediaSessionManager::class.java)
                 manager?.let { service ->
                     runCatching { service.addOnActiveSessionsChangedListener(changes, null, worker) }
+                    android.util.Log.i("CN-FrameStudy", "media seed " + Thread.currentThread().name)
                     updateControllers(runCatching { service.getActiveSessions(null) }.getOrNull().orEmpty())
                 }
                 audio = context.getSystemService(AudioManager::class.java)
@@ -208,6 +209,7 @@ internal object NativeFluidMedia {
         fun stop() {
             worker.post {
                 closed = true
+                android.util.Log.i("CN-FrameStudy", "media detach")
                 runCatching { manager?.removeOnActiveSessionsChangedListener(changes) }
                 runCatching { audio?.unregisterAudioDeviceCallback(devices) }
                 entries.values.forEach { it.release() }
