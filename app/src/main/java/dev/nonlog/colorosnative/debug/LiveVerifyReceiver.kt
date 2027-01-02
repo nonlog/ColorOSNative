@@ -158,6 +158,34 @@ class LiveVerifyReceiver : BroadcastReceiver() {
                     .build()
                 nm.notify(ID_HUN, notif)
             }
+            "icon_test", "icon_update" -> {
+                val channel = NotificationChannel(CH_ICONS, "Notification icon check", NotificationManager.IMPORTANCE_DEFAULT)
+                channel.setSound(null, null)
+                channel.enableVibration(false)
+                nm.createNotificationChannel(channel)
+                val sysui = "com.android.systemui"
+                val res = context.packageManager.getResourcesForApplication(sysui)
+                val samples = if (intent.getStringExtra("mode") == "icon_test") {
+                    listOf("adb_notification_icon", "usb_notification_icon", "oplus_night_light_notification_icon")
+                } else {
+                    listOf("oplus_stat_notify_usb_storage_normal", "adb_notification_icon", "usb_notification_icon")
+                }
+                samples.forEachIndexed { i, name ->
+                    val id = res.getIdentifier(name, "drawable", sysui)
+                    if (id != 0) {
+                        val n = Notification.Builder(context, CH_ICONS)
+                            .setSmallIcon(Icon.createWithResource(sysui, id))
+                            .setContentTitle(name)
+                            .setContentText("SystemUI icon check")
+                            .setOnlyAlertOnce(true)
+                            .setTimeoutAfter(180_000L)
+                            .setVisibility(Notification.VISIBILITY_PUBLIC)
+                            .build()
+                        n.extras.putBoolean("android.app.preferSmallIcon", true)
+                        nm.notify(ID_ICONS + i, n)
+                    }
+                }
+            }
             "group_test" -> {
                 val ch = NotificationChannel(
                     CH_HUN,
@@ -267,6 +295,8 @@ class LiveVerifyReceiver : BroadcastReceiver() {
                 context.startActivity(chooser)
             }
             "clear" -> {
+                repeat(3) { nm.cancel(ID_ICONS + it) }
+                nm.deleteNotificationChannel(CH_ICONS)
                 nm.cancel(ID_LIVE)
                 nm.cancel(ID_HUN)
                 nm.cancel(ID_PROGRESS)
@@ -281,6 +311,8 @@ class LiveVerifyReceiver : BroadcastReceiver() {
     }
 
     companion object {
+        private const val CH_ICONS = "verify_system_icons"
+        private const val ID_ICONS = 25910
         private const val CH_LIVE = "verify_live_update"
         private const val CH_HUN = "verify_hun_high"
         private const val GRP_KEY = "dev.nonlog.colorosnative.VERIFY_GROUP"
