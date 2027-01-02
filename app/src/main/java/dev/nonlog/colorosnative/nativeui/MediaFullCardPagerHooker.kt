@@ -544,7 +544,7 @@ internal object MediaFullCardPagerHooker {
                     })
                 }
             rowInsets.install(mediaKtClass, viewModelClass)
-            deoptimizeSafe(pagerContentMethod)
+            if (!ModuleRuntime.skipForStudy("media")) deoptimizeSafe(pagerContentMethod)
             deoptimizeSafe(heroCarouselMethod)
 
             ModuleRuntime.hookFast("panels:media-full-pager-ctx", pagerContentMethod, XposedInterface.Hooker { chain ->

@@ -713,7 +713,7 @@ final class NotificationCards {
             }
         });
         this.overlayDrawMethods.add(method);
-        deoptimizeOverlayMethod(panelRuntime, method);
+        if (!dev.nonlog.colorosnative.xposed.ModuleRuntime.skipForStudy("notifications")) deoptimizeOverlayMethod(panelRuntime, method);
     }
 
     public /* synthetic */ Object lambda$hookOverlayDrawable$7(XposedInterface.Chain chain) throws Throwable {

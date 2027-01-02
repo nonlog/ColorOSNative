@@ -22,6 +22,7 @@ internal object ShadeMotionHistory : Choreographer.FrameCallback {
     private const val SETTLE_MS = 120L
     private const val STALL_MS = 64L
     private val main = Looper.getMainLooper().thread
+    private val skipStacks = dev.nonlog.colorosnative.xposed.ModuleRuntime.skipForStudy("stacks")
     private lateinit var worker: Handler
     private var start = 0L
     private var startWall = 0L
@@ -126,7 +127,7 @@ internal object ShadeMotionHistory : Choreographer.FrameCallback {
             peak = 0L
             peakAt = 0L
             heartbeat = now
-            worker.post {
+            if (!skipStacks) worker.post {
                 if (!watchdogPending) {
                     watchdogPending = true
                     worker.postDelayed(watchdog, STALL_MS)

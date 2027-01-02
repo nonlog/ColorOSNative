@@ -138,7 +138,7 @@ final class ShadeLayout {
                     return lambda$install$2(chain);
                 }
             });
-            this.runtime.module.deoptimize(declaredMethod);
+            if (!dev.nonlog.colorosnative.xposed.ModuleRuntime.skipForStudy("qs")) this.runtime.module.deoptimize(declaredMethod);
             Class<?> clsType = this.runtime.type("com.android.systemui.qs.composefragment.viewmodel.QSFragmentComposeViewModel");
             try {
                 this.viewMotion = clsType.getMethod("getViewTranslationY", new Class[0]);
@@ -359,7 +359,7 @@ final class ShadeLayout {
                 return lambda$installStackedMediaSpacing$8(declaredMethod3, chain);
             }
         });
-        this.runtime.module.deoptimize(declaredMethod);
+        if (!dev.nonlog.colorosnative.xposed.ModuleRuntime.skipForStudy("qs")) this.runtime.module.deoptimize(declaredMethod);
     }
 
     public /* synthetic */ Object lambda$installStackedMediaSpacing$7(XposedInterface.Chain chain) throws Throwable {
@@ -467,7 +467,7 @@ final class ShadeLayout {
                 return lambda$installSlider$14(chain);
             }
         });
-        this.runtime.module.deoptimize(declaredMethod);
+        if (!dev.nonlog.colorosnative.xposed.ModuleRuntime.skipForStudy("qs")) this.runtime.module.deoptimize(declaredMethod);
         try {
             this.runtime.module.deoptimize(this.runtime.type("com.android.systemui.brightness.ui.compose.BrightnessSliderKt$$ExternalSyntheticLambda4").getDeclaredMethod("invoke", Object.class));
         } catch (Exception unused) {
