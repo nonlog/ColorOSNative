@@ -85,7 +85,8 @@ class ShadeReportTile : TileService() {
             if (history == null && system == null) return R.string.shade_report_failed
             temp.bufferedWriter().use { out ->
                 out.appendLine("ColorOSNative ${BuildConfig.VERSION_NAME} trigger=$stamp epochMs=$trigger uptimeMs=$uptime")
-                out.appendLine("[Motion and main-thread samples: epoch ms, last 180s; observation includes 120ms tail]")
+                out.appendLine("[Motion and main-thread samples: epoch ms, last 180s, up to 64 records]")
+                out.appendLine("motion* ends at last progress update; unprefixed stats include settle tail. FrameNs: monotonic Choreographer callback times, not display frames. 0 = no callback yet.")
                 out.appendLine(history ?: "No response from SystemUI motion recorder")
                 out.appendLine(system ?: "System diagnostics unavailable; check root access")
             }
@@ -104,7 +105,7 @@ class ShadeReportTile : TileService() {
         val since = (trigger - ShadeReport.WINDOW_MS) / 1000
         val command = """
             pid=${'$'}(pidof com.android.systemui) || exit 1
-            echo "[NotificationShade gfxinfo: cumulative counters and latest frames in monotonic ns, pid=${'$'}pid]"
+            echo "[NotificationShade gfxinfo: cumulative counters and latest frames in monotonic ns, pid=${'$'}pid; may not overlap motion. Match IntendedVsync to FrameNs.]"
             dumpsys -t 3 gfxinfo com.android.systemui framestats | awk '
               /^Window:/ { shade = ($2 == "NotificationShade") }
               shade && /^(Stats since|Total frames|Janky frames|[0-9]+th |Number |Flags,|[0-9]+,)/ { print }'

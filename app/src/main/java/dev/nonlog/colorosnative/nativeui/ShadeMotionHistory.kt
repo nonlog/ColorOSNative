@@ -12,6 +12,8 @@ import android.os.HandlerThread
 import android.os.Looper
 import android.os.Process
 import android.os.SystemClock
+import android.os.Trace
+import java.util.concurrent.atomic.AtomicInteger
 import android.view.Choreographer
 import dev.nonlog.colorosnative.debug.ShadeReport
 
@@ -34,6 +36,18 @@ internal object ShadeMotionHistory : Choreographer.FrameCallback {
     private var peak = 0L
     private var peakAt = 0L
     private var cpuStart = 0L
+    private var motionFrames = 0
+    private var motionGaps = 0
+    private var motionPeak = 0L
+    private var motionPeakAt = 0L
+    private var motionCpu = 0L
+    private var firstFrameNs = 0L
+    private var lastFrameNs = 0L
+    private var motionEndNs = 0L
+    private var motionId = 0
+    private val samples = AtomicInteger()
+    private var samplesBefore = 0
+    private var tracing = false
     @Volatile private var sustained = false
     @Volatile private var heartbeat = 0L
 
@@ -77,6 +91,7 @@ internal object ShadeMotionHistory : Choreographer.FrameCallback {
             // A sequence of 30–60ms frames can make QS unusable without a single 64ms stall.
             val threshold = if (sustained) 24L else STALL_MS
             if (now - tick >= threshold && now - lastSample >= 500L) {
+                samples.incrementAndGet()
                 val trace = main.stackTrace
                 if (heartbeat == tick) {
                     lastSample = now
@@ -97,6 +112,12 @@ internal object ShadeMotionHistory : Choreographer.FrameCallback {
             start = now
             startWall = System.currentTimeMillis()
             cpuStart = SystemClock.currentThreadTimeMillis()
+            samplesBefore = samples.get()
+            motionId++
+            tracing = Trace.isEnabled()
+            if (tracing) Trace.beginAsyncSection("CN#ShadeMotion", motionId)
+            firstFrameNs = 0L
+            lastFrameNs = 0L
             initialShade = shade
             initialQs = qs
             frames = 0
@@ -113,6 +134,16 @@ internal object ShadeMotionHistory : Choreographer.FrameCallback {
             }
             Choreographer.getInstance().postFrameCallback(this)
         }
+        // Snapshot at the last actual progress update, before the 120ms settle tail.
+        // Account for blocked time between the preceding frame and the update too.
+        if (lastChange != now || frames != motionFrames || now == start) {
+            motionFrames = frames
+            motionGaps = gaps
+            motionPeak = peak
+            motionPeakAt = peakAt
+            motionCpu = SystemClock.currentThreadTimeMillis() - cpuStart
+            motionEndNs = lastFrameNs
+        }
         lastChange = now
         shade = panel
         qs = grid
@@ -121,6 +152,8 @@ internal object ShadeMotionHistory : Choreographer.FrameCallback {
     override fun doFrame(frameTimeNanos: Long) {
         val now = SystemClock.uptimeMillis()
         val gap = now - heartbeat
+        if (frames == 0) firstFrameNs = frameTimeNanos
+        lastFrameNs = frameTimeNanos
         frames++
         if (gap > 24) gaps++
         sustained = gaps >= 3 && gaps * 5 >= frames
@@ -134,9 +167,14 @@ internal object ShadeMotionHistory : Choreographer.FrameCallback {
             return
         }
         heartbeat = 0L
+        if (tracing) Trace.endAsyncSection("CN#ShadeMotion", motionId)
         val summary = "$startWall uptimeMs=$start shade=$initialShade->$shade qs=$initialQs->$qs lockedShade=$locked " +
             "motionMs=${lastChange - start} observedMs=${now - start} frames=$frames gapsOver24ms=$gaps " +
-            "peakGapMs=$peak peakEndOffsetMs=$peakAt mainCpuMs=${SystemClock.currentThreadTimeMillis() - cpuStart}"
+            "peakGapMs=$peak peakEndOffsetMs=$peakAt mainCpuMs=${SystemClock.currentThreadTimeMillis() - cpuStart} " +
+            "motionId=$motionId motionFrames=$motionFrames motionGapsOver24ms=$motionGaps " +
+            "motionPeakGapMs=$motionPeak motionPeakEndOffsetMs=$motionPeakAt motionCpuMs=$motionCpu " +
+            "firstFrameNs=$firstFrameNs lastMotionFrameNs=$motionEndNs lastFrameNs=$lastFrameNs " +
+            "stackAttempts=${samples.get() - samplesBefore}"
         worker.post { record(summary) }
     }
 }
