@@ -96,6 +96,21 @@ internal object ColorOs17NotificationFixes {
     private val keyguardHiddenHeaders = Collections.synchronizedMap(WeakHashMap<View, Boolean>())
     private val groupChildClearedSlotTriggered = Collections.synchronizedMap(WeakHashMap<View, Boolean>())
     private val rowContrastStamps = Collections.synchronizedMap(WeakHashMap<View, Long>())
+    private class ContrastState {
+        var dirty = true
+        var night = false
+    }
+    private val templateContrast = WeakHashMap<View, ContrastState>()
+
+    private class SiblingBand {
+        var pass = 0L
+        var top = 0f
+    }
+    private class GroupDrawBounds {
+        var time = Long.MIN_VALUE
+        var pass = 0L
+        val bands = WeakHashMap<View, SiblingBand>()
+    }
     private val drawingHunBg = ThreadLocal<Boolean>()
     @Volatile private var cachedExpandableRowClass: Class<*>? = null
     @Volatile private var cachedOplusCustomRowClass: Class<*>? = null
@@ -1160,28 +1175,13 @@ internal object ColorOs17NotificationFixes {
                     val row = chain.getArg(0) as? View
                     if (!AospPanelsBridge.isNotificationCardsEnabled()) return@Hooker chain.proceed()
                     val mode = chain.getArg(1)
-                    if (mode != null && mode !== modeAod && mode !== modeColorNotif) {
+                    val replacement = if (mode != null && mode !== modeAod && mode !== modeColorNotif) {
                         ensureNormalPalettesLoaded()
-                        val replacement = if (isNightContext(chain.thisObject, exContextField, row)) {
-                            modeNormalDark
-                        } else {
-                            modeNormalLight
-                        }
-                        if (replacement != null && replacement !== mode) {
-                            val modified = chain.args.toTypedArray()
-                            modified[1] = replacement
-                            val out = chain.proceed(modified)
-                            if (row != null) {
-                                (getObjectFieldInHierarchy(row, "mChildrenContainer") as? View)?.let {
-                                    geminiSummarySyncer?.invoke(it)
-                                }
-                                geminiSingleRowHeaderSyncer?.invoke(row)
-                                hunContrastSyncer?.invoke(row, true)
-                            }
-                            return@Hooker out
-                        }
-                    }
-                    val out = chain.proceed()
+                        if (isNightContext(chain.thisObject, exContextField, row)) modeNormalDark else modeNormalLight
+                    } else null
+                    val out = if (replacement != null && replacement !== mode) {
+                        chain.proceed(arrayOf(row, replacement))
+                    } else chain.proceed()
                     if (row != null) {
                         (getObjectFieldInHierarchy(row, "mChildrenContainer") as? View)?.let {
                             geminiSummarySyncer?.invoke(it)
@@ -1194,24 +1194,17 @@ internal object ColorOs17NotificationFixes {
             }
 
             colorExImplClass?.declaredMethods?.firstOrNull {
-                it.name == "applyColorModeForHeadsUp" && it.parameterCount == 2
+                it.name == "applyColorModeForHeadsUp" && it.parameterCount in 2..3 &&
+                    View::class.java.isAssignableFrom(it.parameterTypes[0]) &&
+                    it.parameterTypes.drop(1).all { p -> p == Boolean::class.javaPrimitiveType }
             }?.let { method ->
                 ModuleRuntime.hookFast("panels:cos17-apply-hun-colormode", method, XposedInterface.Hooker { chain ->
                     val out = chain.proceed()
                     if (!AospPanelsBridge.isNotificationCardsEnabled()) return@Hooker out
                     val row = chain.getArg(0) as? View ?: return@Hooker out
-                    if (!isNotificationColorized(row)) {
-                        ensureNormalPalettesLoaded()
-                        val target = if (isNightContext(chain.thisObject, exContextField, row)) {
-                            modeNormalDark
-                        } else {
-                            modeNormalLight
-                        }
-                        // applyColorModeForRow already normalizes every bound template.
-                        val applied = target != null && chain.thisObject != null && applyColorModeForRowMethod != null &&
-                            runCatching { applyColorModeForRowMethod.invoke(chain.thisObject, row, target) }.isSuccess
-                        if (!applied) hunContrastSyncer?.invoke(row, true)
-                    }
+                    // Keep the ROM's notifyMaterialColorChanged(animate). It owns the
+                    // HUN transition; applying the normal row mode here would replay it.
+                    hunContrastSyncer?.invoke(row, true)
                     out
                 })
             }
@@ -5360,11 +5353,10 @@ internal object ColorOs17NotificationFixes {
                 }
             }
 
-            fun normalizeHunSubtreeTextContrast(hunRoot: View, row: View, isDark: Boolean) {
+            fun normalizeHunSubtreeTextContrast(hunRoot: View, isDark: Boolean, accentColor: Int) {
                 val ids = resIds(hunRoot.resources)
                 val primaryColor = if (isDark) 0xFFE1E3E3.toInt() else 0xFF191C1C.toInt()
                 val secondaryColor = if (isDark) 0xFFBFC8C9.toInt() else 0xFF40484C.toInt()
-                val accentColor = resolvePrimaryAccentColor(row.context)
                 val stack = ArrayDeque<View>(28)
                 stack.add(hunRoot)
                 var visited = 0
@@ -5433,7 +5425,6 @@ internal object ColorOs17NotificationFixes {
 
             fun syncHunContentContrast(row: View, force: Boolean = false) {
                 if (!AospPanelsBridge.isNotificationCardsEnabled()) return
-                if (!force && AospPanelsBridge.isMidQsExpansion() && rowContrastStamps.containsKey(row)) return
                 runCatching {
                     val isDark = (row.context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
                         Configuration.UI_MODE_NIGHT_YES
@@ -5494,15 +5485,28 @@ internal object ColorOs17NotificationFixes {
                     }
                     rowContrastStamps[row] = stamp
 
-                    if (privHun != null) normalizeHunSubtreeTextContrast(privHun, row, isDark)
-                    if (privCon != null) normalizeHunSubtreeTextContrast(privCon, row, isDark)
-                    if (privExp != null) normalizeHunSubtreeTextContrast(privExp, row, isDark)
-                    if (privSl != null) normalizeHunSubtreeTextContrast(privSl, row, isDark)
-                    if (pubHun != null) normalizeHunSubtreeTextContrast(pubHun, row, isDark)
-                    if (pubCon != null) normalizeHunSubtreeTextContrast(pubCon, row, isDark)
-                    if (pubExp != null) normalizeHunSubtreeTextContrast(pubExp, row, isDark)
-                    if (grpHdr != null) normalizeHunSubtreeTextContrast(grpHdr, row, isDark)
-                    if (minHdr != null) normalizeHunSubtreeTextContrast(minHdr, row, isDark)
+                    // The ROM can recolor a reused RemoteViews root. Mark it dirty even
+                    // when hidden, then apply before the first draw after selectLayout.
+                    var accent: Int? = null
+                    fun syncRoot(root: View?) {
+                        if (root == null) return
+                        val state = templateContrast.getOrPut(root) { ContrastState() }
+                        if (force || state.night != isDark) state.dirty = true
+                        if (!state.dirty || root.visibility != View.VISIBLE) return
+                        val color = accent ?: resolvePrimaryAccentColor(row.context).also { accent = it }
+                        normalizeHunSubtreeTextContrast(root, isDark, color)
+                        state.night = isDark
+                        state.dirty = false
+                    }
+                    syncRoot(privHun)
+                    syncRoot(privCon)
+                    syncRoot(privExp)
+                    syncRoot(privSl)
+                    syncRoot(pubHun)
+                    syncRoot(pubCon)
+                    syncRoot(pubExp)
+                    syncRoot(grpHdr)
+                    syncRoot(minHdr)
                     if (cc != null) {
                         val attached = ccAttachedChildrenField?.get(cc) as? List<*>
                         if (attached != null) {
@@ -6593,6 +6597,12 @@ internal object ColorOs17NotificationFixes {
                 }
             }
 
+            // Drawing time belongs to the parent pass. Precompute in attachment order,
+            // independent of render order, and never retain a detached row in the cache.
+            val groupBounds = WeakHashMap<View, GroupDrawBounds>()
+            fun childHeightOf(row: View) = childActualHeight?.getInt(row)
+                ?: (rowGetActualHeightMethod?.invoke(row) as? Int) ?: row.height
+
             // The ROM disables clipChildren and can union a child's expanded rect into
             // mChildClipPath. Constrain that pass in parent coordinates so cached child
             // display lists (including text and blur) cannot spill into the next row.
@@ -6612,40 +6622,46 @@ internal object ColorOs17NotificationFixes {
                     if (isHeadsUpRow(summary) || AospPanelsBridge.isRowHorizMoving(child) ||
                         AospPanelsBridge.shouldForceSwipedOuterCorners(child) || isGroupChildRemovedOrDismissedFlag(child)
                     ) return@Hooker chain.proceed()
-                    val height = (rowGetActualHeightMethod?.invoke(summary) as? Int) ?: return@Hooker chain.proceed()
-                    val childHeight = (rowGetActualHeightMethod?.invoke(child) as? Int) ?: return@Hooker chain.proceed()
+                    val height = childHeightOf(summary)
+                    val childHeight = childHeightOf(child)
                     val bottom = height - (nccClipBottomFieldForClip?.getInt(container) ?: 0) - container.y
                     val y = child.y
                     val end = minOf(bottom, y + childHeight)
-                    var top = y + ((rowGetClipTop?.invoke(child) as? Int) ?: 0)
+                    var top = y + (childClipTop?.getInt(child) ?: (rowGetClipTop?.invoke(child) as? Int) ?: 0)
                     if (end <= top) return@Hooker false
 
                     // During expansion the property animator starts every child at the two
                     // compact preview slots. Reserve readable space in attachment order even
                     // before the ROM has grown each child to its full height. Never change
                     // child translations: the original animator still owns the end positions.
-                    val gap = dp(container, 2f)
-                    val minRow = dp(container, 56f)
-                    val header = nccGroupHeaderField?.get(container) as? View
-                    var edge = if (header != null && header.visibility == View.VISIBLE && header.alpha > 0.05f) {
-                        header.y + header.height + gap
-                    } else 0f
-                    val siblings = nccAttachedFieldForClip?.get(container) as? List<*>
-                    if (siblings != null && (AospPanelsBridge.isGroupCollapsingWithCards(summary) ||
-                        isGroupTransitioning(summary, container) || y < edge + (minRow + gap) * siblings.indexOf(child))
-                    ) {
+                    val bounds = groupBounds.getOrPut(container) { GroupDrawBounds() }
+                    val drawingTime = chain.getArg(2) as Long
+                    if (drawingTime != bounds.time || drawingTime == 0L) {
+                        bounds.time = drawingTime
+                        bounds.pass++
+                        val gap = dp(container, 2f)
+                        val minRow = dp(container, 56f)
+                        val header = nccGroupHeaderField?.get(container) as? View
+                        val headerEnd = if (header != null && header.visibility == View.VISIBLE && header.alpha > 0.05f) {
+                            header.y + header.height + gap
+                        } else 0f
+                        var edge = headerEnd
+                        val transition = AospPanelsBridge.isGroupCollapsingWithCards(summary) ||
+                            isGroupTransitioning(summary, container)
+                        val siblings = nccAttachedFieldForClip?.get(container) as? List<*> ?: emptyList<Any>()
                         for (index in siblings.indices) {
-                            val earlier = siblings[index] as? View ?: continue
-                            if (earlier === child) break
-                            if (earlier.visibility != View.VISIBLE || earlier.alpha <= 0.01f ||
-                                isGroupChildRemovedOrDismissedFlag(earlier) || AospPanelsBridge.isRowHorizMoving(earlier)
+                            val item = siblings[index] as? View ?: continue
+                            val band = bounds.bands.getOrPut(item) { SiblingBand() }
+                            band.pass = bounds.pass
+                            band.top = if (transition || item.y < headerEnd + (minRow + gap) * index) edge else headerEnd
+                            if (item.visibility != View.VISIBLE || item.alpha <= 0.01f ||
+                                isGroupChildRemovedOrDismissedFlag(item) || AospPanelsBridge.isRowHorizMoving(item)
                             ) continue
-                            val h = (rowGetActualHeightMethod?.invoke(earlier) as? Int) ?: 0
-                            edge = maxOf(edge, earlier.y) + maxOf(minRow, h) + gap
-                            if (edge >= end) return@Hooker false
+                            edge = maxOf(edge, item.y) + maxOf(minRow, childHeightOf(item)) + gap
                         }
                     }
-                    top = maxOf(top, edge)
+                    val band = bounds.bands[child]
+                    if (band != null && band.pass == bounds.pass) top = maxOf(top, band.top)
                     if (end - top < dp(container, 8f)) return@Hooker false
                     if (top <= y && end >= y + child.height) return@Hooker chain.proceed()
                     val canvas = chain.getArg(0) as Canvas
@@ -7666,7 +7682,14 @@ internal object ColorOs17NotificationFixes {
                             // every grouped child once for each contracted/expanded/HUN bind.
                             val dark = (row.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
                                 Configuration.UI_MODE_NIGHT_YES
-                            normalizeHunSubtreeTextContrast(child, row, dark)
+                            val state = templateContrast.getOrPut(child) { ContrastState() }
+                            state.dirty = true
+                            rowContrastStamps.remove(row)
+                            if (child.visibility == View.VISIBLE) {
+                                normalizeHunSubtreeTextContrast(child, dark, resolvePrimaryAccentColor(row.context))
+                                state.night = dark
+                                state.dirty = false
+                            }
                         } else if (child != null) {
                             smartReplyStylist?.invoke(child)
                             expandButtonStylist?.invoke(child)
@@ -7698,7 +7721,7 @@ internal object ColorOs17NotificationFixes {
                         val row = runCatching { ncvContainingField?.get(cv) as? View }.getOrNull()
                         fun finishSelect(result: Any?): Any? {
                             if (row != null && AospPanelsBridge.isNotificationCardsEnabled()) {
-                                syncHunContentContrast(row, isHeadsUpRow(row))
+                                syncHunContentContrast(row)
                             }
                             return result
                         }
@@ -8957,6 +8980,7 @@ internal object ColorOs17NotificationFixes {
                             val res = chain.proceed()
                             val row = chain.thisObject as? View
                             syncGeminiConversationChildIconVisibility(row)
+                            if (!isSetChildFlag && row != null) hunContrastSyncer?.invoke(row, true)
                             if (isSetChildFlag && row != null && AospPanelsBridge.isNotificationCardsEnabled()) {
                                 val isChildNow = (chain.getArg(0) as? Boolean)
                                     ?: (chain.getArg(1) as? Boolean)
