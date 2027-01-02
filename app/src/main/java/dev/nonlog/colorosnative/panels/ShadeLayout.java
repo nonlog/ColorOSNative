@@ -138,7 +138,7 @@ final class ShadeLayout {
                     return lambda$install$2(chain);
                 }
             });
-            if (!dev.nonlog.colorosnative.xposed.ModuleRuntime.skipForStudy("qs")) this.runtime.module.deoptimize(declaredMethod);
+            this.runtime.module.deoptimize(declaredMethod);
             Class<?> clsType = this.runtime.type("com.android.systemui.qs.composefragment.viewmodel.QSFragmentComposeViewModel");
             try {
                 this.viewMotion = clsType.getMethod("getViewTranslationY", new Class[0]);
@@ -359,7 +359,7 @@ final class ShadeLayout {
                 return lambda$installStackedMediaSpacing$8(declaredMethod3, chain);
             }
         });
-        if (!dev.nonlog.colorosnative.xposed.ModuleRuntime.skipForStudy("qs")) this.runtime.module.deoptimize(declaredMethod);
+        this.runtime.module.deoptimize(declaredMethod);
     }
 
     public /* synthetic */ Object lambda$installStackedMediaSpacing$7(XposedInterface.Chain chain) throws Throwable {
@@ -467,7 +467,7 @@ final class ShadeLayout {
                 return lambda$installSlider$14(chain);
             }
         });
-        if (!dev.nonlog.colorosnative.xposed.ModuleRuntime.skipForStudy("qs")) this.runtime.module.deoptimize(declaredMethod);
+        this.runtime.module.deoptimize(declaredMethod);
         try {
             this.runtime.module.deoptimize(this.runtime.type("com.android.systemui.brightness.ui.compose.BrightnessSliderKt$$ExternalSyntheticLambda4").getDeclaredMethod("invoke", Object.class));
         } catch (Exception unused) {
@@ -619,12 +619,12 @@ final class ShadeLayout {
             Object objProceed2 = chain.proceed(array);
             if (tileColorReader != null) {
                 final ShadeDecor.ButtonColors buttonColors = tileColorReader.read(array[14]);
-                objNewProxyInstance = Proxy.newProxyInstance(cls.getClassLoader(), new Class[]{cls}, new InvocationHandler() {
-                    @Override // java.lang.reflect.InvocationHandler
-                    public final Object invoke(Object obj3, Method method2, Object[] objArr) throws Throwable {
-                        return ShadeLayout.lambda$installInlineButton$17(shadeDecor, buttonColors, obj, obj3, method2, objArr);
-                    }
-                });
+                if (shadeDecor.buttonUpdate == null || !java.util.Objects.equals(buttonColors, shadeDecor.buttonUpdateColors)) {
+                    shadeDecor.buttonUpdate = Proxy.newProxyInstance(cls.getClassLoader(), new Class[]{cls},
+                            (proxy, method2, args) -> ShadeLayout.lambda$installInlineButton$17(shadeDecor, buttonColors, obj, proxy, method2, args));
+                    shadeDecor.buttonUpdateColors = buttonColors;
+                }
+                objNewProxyInstance = shadeDecor.buttonUpdate;
             } else {
                 objNewProxyInstance = null;
             }

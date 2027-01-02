@@ -29,6 +29,8 @@ final class CombinedMedia {
     private Method addListener;
     private Object filter;
     private Object fullQsHeight;
+    private Method rememberedValue;
+    private Method updateRememberedValue;
     private Method thenModifier;
     private Method getActive;
     private Method getEntries;
@@ -218,6 +220,8 @@ final class CombinedMedia {
         this.fullQsHeight = this.runtime.type("androidx.compose.foundation.layout.SizeKt")
                 .getMethod("height-3ABfNKs", clsType3, float.class).invoke(null, obj, f2);
         final Object obj4 = clsType7.getField("Compressed").get(null);
+        this.rememberedValue = cls.getMethod("rememberedValue");
+        this.updateRememberedValue = cls.getMethod("updateRememberedValue", Object.class);
         final Method method6 = cls.getMethod("startReplaceGroup", Integer.TYPE);
         final Method method7 = cls.getMethod("endReplaceGroup", new Class[0]);
         this.runtime.module.hook(declaredMethod2).setId("native-panels:systemui-media").intercept(new XposedInterface.Hooker() {
@@ -384,15 +388,34 @@ final class CombinedMedia {
                     if (scenes == Scenes.EXPANDED_ONLY) {
                         method2.invoke(null, arg4, arg5, arg7, arg6, arg3, arg8, null, arg2, arg9, arg, 0, 64);
                     } else {
-                        Object objInvoke = arg3;
-                        if (arg5 == obj3) {
-                            InvocationHandler invocationHandler = (obj7, method10, objArr) ->
-                                CombinedMedia.lambda$install$0(method3, f, f2, method4, arg9, obj7, method10, objArr);
-                            objInvoke = method5.invoke(null, objInvoke, Proxy.newProxyInstance(this.runtime.loader, new Class[]{cls}, invocationHandler));
+                        Object value = this.rememberedValue.invoke(arg, Reflect.EMPTY_ARGS);
+                        CarouselBinding binding = value instanceof CarouselBinding ? (CarouselBinding) value : null;
+                        if (binding == null || binding.factory != arg4 || binding.style != arg5 || binding.behavior != arg7
+                                || binding.controller != arg6 || binding.actions != arg8 || binding.location != arg2
+                                || binding.expansion != arg9) {
+                            binding = new CarouselBinding();
+                            binding.factory = arg4;
+                            binding.style = arg5;
+                            binding.behavior = arg7;
+                            binding.controller = arg6;
+                            binding.actions = arg8;
+                            binding.location = arg2;
+                            binding.expansion = arg9;
+                            binding.content = Proxy.newProxyInstance(this.runtime.loader, new Class[]{cls2}, (proxy, m, args) ->
+                                    CombinedMedia.lambda$install$1(method2, arg4, arg5, arg7, arg6, obj2, arg8, arg2, arg9, obj4, proxy, m, args));
+                            this.updateRememberedValue.invoke(arg, binding);
                         }
-                        Object objInvoke2 = method6.invoke(null, 21765494, true, Proxy.newProxyInstance(this.runtime.loader, new Class[]{cls2}, (obj8, method11, objArr2) ->
-                            CombinedMedia.lambda$install$1(method2, arg4, arg5, arg7, arg6, obj2, arg8, arg2, arg9, obj4, obj8, method11, objArr2)), arg, 54);
-                        method7.invoke(chain.getArg(0), obj5, objInvoke, objInvoke2, arg, 0);
+                        if (arg5 == obj3) {
+                            if (binding.base != arg3) {
+                                Object height = Proxy.newProxyInstance(this.runtime.loader, new Class[]{cls}, (proxy, m, args) ->
+                                        CombinedMedia.lambda$install$0(method3, f, f2, method4, arg9, proxy, m, args));
+                                binding.height = method5.invoke(null, arg3, height);
+                                binding.base = arg3;
+                            }
+                            arg3 = binding.height;
+                        }
+                        Object content = method6.invoke(null, 21765494, true, binding.content, arg, 54);
+                        method7.invoke(chain.getArg(0), obj5, arg3, content, arg, 0);
                     }
                 }
                 return null;
@@ -768,17 +791,22 @@ final class CombinedMedia {
         try {
             this.entries.refresh(this.store);
             boolean hasLiveEntry = false;
+            Boolean playing = null;
             if (this.entries.size() > 0 && this.repository != null && !this.store.dismissed()) {
                 Map<?, ?> liveEntries = this.store.entries();
                 if (liveEntries != null) {
                     for (Object val : liveEntries.values()) {
-                        if (val != null && Boolean.TRUE.equals(this.getActive.invoke(val))) {
-                            hasLiveEntry = true;
-                            break;
+                        if (val == null) continue;
+                        hasLiveEntry |= Boolean.TRUE.equals(this.getActive.invoke(val));
+                        if (!Boolean.TRUE.equals(playing)) {
+                            Boolean state = (Boolean) this.isPlaying.invoke(val);
+                            if (state != null) playing = state;
                         }
+                        if (hasLiveEntry && Boolean.TRUE.equals(playing)) break;
                     }
                 }
             }
+            AospPanelsBridge.onMediaPlaybackChanged(playing);
             AospPanelsBridge.onBridgedMediaUpdated(hasLiveEntry);
         } catch (Exception e) {
             this.layout.warn(e);
@@ -850,6 +878,7 @@ final class CombinedMedia {
             this.layout.warn(e3);
         }
         this.repository = null;
+        AospPanelsBridge.onMediaPlaybackChanged(null);
         AospPanelsBridge.onBridgedMediaUpdated(false);
     }
 

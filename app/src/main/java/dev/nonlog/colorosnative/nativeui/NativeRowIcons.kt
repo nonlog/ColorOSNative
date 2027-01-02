@@ -52,11 +52,7 @@ internal object NativeRowIcons {
             else if (bound?.get() !== drawable) bound = WeakReference(drawable)
         }
 
-        fun matches(drawable: Drawable): Boolean {
-            // The group loader installs its own clone immediately after our return.
-            if (bound == null) bind(drawable)
-            return bound?.get() === drawable
-        }
+        fun matches(drawable: Drawable): Boolean = bound?.get() === drawable
 
         override fun draw(canvas: Canvas) {
             if (paint != null) canvas.drawCircle(bounds.exactCenterX(), bounds.exactCenterY(), bounds.width() / 2f, paint)
@@ -344,7 +340,28 @@ internal object NativeRowIcons {
             val getShared = shared.declared("getSharedNotificationIcon", entry ?: return, java.lang.Boolean.TYPE, continuation)
             val header = type(OEM + "\$updateSharedHeaderIcon\$1\$1")
             val target = header.field("\$this_apply")
-            val group = type("com.oplus.systemui.notification.row.oplusgroup.OplusNotificationGroupExtImpl\$updateGroupSummaryIcon\$1")
+            val groupType = "com.oplus.systemui.notification.row.oplusgroup.OplusNotificationGroupExtImpl"
+            val group = type("$groupType\$updateGroupSummaryIcon\$1")
+            val ext = type(groupType)
+            val iconView = ext.field("icon")
+            val badgeView = ext.field("oplusIcon")
+            val container = type("com.android.systemui.statusbar.notification.stack.NotificationChildrenContainer")
+            val initIcon = container?.let { ext.declared("initIcon", it) }
+            // The ROM installs the returned drawable on the badge, then an independent
+            // ConstantState clone on the header. Bind the clone before the palette runs.
+            if (iconView != null && badgeView != null) {
+                install("group-clone", initIcon, XposedInterface.Hooker { chain ->
+                    if (enabled()) {
+                        val image = iconView.get(chain.thisObject) as? ImageView
+                        val plate = image?.background as? Plate
+                        val source = (badgeView.get(chain.thisObject) as? ImageView)?.drawable
+                        if (image != null && plate != null && source != null && plate.matches(source)) {
+                            style(image, plate.kind)
+                        }
+                    }
+                    chain.proceed()
+                })
+            }
             val summaryIcon = group.field("\$summaryIcon")
             val groupIcon = group.field("\$groupIcon")
             val groupRow = group.field("\$row")
@@ -367,7 +384,9 @@ internal object NativeRowIcons {
                     }
                     // Returning null restores ColorOS's captured solid tile. Give it a
                     // private drawable from this exact summary, never from a child.
-                    groupDrawable(image, owner, item, groupIcon?.get(request) as? ImageView)?.let { return@Hooker it }
+                    if (initIcon != null && iconView != null && badgeView != null) {
+                        groupDrawable(image, owner, item, groupIcon?.get(request) as? ImageView)?.let { return@Hooker it }
+                    }
                 }
                 chain.proceed()
             })
@@ -376,16 +395,18 @@ internal object NativeRowIcons {
         private fun groupDrawable(image: ImageView, owner: Any, item: Any, group: ImageView?): Drawable? {
             val current = sbn(item) ?: return null
             fun from(source: ImageView): Drawable? {
-                if (!rowIcon.isInstance(source) || captured(source) !== current) return null
+                if (!rowIcon.isInstance(source)) return null
                 val kind = plate(source)?.kind ?: return null
-                if (kind != Kind.APP && kind != Kind.GLYPH && kind != Kind.BADGE) return null
+                val ownerSbn = captured(source)
+                if (ownerSbn !== current && !(source === image && ownerSbn == null && kind.mono)) return null
+                if (kind != Kind.APP && !kind.mono && kind != Kind.BADGE) return null
                 // A contracted template's badge can include a private avatar. Only
                 // borrow its provider icon, never the private composite itself.
                 val borrowApp = kind == Kind.BADGE && source !== image
                 val drawable = if (borrowApp) appIcon.get(source) as? Drawable else source.drawable
                 val sourceArt = if (drawable is ThemedGlyph) drawable.drawable else drawable
                 val copy = sourceArt?.constantState?.newDrawable(image.resources)?.mutate() ?: return null
-                style(image, if (borrowApp) Kind.APP else kind, awaitingClone = true)
+                style(image, if (borrowApp) Kind.APP else kind, groupSource = copy)
                 return copy
             }
             from(image)?.let { return it }
@@ -398,8 +419,7 @@ internal object NativeRowIcons {
             val request = SystemNotificationGlyphs.resolve(current.notification.smallIcon ?: return null) ?: return null
             if (request.isDone) {
                 val glyph = request.getNow(null) ?: return null
-                style(image, Kind.GLYPH, awaitingClone = true)
-                return glyph.newDrawable(image.resources)
+                return glyph.newDrawable(image.resources).also { style(image, Kind.GLYPH, groupSource = it) }
             }
             if (group == null) return null
             val interim = image.drawable?.constantState?.newDrawable(group.resources)?.mutate() ?: return null
@@ -449,7 +469,7 @@ internal object NativeRowIcons {
         }
     }
 
-    private fun style(image: ImageView, kind: Kind, awaitingClone: Boolean = false) {
+    private fun style(image: ImageView, kind: Kind, groupSource: Drawable? = null) {
         val night = image.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
         val bg = if (!kind.mono) Color.TRANSPARENT else image.context.getColor(
             if (night) android.R.color.system_primary_dark else android.R.color.system_primary_light
@@ -468,21 +488,23 @@ internal object NativeRowIcons {
         if (image.paddingLeft != inset || image.paddingTop != inset || image.paddingRight != inset || image.paddingBottom != inset) {
             image.setPadding(inset, inset, inset, inset)
         }
-        // The shared-summary callback hasn't installed its new drawable yet.
-        // Never wrap the outgoing source in that window.
-        if (!awaitingClone) {
-            val current = image.drawable
-            val raw = if (current is ThemedGlyph) current.drawable else current
-            if (raw != null && kind == Kind.GRAY && plate.filter != null &&
-                (current !is ThemedGlyph || current.colorFilter !== plate.filter)) {
-                val copy = raw.constantState?.newDrawable(image.resources)?.mutate() ?: raw
-                image.setImageDrawable(ThemedGlyph(copy, plate.filter))
-            } else if (current is ThemedGlyph && kind != Kind.GRAY) {
-                image.setImageDrawable(raw)
-            }
+        // Only the matching group callback can complete this handoff. A palette
+        // lookup on the outgoing image must never claim the incoming binding.
+        if (groupSource != null) {
+            plate.bind(groupSource)
+            return
+        }
+        val current = image.drawable
+        val raw = if (current is ThemedGlyph) current.drawable else current
+        if (raw != null && plate.filter != null &&
+            (current !is ThemedGlyph || current.colorFilter !== plate.filter)) {
+            val copy = raw.constantState?.newDrawable(image.resources)?.mutate() ?: raw
+            image.setImageDrawable(ThemedGlyph(copy, plate.filter))
+        } else if (current is ThemedGlyph && !kind.mono) {
+            image.setImageDrawable(raw)
         }
         applyFilter(image, plate)
-        plate.bind(if (awaitingClone) null else image.drawable)
+        plate.bind(image.drawable)
     }
 
     private fun applyFilter(image: ImageView, plate: Plate) {

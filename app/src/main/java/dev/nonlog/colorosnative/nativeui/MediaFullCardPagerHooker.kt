@@ -48,6 +48,12 @@ internal object MediaFullCardPagerHooker {
         val onDismissOrClick1: Any?,
     )
 
+    private class PageContent(val context: PagerContext, val block: Any) {
+        fun matches(other: PagerContext) = context.viewModel === other.viewModel &&
+            context.presentationStyle === other.presentationStyle &&
+            context.onDismissOrClick0 === other.onDismissOrClick0 && context.onDismissOrClick1 === other.onDismissOrClick1
+    }
+
     private val activePagerCtx = ThreadLocal<PagerContext?>()
 
     private fun deoptimizeSafe(executable: Executable) {
@@ -59,6 +65,7 @@ internal object MediaFullCardPagerHooker {
     // Keep the first MOVE inside this pager, then hand vertical and multi-pointer drags back.
     private class PagerTouch(val host: View) {
         lateinit var modifier: Any
+        var pageContent: PageContent? = null
         private val slop = ViewConfiguration.get(host.context).scaledTouchSlop
         private var parent: ViewParent? = null
         private var downX = 0f
@@ -496,7 +503,7 @@ internal object MediaFullCardPagerHooker {
                     },
                 )
 
-            fun pagerModifier(composer: Any, enabled: Boolean): Any {
+            fun pagerTouch(composer: Any, enabled: Boolean): PagerTouch {
                 startGroup.invoke(composer, 0x2F4D4753)
                 try {
                     val host = consume.invoke(composer, localView) as View
@@ -513,7 +520,7 @@ internal object MediaFullCardPagerHooker {
                         guard
                     }
                     touch.enabled = enabled
-                    return touch.modifier
+                    return touch
                 } finally {
                     endGroup.invoke(composer)
                 }
@@ -544,7 +551,7 @@ internal object MediaFullCardPagerHooker {
                     })
                 }
             rowInsets.install(mediaKtClass, viewModelClass)
-            if (!ModuleRuntime.skipForStudy("media")) deoptimizeSafe(pagerContentMethod)
+            deoptimizeSafe(pagerContentMethod)
             deoptimizeSafe(heroCarouselMethod)
 
             ModuleRuntime.hookFast("panels:media-full-pager-ctx", pagerContentMethod, XposedInterface.Hooker { chain ->
@@ -576,9 +583,11 @@ internal object MediaFullCardPagerHooker {
                 val cardCount = getPageCount.invoke(pagerState) as Int
                 val curPage = (getCurrentPageMethod.invoke(pagerState) as Int)
                     .coerceIn(0, (cardCount - 1).coerceAtLeast(0))
-                val pagerMod = pagerModifier(composer, pCtx.userScrollEnabled)
-
-                val pageContentFn4 = Proxy.newProxyInstance(
+                val touch = pagerTouch(composer, pCtx.userScrollEnabled)
+                val previousContent = touch.pageContent
+                val pageContentFn4 = if (previousContent != null && previousContent.matches(pCtx)) {
+                    previousContent.block
+                } else Proxy.newProxyInstance(
                     loader,
                     fn4Interfaces,
                     InvocationHandler { proxy, m, args ->
@@ -608,7 +617,7 @@ internal object MediaFullCardPagerHooker {
                             else -> null
                         }
                     },
-                )
+                ).also { touch.pageContent = PageContent(pCtx, it) }
                 val pageLambda = rememberLambdaMethod.invoke(null, 0x2F4D4544, true, pageContentFn4, composer, 54)
 
                 // Even a single page must dispatch unconsumed drag/fling to the outer native
@@ -616,7 +625,7 @@ internal object MediaFullCardPagerHooker {
                 horizontalPagerMethod.invoke(
                     null,
                     pagerState,
-                    pagerMod,
+                    touch.modifier,
                     null,
                     null,
                     0,

@@ -217,29 +217,6 @@ class LiveVerifyReceiver : BroadcastReceiver() {
                     if (id != 0) post(ID_ICONS + i, Icon.createWithResource(sysui, id), name, true)
                 }
             }
-            "frame_load" -> {
-                val count = intent.getIntExtra("count", 1).coerceIn(1, 20)
-                val groups = intent.getIntExtra("groups", 0).coerceIn(0, 4)
-                val tick = intent.getIntExtra("tick", 0)
-                nm.createNotificationChannel(NotificationChannel(CH_ICONS, "Icon checks", NotificationManager.IMPORTANCE_LOW))
-                fun item(i: Int) = Notification.Builder(context, CH_ICONS)
-                    .setSmallIcon(android.R.drawable.stat_notify_chat)
-                    .setContentTitle("Sample ${i + 1}")
-                    .setContentText("Notification update $tick")
-                    .setOnlyAlertOnce(true)
-                for (i in 0 until count) {
-                    val child = item(i)
-                    if (groups > 0) child.setGroup("$GRP_KEY.${i % groups}")
-                    nm.notify(26000 + i, child.build())
-                }
-                for (g in 0 until groups) {
-                    nm.notify(26020 + g, item(g).setGroup("$GRP_KEY.$g").setGroupSummary(true).build())
-                }
-            }
-            "group_reduce" -> {
-                nm.cancel(ID_GRP_CHILD_3)
-                if (intent.getIntExtra("count", 2) == 1) nm.cancel(ID_GRP_CHILD_2)
-            }
             "group_test" -> {
                 val ch = NotificationChannel(
                     CH_HUN,
@@ -349,7 +326,6 @@ class LiveVerifyReceiver : BroadcastReceiver() {
                 context.startActivity(chooser)
             }
             "clear" -> {
-                repeat(24) { nm.cancel(26000 + it) }
                 repeat(3) { nm.cancel(ID_ICONS + it) }
                 nm.cancel(ID_ICON_REBIND)
                 nm.deleteNotificationChannel(CH_ICONS)

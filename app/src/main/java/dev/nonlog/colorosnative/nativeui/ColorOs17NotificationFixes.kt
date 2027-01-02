@@ -478,7 +478,7 @@ internal object ColorOs17NotificationFixes {
     @Volatile private var dateTimeMillisField: Field? = null
     @Volatile private var geminiSummarySyncer: ((View) -> Unit)? = null
     @Volatile private var geminiSingleRowHeaderSyncer: ((View) -> Unit)? = null
-    @Volatile private var hunContrastSyncer: ((View, Boolean) -> Unit)? = null
+    @Volatile private var hunContrastSyncer: ((View, Boolean, Boolean) -> Unit)? = null
     @Volatile private var dateTimeFieldResolved = false
     @Volatile private var activeMagneticRowManager: Any? = null
     @Volatile private var magneticIsDismissibleMethod: Method? = null
@@ -1187,7 +1187,7 @@ internal object ColorOs17NotificationFixes {
                             geminiSummarySyncer?.invoke(it)
                         }
                         geminiSingleRowHeaderSyncer?.invoke(row)
-                        hunContrastSyncer?.invoke(row, true)
+                        hunContrastSyncer?.invoke(row, true, true)
                     }
                     out
                 })
@@ -1204,7 +1204,7 @@ internal object ColorOs17NotificationFixes {
                     val row = chain.getArg(0) as? View ?: return@Hooker out
                     // Keep the ROM's notifyMaterialColorChanged(animate). It owns the
                     // HUN transition; applying the normal row mode here would replay it.
-                    hunContrastSyncer?.invoke(row, true)
+                    hunContrastSyncer?.invoke(row, true, false)
                     out
                 })
             }
@@ -1216,7 +1216,7 @@ internal object ColorOs17NotificationFixes {
                     val out = chain.proceed()
                     if (AospPanelsBridge.isNotificationCardsEnabled()) {
                         (chain.getArg(0) as? View)?.let { row ->
-                            hunContrastSyncer?.invoke(row, true)
+                            hunContrastSyncer?.invoke(row, true, true)
                         }
                     }
                     out
@@ -5255,7 +5255,7 @@ internal object ColorOs17NotificationFixes {
                     if (bgD != null) applyFallbackSurfaceToTarget(bgD, surfaceColor)
                 }
                 if (!AospPanelsBridge.isMidQsExpansion()) {
-                    hunContrastSyncer?.invoke(row, false)
+                    hunContrastSyncer?.invoke(row, false, true)
                 }
             }
 
@@ -5353,7 +5353,6 @@ internal object ColorOs17NotificationFixes {
                 }
             }
 
-            val studyProgress = ModuleRuntime.skipForStudy("progress")
             fun normalizeHunSubtreeTextContrast(hunRoot: View, isDark: Boolean, accentColor: Int) {
                 val ids = resIds(hunRoot.resources)
                 val primaryColor = if (isDark) 0xFFE1E3E3.toInt() else 0xFF191C1C.toInt()
@@ -5369,13 +5368,6 @@ internal object ColorOs17NotificationFixes {
                         continue
                     }
                     val clsName = v.javaClass.name
-                    if (studyProgress && v is android.widget.ProgressBar && clsName == "com.android.internal.widget.NotificationProgressBar") {
-                        val drawable = v.indeterminateDrawable
-                        android.util.Log.i("CN-FrameStudy", "progress layer=${v.layerType} indeterminate=${v.isIndeterminate} drawable=${drawable?.javaClass?.simpleName} hw=${v.isHardwareAccelerated}")
-                        if (v.isIndeterminate && drawable is android.graphics.drawable.AnimatedVectorDrawable && v.layerType == View.LAYER_TYPE_SOFTWARE) {
-                            v.setLayerType(View.LAYER_TYPE_NONE, null)
-                        }
-                    }
                     if (clsName.endsWith("SmartReplyView") || clsName.endsWith("NotificationExpandButton")) {
                         continue
                     }
@@ -5431,7 +5423,7 @@ internal object ColorOs17NotificationFixes {
             fun mixStamp(s: Long, v: View?): Long =
                 s * 31L + (if (v != null) (System.identityHashCode(v).toLong() * 7L + v.visibility) else 0L)
 
-            fun syncHunContentContrast(row: View, force: Boolean = false) {
+            fun syncHunContentContrast(row: View, force: Boolean = false, includeChildren: Boolean = true) {
                 if (!AospPanelsBridge.isNotificationCardsEnabled()) return
                 runCatching {
                     val isDark = (row.context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
@@ -5515,7 +5507,9 @@ internal object ColorOs17NotificationFixes {
                     syncRoot(pubExp)
                     syncRoot(grpHdr)
                     syncRoot(minHdr)
-                    if (cc != null) {
+                    // The material applier traverses a group. A RemoteViews reapply
+                    // on its summary, on the other hand, does not replace child rows.
+                    if (includeChildren && cc != null) {
                         val attached = ccAttachedChildrenField?.get(cc) as? List<*>
                         if (attached != null) {
                             for (item in attached) {
@@ -7677,8 +7671,8 @@ internal object ColorOs17NotificationFixes {
                 loader
             )?.let { contentViewClass ->
                 contentViewClass.declaredMethods.filter {
-                    (it.name == "setContractedChild" || it.name == "setExpandedChild" || it.name == "setHeadsUpChild") &&
-                        it.parameterCount == 1
+                    (it.name == "setContractedChild" || it.name == "setExpandedChild" ||
+                        it.name == "setHeadsUpChild" || it.name == "setSingleLineView") && it.parameterCount == 1
                 }.forEach { method ->
                     ModuleRuntime.hookFast("panels:cos17-content-actions:${method.name}", method, XposedInterface.Hooker { chain ->
                         val res = chain.proceed()
@@ -7714,6 +7708,8 @@ internal object ColorOs17NotificationFixes {
                 // matching NotificationContentView.java:1075-1082 instant updateViewVisibilities switch!
                 val ncvContainingField = findFieldInHierarchy(contentViewClass, "mContainingNotification")
                 val ncvVisibleTypeField = findFieldInHierarchy(contentViewClass, "mVisibleType")
+                val ncvSelectedChild = arrayOf("mContractedChild", "mExpandedChild", "mHeadsUpChild", "mSingleLineView")
+                    .map { findFieldInHierarchy(contentViewClass, it) }
                 val ncvTransStartField = findFieldInHierarchy(contentViewClass, "mTransformationStartVisibleType")
                 val ncvAnimStartField = findFieldInHierarchy(contentViewClass, "mAnimationStartVisibleType")
                 val ncvUserExpandingField = findFieldInHierarchy(contentViewClass, "mUserExpanding")
@@ -7728,8 +7724,25 @@ internal object ColorOs17NotificationFixes {
                         val cv = chain.thisObject
                         val row = runCatching { ncvContainingField?.get(cv) as? View }.getOrNull()
                         fun finishSelect(result: Any?): Any? {
-                            if (row != null && AospPanelsBridge.isNotificationCardsEnabled()) {
+                            if (row == null || !AospPanelsBridge.isNotificationCardsEnabled()) return result
+                            // selectLayout also runs during height animation. Inspect just
+                            // the selected template, not both layouts and the entire group.
+                            val child = runCatching {
+                                val type = ncvVisibleTypeField?.getInt(cv) ?: return@runCatching null
+                                ncvSelectedChild.getOrNull(type)?.get(cv) as? View
+                            }.getOrNull()
+                            if (child == null) {
                                 syncHunContentContrast(row)
+                            } else if (child.visibility == View.VISIBLE) {
+                                val state = templateContrast[child]
+                                val dark = (child.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+                                    Configuration.UI_MODE_NIGHT_YES
+                                if ((state == null || state.dirty || state.night != dark) && !isNotificationColorized(row)) {
+                                    normalizeHunSubtreeTextContrast(child, dark, resolvePrimaryAccentColor(row.context))
+                                    val applied = state ?: ContrastState().also { templateContrast[child] = it }
+                                    applied.night = dark
+                                    applied.dirty = false
+                                }
                             }
                             return result
                         }
@@ -8988,7 +9001,7 @@ internal object ColorOs17NotificationFixes {
                             val res = chain.proceed()
                             val row = chain.thisObject as? View
                             syncGeminiConversationChildIconVisibility(row)
-                            if (!isSetChildFlag && row != null) hunContrastSyncer?.invoke(row, true)
+                            if (!isSetChildFlag && row != null) hunContrastSyncer?.invoke(row, true, false)
                             if (isSetChildFlag && row != null && AospPanelsBridge.isNotificationCardsEnabled()) {
                                 val isChildNow = (chain.getArg(0) as? Boolean)
                                     ?: (chain.getArg(1) as? Boolean)
@@ -9581,20 +9594,15 @@ internal object ColorOs17NotificationFixes {
                         cls.declaredMethods.firstOrNull { it.name == "setActualHeight" && it.parameterCount == 2 }
                     }
                     .firstOrNull()?.let { method ->
+                    val height = findFieldInHierarchy(rowClass, "mActualHeight")
                     ModuleRuntime.hookFast("panels:cos17-row-actual-height-sync", method, XposedInterface.Hooker { chain ->
+                        val row = chain.thisObject as? View ?: return@Hooker chain.proceed()
+                        val target = chain.getArg(0) as Int
+                        val changed = target > 0 && AospPanelsBridge.isNotificationCardsEnabled() && height?.getInt(row) != target
+                        // ActivatableNotificationView already writes mBackgroundNormal's
+                        // height and invalidates it. Repeating that write dirties it again.
                         val res = chain.proceed()
-                        val row = chain.thisObject as? View
-                        if (row != null && AospPanelsBridge.isNotificationCardsEnabled()) {
-                            val actualH = (chain.getArg(0) as? Number)?.toInt() ?: 0
-                            if (actualH > 0) {
-                                runCatching {
-                                    (getObjectFieldInHierarchy(row, "mBackgroundNormal") as? View)?.let { bg ->
-                                        cachedPublicMethod(bg.javaClass, "setActualHeight", 1)?.invoke(bg, actualH)
-                                    }
-                                }
-                                AospPanelsBridge.onRowGeometryChanged(row)
-                            }
-                        }
+                        if (changed) AospPanelsBridge.onRowGeometryChanged(row)
                         res
                     })
                 }

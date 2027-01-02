@@ -133,7 +133,7 @@ final class MediaCarouselCorners {
         });
         Method[] methodArr = {declaredMethod, declaredMethod2, declaredMethod3};
         for (int i = 0; i < 3; i++) {
-            if (!dev.nonlog.colorosnative.xposed.ModuleRuntime.skipForStudy("media")) deoptimize(panelRuntime, methodArr[i]);
+            deoptimize(panelRuntime, methodArr[i]);
         }
         String[] strArr = {"MediaKt$$ExternalSyntheticLambda61", "MediaKt$$ExternalSyntheticLambda65", "MediaKt$$ExternalSyntheticLambda67"};
         for (int i2 = 0; i2 < 3; i2++) {

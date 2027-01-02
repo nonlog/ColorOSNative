@@ -61,6 +61,8 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
     Object brightnessHaptics;
     private boolean brightnessWritable;
     Object buttonFactory;
+    Object buttonUpdate;
+    ButtonColors buttonUpdateColors;
     private final TextClock clock;
     private boolean actionsBound;
     private Object clockGraph;
@@ -1218,6 +1220,8 @@ final class ShadeDecor implements View.OnAttachStateChangeListener, ViewTreeObse
         this.frame.removeOnAttachStateChangeListener(this);
         this.frame.removeView(this.headerHost);
         this.buttonFactory = null;
+        this.buttonUpdate = null;
+        this.buttonUpdateColors = null;
         this.buttons.clear();
         this.slider = null;
         this.hapticTiles.clear();

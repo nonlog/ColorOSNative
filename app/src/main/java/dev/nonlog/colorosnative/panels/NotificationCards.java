@@ -8,7 +8,6 @@ import android.content.res.Resources;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Path;
-import android.graphics.Rect;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.LayerDrawable;
@@ -28,7 +27,6 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.EnumSet;
-import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.Iterator;
 import java.util.List;
@@ -116,12 +114,9 @@ final class NotificationCards {
     private Field onKeyguard;
     private int otherStyles;
     private int outerMargin;
-    private Method overlayDefaultDrawable;
     private Method entryBucket;
     private Method overScrollAmountMethod;
     private boolean overScrollAmountResolved;
-    private int overlayDraws;
-    private int overlayFlushes;
     private Card paintedRow;
     private int peakSeams;
     private Method privateLayout;
@@ -158,10 +153,6 @@ final class NotificationCards {
     private final Map<View, Card> rows = new IdentityHashMap();
     private final Map<View, Card> bgToCard = new IdentityHashMap();
     private final Set<ViewGroup> rowParents = Collections.newSetFromMap(new IdentityHashMap());
-    private final NotificationOverlayRegistry overlayBackgrounds = new NotificationOverlayRegistry();
-    private final NotificationOverlayCorners overlayCorners = new NotificationOverlayCorners();
-    private final Set<Method> overlayDrawMethods = new HashSet();
-    private String overlayHook = "not installed";
     private String lastPaint = "none";
     private final Set<View> attached = Collections.newSetFromMap(new WeakHashMap());
     private final EnumSet<Surface> seenSurfaces = EnumSet.noneOf(Surface.class);
@@ -177,10 +168,6 @@ final class NotificationCards {
 
     static /* bridge */ /* synthetic */ int m105$$Nest$fgetouterMargin(NotificationCards notificationCards) {
         return notificationCards.outerMargin;
-    }
-
-    static /* bridge */ /* synthetic */ NotificationOverlayRegistry m106$$Nest$fgetoverlayBackgrounds(NotificationCards notificationCards) {
-        return notificationCards.overlayBackgrounds;
     }
 
     static /* bridge */ /* synthetic */ int m113$$Nest$fgetsmartReplyId(NotificationCards notificationCards) {
@@ -339,7 +326,6 @@ final class NotificationCards {
             }
         });
         this.ready = true;
-        installOverlayBackgrounds(panelRuntime);
         try {
             this.fluidCards.install(panelRuntime, new Predicate() {
                 @Override // java.util.function.Predicate
@@ -654,95 +640,6 @@ final class NotificationCards {
         return this.enabled && this.shadeRoot != null && view.getRootView() == this.shadeRoot;
     }
 
-    private void installOverlayBackgrounds(final PanelRuntime panelRuntime) {
-        // P0-2 single-owner convergence: NotificationCards draws per-row M3 cards directly;
-        // do NOT register/tint/draw OEM OplusNotificationChildrenContainerOverlayExImpl AutoBlurDrawable
-        // (whose full-group frosted blur sheet wiped lower cards during group expand).
-        this.overlayHook = "disabled-single-owner";
-    }
-
-    public /* synthetic */ Object lambda$installOverlayBackgrounds$6(PanelRuntime panelRuntime, XposedInterface.Chain chain) throws Throwable {
-        Drawable background;
-        Drawable drawable;
-        Object objProceed = chain.proceed();
-        try {
-            Object arg = chain.getArg(0);
-            Object arg2 = chain.getArg(JOIN_TOP);
-            if (arg instanceof View) {
-                View view = (View) arg;
-                if (arg2 instanceof View) {
-                    View view2 = (View) arg2;
-                    if (this.rowType.isInstance(view2) && (background = view.getBackground()) != null) {
-                        hookOverlayDrawable(panelRuntime, background);
-                        this.overlayBackgrounds.register(background, view, view2);
-                        this.overlayFlushes += JOIN_TOP;
-                        Method method = this.overlayDefaultDrawable;
-                        if (method != null && method.getDeclaringClass().isInstance(background)) {
-                            Object objInvoke = this.overlayDefaultDrawable.invoke(background, EMPTY_ARGS);
-                            if ((objInvoke instanceof Drawable) && (drawable = (Drawable) objInvoke) != background) {
-                                hookOverlayDrawable(panelRuntime, drawable);
-                                this.overlayBackgrounds.registerDefault(drawable, background, view, view2, this.overlayDefaultDrawable);
-                                view = view;
-                            }
-                        }
-                        Card card = this.rows.get(view2);
-                        if (this.enabled && card != null && card.shapePrepared && canTintBackground(view2)) {
-                            if (card.nativeCornersOwned && this.overlayBackgrounds.ownerOf(background, this.shadeRoot) == view2) {
-                                this.overlayCorners.nativeFallbackSource(view, card.appliedTop, card.appliedBottom, card.originalTop, card.originalBottom);
-                            }
-                            card.applyOverlayCorners();
-                            return objProceed;
-                        }
-                    }
-                }
-            }
-        } catch (Exception e) {
-            this.overlayHook = "background unavailable: " + e;
-        }
-        return objProceed;
-    }
-
-    private void hookOverlayDrawable(PanelRuntime panelRuntime, Drawable drawable) throws ReflectiveOperationException {
-        Method method = Reflect.method(drawable.getClass(), "draw", Canvas.class);
-        if (this.overlayDrawMethods.contains(method)) {
-            return;
-        }
-        panelRuntime.module.hook(method).setId("native-panels:notification-overlay-draw:" + method.getDeclaringClass().getName()).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(new XposedInterface.Hooker() {
-            public final Object intercept(XposedInterface.Chain chain) throws Throwable {
-                return lambda$hookOverlayDrawable$7(chain);
-            }
-        });
-        this.overlayDrawMethods.add(method);
-        deoptimizeOverlayMethod(panelRuntime, method);
-    }
-
-    public /* synthetic */ Object lambda$hookOverlayDrawable$7(XposedInterface.Chain chain) throws Throwable {
-        boolean zCanTintBackground;
-        View view;
-        Drawable drawable = (Drawable) chain.getThisObject();
-        View viewOwnerOf = (!this.enabled || (view = this.shadeRoot) == null) ? null : this.overlayBackgrounds.ownerOf(drawable, view);
-        Card card = viewOwnerOf != null ? this.rows.get(viewOwnerOf) : null;
-        if (card == null || card.keepNativeFill) {
-            zCanTintBackground = false;
-        } else {
-            try {
-                zCanTintBackground = canTintBackground(viewOwnerOf);
-            } catch (Exception unused) {
-                zCanTintBackground = false;
-            }
-        }
-        if (!zCanTintBackground) {
-            return chain.proceed();
-        }
-        this.overlayDraws += JOIN_TOP;
-        this.lastPaint = "native group overlay tinted";
-        NotificationBackgroundTint notificationBackgroundTint = card.nativeTint;
-        Canvas canvas = (Canvas) chain.getArg(0);
-        Rect bounds = drawable.getBounds();
-        Objects.requireNonNull(chain);
-        return notificationBackgroundTint.draw(canvas, bounds, chain::proceed);
-    }
-
     private void installNativeCorners(PanelRuntime panelRuntime, Class<?> cls) {
         try {
             Method method = Reflect.method(cls, "setRadius", Float.TYPE, Float.TYPE, Boolean.TYPE);
@@ -758,7 +655,7 @@ final class NotificationCards {
             } catch (Exception unused) {
             }
             try {
-                deoptimizeOverlayMethod(panelRuntime, Reflect.method(panelRuntime.type("com.android.systemui.statusbar.notification.row.ActivatableNotificationView"), "applyRoundnessAndInvalidate", new Class[0]));
+                deoptimizeCaller(panelRuntime, Reflect.method(panelRuntime.type("com.android.systemui.statusbar.notification.row.ActivatableNotificationView"), "applyRoundnessAndInvalidate", new Class[0]));
             } catch (Exception unused2) {
             }
         } catch (Exception unused3) {
@@ -782,7 +679,8 @@ final class NotificationCards {
             cardCardForBackground.captureNativeCorners(origTop, origBottom);
         }
         try {
-            zCanTintBackground = ((this.enabled && this.shadeRoot != null && cardCardForBackground.row.getRootView() == this.shadeRoot) ? true : false) & canTintBackground(cardCardForBackground.row);
+            zCanTintBackground = this.enabled && this.shadeRoot != null && cardCardForBackground.row.getRootView() == this.shadeRoot
+                    && canTintBackground(cardCardForBackground.row);
             if (zCanTintBackground) {
                 cardCardForBackground.resolveCorners(SystemClock.uptimeMillis());
             }
@@ -815,7 +713,6 @@ final class NotificationCards {
         if (field != null) {
             field.setBoolean(cardCardForBackground.bg, cardCardForBackground.originalBottom != 0.0f ? true : false);
         }
-        cardCardForBackground.applyOverlayCorners();
         return objProceed;
     }
 
@@ -838,7 +735,7 @@ final class NotificationCards {
             });
             this.nativeSyncClip = method3;
             this.nativeClipBackground = method2;
-            deoptimizeOverlayMethod(panelRuntime, Reflect.method(clsType, "getClipPath", Boolean.TYPE));
+            deoptimizeCaller(panelRuntime, Reflect.method(clsType, "getClipPath", Boolean.TYPE));
         } catch (Exception unused) {
         }
     }
@@ -951,12 +848,8 @@ final class NotificationCards {
         return card.radii[z ? (char) 0 : (char) 4];
     }
 
-    private static void deoptimizeOverlayMethod(PanelRuntime panelRuntime, Method method) {
+    private static void deoptimizeCaller(PanelRuntime panelRuntime, Method method) {
         if (Modifier.isAbstract(method.getModifiers()) || Modifier.isNative(method.getModifiers())) {
-            return;
-        }
-        if (dev.nonlog.colorosnative.xposed.ModuleRuntime.skipForStudy("clip")) {
-            android.util.Log.i("CN-FrameStudy", "caller=" + method.getName());
             return;
         }
         try {
@@ -1565,7 +1458,6 @@ final class NotificationCards {
             }
         }
         if (anyRowMoving && this.shadeRoot != null) {
-            this.shadeRoot.postInvalidateOnAnimation();
             AospPanelsBridge.requestImmediateCardsFrame(this.shadeRoot);
         }
     }
@@ -1787,7 +1679,6 @@ final class NotificationCards {
         card.ripple.setCallback(null);
         card.row.invalidate();
         card.bg.invalidate();
-        this.overlayBackgrounds.invalidateOwner(card.row);
     }
 
     void clear() {
@@ -1799,8 +1690,6 @@ final class NotificationCards {
         while (it.hasNext()) {
             remove(it.next());
         }
-        this.overlayBackgrounds.invalidateAll();
-        this.overlayCorners.clear();
         this.rowParents.clear();
         this.bgToCard.clear();
         this.rows.clear();
@@ -1811,7 +1700,7 @@ final class NotificationCards {
         String str;
         StringBuilder sb = new StringBuilder();
         if (this.ready) {
-            str = "enabled=" + this.enabled + " active=" + this.rows.size() + " peak=" + this.lastCount + " attachedEvents=" + this.attachEvents + " scanned=" + this.scannedRows + " matched=" + this.matchedPeak + " shown=" + this.visiblePeak + " rowDraws=" + this.rowDraws + " seamsPeak=" + this.peakSeams + " eligible=" + this.commonRows + " templates=" + this.lastTemplates + " insets=" + this.lastModified + " draws=" + this.drawCount + " drawsThisPull=" + this.drawsThisPull + " replacedChild=" + this.replacedThisPull + " tintedChild=" + this.tintedThisPull + " boundPasses=" + this.boundPasses + " lastPaint=" + this.lastPaint + " restricted=" + this.restrictedRows + " other=" + this.otherStyles + " overlayHook=" + this.overlayHook + " overlayDrawHooks=" + this.overlayDrawMethods.size() + " overlayBindings=" + this.overlayFlushes + " overlayDraws=" + this.overlayDraws + " nativeCorners=" + (this.nativeSetRadius != null ? true : false) + "/" + (this.nativeSyncClip != null) + " kinds=" + this.seenSurfaces + " tint=#" + Integer.toHexString(this.color);
+            str = "enabled=" + this.enabled + " active=" + this.rows.size() + " peak=" + this.lastCount + " attachedEvents=" + this.attachEvents + " scanned=" + this.scannedRows + " matched=" + this.matchedPeak + " shown=" + this.visiblePeak + " rowDraws=" + this.rowDraws + " seamsPeak=" + this.peakSeams + " eligible=" + this.commonRows + " templates=" + this.lastTemplates + " insets=" + this.lastModified + " draws=" + this.drawCount + " drawsThisPull=" + this.drawsThisPull + " replacedChild=" + this.replacedThisPull + " tintedChild=" + this.tintedThisPull + " boundPasses=" + this.boundPasses + " lastPaint=" + this.lastPaint + " restricted=" + this.restrictedRows + " other=" + this.otherStyles + " nativeCorners=" + (this.nativeSetRadius != null) + "/" + (this.nativeSyncClip != null) + " kinds=" + this.seenSurfaces + " tint=#" + Integer.toHexString(this.color);
         } else {
             str = "unavailable";
         }
@@ -1869,7 +1758,6 @@ final class NotificationCards {
         final NotificationBackgroundTint nativeTint = new NotificationBackgroundTint();
         final NotificationCornerTransition cornerTransition = new NotificationCornerTransition();
         final NotificationCornerTransition nativeCornerTransition = new NotificationCornerTransition();
-        final Set<View> shapedOverlays = Collections.newSetFromMap(new WeakHashMap());
         final ArrayList<Inset> insets = new ArrayList<>();
 
         Card(final View view, final View view2) throws ReflectiveOperationException {
@@ -2127,11 +2015,6 @@ final class NotificationCards {
                     return true;
                 }
             }
-            for (View view : NotificationCards.this.overlayBackgrounds.targetsForOwner(this.row, NotificationCards.this.shadeRoot)) {
-                if (view.isShown() && view.getAlpha() > 0.0f) {
-                    return true;
-                }
-            }
             return false;
         }
 
@@ -2144,7 +2027,6 @@ final class NotificationCards {
                 resolveCorners(nowMs);
                 if (NotificationCards.this.canTintBackground(this.row)) {
                     applyNativeCorners();
-                    applyOverlayCorners();
                 }
                 if (this.cornerTransition.isRunning(nowMs) || this.nativeCornerTransition.isRunning(nowMs)) {
                     this.row.postInvalidateOnAnimation();
@@ -2266,11 +2148,9 @@ final class NotificationCards {
                 return;
             }
             applyNativeCorners();
-            applyOverlayCorners();
             AospPanelsBridge.syncCardSurfaceAndRipple(this.ripple, this.row, this.art, this.base, this.radii);
             if (this.cornerTransition.isRunning(j) || this.nativeCornerTransition.isRunning(j)) {
                 this.row.postInvalidateOnAnimation();
-                NotificationCards.this.overlayBackgrounds.invalidateOwner(this.row);
             }
         }
 
@@ -2310,27 +2190,6 @@ final class NotificationCards {
                 }
             } finally {
                 this.applyingNativeCorners = false;
-            }
-        }
-
-        void applyOverlayCorners() {
-            if (this.shapedOverlays.isEmpty() && NotificationCards.this.overlayBackgrounds.isEmpty()) {
-                return;
-            }
-            List<View> listTargetsForOwner = NotificationCards.this.overlayBackgrounds.targetsForOwner(this.row, NotificationCards.this.shadeRoot);
-            Iterator<View> it = this.shapedOverlays.iterator();
-            while (it.hasNext()) {
-                View next = it.next();
-                if (!listTargetsForOwner.contains(next)) {
-                    NotificationCards.this.overlayCorners.restore(next);
-                    it.remove();
-                }
-            }
-            for (View view : listTargetsForOwner) {
-                NotificationOverlayCorners notificationOverlayCorners = NotificationCards.this.overlayCorners;
-                float[] fArr = this.radii;
-                notificationOverlayCorners.apply(view, fArr[0], fArr[4]);
-                this.shapedOverlays.add(view);
             }
         }
 
@@ -2374,11 +2233,6 @@ final class NotificationCards {
         }
 
         void releaseCorners() {
-            Iterator<View> it = this.shapedOverlays.iterator();
-            while (it.hasNext()) {
-                NotificationCards.this.overlayCorners.restore(it.next());
-            }
-            this.shapedOverlays.clear();
             if (!this.nativeCornersOwned) {
                 clearNativeClipOwnership();
                 NotificationNativeBlurSnapshot notificationNativeBlurSnapshot = this.nativeBlur;
@@ -2423,7 +2277,6 @@ final class NotificationCards {
                     this.nativeTint.setColor(tintColor);
                 }
                 this.row.invalidate();
-                NotificationCards.this.overlayBackgrounds.invalidateOwner(this.row);
             }
             if (this.small != smallView || this.large != largeView || (!this.insets.isEmpty() && this.insets.get(0).density != this.row.getResources().getDisplayMetrics().densityDpi)) {
                 restore();

@@ -4,7 +4,6 @@ import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.PorterDuff;
 import android.graphics.PorterDuffColorFilter;
-import android.graphics.Rect;
 import android.graphics.RectF;
 import android.view.View;
 
@@ -37,15 +36,6 @@ final class NotificationBackgroundTint {
         Object parent = view.getParent();
         View view2 = parent instanceof View ? (View) parent : null;
         this.bounds.offset(view.getLeft() - (view2 == null ? 0 : view2.getScrollX()), view.getTop() - (view2 != null ? view2.getScrollY() : 0));
-        return drawLayer(canvas, draw);
-    }
-
-    Object draw(Canvas canvas, Rect rect, Draw draw) throws Throwable {
-        this.bounds.set(rect);
-        return drawLayer(canvas, draw);
-    }
-
-    private Object drawLayer(Canvas canvas, Draw draw) throws Throwable {
         Boolean bool = Boolean.TRUE;
         ThreadLocal<Boolean> threadLocal = DRAWING;
         if (!bool.equals(threadLocal.get()) && !this.bounds.isEmpty()) {

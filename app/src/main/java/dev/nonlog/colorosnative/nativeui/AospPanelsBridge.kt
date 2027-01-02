@@ -1231,6 +1231,12 @@ object AospPanelsBridge {
         if (anchorView == null || !isNotificationCardsEnabled()) return
         val now = SystemClock.uptimeMillis()
         forceBlurRectSyncUntilMs = maxOf(forceBlurRectSyncUntilMs, now + 650L)
+        // With an open combined shade the upcoming pre-draw sees the final row
+        // geometry. Do not bind the entire stack inside each intermediate callback.
+        if (shadeDecorCurrentlyOpen && isCombinedQsEnabled() && !isNsslView(anchorView) && !isRowOnKeyguard(anchorView)) {
+            requestImmediateCardsFrame(anchorView)
+            return
+        }
         lastStandaloneDriveUptimeMs = 0L
         val root = anchorView.rootView ?: anchorView
         if (root.isAttachedToWindow) {
@@ -4985,26 +4991,43 @@ object AospPanelsBridge {
         }
     }
 
-    @Volatile private var lastMediaPlayCheckMs: Long = 0L
-    @Volatile private var cachedMediaPlaying: Boolean = false
+    // The waveform draw callback must never wait for audio or session Binder IPC.
+    // Prefer the existing SystemUI feed. Only unattached/legacy hosts need a probe.
+    @Volatile private var feedPlaying: Boolean? = null
+    @Volatile private var cachedMediaPlaying = false
+    @Volatile private var nextMediaCheck = 0L
+    private val probingMedia = java.util.concurrent.atomic.AtomicBoolean()
+
+    @JvmStatic
+    fun onMediaPlaybackChanged(playing: Boolean?) {
+        if (playing != null) cachedMediaPlaying = playing
+        feedPlaying = playing
+    }
 
     @JvmStatic
     fun isAnyMediaCurrentlyPlaying(): Boolean {
+        feedPlaying?.let { return it }
         val now = SystemClock.uptimeMillis()
-        if (now - lastMediaPlayCheckMs < 180L) {
-            return cachedMediaPlaying
-        }
-        lastMediaPlayCheckMs = now
+        if (now < nextMediaCheck) return cachedMediaPlaying
         val ctx = hostApplicationContext() ?: return cachedMediaPlaying
-        val playing = runCatching {
-            val am = ctx.getSystemService(android.media.AudioManager::class.java)
-            if (am != null && am.isMusicActive) return@runCatching true
-            val msm = ctx.getSystemService(android.media.session.MediaSessionManager::class.java)
-            val controllers = msm?.getActiveSessions(null)
-            controllers?.any { c -> c.playbackState?.state == android.media.session.PlaybackState.STATE_PLAYING } == true
-        }.getOrDefault(false)
-        cachedMediaPlaying = playing
-        return playing
+        if (probingMedia.compareAndSet(false, true)) {
+            nextMediaCheck = now + 180L
+            java.util.concurrent.ForkJoinPool.commonPool().execute {
+                try {
+                    val active = runCatching {
+                        ctx.getSystemService(android.media.AudioManager::class.java)?.isMusicActive == true ||
+                            ctx.getSystemService(android.media.session.MediaSessionManager::class.java)
+                                ?.getActiveSessions(null)?.any {
+                                    it.playbackState?.state == android.media.session.PlaybackState.STATE_PLAYING
+                                } == true
+                    }.getOrDefault(false)
+                    if (feedPlaying == null) cachedMediaPlaying = active
+                } finally {
+                    probingMedia.set(false)
+                }
+            }
+        }
+        return cachedMediaPlaying
     }
 
     @JvmStatic

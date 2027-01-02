@@ -26,20 +26,6 @@ abstract class MethodHook {
 }
 
 object ModuleRuntime {
-    private val experiment: String by lazy {
-        val name = runCatching {
-            Class.forName("android.os.SystemProperties").getMethod("get", String::class.java)
-                .invoke(null, "debug.cn.shade_test") as String
-        }.getOrDefault("")
-        android.util.Log.i("CN-FrameStudy", "group=$name")
-        name
-    }
-
-    @JvmStatic fun skipForStudy(group: String): Boolean {
-        if (experiment != group) return false
-        android.util.Log.i("CN-FrameStudy", "skipped=$group")
-        return true
-    }
     @Volatile
     private var module: XposedModule? = null
 
