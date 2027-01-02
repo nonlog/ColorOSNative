@@ -6,7 +6,11 @@ import android.content.res.Resources
 import android.graphics.Color
 import android.graphics.PorterDuff
 import android.graphics.drawable.Drawable
-import android.graphics.drawable.GradientDrawable
+import android.graphics.Canvas
+import android.graphics.ColorFilter
+import android.graphics.Outline
+import android.graphics.Paint
+import android.graphics.PixelFormat
 import android.graphics.drawable.Icon
 import android.service.notification.StatusBarNotification
 import android.view.View
@@ -23,11 +27,22 @@ import kotlin.math.roundToInt
 internal object NativeRowIcons {
     private const val ROW = "com.android.systemui.statusbar.notification.row."
     private const val OEM = "com.oplus.systemui.statusbar.notification.row.wrapper.OplusNotificationHeaderViewWrapperExImp"
-    private class Plate(val monochrome: Boolean, val night: Boolean, val fill: Int) : GradientDrawable() {
-        init {
-            shape = OVAL
-            setColor(fill)
+    // CachingIconView.setOriginalIconColor and setGrayedOut apply their own filter to
+    // the background after RemoteViews binding. Keep the pair of theme colors together.
+    private class Plate(val monochrome: Boolean, val night: Boolean, val fill: Int) : Drawable() {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = fill }
+        override fun draw(canvas: Canvas) {
+            if (monochrome) canvas.drawCircle(bounds.exactCenterX(), bounds.exactCenterY(), bounds.width() / 2f, paint)
         }
+        override fun getOutline(outline: Outline) = outline.setOval(bounds)
+        override fun setAlpha(alpha: Int) {
+            if (monochrome && paint.alpha != alpha) {
+                paint.alpha = alpha
+                invalidateSelf()
+            }
+        }
+        override fun setColorFilter(colorFilter: ColorFilter?) = Unit
+        override fun getOpacity() = PixelFormat.TRANSLUCENT
     }
 
     private fun enabled() = ModuleRuntime.getBool(PrefKeys.NATIVE_NOTIFY_ICON, false)
@@ -64,10 +79,11 @@ internal object NativeRowIcons {
             return image.takeIf { it.id == android.R.id.icon && rowIcon.isInstance(it) }
         }
 
-        val resolved = java.util.WeakHashMap<ImageView, Drawable>()
+        val entrySbn = getShared.parameterTypes[0].getMethod("getSbn")
+        val resolved = java.util.WeakHashMap<ImageView, java.lang.ref.WeakReference<Drawable>>()
         fun remember(image: ImageView) {
             val drawable = image.drawable ?: return
-            resolved[image] = drawable
+            resolved[image] = java.lang.ref.WeakReference(drawable)
             style(image, true)
         }
         // Resolve the source while RemoteViews is inflating, before the OEM shared-icon
@@ -98,7 +114,7 @@ internal object NativeRowIcons {
             val request = chain.getArg(2)
             if (headerLoad.isInstance(request) && enabled()) {
                 val image = icon(target.get(request))
-                if (image != null && (appIcon.get(image) != null || image.drawable != null && resolved[image] === image.drawable)) {
+                if (image != null && (appIcon.get(image) != null || image.drawable != null && resolved[image]?.get() === image.drawable)) {
                     return@Hooker null
                 }
             }
@@ -107,7 +123,17 @@ internal object NativeRowIcons {
                 // summary row's own selection, never a child's icon or a second PM lookup.
                 val image = groupTarget?.get(request) as? ImageView ?: return@Hooker chain.proceed()
                 if (!rowIcon.isInstance(image)) return@Hooker chain.proceed()
-                if (image.drawable != null && resolved[image] === image.drawable) return@Hooker null
+                // null here makes ColorOS restore $summaryDrawable (the old solid tile).
+                // Use the entry even if the standalone summary didn't run setImageIcon.
+                if (appIcon.get(image) == null) {
+                    val sbn = entrySbn.invoke(chain.getArg(0)) as StatusBarNotification
+                    val symbol = sbn.notification.smallIcon?.let(SystemNotificationGlyphs::resolve)
+                    val glyph = symbol?.loadDrawable(image.context)
+                    if (glyph != null) {
+                        style(image, true)
+                        return@Hooker glyph
+                    }
+                }
                 val drawable = appIcon.get(image) as? Drawable ?: run {
                     val row = groupRow?.get(request) ?: return@Hooker chain.proceed()
                     val content = getPrivate?.invoke(row) ?: return@Hooker chain.proceed()
@@ -138,7 +164,7 @@ internal object NativeRowIcons {
                 style(image, false)
                 return@Hooker false
             }
-            if (image.drawable != null && resolved[image] === image.drawable) {
+            if (image.drawable != null && resolved[image]?.get() === image.drawable) {
                 style(image, true)
                 return@Hooker true
             }
@@ -208,6 +234,7 @@ internal object NativeRowIcons {
         val bg = if (!mono) Color.TRANSPARENT else image.context.getColor(
             if (night) android.R.color.system_primary_dark else android.R.color.system_primary_light
         )
+        if (image.backgroundTintList != null) image.backgroundTintList = null
         if (old == null || old.monochrome != mono || old.night != night || old.fill != bg) {
             image.background = Plate(mono, night, bg)
             image.clipToOutline = true
@@ -217,7 +244,7 @@ internal object NativeRowIcons {
         if (image.imageTintList != null) image.imageTintList = null
         if (mono) {
             val fg = image.context.getColor(if (night) android.R.color.system_on_primary_dark else android.R.color.system_on_primary_light)
-            image.setColorFilter(fg, PorterDuff.Mode.SRC_IN)
+            if (old !== image.background || image.colorFilter == null) image.setColorFilter(fg, PorterDuff.Mode.SRC_IN)
         } else if (image.colorFilter != null) image.clearColorFilter()
     }
 }

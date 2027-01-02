@@ -34,6 +34,7 @@ internal object ShadeMotionHistory : Choreographer.FrameCallback {
     private var peak = 0L
     private var peakAt = 0L
     private var cpuStart = 0L
+    @Volatile private var sustained = false
     @Volatile private var heartbeat = 0L
 
     // Only the worker touches history. Cap both age and size, including stack samples.
@@ -73,7 +74,9 @@ internal object ShadeMotionHistory : Choreographer.FrameCallback {
                 return
             }
             val now = SystemClock.uptimeMillis()
-            if (now - tick >= STALL_MS && now - lastSample >= 500L) {
+            // A sequence of 30–60ms frames can make QS unusable without a single 64ms stall.
+            val threshold = if (sustained) 24L else STALL_MS
+            if (now - tick >= threshold && now - lastSample >= 500L) {
                 val trace = main.stackTrace
                 if (heartbeat == tick) {
                     lastSample = now
@@ -81,7 +84,7 @@ internal object ShadeMotionHistory : Choreographer.FrameCallback {
                     record("${System.currentTimeMillis()} mainGapMs=${now - tick} ${stack.take(1800)}")
                 }
             }
-            worker.postDelayed(this, STALL_MS / 2)
+            worker.postDelayed(this, if (sustained) 16L else STALL_MS / 2)
         }
     }
 
@@ -98,6 +101,7 @@ internal object ShadeMotionHistory : Choreographer.FrameCallback {
             initialQs = qs
             frames = 0
             gaps = 0
+            sustained = false
             peak = 0L
             peakAt = 0L
             heartbeat = now
@@ -119,6 +123,7 @@ internal object ShadeMotionHistory : Choreographer.FrameCallback {
         val gap = now - heartbeat
         frames++
         if (gap > 24) gaps++
+        sustained = gaps >= 3 && gaps * 5 >= frames
         if (gap > peak) {
             peak = gap
             peakAt = now - start

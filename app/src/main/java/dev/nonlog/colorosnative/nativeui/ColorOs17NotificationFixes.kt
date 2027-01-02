@@ -4540,11 +4540,6 @@ internal object ColorOs17NotificationFixes {
                                             if (sRow.alpha < 1f) sRow.alpha = 1f
                                         }
                                     }
-                                    val tol = 4f * cachedDensity
-                                    val absStackEnd = resolveUnlockedAbsStackEnd(nssl, ambient, cachedStackEnd, cachedNsslHeight, cachedDensity)
-                                    val shadeExp = AospPanelsBridge.currentShadeExpansionFraction()
-                                    val qsExp = AospPanelsBridge.currentQsExpansionFraction()
-                                    val shelfFade = computeUnlockedShelfFade(shadeExp)
                                     if (isQsCoveringNotificationStack()) {
                                         for (i in 0 until nssl.childCount) {
                                             val child = nssl.getChildAt(i) ?: continue
@@ -4562,6 +4557,11 @@ internal object ColorOs17NotificationFixes {
                                         }
                                         return@runCatching
                                     }
+                                    val tol = 4f * cachedDensity
+                                    val absStackEnd = resolveUnlockedAbsStackEnd(nssl, ambient, cachedStackEnd, cachedNsslHeight, cachedDensity)
+                                    val shadeExp = AospPanelsBridge.currentShadeExpansionFraction()
+                                    val qsExp = AospPanelsBridge.currentQsExpansionFraction()
+                                    val shelfFade = computeUnlockedShelfFade(shadeExp)
                                     val effMargin = resolveUnlockedStackBottomMargin(nssl, ambient, cachedMarginBottom, cachedDensity)
                                     val rawOverflow = doesUnlockedStackOverflow(nssl, ambient, absStackEnd, 0, tol)
                                     val targetShelfH = dp(nssl, 48f)
@@ -5833,6 +5833,11 @@ internal object ColorOs17NotificationFixes {
             val nccUserSwipingField = nccClass?.let { findFieldInHierarchy(it, "mIsUserSwipingToExpandRow") }
             val nccAttachedFieldForClip = nccClass?.let { findFieldInHierarchy(it, "mAttachedChildren") }
             val nccClipBottomFieldForClip = nccClass?.let { findFieldInHierarchy(it, "mClipBottomAmount") }
+            val childActualHeight = findFieldInHierarchy(rowClass, "mActualHeight")
+            val childClipTop = findFieldInHierarchy(rowClass, "mClipTopAmount")
+            val childClipBottom = findFieldInHierarchy(rowClass, "mClipBottomAmount")
+            val childState = findFieldInHierarchy(rowClass, "mViewState")
+            val stateClipBottom = childState?.let { findFieldInHierarchy(it.type, "clipBottomAmount") }
             val nccGroupHeaderField = nccClass?.let { findFieldInHierarchy(it, "mGroupHeader") }
             val nccFromParent = nccClass?.let { runCatching { findFieldInHierarchy(it, "FROM_PARENT")?.get(null) }.getOrNull() }
             val sysIconResId = Resources.getSystem().getIdentifier("icon", "id", "android")
@@ -6277,19 +6282,16 @@ internal object ColorOs17NotificationFixes {
                         if (!clipSiblings && curCollapsedSlot >= 2 && fullyClipped && ch.visibility == View.INVISIBLE) {
                             continue
                         }
-                        val chAh = ((runCatching {
-                            (rowGetActualHeightMethod?.invoke(ch) as? Number)?.toInt()
-                        }.getOrNull()) ?: ch.height).coerceAtLeast(0)
+                        val chAh = (childActualHeight?.getInt(ch)
+                            ?: (rowGetActualHeightMethod?.invoke(ch) as? Int) ?: ch.height).coerceAtLeast(0)
                         val chFullH = maxOf(chAh, ch.height).coerceAtLeast(1)
                         // Stable collapsed previews need swipe state only when changing alpha or visibility.
                         val checkSwipe = clipSiblings || (if (fullyClipped) curCollapsedSlot >= 2 && ch.visibility == View.VISIBLE
                             else curCollapsedSlot < 2 && ch.alpha < 0.99f)
                         val swipingHoriz = checkSwipe && (abs(ch.translationX) > gapPx ||
                             AospPanelsBridge.isRowHorizMoving(ch) || AospPanelsBridge.shouldForceSwipedOuterCorners(ch))
-                        val vs = runCatching { rowGetViewStateMethod?.invoke(ch) }.getOrNull()
-                        val curCt = (runCatching {
-                            (rowGetClipTop?.invoke(ch) as? Number)?.toInt()
-                        }.getOrNull()) ?: 0
+                        val vs = childState?.get(ch) ?: rowGetViewStateMethod?.invoke(ch)
+                        val curCt = childClipTop?.getInt(ch) ?: (rowGetClipTop?.invoke(ch) as? Int) ?: 0
                         val needClipTop = if (!swipingHoriz && !isPendingExpand && (isCollapsingCards || isExp) && chAh > 0 && chY < prevMinTop - 0.5f) {
                             kotlin.math.ceil((prevMinTop - chY).toDouble()).toInt().coerceIn(0, chFullH)
                         } else 0
@@ -6308,13 +6310,11 @@ internal object ColorOs17NotificationFixes {
                                 kotlin.math.ceil((chY + chAh - availH).toDouble()).toInt().coerceIn(0, chFullH)
                             else -> 0
                         }
-                        val curCb = runCatching { (rowGetClipBottomMethod?.invoke(ch) as? Number)?.toInt() }.getOrNull()
-                        if (curCb != needClip) {
-                            runCatching { rowSetClipBottom?.invoke(ch, needClip) }
-                        }
-                        // ViewState is updated independently by the stack even when the row already matches.
+                        val curCb = childClipBottom?.getInt(ch) ?: (rowGetClipBottomMethod?.invoke(ch) as? Int)
+                        if (curCb != needClip) rowSetClipBottom?.invoke(ch, needClip)
                         if (vs != null) {
-                            runCatching { findFieldInHierarchy(vs.javaClass, "clipBottomAmount")?.setInt(vs, needClip) }
+                            val clip = stateClipBottom ?: findFieldInHierarchy(vs.javaClass, "clipBottomAmount")
+                            if (clip != null && clip.getInt(vs) != needClip) clip.setInt(vs, needClip)
                         }
                         if (fullyClipped) {
                             // Never poison the 2 primary collapsed preview slots with View.INVISIBLE when the
@@ -6682,6 +6682,13 @@ internal object ColorOs17NotificationFixes {
                     val isUpdateClip = method.name == "updateChildrenClipping"
                     val isRemoveNotif = method.name == "removeNotification"
                     ModuleRuntime.hookFast("panels:cos17-ncc-hdr-card:${cls.simpleName}:${method.name}:${method.parameterCount}", method, XposedInterface.Hooker { chain ->
+                        if (isUpdateClip && nccAttachedFieldForClip != null) {
+                            val rows = nccAttachedFieldForClip.get(chain.thisObject) as? List<*>
+                            // Setting a child's clip re-enters its empty children container.
+                            // The ROM loop has no effects without attached children.
+                            if (rows?.isEmpty() == true) return@Hooker null
+                            if (AospPanelsBridge.shouldSuppressNotificationStackDraw()) return@Hooker chain.proceed()
+                        }
                         if (isSetExpanded && AospPanelsBridge.isNotificationCardsEnabled()) {
                             val expArgPre = (chain.getArg(0) as? Boolean) ?: false
                             if (!expArgPre) {
@@ -10394,6 +10401,7 @@ internal object ColorOs17NotificationFixes {
             }.forEach { deoptimizeSafe(it) }
 
             val currentListenersField = findFieldInHierarchy(magImplClass, "currentMagneticListeners")
+            val currentStateField = findFieldInHierarchy(magImplClass, "currentState")
             val swipedListenerMethod = magImplClass.declaredMethods.firstOrNull {
                 it.name == "swipedListener" && it.parameterCount == 1
             }?.apply { isAccessible = true }
@@ -10414,9 +10422,15 @@ internal object ColorOs17NotificationFixes {
                 it.name == "setCurrentState" && it.parameterCount == 1
             }.forEach { stateMethod ->
                 ModuleRuntime.hookFast("panels:cos17-magnetic-state-corners", stateMethod, XposedInterface.Hooker { chain ->
+                    val mgr = chain.thisObject ?: return@Hooker chain.proceed()
+                    val requested = chain.getArg(0) as? Enum<*> ?: return@Hooker chain.proceed()
+                    val stateName = requested.name
+                    // reset() still clears the estimator and roundness. Avoid the redundant
+                    // IDLE -> IDLE transition that the ROM logs as a missing swipe target.
+                    if (stateName == "IDLE" && currentStateField?.get(mgr) === requested &&
+                        (currentListenersField?.get(mgr) as? List<*>)?.isEmpty() == true
+                    ) return@Hooker null
                     val res = chain.proceed()
-                    val mgr = chain.thisObject ?: return@Hooker res
-                    val stateName = chain.getArg(0)?.toString().orEmpty()
                     AospPanelsBridge.setMagneticManagerActive(true)
                     if (stateName == "DETACHED") {
                         AospPanelsBridge.setMagneticDetachedRow(resolveSwipedRow(mgr))
