@@ -8,6 +8,7 @@ import android.app.Person
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.drawable.Icon
 import android.os.Binder
 import android.os.Bundle
@@ -24,7 +25,8 @@ class LiveVerifyReceiver : BroadcastReceiver() {
         val caller = Binder.getCallingUid()
         if (caller != 0 && caller != Process.SHELL_UID && caller != Process.myUid()) return
         val nm = context.getSystemService(NotificationManager::class.java) ?: return
-        when (intent?.getStringExtra("mode")) {
+        val mode = intent?.getStringExtra("mode") ?: return
+        when (mode) {
             "live_timer" -> {
                 val ch = NotificationChannel(
                     CH_LIVE,
@@ -158,32 +160,61 @@ class LiveVerifyReceiver : BroadcastReceiver() {
                     .build()
                 nm.notify(ID_HUN, notif)
             }
-            "icon_test", "icon_update" -> {
+            "icon_test", "icon_update", "icon_launcher", "icon_small", "icon_bitmap", "icon_resource" -> {
                 val channel = NotificationChannel(CH_ICONS, "Notification icon check", NotificationManager.IMPORTANCE_DEFAULT)
                 channel.setSound(null, null)
                 channel.enableVibration(false)
                 nm.createNotificationChannel(channel)
                 val sysui = "com.android.systemui"
-                val res = context.packageManager.getResourcesForApplication(sysui)
-                val samples = if (intent.getStringExtra("mode") == "icon_test") {
+                val res = try {
+                    context.packageManager.getResourcesForApplication(sysui)
+                } catch (_: PackageManager.NameNotFoundException) {
+                    null
+                }
+                fun post(id: Int, icon: Icon, title: String, preferSmall: Boolean) {
+                    val n = Notification.Builder(context, CH_ICONS)
+                        .setSmallIcon(icon)
+                        .setContentTitle(title)
+                        .setContentText("SystemUI icon check")
+                        .setOnlyAlertOnce(true)
+                        .setTimeoutAfter(180_000L)
+                        .setVisibility(Notification.VISIBILITY_PUBLIC)
+                        .build()
+                    n.extras.putBoolean("android.app.preferSmallIcon", preferSmall)
+                    nm.notify(id, n)
+                }
+                if (mode == "icon_bitmap" || mode == "icon_resource") {
+                    val symbol = android.R.drawable.ic_lock_idle_lock
+                    val icon = if (mode == "icon_bitmap") {
+                        val bitmap = android.graphics.Bitmap.createBitmap(96, 96, android.graphics.Bitmap.Config.ARGB_8888)
+                        context.getDrawable(symbol)!!.mutate().apply {
+                            setBounds(0, 0, 96, 96)
+                            setTint(android.graphics.Color.WHITE)
+                            draw(android.graphics.Canvas(bitmap))
+                        }
+                        Icon.createWithBitmap(bitmap)
+                    } else Icon.createWithResource("android", symbol)
+                    post(ID_ICON_REBIND, icon, if (mode == "icon_bitmap") "Bitmap symbol" else "Resource symbol", true)
+                    return
+                }
+                if (mode == "icon_launcher" || mode == "icon_small") {
+                    // Keep the notification ID, layout and underlying resource identical
+                    // so reapply must honor a preference change in either direction.
+                    val usb = res?.getIdentifier("usb_notification_icon", "drawable", sysui) ?: 0
+                    val icon = if (usb != 0) Icon.createWithResource(sysui, usb)
+                        else Icon.createWithResource("android", android.R.drawable.ic_lock_idle_alarm)
+                    val small = mode == "icon_small"
+                    post(ID_ICON_REBIND, icon, if (small) "Small icon" else "Launcher icon", small)
+                    return
+                }
+                val samples = if (mode == "icon_test") {
                     listOf("adb_notification_icon", "usb_notification_icon", "oplus_night_light_notification_icon")
                 } else {
                     listOf("oplus_stat_notify_usb_storage_normal", "adb_notification_icon", "usb_notification_icon")
                 }
                 samples.forEachIndexed { i, name ->
-                    val id = res.getIdentifier(name, "drawable", sysui)
-                    if (id != 0) {
-                        val n = Notification.Builder(context, CH_ICONS)
-                            .setSmallIcon(Icon.createWithResource(sysui, id))
-                            .setContentTitle(name)
-                            .setContentText("SystemUI icon check")
-                            .setOnlyAlertOnce(true)
-                            .setTimeoutAfter(180_000L)
-                            .setVisibility(Notification.VISIBILITY_PUBLIC)
-                            .build()
-                        n.extras.putBoolean("android.app.preferSmallIcon", true)
-                        nm.notify(ID_ICONS + i, n)
-                    }
+                    val id = res?.getIdentifier(name, "drawable", sysui) ?: 0
+                    if (id != 0) post(ID_ICONS + i, Icon.createWithResource(sysui, id), name, true)
                 }
             }
             "group_test" -> {
@@ -296,6 +327,7 @@ class LiveVerifyReceiver : BroadcastReceiver() {
             }
             "clear" -> {
                 repeat(3) { nm.cancel(ID_ICONS + it) }
+                nm.cancel(ID_ICON_REBIND)
                 nm.deleteNotificationChannel(CH_ICONS)
                 nm.cancel(ID_LIVE)
                 nm.cancel(ID_HUN)
@@ -313,6 +345,7 @@ class LiveVerifyReceiver : BroadcastReceiver() {
     companion object {
         private const val CH_ICONS = "verify_system_icons"
         private const val ID_ICONS = 25910
+        private const val ID_ICON_REBIND = 25913
         private const val CH_LIVE = "verify_live_update"
         private const val CH_HUN = "verify_hun_high"
         private const val GRP_KEY = "dev.nonlog.colorosnative.VERIFY_GROUP"

@@ -1,44 +1,61 @@
 package dev.nonlog.colorosnative.nativeui
 
-import android.content.res.Configuration
 import android.content.res.Resources
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.Icon
+import android.graphics.drawable.VectorDrawable
+import android.os.Looper
 import android.util.LruCache
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ForkJoinPool
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 
 /** System small icons only. Never inspect an application's launcher icon, artwork or avatar. */
 internal object SystemNotificationGlyphs {
-    private class Selection(val glyph: Icon?)
-    private val cache = LruCache<Long, Selection>(48)
+    class Glyph(val icon: Icon, private val state: Drawable.ConstantState) {
+        fun newDrawable(resources: Resources): Drawable = state.newDrawable(resources).mutate()
+    }
 
-    fun resolve(source: Icon): Icon? {
+    private val cache = LruCache<Long, CompletableFuture<Glyph?>>(48)
+
+    fun resolve(source: Icon): CompletableFuture<Glyph?>? {
         if (source.type != Icon.TYPE_RESOURCE) return null
         val id = source.resId
         val pkg = source.resPackage
         val framework = id ushr 24 == 1 || id ushr 24 == 0x0c
         if (!framework && pkg != "com.android.systemui") return null
         val res = AospPanelsBridge.hostApplicationContext()?.resources ?: return null
-        val config = res.configuration
-        val key = (id.toLong() shl 32) or (config.densityDpi.toLong() shl 8) or
-            (config.uiMode and Configuration.UI_MODE_NIGHT_MASK).toLong()
-        cache.get(key)?.let { return it.glyph }
-        val glyph = try {
-            resolveResource(res, id)
-        } catch (_: Resources.NotFoundException) {
-            null
+        // Only IDs in SystemUI's own resource table are admitted. Include overlay
+        // configuration changes as well as density/night; never cache a tinted view.
+        val key = (id.toLong() shl 32) or (res.configuration.hashCode().toLong() and 0xffffffffL)
+        val request = synchronized(cache) {
+            cache.get(key)?.let { return it }
+            CompletableFuture<Glyph?>().also { cache.put(key, it) }
         }
-        cache.put(key, Selection(glyph))
-        return glyph
+        // RemoteViews normally prepares on a worker. A synchronous bind or a group
+        // header on Main.immediate joins the same work without waiting or copying pixels.
+        val decode = Runnable {
+            var glyph: Glyph? = null
+            try {
+                glyph = resolveResource(res, id)
+            } catch (_: Resources.NotFoundException) {
+                // Some builds omit the framework counterpart. Keep the ROM icon.
+            } finally {
+                request.complete(glyph)
+            }
+        }
+        if (Looper.getMainLooper().isCurrentThread) ForkJoinPool.commonPool().execute(decode) else decode.run()
+        return request
     }
 
-    private fun resolveResource(res: Resources, id: Int): Icon? {
+    private fun resolveResource(res: Resources, id: Int): Glyph? {
         val name = res.getResourceEntryName(id)
         // Framework and SystemUI IDs differ even across builds of the same API level.
         // Prefer a real Android vector over extracting an OEM picture of another symbol.
@@ -49,29 +66,41 @@ internal object SystemNotificationGlyphs {
         }
         if (androidName != name && (androidName.startsWith("stat_") || androidName.startsWith("ic_"))) {
             val match = res.getIdentifier(androidName, "drawable", "android")
-            if (match != 0 && match != id && res.getDrawable(match, null) is android.graphics.drawable.VectorDrawable) {
-                return Icon.createWithResource("android", match)
+            if (match != 0 && match != id) {
+                val vector = res.getDrawable(match, null) as? VectorDrawable
+                vector?.constantState?.let { return Glyph(Icon.createWithResource("android", match), it) }
             }
         }
         val bitmap = (res.getDrawable(id, null) as? BitmapDrawable)?.bitmap ?: return null
         if (bitmap.width < 16 || abs(bitmap.width - bitmap.height) > 2) return null
-        return extractGlyph(bitmap)?.let { Icon.createWithBitmap(it) }
+        val mask = extractGlyph(bitmap) ?: return null
+        val state = BitmapDrawable(res, mask).constantState ?: return null
+        return Glyph(Icon.createWithBitmap(mask), state)
     }
 
     /** Accept only a flat colored surround and one light neutral glyph. Reject photo,
      * gradient, multicolor and solid silhouettes instead of tinting them into dots. */
     private fun extractGlyph(source: Bitmap): Bitmap? {
         val side = min(source.width, 96)
-        val sample = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(sample)
         val readable = if (source.config == Bitmap.Config.HARDWARE) {
             source.copy(Bitmap.Config.ARGB_8888, false) ?: return null
         } else source
-        canvas.drawBitmap(readable, null, android.graphics.Rect(0, 0, side, side), Paint(Paint.FILTER_BITMAP_FLAG))
-        if (readable !== source) readable.recycle()
         val pixels = IntArray(side * side)
-        sample.getPixels(pixels, 0, side, 0, 0, side, side)
-        sample.recycle()
+        try {
+            if (readable.width == side && readable.height == side) {
+                readable.getPixels(pixels, 0, side, 0, 0, side, side)
+            } else {
+                val sample = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888)
+                try {
+                    Canvas(sample).drawBitmap(readable, null, android.graphics.Rect(0, 0, side, side), Paint(Paint.FILTER_BITMAP_FLAG))
+                    sample.getPixels(pixels, 0, side, 0, 0, side, side)
+                } finally {
+                    sample.recycle()
+                }
+            }
+        } finally {
+            if (readable !== source) readable.recycle()
+        }
         val middle = side / 2
         val base = pixels[side * (side / 8) + middle]
         val low = min(Color.red(base), min(Color.green(base), Color.blue(base)))
