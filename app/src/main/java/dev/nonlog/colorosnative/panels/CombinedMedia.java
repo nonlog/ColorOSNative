@@ -346,6 +346,13 @@ final class CombinedMedia {
         });
     }
 
+    // New tracked blocks invalidate their readers. Keep captured inputs in the
+    // owning composition so the shade and lock screen cannot share callbacks.
+    private static final class CarouselBinding {
+        Object factory, style, behavior, controller, actions, location, expansion;
+        Object content, height, base;
+    }
+
     private static boolean hasPausedSession(Object token) {
         Context context = AospPanelsBridge.hostApplicationContext();
         if (token == null || context == null) return false;
